@@ -2,7 +2,7 @@
 // 9 core + 2 flex + 1 wildcard, hidden Affinity Profile (3 Classes, 3 Factions),
 // Foundation / Enhanced / Premium rarity slots and duplicate damping.
 
-import { allCards } from './cards.js';
+import { allCards } from './cards/index.js';
 import * as C from './constants.js';
 
 export const FLEX_WEIGHTS = {

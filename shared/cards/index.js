@@ -1,0 +1,233 @@
+// Knotwood Forest card registry. Assembles the 280 data-driven cards (plus tokens)
+// into one lookup with ids KF-001..KF-280, computes Identity and Structure stats from
+// the stat framework in constants.js, and validates the whole set.
+//
+// To replace a card later: edit its entry in the type file (identities.js, zones.js,
+// ...). Ids follow file order, so keep each Class block at its rarity-plan length.
+
+import * as C from '../constants.js';
+import { OPS, CONDS } from '../effects.js';
+import { IDENTITIES } from './identities.js';
+import { ZONES } from './zones.js';
+import { STRUCTURES } from './structures.js';
+import { EQUIPMENT } from './equipment.js';
+import { CONSUMABLES } from './consumables.js';
+import { ACTIONS } from './actions.js';
+import { EVENTS } from './events.js';
+import { TOKENS as TOKEN_DATA } from './tokens.js';
+import { sharedFor, allShared } from './shared.js';
+
+export { sharedFor, allShared };
+
+export const TIER_BY_RARITY = { Base: 1, Bronze: 2, Silver: 3, Gold: 4, Crystal: 5, Void: 6, Infinite: 6 };
+export const TYPE_COLORS = {
+  Identity: '#c98d5a', Zone: '#5fb38a', Structure: '#a08060', Equipment: '#7f8fa6', Consumable: '#b06fd1', Action: '#e07a5f', Event: '#4ea8de',
+};
+const SOURCES = [
+  ['Identity', IDENTITIES], ['Zone', ZONES], ['Structure', STRUCTURES], ['Equipment', EQUIPMENT],
+  ['Consumable', CONSUMABLES], ['Action', ACTIONS], ['Event', EVENTS],
+];
+
+// ---- stats ------------------------------------------------------------------------
+const roundTo = (v, step) => Math.round(v / step) * step;
+const clamp = (v, [lo, hi]) => Math.max(lo, Math.min(hi, v));
+export function identityStats(cls, rarity, tier, m = {}) {
+  const isb = C.ISB_BASE + C.ISB_PER_TIER * tier + (C.RARITY_ISB_BONUS[rarity] || 0);
+  const w = C.CLASS_WEIGHTS[cls];
+  const out = {};
+  for (const k of C.STAT_KEYS) out[k] = clamp(roundTo(isb * w[k] * C.STAT_SCALE[k] * (m[k] != null ? m[k] : 1), C.STAT_ROUND[k]), C.STAT_LIMITS[k]);
+  return out;
+}
+export function structureBp(cls, tier) {
+  return roundTo((C.STRUCTURE_BP.base + C.STRUCTURE_BP.perTier * tier) * (C.STRUCTURE_BP[cls] || 1), 50);
+}
+
+// ---- art --------------------------------------------------------------------------
+function mix(a, b, t) {
+  const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
+  const ch = (p, s) => (p >> s) & 255;
+  const c = [16, 8, 0].map((s) => Math.round(ch(pa, s) * (1 - t) + ch(pb, s) * t));
+  return '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
+}
+function palette(type, faction, rarity) {
+  const base = faction && C.FACTION_INFO[faction] ? C.FACTION_INFO[faction].color : TYPE_COLORS[type];
+  const rc = C.RARITY_COLORS[rarity] || '#888888';
+  return [base, mix(base, rc, 0.45), mix(base, '#101418', 0.6)];
+}
+
+// ---- build ------------------------------------------------------------------------
+const BY_ID = new Map();
+const BY_NAME = new Map();
+const LIST = [];
+
+function normalize(type, raw, num) {
+  const id = `${C.SET.code}-${String(num).padStart(3, '0')}`;
+  const tier = raw.t || TIER_BY_RARITY[raw.r] || 1;
+  const card = {
+    id, num, set: C.SET.code, name: raw.n, type, cls: raw.c, classIndex: C.CLASSES[type].indexOf(raw.c),
+    rarity: raw.r, tier, emoji: raw.e, faction: raw.f || raw.faction || null, archetype: raw.a || null,
+    abilities: raw.ab || [], flavor: raw.fl || '', text: raw.text || '',
+  };
+  if (type === 'Identity') {
+    card.stats = raw.stats ? { ...raw.stats } : identityStats(raw.c, raw.r, tier, raw.m);
+    const sh = sharedFor(raw.c, raw.a);
+    card.shared = sh ? { name: sh.name, text: sh.text } : null;
+    card.lore = { habitat: raw.hab || '', anatomy: raw.ana || '', behavior: raw.beh || '' };
+  }
+  if (type === 'Structure') {
+    card.stats = { bp: raw.bp || structureBp(raw.c, tier) };
+    card.housing = raw.housing != null ? raw.housing : C.HOUSING_BY_CLASS[raw.c];
+  }
+  if (type === 'Zone') card.biome = raw.biome || { ground: 'grass', props: [] };
+  if (type === 'Consumable') {
+    if (raw.use) card.use = raw.use;
+    if (raw.response) card.response = true;
+    if (raw.auto) { card.auto = raw.auto; card.autoPct = raw.autoPct; }
+  }
+  if (type === 'Action' || type === 'Event') card.play = raw.play || { timing: 'main', targets: [], ops: [] };
+  card.art = {
+    emoji: raw.e,
+    palette: palette(type, card.faction, raw.r),
+    locomotion: raw.loc || null,
+    temperament: raw.tmp || (type === 'Identity' ? 'Unknown' : null),
+    attack: raw.atk || null,
+  };
+  return card;
+}
+
+let num = 0;
+for (const [type, list] of SOURCES) {
+  for (const raw of list) {
+    const card = normalize(type, raw, ++num);
+    BY_ID.set(card.id, card);
+    BY_NAME.set(card.name.toLowerCase(), card);
+    LIST.push(card);
+  }
+}
+
+export const TOKENS = TOKEN_DATA.map((t) => {
+  const card = {
+    id: t.id, num: 0, set: 'TK', name: t.n, type: 'Identity', cls: 'Understory', classIndex: 2, rarity: 'Base', tier: 0,
+    emoji: t.e, faction: t.f, archetype: null, abilities: t.ab || [], flavor: t.fl || '', text: '', token: true,
+    stats: { ...t.stats }, shared: null, lore: { habitat: '', anatomy: '', behavior: '' },
+    art: { emoji: t.e, palette: palette('Identity', t.f, 'Base'), locomotion: t.loc || 'Amorphous', temperament: 'Unknown', attack: t.atk || 'Strike' },
+  };
+  BY_ID.set(card.id, card);
+  return card;
+});
+
+// ---- lookup -----------------------------------------------------------------------
+export function getCard(id) { return BY_ID.get(id) || null; }
+export function findCard(name) { return BY_NAME.get(String(name).toLowerCase()) || null; }
+export function allCards() { return LIST; }
+export function cardsOfType(type) { return LIST.filter((c) => c.type === type); }
+export const CARD_IDS = LIST.map((c) => c.id);
+
+// Text lines for card faces, tooltips and the Codex.
+export function cardText(card) {
+  const lines = [];
+  for (const ab of card.abilities || []) {
+    let head = ab.name;
+    if (ab.kind === 'active') head += ` · ${ab.cost} MP${ab.response ? ' · Response' : ''}${ab.limit === 'turn' ? ' · Once per turn' : ''}`;
+    lines.push({ kind: ab.kind, name: ab.name, head, text: ab.text || '' });
+  }
+  if (card.shared) lines.push({ kind: 'shared', name: card.shared.name, head: `${card.shared.name} · Shared`, text: card.shared.text });
+  if (card.text) lines.unshift({ kind: 'card', name: card.name, head: '', text: card.text });
+  return lines;
+}
+export function plainText(card) {
+  return cardText(card).map((l) => (l.head ? `${l.head}: ${l.text}` : l.text)).join('\n');
+}
+
+// ---- validation -------------------------------------------------------------------
+const TARGET_KINDS = new Set(['unit', 'struct', 'any', 'tile', 'lane', 'stack']);
+const ANCHORS = new Set(['self', 'bearer', 'T0', 'T1', 'ev.unit', 'ev.source', 'ev.target', 'ev.killer', 'ev.targets', 'ev.enemyTargets', 'controller']);
+const FX_KINDS = new Set(['stat', 'attack', 'defense', 'cost', 'immune', 'housing', 'rangeBonus', 'healBonus', 'retalCost', 'lastStand', 'refuse', 'noRetal', 'forcedReduce']);
+const TRIGGER_EVENTS = new Set(['turnStart', 'turnEnd', 'play', 'capture', 'zone', 'build', 'destroy', 'eliminate', 'actStart', 'actEnd', 'summon', 'move', 'forced', 'forcedEnemy',
+  'attack', 'attacked', 'attackDone', 'damage', 'structDamage', 'dealt', 'kill', 'defeat', 'ability', 'mpSpent', 'mpZero', 'consume', 'heal', 'attach', 'detach']);
+
+export function validateCards() {
+  const errors = [];
+  const err = (c, m) => errors.push(`${c ? `${c.id} ${c.name}` : 'set'}: ${m}`);
+  if (LIST.length !== C.SET.size) err(null, `expected ${C.SET.size} cards, found ${LIST.length}`);
+  for (const type of C.CARD_TYPES) {
+    const list = cardsOfType(type);
+    if (list.length !== C.TYPE_COUNTS[type]) err(null, `${type}: expected ${C.TYPE_COUNTS[type]}, found ${list.length}`);
+    for (const cls of C.CLASSES[type]) {
+      const got = list.filter((c) => c.cls === cls).map((c) => c.rarity).sort().join(',');
+      const want = [...C.RARITY_PLAN[type]].sort().join(',');
+      if (got !== want) err(null, `${type}/${cls}: rarities ${got} do not match plan ${want}`);
+    }
+  }
+  const names = new Set();
+  for (const c of LIST) {
+    if (names.has(c.name)) err(c, 'duplicate name');
+    names.add(c.name);
+    if (c.classIndex < 0) err(c, `unknown class ${c.cls}`);
+    if (!C.RARITIES.includes(c.rarity)) err(c, `unknown rarity ${c.rarity}`);
+    if (!c.emoji) err(c, 'missing emoji');
+    if (!c.flavor) err(c, 'missing flavor text');
+    if (c.faction && !C.FACTIONS.includes(c.faction)) err(c, `unknown faction ${c.faction}`);
+    if (c.type === 'Identity') {
+      if (!C.ARCHETYPES.includes(c.archetype)) err(c, `unknown archetype ${c.archetype}`);
+      if (!c.shared) err(c, `no shared ability for ${c.cls}/${c.archetype}`);
+      if (!c.faction) err(c, 'Identity without faction');
+      if (!C.LOCOMOTION.includes(c.art.locomotion)) err(c, `unknown locomotion ${c.art.locomotion}`);
+      if (!C.TEMPERAMENTS[c.art.temperament]) err(c, `unknown temperament ${c.art.temperament}`);
+      if (!C.ATTACK_RECIPES.includes(c.art.attack)) err(c, `unknown attack recipe ${c.art.attack}`);
+      for (const k of C.STAT_KEYS) if (!(c.stats[k] > 0)) err(c, `bad stat ${k}`);
+    }
+    if ((c.type === 'Action' || c.type === 'Event') && !c.text) err(c, 'missing rules text');
+    if (c.type === 'Consumable' && !c.text) err(c, 'missing rules text');
+    if (c.type === 'Consumable' && !c.use && c.auto !== 'lethal') err(c, 'consumable has neither use nor auto');
+    if (['Identity', 'Zone', 'Structure', 'Equipment'].includes(c.type) && !c.abilities.length && c.type !== 'Identity') err(c, 'no abilities');
+    for (const ab of c.abilities) checkAbility(c, ab, err);
+    if (c.play) { checkTargets(c, c.play.targets, err); checkOps(c, c.play.ops, err); if (c.play.duration && !c.abilities.length && !(c.play.ops || []).length) err(c, 'duration Event with nothing to do'); }
+    if (c.use) { checkTargets(c, c.use.targets, err); checkOps(c, c.use.ops, err); if (c.use.req) checkWhen(c, c.use.req, err); }
+  }
+  for (const t of TOKENS) for (const ab of t.abilities) checkAbility(t, ab, err);
+  for (const sh of allShared()) for (const ab of sh.parts) checkAbility({ id: 'shared', name: sh.name }, ab, err);
+  return errors;
+}
+function checkAbility(c, ab, err) {
+  if (!['active', 'trigger', 'static'].includes(ab.kind)) return err(c, `ability ${ab.name}: bad kind ${ab.kind}`);
+  if (!ab.name) err(c, 'ability without name');
+  if (!ab.shared && !ab.text) err(c, `ability ${ab.name}: missing text`);
+  if (ab.kind === 'active') { if (!(ab.cost >= 0)) err(c, `ability ${ab.name}: bad cost`); checkTargets(c, ab.targets, err); checkOps(c, ab.ops, err); }
+  if (ab.kind === 'trigger') {
+    for (const on of Array.isArray(ab.on) ? ab.on : [ab.on]) if (!TRIGGER_EVENTS.has(on)) err(c, `ability ${ab.name}: unknown event ${on}`);
+    if (ab.when) checkWhen(c, ab.when, err);
+    checkOps(c, ab.ops, err);
+  }
+  if (ab.kind === 'static') {
+    for (const fx of ab.fx || []) {
+      if (!FX_KINDS.has(fx.k)) err(c, `ability ${ab.name}: unknown static ${fx.k}`);
+      if (fx.when) checkWhen(c, fx.when, err);
+      if (fx.srcWhen) checkWhen(c, fx.srcWhen, err);
+      if (fx.to) checkSel(c, fx.to, err);
+    }
+  }
+}
+function checkWhen(c, when, err) { for (const k of Object.keys(when)) if (!CONDS[k]) err(c, `unknown condition ${k}`); }
+function checkSel(c, sel, err) {
+  if (sel == null) return;
+  if (typeof sel === 'string') { if (!ANCHORS.has(sel)) err(c, `unknown selector ${sel}`); return; }
+  if (sel.when) checkWhen(c, sel.when, err);
+  if (sel.of && !ANCHORS.has(sel.of)) err(c, `unknown anchor ${sel.of}`);
+}
+function checkTargets(c, specs, err) {
+  for (const sp of specs || []) {
+    if (typeof sp === 'string') continue;
+    if (!TARGET_KINDS.has(sp.t)) err(c, `unknown target kind ${sp.t}`);
+    if (sp.when) checkWhen(c, sp.when, err);
+  }
+}
+function checkOps(c, ops, err) {
+  for (const op of ops || []) {
+    if (!OPS[op.op]) { err(c, `unknown op ${op.op}`); continue; }
+    if (op.to) checkSel(c, op.to, err);
+    if (op.op === 'token' && !BY_ID.has(op.id) && !TOKEN_DATA.some((t) => t.id === op.id)) err(c, `unknown token ${op.id}`);
+    if (op.op === 'if') { checkWhen(c, op.when || {}, err); checkOps(c, op.then, err); checkOps(c, op.else, err); }
+    if (op.op === 'repeat') checkOps(c, op.ops, err);
+  }
+}

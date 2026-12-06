@@ -1,1797 +1,2024 @@
-// Knotwood rules engine — implements "Phase 1 – Core Game Rules" with the
-// "Phase 2 – Card Framework" card systems.
-// The whole match lives in a plain JSON-serialisable state object so it can be
-// cloned for AI search, sent over the network, and replayed deterministically.
+// A Tear in the Trinity — authoritative rules engine (GDD Section 18).
+// The whole match is a plain JSON-serialisable state object: it can be cloned for
+// AI search, sent over the network and replayed deterministically from the seed
+// and the accepted command list. Presentation never changes outcomes.
 
 import * as C from './constants.js';
 import { nextRandom } from './rng.js';
-import { getCard, sharedAbilityFor } from './cards.js';
+import { topology, cheb, tileKey, keyXY, reachable, pathTo, validRoute, canStep, DIRS8 } from './board.js';
+import { getCard, sharedFor } from './cards/index.js';
+import * as FX from './effects.js';
 
-const UNDO_SAFE = new Set(['move', 'activate', 'deactivate', 'status', 'freeStep', 'log', 'mp', 'heal', 'step']);
-const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
-const key = (x, y) => x + ',' + y;
-const sign = (n) => (n > 0 ? 1 : n < 0 ? -1 : 0);
-
-export function cheb(a, b) { return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)); }
-export const FORWARD = { S: { dx: 0, dy: -1 }, N: { dx: 0, dy: 1 }, W: { dx: 1, dy: 0 }, E: { dx: -1, dy: 0 } };
-export const STEP_INDEX = Object.fromEntries(C.STEPS.map((s, i) => [s, i]));
-
-// Home Lane rectangles for a seat side. Lane index i runs left→right from that player's view.
-export function laneRect(side, i) {
-  const a = C.LANE_L; // 12
-  const W = C.LANE_W;
-  switch (side) {
-    case 'S': return { x0: a + W * i, y0: a + C.VOID, w: W, h: C.LANE_L };
-    case 'N': return { x0: a + C.ARM - W * (i + 1), y0: 0, w: W, h: C.LANE_L };
-    case 'W': return { x0: 0, y0: a + W * i, w: C.LANE_L, h: W };
-    case 'E': return { x0: a + C.VOID, y0: a + C.ARM - W * (i + 1), w: C.LANE_L, h: W };
-    default: throw new Error('bad side ' + side);
-  }
-}
-export function onBoard(x, y, size = C.SIZE) {
-  if (x < 0 || y < 0 || x >= size || y >= size) return false;
-  const lo = C.LANE_L, hi = size - C.LANE_L;
-  return (x >= lo && x < hi) || (y >= lo && y < hi);
-}
-export function inRect(r, x, y) { return x >= r.x0 && y >= r.y0 && x < r.x0 + r.w && y < r.y0 + r.h; }
+const PHASE_INDEX = Object.fromEntries(C.PHASES.map((p, i) => [p, i]));
+const roundHalfAway = (v) => (v < 0 ? -Math.round(-v) : Math.round(v));
+const ok = (extra = {}) => ({ ok: true, ...extra });
+const no = (code, msg) => ({ ok: false, code, msg });
+export const refOf = (e) => (!e ? null : e.kind === 'unit' ? { u: e.iid } : e.kind === 'struct' ? { s: e.iid } : null);
 
 // ---------------------------------------------------------------------------
-// Match creation
+// Match initialisation (GDD 18.4 / 18.26)
+// players: [{ name, deck:[cardId], ai?, avatar?, title?, banner?, accountId? }]
+// Returns the state. s.players[k].slot is the index of the input player.
 // ---------------------------------------------------------------------------
-// players: [{name, deck:[cardId], avatar, bot}] in seat order; format: key of C.FORMATS
-export function createMatch({ seed, players, format = null, first = 0 }) {
-  const fmtKey = format || (players.length === 2 ? '1v1' : players.length === 3 ? 'ffa3' : 'ffa4');
-  const fmt = C.FORMATS[fmtKey];
-  if (!fmt || fmt.players !== players.length) throw new Error(`Format ${fmtKey} needs ${fmt ? fmt.players : '?'} players`);
+export function createMatch({ seed = 1, format = '1v1', players, rules = {} }) {
+  const fmt = C.FORMATS[format];
+  if (!fmt) throw new Error('Unknown format ' + format);
+  if (!players || players.length !== fmt.players) throw new Error(`${fmt.name} needs exactly ${fmt.players} participants`);
   const s = {
-    v: 2,
-    seed,
-    rng: seed | 0,
-    format: fmtKey,
-    size: C.SIZE,
-    turnSerial: 0,
-    round: 0,
-    active: first,
-    first,
-    phase: 'setup',
-    step: 'zone',
-    players: [],
-    inst: {},
-    nextId: 1,
-    lanes: [],
-    units: {},
-    structs: {},
-    obstacles: [],
-    mods: [],
-    chain: [],
-    priority: null,
-    passes: 0,
-    activeUnit: null,
-    winner: null,
-    winners: [],
-    winReason: null,
-    log: [],
-    undo: null,
-    stats: players.map(() => newStats()),
-    setupDone: players.map(() => false),
+    v: 1, rulesVersion: C.RULES_VERSION, format, seed, rng: seed | 0, ver: 0,
+    turn: 0, round: 0, active: null, first: null, phase: 'setup',
+    players: [], inst: {}, nextId: 1, seq: 0, lanes: {}, units: {}, structs: {}, events: [],
+    stack: [], prio: null, pending: null, activeUnit: null, over: false, result: null,
+    log: [], ev: [], evSeq: 0, limits: {}, flags: {}, trigQ: [], cmdSeen: [], actionSeq: 0,
+    rules: { ...rules }, stats: [],
   };
   const g = new Game(s);
-  players.forEach((pl, p) => {
-    const P = {
-      name: pl.name || 'Player ' + (p + 1),
-      side: fmt.sides[p],
-      team: fmt.teams[p],
-      deck: [], hand: [], discard: [],
-      turns: 0, eliminated: false, established: false,
-      autoRetaliate: true, bot: !!pl.bot,
-      avatar: pl.avatar || null,
-    };
-    s.players.push(P);
-    for (let i = 0; i < C.HOME_LANES; i++) {
-      const r = laneRect(P.side, i);
-      s.lanes.push({ id: s.lanes.length, home: p, side: P.side, i, ...r, zone: null, ctrl: null, structure: null, grace: null });
-    }
-    for (const cardId of pl.deck) P.deck.push(g.newInst(cardId, p));
-    g.shuffle(P.deck);
+  // Random seating (GDD 18.26): shuffle participants onto the format's sides.
+  const order = rules.fixedSeats ? players.map((_, i) => i) : g.shuffled(players.map((_, i) => i));
+  fmt.sides.forEach((side, k) => {
+    const src = players[order[k]];
+    s.players.push({
+      idx: k, slot: order[k], side, team: fmt.teams[k], name: src.name || `Player ${k + 1}`,
+      avatar: src.avatar || null, title: src.title || null, banner: src.banner || null, frame: src.frame || null,
+      ai: src.ai || null, accountId: src.accountId || null,
+      deck: [], hand: [], discard: [], alive: true, elimTurn: null, place: null,
+      turnsStarted: 0, turnsCompleted: 0, established: false, actedThisTurn: false, inactiveStreak: 0,
+      survival: [], surrendered: false,
+    });
+    s.stats.push(newStats());
   });
-  for (let p = 0; p < players.length; p++) g.openingHand(p);
-  g.log(`The battle begins! (${fmt.name}) ${s.players[first].name} goes first.`);
-  g.log('Setup: place Zones into your Home Lanes.');
+  for (const l of g.topo.lanes) {
+    const homeOf = s.players.findIndex((P) => P.side === l.side);
+    s.lanes[l.id] = { id: l.id, side: l.side, homeOf, zone: null, struct: null, protect: null, destroyedTurn: null, everStruct: false };
+  }
+  // Lock decks, allocate instances, shuffle independently, deal seven.
+  s.players.forEach((P) => {
+    const src = players[P.slot];
+    for (const cardId of src.deck) {
+      if (!getCard(cardId)) throw new Error('Unknown card ' + cardId);
+      P.deck.push(g.newInst(cardId, P.idx, 'deck'));
+    }
+    if (!rules.noShuffle) P.deck = g.shuffled(P.deck);
+    if (rules.opening && rules.opening[P.slot]) {
+      // Curated opening (isolated tutorial scenario only, GDD 19.5): listed cards go on top.
+      for (const cid of [...rules.opening[P.slot]].reverse()) {
+        const i = P.deck.findIndex((x) => s.inst[x].cardId === cid);
+        if (i >= 0) { const [x] = P.deck.splice(i, 1); P.deck.push(x); }
+      }
+    }
+    g.draw(P.idx, C.HAND_SIZE);
+  });
+  const first = rules.firstSlot != null ? s.players.findIndex((P) => P.slot === rules.firstSlot) : Math.floor(nextRandom(s) * s.players.length);
+  s.first = first;
+  g.log(`Seats: ${s.players.map((P) => `${P.name} (${C.SIDE_NAMES[P.side]})`).join(', ')}. ${s.players[first].name} goes first.`);
+  g.startTurn(first);
   return s;
 }
 
 function newStats() {
-  return { damage: 0, kills: 0, structures: 0, captures: 0, summoned: 0, cards: 0, eliminations: 0 };
+  return {
+    summons: 0, zones: 0, captures: 0, builds: 0, structKills: 0, kills: 0, losses: 0, dmgDealt: 0, dmgTaken: 0,
+    healed: 0, attacks: 0, retaliations: 0, abilities: 0, actions: 0, events: 0, consumables: 0, equips: 0, tiles: 0,
+    responses: 0, cardsUsed: {}, contrib: {},
+  };
 }
 
 // ---------------------------------------------------------------------------
-// Game wrapper
+// Game: methods over the state
 // ---------------------------------------------------------------------------
 export class Game {
   constructor(state) {
     this.s = state;
-    this.events = [];
-    this._src = null;
-    this._occ = null;
-    this._laneGrid = null;
+    this.topo = topology(state.format);
+    this._cv = -1;
+    this._c = null;
+    this._depth = new Set();
   }
 
-  // ---- basic accessors ---------------------------------------------------
-  rand() { return nextRandom(this.s); }
-  randInt(n) { return Math.floor(this.rand() * n); }
-  shuffle(arr) {
-    for (let i = arr.length - 1; i > 0; i--) {
-      const j = this.randInt(i + 1);
-      [arr[i], arr[j]] = [arr[j], arr[i]];
-    }
-    return arr;
+  // ---- bookkeeping -------------------------------------------------------
+  dirty() { this.s.ver++; }
+  cache() {
+    if (this._cv !== this.s.ver) { this._c = { stat: new Map(), fx: null, occ: null, units: null, structs: null }; this._cv = this.s.ver; }
+    return this._c;
   }
-  newInst(cardId, owner) {
-    const iid = 'c' + this.s.nextId++;
-    this.s.inst[iid] = { cardId, owner };
+  rand() { return nextRandom(this.s); }
+  shuffled(arr) {
+    const a = [...arr];
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(this.rand() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    return a;
+  }
+  newInst(cardId, owner, zone) {
+    const iid = 'i' + this.s.nextId++;
+    this.s.inst[iid] = { iid, cardId, owner, zone };
     return iid;
   }
-  def(cardIdOrInst) {
-    if (!cardIdOrInst) return null;
-    const inst = this.s.inst[cardIdOrInst];
-    return getCard(inst ? inst.cardId : cardIdOrInst);
+  def(cardId) { return getCard(cardId); }
+  pname(p) { return p == null ? '—' : this.s.players[p].name; }
+  cname(x) { const d = this.def(x && x.cardId ? x.cardId : x); return d ? d.name : '?'; }
+  log(text, kind = 'info', extra = {}) {
+    const last = this.s.log[this.s.log.length - 1];
+    this.s.log.push({ n: last ? last.n + 1 : 1, turn: this.s.turn, text, kind, ...extra });
+    if (this.s.log.length > 400) this.s.log.splice(0, this.s.log.length - 400);
   }
-  P(p) { return this.s.players[p]; }
-  get n() { return this.s.players.length; }
+  emit(e) { e.id = ++this.s.evSeq; e.turn = this.s.turn; this.s.ev.push(e); if (this.s.ev.length > 800) this.s.ev.splice(0, this.s.ev.length - 800); }
+  takeEvents() { const ev = this.s.ev; this.s.ev = []; return ev; }
+
+  // ---- identity & lookup ---------------------------------------------------
   unit(iid) { return this.s.units[iid] || null; }
   struct(iid) { return this.s.structs[iid] || null; }
-  entity(iid) { return this.s.units[iid] || this.s.structs[iid] || null; }
-  allUnits() { return Object.values(this.s.units); }
-  unitsOf(p) { return this.allUnits().filter((u) => u.owner === p); }
-  structsOf(p) { return Object.values(this.s.structs).filter((st) => st.owner === p); }
-  alivePlayers() { return this.s.players.map((_, i) => i).filter((i) => !this.s.players[i].eliminated); }
-
-  // teams
-  team(p) { return this.s.players[p].team; }
-  foe(a, b) { return a !== b && this.team(a) !== this.team(b); }
-  ally(a, b) { return this.team(a) === this.team(b); }
-  enemiesOf(p) { return this.alivePlayers().filter((q) => this.foe(p, q)); }
-
-  // ---- geometry ------------------------------------------------------------
-  // The board is a plus shape: the four 12x12 corners are off the map.
-  inBounds(x, y) { return onBoard(x, y, this.s.size); }
-  laneGrid() {
-    if (this._laneGrid) return this._laneGrid;
-    const N = this.s.size;
-    const g = new Int16Array(N * N).fill(-1);
-    for (const ln of this.s.lanes) for (let x = ln.x0; x < ln.x0 + ln.w; x++) for (let y = ln.y0; y < ln.y0 + ln.h; y++) g[y * N + x] = ln.id;
-    this._laneGrid = g;
-    return g;
-  }
-  laneAt(x, y) { return this.inBounds(x, y) ? this.laneGrid()[y * this.s.size + x] : -1; }
-  laneOf(pos) { return pos ? this.laneAt(pos.x, pos.y) : -1; }
-  isVoid(x, y) { return this.laneAt(x, y) === -1; }
-  lane(l) { return this.s.lanes[l] || null; }
-  laneName(l) {
-    const ln = this.lane(l);
-    if (!ln) return 'the Void';
-    return `${this.P(ln.home).name}'s Lane ${ln.i + 1}`;
-  }
-  occ() {
-    if (this._occ) return this._occ;
-    const m = new Map();
-    for (const u of Object.values(this.s.units)) m.set(key(u.x, u.y), u);
-    for (const st of Object.values(this.s.structs)) m.set(key(st.x, st.y), st);
-    for (const o of this.s.obstacles) m.set(key(o.x, o.y), o);
-    this._occ = m;
-    return m;
-  }
-  unitAt(x, y) { const e = this.occ().get(key(x, y)); return e && e.state !== undefined ? e : null; }
-  structAt(x, y) { const e = this.occ().get(key(x, y)); return e && e.lane !== undefined && e.state === undefined ? e : null; }
-  obstacleAt(x, y) { return this.s.obstacles.some((o) => o.x === x && o.y === y); }
-  isEmpty(x, y) { return this.inBounds(x, y) && !this.occ().has(key(x, y)); }
-  laneCtrl(l) { return this.s.lanes[l] ? this.s.lanes[l].ctrl : null; }
-  structInLane(l) { const ln = this.s.lanes[l]; const id = ln && ln.structure; return id ? this.s.structs[id] : null; }
-  unitsInLane(l, p) { return this.allUnits().filter((u) => this.laneOf(u) === l && (p === undefined || u.owner === p)); }
-  foesInLane(l, p) { return this.allUnits().filter((u) => this.laneOf(u) === l && this.foe(u.owner, p)); }
-  isDefending(u) { const c = this.laneCtrl(this.laneOf(u)); return c !== null && c !== undefined && this.ally(c, u.owner); }
-  isInvading(u) { const c = this.laneCtrl(this.laneOf(u)); return c !== null && c !== undefined && this.foe(c, u.owner); }
-  isContested(l) {
-    const us = this.unitsInLane(l);
-    return us.some((a) => us.some((b) => this.foe(a.owner, b.owner)));
-  }
-  dist(a, b) { return cheb(a, b); }
-  friendlyAdjacent(u) { return this.allUnits().filter((o) => o.iid !== u.iid && o.owner === u.owner && cheb(o, u) === 1); }
-  enemiesAdjacent(u) { return this.allUnits().filter((o) => this.foe(o.owner, u.owner) && cheb(o, u) === 1); }
-  nearFriendlyStruct(u, n = 2) { return this.structsOf(u.owner).some((st) => cheb(u, st) <= n); }
-  faction(u) { return this.def(u.cardId).faction; }
-  sameFaction(a, b) { return this.faction(a) === this.faction(b); }
-  laneMonopoly(u) {
-    const l = this.laneOf(u);
-    if (l < 0) return false;
-    return this.unitsInLane(l, u.owner).every((f) => this.sameFaction(f, u));
-  }
-  forward(p) { return FORWARD[this.P(p).side]; }
-
-  // once-per-turn flag stored on any object
-  once(obj, k) {
-    obj.flags = obj.flags || {};
-    if (obj.flags[k] === this.s.turnSerial) return false;
-    obj.flags[k] = this.s.turnSerial;
-    return true;
-  }
-  usedThisTurn(obj, k) { return !!(obj.flags && obj.flags[k] === this.s.turnSerial); }
-  oncePerActivation(u, k) {
-    u.flags = u.flags || {};
-    const tag = 'A' + (u.actSerial || 0);
-    if (u.flags[k] === tag) return false;
-    u.flags[k] = tag;
-    return true;
-  }
-
-  // Deferred effects that must happen after a defeat has fully resolved
-  later(fn) { (this._post || (this._post = [])).push(fn); }
-  flushLater() {
-    while (this._post && this._post.length) {
-      const fns = this._post;
-      this._post = null;
-      for (const f of fns) f();
-    }
-  }
-  autoAttachCons(u) {
-    if (!u || u.cons) return false;
-    const P = this.P(u.owner);
-    const iid = P.hand.find((i) => this.def(i).type === 'Consumable');
-    if (!iid) return false;
-    P.hand.splice(P.hand.indexOf(iid), 1);
-    this.attachCons(u.owner, iid, u.iid);
-    return true;
-  }
-  discardLowest(p) {
-    const P = this.P(p);
-    if (!P.hand.length) return;
-    const sorted = [...P.hand].sort((a, b) => this.def(a).cost - this.def(b).cost);
-    this.discardFromHand(p, sorted[0]);
-  }
-
-  // ---- events / logging ----------------------------------------------------
-  emit(evt) { this.events.push(evt); }
-  log(text) {
-    this.s.log.push(text);
-    if (this.s.log.length > 100) this.s.log.shift();
-    this.emit({ t: 'log', text });
-  }
-  dirty() { this._src = null; this._occ = null; }
-
-  // ---- sources of passive abilities -------------------------------------
-  sources() {
-    if (this._src) return this._src;
-    const list = [];
-    for (const u of Object.values(this.s.units)) {
-      const d = this.def(u.cardId);
-      const sh = d.type === 'Identity' && !d.token ? sharedAbilityFor(d.cls, d.archetype) : null;
-      if (sh && sh.hooks) list.push({ h: sh.hooks, src: { kind: 'unit', unit: u.iid, owner: u.owner, name: sh.name } });
-      if (d.unique && d.unique.hooks) list.push({ h: d.unique.hooks, src: { kind: 'unit', unit: u.iid, owner: u.owner, name: d.unique.name } });
-      if (u.eq) { const e = this.def(u.eq); if (e.hooks) list.push({ h: e.hooks, src: { kind: 'equip', unit: u.iid, owner: u.owner, name: e.name, card: u.eq } }); }
-      if (u.cons) { const e = this.def(u.cons); if (e.hooks) list.push({ h: e.hooks, src: { kind: 'cons', unit: u.iid, owner: u.owner, name: e.name, card: u.cons } }); }
-    }
-    for (const st of Object.values(this.s.structs)) {
-      const d = this.def(st.cardId);
-      if (d.hooks) list.push({ h: d.hooks, src: { kind: 'struct', struct: st.iid, owner: st.owner, lane: st.lane, name: d.name } });
-    }
-    for (const ln of this.s.lanes) {
-      if (ln.zone) {
-        const d = this.def(ln.zone);
-        if (d.hooks) list.push({ h: d.hooks, src: { kind: 'zone', lane: ln.id, owner: ln.ctrl, name: d.name } });
-      }
-    }
-    for (const m of this.s.mods) {
-      const d = getCard(m.cardId);
-      const h = d && d.modHooks;
-      if (h) list.push({ h, src: { kind: 'mod', mod: m.id, owner: m.owner, name: d.name, data: m.data } });
-    }
-    this._src = list;
-    return list;
-  }
-  // Sum numeric hook results; supports {v, key} for non-stacking effects.
-  hookSum(name, ...args) {
-    let total = 0;
-    const keyed = {};
-    for (const { h, src } of this.sources()) {
-      const fn = h[name];
-      if (!fn) continue;
-      const r = fn(this, src, ...args);
-      if (!r) continue;
-      if (typeof r === 'number') total += r;
-      else if (r.key) {
-        if (keyed[r.key] === undefined) keyed[r.key] = r.v;
-        else keyed[r.key] = r.v < 0 ? Math.min(keyed[r.key], r.v) : Math.max(keyed[r.key], r.v);
-      } else total += r.v || 0;
-    }
-    for (const k in keyed) total += keyed[k];
-    return total;
-  }
-  hookAny(name, ...args) {
-    for (const { h, src } of this.sources()) {
-      if (h[name] && h[name](this, src, ...args)) return { src };
-    }
+  entityRef(r) {
+    if (!r) return null;
+    if (r.kind) return this.gone(r) ? (r.snapshot ? r : null) : r;
+    if (typeof r === 'string') return this.s.units[r] || this.s.structs[r] || null;
+    if (r.u != null) return this.s.units[r.u] || null;
+    if (r.s != null) return this.s.structs[r.s] || null;
     return null;
   }
-  trigger(evtName, data) {
-    const list = this.sources().slice();
-    for (const { h, src } of list) {
-      if (!h.on) continue;
-      if (src.unit && !this.s.units[src.unit]) continue;
-      if (src.struct && !this.s.structs[src.struct]) continue;
-      h.on(this, src, evtName, data);
-      if (this.s.winner !== null) return;
-    }
-  }
+  gone(e) { return !e || (e.kind === 'unit' ? this.s.units[e.iid] !== e : e.kind === 'struct' ? this.s.structs[e.iid] !== e : true); }
+  allUnits() { const c = this.cache(); return c.units || (c.units = Object.values(this.s.units)); }
+  allStructs() { const c = this.cache(); return c.structs || (c.structs = Object.values(this.s.structs)); }
+  unitsOf(p) { return this.allUnits().filter((u) => u.owner === p); }
+  structsOf(p) { return this.allStructs().filter((x) => x.owner === p); }
+  unitsOfTeam(p) { return this.allUnits().filter((u) => this.allied(u.owner, p)); }
+  structsOfTeam(p) { return this.allStructs().filter((x) => this.allied(x.owner, p)); }
+  team(p) { return this.s.players[p].team; }
+  allied(a, b) { return a != null && b != null && this.s.players[a].team === this.s.players[b].team; }
+  foes(a, b) { return a != null && b != null && this.s.players[a].team !== this.s.players[b].team; }
+  foesOf(p) { return this.s.players.filter((P) => P.alive && this.foes(P.idx, p)).map((P) => P.idx); }
+  unitAllied(iid, p) { const i = this.s.inst[iid]; return !!i && this.allied(i.owner, p); }
+  unitFaction(iid) { const i = this.s.inst[iid]; return i ? this.def(i.cardId).faction : null; }
+  faction(e) { return e ? this.def(e.cardId).faction : null; }
+  alivePlayers() { return this.s.players.filter((P) => P.alive).map((P) => P.idx); }
 
-  // ---- stats ---------------------------------------------------------------
-  stat(u, k, ctx = {}) {
-    const d = this.def(u.cardId);
-    let v = (d.stats ? d.stats[k] : 0) + ((u.boost && u.boost[k]) || 0);
-    for (const st of u.statuses) if (st.stat === k) v += st.v;
-    v += this.hookSum('stat', u, k, ctx);
-    if (k === 'rp' || k === 'bp') return Math.max(1, v);
-    return Math.max(0, v);
+  // ---- geometry -------------------------------------------------------------
+  laneAt(x, y) { return this.topo.laneAt(x, y); }
+  laneOf(e) { return e && e.x != null ? this.topo.laneAt(e.x, e.y) : null; }
+  laneIds() { return this.topo.lanes.map((l) => l.id); }
+  laneName(id) { return this.topo.laneById[id] ? this.topo.laneById[id].name + ' Lane' : 'the Void'; }
+  isVoid(x, y) { return this.topo.isVoid(x, y); }
+  laneTeamOwner(id) { const l = id && this.s.lanes[id]; return l && l.zone ? l.zone.owner : null; }
+  laneTeam(id) { const o = this.laneTeamOwner(id); return o == null ? null : this.team(o); }
+  inFriendlyLane(e) { const o = this.laneTeamOwner(this.laneOf(e)); return o != null && this.allied(o, e.owner); }
+  inEnemyLane(e) { const o = this.laneTeamOwner(this.laneOf(e)); return o != null && this.foes(o, e.owner); }
+  inVoid(e) { return !!e && this.isVoid(e.x, e.y); }
+  inHomeLane(e) { const l = this.s.lanes[this.laneOf(e)]; return !!l && l.homeOf === e.owner; }
+  lanesControlled(p) { let n = 0; for (const l of Object.values(this.s.lanes)) if (l.zone && l.zone.owner === p) n++; return n; }
+  unitsInLane(id) { return id ? this.allUnits().filter((u) => this.laneOf(u) === id) : []; }
+  laneCenter(id) { const r = this.topo.laneById[id].rect; return { x: Math.floor((r.x0 + r.x1) / 2), y: Math.floor((r.y0 + r.y1) / 2) }; }
+  occ() {
+    const c = this.cache();
+    if (c.occ) return c.occ;
+    const m = new Map();
+    for (const u of this.allUnits()) m.set(tileKey(u.x, u.y), u);
+    for (const st of this.allStructs()) m.set(tileKey(st.x, st.y), st);
+    return (c.occ = m);
   }
-  maxBp(u) { return this.stat(u, 'bp'); }
-  maxMp(u) { return this.stat(u, 'mp'); }
-  statsOf(u) {
-    return { bp: u.bp, maxBp: this.maxBp(u), sp: this.stat(u, 'sp'), mp: u.mp, maxMp: this.maxMp(u), ap: this.apAvail(u), rp: this.stat(u, 'rp') };
+  occupied(x, y) { return this.occ().has(tileKey(x, y)); }
+  at(x, y) { return this.occ().get(tileKey(x, y)) || null; }
+  adjacentUnits(e) {
+    const out = [];
+    for (const [dx, dy] of DIRS8) { const o = this.at(e.x + dx, e.y + dy); if (o && o.kind === 'unit') out.push(o); }
+    return out;
   }
-  // Normal movement: one move per turn, before attacking or using abilities.
-  canMoveNormally(u) {
-    if (!u || u.state === 'done' || this.hasStatus(u, 'stasis')) return false;
-    if (u.act && (u.act.acted || u.act.movedOnce)) return false;
+  tilesWithin(a, R) {
+    const out = [];
+    for (let y = a.y - R; y <= a.y + R; y++) for (let x = a.x - R; x <= a.x + R; x++) if (this.topo.onBoard(x, y)) out.push({ x, y });
+    return out;
+  }
+  allTiles() { const out = []; for (let y = 0; y < C.SIZE; y++) for (let x = 0; x < C.SIZE; x++) if (this.topo.onBoard(x, y)) out.push({ x, y }); return out; }
+  laneMonoFaction(u) {
+    const id = this.laneOf(u);
+    if (!id) return false;
+    const f = this.faction(u);
+    return this.unitsInLane(id).filter((x) => this.allied(x.owner, u.owner)).every((x) => this.faction(x) === f);
+  }
+  laneOutnumbered(u) {
+    const id = this.laneOf(u);
+    if (!id) return false;
+    const list = this.unitsInLane(id);
+    return list.filter((x) => this.allied(x.owner, u.owner)).length < list.filter((x) => this.foes(x.owner, u.owner)).length;
+  }
+  blockedFn(except = null) { const o = this.occ(); return (x, y) => { const e = o.get(tileKey(x, y)); return !!e && e !== except; }; }
+
+  // ---- statistics (GDD 18.23) ------------------------------------------------
+  printed(e, k) { const d = this.def(e.cardId); return (d.stats && d.stats[k]) || 0; }
+  stat(e, k) {
+    const c = this.cache();
+    const key = e.iid + ':' + k;
+    if (c.stat.has(key)) return c.stat.get(key);
+    if (this._depth.has(key)) return this.printed(e, k);
+    this._depth.add(key);
+    let set = null, flat = 0, pct = 0, lo = null, hi = null;
+    for (const m of e.mods) {
+      if (m.k !== 'stat' || m.stat !== k) continue;
+      if (m.set != null) set = m.set;
+      flat += m.n || 0; pct += m.pct || 0;
+    }
+    const seen = new Set();
+    for (const { fx, src } of this.staticFx('stat')) {
+      if (fx.stat !== k) continue;
+      if (!this.fxApplies(fx, src, e)) continue;
+      if (fx.unique) { if (seen.has(fx.unique)) continue; seen.add(fx.unique); }
+      if (fx.set != null) set = fx.set;
+      flat += fx.n || 0; pct += fx.pct || 0;
+      if (fx.min != null) lo = Math.max(lo == null ? -Infinity : lo, fx.min);
+      if (fx.max != null) hi = Math.min(hi == null ? Infinity : hi, fx.max);
+    }
+    // printed -> base replacement -> flat -> combined % -> min/max -> round once
+    let v = (set != null ? set : this.printed(e, k)) + flat;
+    v *= 1 + pct / 100;
+    if (lo != null) v = Math.max(v, lo);
+    if (hi != null) v = Math.min(v, hi);
+    v = Math.max(0, roundHalfAway(v));
+    this._depth.delete(key);
+    c.stat.set(key, v);
+    return v;
+  }
+  modBreakdown(e, k) {
+    const out = [];
+    for (const m of e.mods) if (m.k === 'stat' && m.stat === k) out.push({ label: m.label || 'Effect', n: m.n || 0, pct: m.pct || 0 });
+    const seen = new Set();
+    for (const { fx, src } of this.staticFx('stat')) {
+      if (fx.stat !== k || !this.fxApplies(fx, src, e)) continue;
+      if (fx.unique) { if (seen.has(fx.unique)) continue; seen.add(fx.unique); }
+      out.push({ label: this.def(src.cardId).name, n: fx.n || 0, pct: fx.pct || 0 });
+    }
+    return out;
+  }
+  maxBp(e) { return this.stat(e, 'bp'); }
+  curBp(e) { return Math.max(0, this.maxBp(e) - (e.dmg || 0)); }
+  curMp(u) { return Math.max(0, this.stat(u, 'mp') - u.mpSpent); }
+  apLeft(u) { return Math.max(0, this.stat(u, 'ap') - u.apUsed); }
+  doomed(e) { return !this.gone(e) && this.curBp(e) <= 0; }
+  hasMod(e, k) { return !!(e && e.mods && e.mods.some((m) => m.k === k)); }
+  capacity(st) {
+    let n = this.def(st.cardId).housing || 0;
+    for (const m of st.mods) if (m.k === 'housing') n += m.n;
+    const seen = new Set();
+    for (const { fx, src } of this.staticFx('housing')) {
+      if (!this.fxApplies(fx, src, st)) continue;
+      if (fx.unique) { if (seen.has(fx.unique)) continue; seen.add(fx.unique); }
+      n += fx.n || 0;
+    }
+    return Math.max(0, n);
+  }
+  housed(st) { return this.allUnits().filter((u) => u.house === st.iid); }
+
+  // ---- ability sources ---------------------------------------------------------
+  sources() {
+    const out = [];
+    for (const u of this.allUnits()) {
+      const d = this.def(u.cardId);
+      out.push({ kind: 'unit', iid: u.iid, owner: u.owner, cardId: u.cardId, anchor: u, abilities: d.abilities || [] });
+      const sh = !u.token && sharedFor(d.cls, d.archetype);
+      if (sh) out.push({ kind: 'unit', iid: u.iid, owner: u.owner, cardId: u.cardId, anchor: u, abilities: sh.parts || [sh], key: 'sh' });
+      if (u.eq) { const ed = this.def(this.s.inst[u.eq].cardId); out.push({ kind: 'equip', iid: u.eq, owner: u.owner, cardId: ed.id, anchor: u, bearer: u, abilities: ed.abilities || [] }); }
+      if (u.cons) { const cd = this.def(this.s.inst[u.cons].cardId); if (cd.abilities) out.push({ kind: 'cons', iid: u.cons, owner: u.owner, cardId: cd.id, anchor: u, bearer: u, abilities: cd.abilities }); }
+    }
+    for (const st of this.allStructs()) {
+      const d = this.def(st.cardId);
+      out.push({ kind: 'struct', iid: st.iid, owner: st.owner, cardId: st.cardId, anchor: st, lane: st.lane, abilities: d.abilities || [] });
+    }
+    for (const l of Object.values(this.s.lanes)) {
+      if (!l.zone) continue;
+      const d = this.def(l.zone.cardId);
+      out.push({ kind: 'zone', iid: l.zone.iid, owner: l.zone.owner, cardId: d.id, anchor: null, lane: l.id, abilities: d.abilities || [] });
+    }
+    for (const ev of this.s.events) {
+      const d = this.def(ev.cardId);
+      out.push({ kind: 'event', iid: ev.iid, owner: ev.owner, cardId: d.id, anchor: null, abilities: d.abilities || [] });
+    }
+    return out;
+  }
+  staticFx(k) {
+    const c = this.cache();
+    if (!c.fx) {
+      c.fx = {};
+      for (const src of this.sources()) {
+        src.abilities.forEach((ab, ai) => {
+          if (ab.kind !== 'static') return;
+          (ab.fx || []).forEach((fx, fi) => { (c.fx[fx.k] = c.fx[fx.k] || []).push({ fx, src, key: `${src.iid}:${src.key || ''}${ai}:${fi}` }); });
+        });
+      }
+    }
+    return c.fx[k] || [];
+  }
+  srcCtx(src) {
+    return { p: src.owner, self: src.anchor || null, bearer: src.bearer || null, lane: src.lane || null, cardId: src.cardId, name: this.def(src.cardId).name, kind: src.kind };
+  }
+  defaultTo(src) {
+    if (src.kind === 'zone') return { side: 'ally', lane: 'this' };
+    if (src.kind === 'event') return { side: 'any' };
+    if (src.kind === 'equip' || src.kind === 'cons') return 'bearer';
+    return 'self';
+  }
+  selHas(sel, ctx, x) {
+    if (typeof sel === 'string') {
+      if (sel === 'self') return x === ctx.self;
+      if (sel === 'bearer') return x === (ctx.bearer || ctx.self);
+      return false;
+    }
+    const kind = sel.kind || 'unit';
+    if (kind !== 'any' && x.kind !== kind) return false;
+    const side = sel.side || 'any';
+    if (side === 'enemy' && !this.foes(x.owner, ctx.p)) return false;
+    if (side === 'ally' && !this.allied(x.owner, ctx.p)) return false;
+    if (side === 'own' && x.owner !== ctx.p) return false;
+    if (!sel.includeSelf && ctx.self && x === ctx.self) return false;
+    const anchor = sel.of === 'bearer' ? ctx.bearer : ctx.self;
+    if (sel.within != null) { if (!anchor || cheb(anchor, x) > sel.within) return false; }
+    if (sel.lane) {
+      const lane = sel.lane === 'this' ? ctx.lane || (anchor && this.laneOf(anchor)) : anchor && this.laneOf(anchor);
+      if (!lane || this.laneOf(x) !== lane) return false;
+    }
+    if (sel.faction) { const f = sel.faction === 'same' ? this.faction(ctx.self) : sel.faction; if (this.faction(x) !== f) return false; }
+    if (sel.cls && this.def(x.cardId).cls !== sel.cls) return false;
+    if (sel.when && !FX.evalWhen(this, sel.when, { ...ctx, subj: x })) return false;
     return true;
   }
-  apAvail(u) {
-    if (!this.canMoveNormally(u)) return 0;
-    const base = u.state === 'active' ? u.apBase : this.stat(u, 'ap', { activation: true }) + (u.apNext || 0);
-    return Math.max(0, base + u.apBonus - u.apSpent);
+  fxApplies(fx, src, e, tgt = null) {
+    const ctx = this.srcCtx(src);
+    if (!this.selHas(fx.to || this.defaultTo(src), ctx, e)) return false;
+    if (fx.srcWhen && !(ctx.self && FX.evalWhen(this, fx.srcWhen, { ...ctx, subj: ctx.self }))) return false;
+    if (fx.when && !FX.evalWhen(this, fx.when, { ...ctx, subj: e, tgt })) return false;
+    return true;
   }
-  moveBudget(u) { return this.apAvail(u) + (this.hasStatus(u, 'stasis') ? 0 : u.freeSteps); }
-  hasStatus(u, kind) { return u.statuses.some((s) => s.kind === kind); }
-  structHousing(st) { return Math.max(0, this.def(st.cardId).housing + this.hookSum('housing', st)); }
-  housedCount(st) { return this.allUnits().filter((u) => u.via === st.iid).length; }
-  structMaxBp(st) { return this.def(st.cardId).bp + (st.bonusBp || 0) + this.hookSum('structBp', st); }
-  attackCost(u) { return Math.max(0, C.ATTACK_COST + this.hookSum('attackCost', u)); }
-  retaliationCost(u) { return Math.max(0, this.attackCost(u) + this.hookSum('retaliationCost', u)); }
+  firstUsed(key) { return this.s.flags[key] === this.s.turn; }
+  useFirst(key) { this.s.flags[key] = this.s.turn; }
 
-  // ---- statuses --------------------------------------------------------------
-  addStatus(u, status) {
-    const st = { cs: this.s.turnSerial, ...status };
-    u.statuses.push(st);
-    this.emit({ t: 'status', target: u.iid, text: status.label || statusLabel(status), good: status.good !== undefined ? status.good : (status.v || 0) > 0 });
-    return st;
-  }
-  cleanse(u) {
-    const before = u.statuses.length;
-    u.statuses = u.statuses.filter((s) => !(s.v < 0 || s.kind === 'stasis' || s.kind === 'healReduce'));
-    if (u.statuses.length !== before) this.emit({ t: 'status', target: u.iid, text: 'Cleansed', good: true });
-  }
-  addMod(cardId, owner, exp, data) {
-    const m = { id: 'm' + this.s.nextId++, cardId, owner, exp: { cs: this.s.turnSerial, ...exp }, data: data || {} };
-    this.s.mods.push(m);
+  // ---- modifiers ------------------------------------------------------------------
+  addMod(e, m) {
+    if (!e || this.gone(e)) return;
+    if (m.k === 'stat' && !m.n && !m.pct && m.set == null) return;
+    if ((m.k === 'root' || m.k === 'stun') && this.immune(e, m.k)) { this.log(`${this.cname(e)} is immune to that.`); return; }
+    m.id = 'm' + ++this.s.seq;
+    if (m.bad == null) m.bad = m.k === 'stat' ? (m.n || 0) < 0 || (m.pct || 0) < 0 : false;
+    e.mods.push(m);
     this.dirty();
-    return m;
+    this.emit({ t: 'mod', target: refOf(e), k: m.k, stat: m.stat, n: m.n, label: m.label, bad: m.bad });
   }
-  // at: 'eot' (end of this turn), 'sot' (start of player p's next turn),
-  // 'act' (end of the unit's next activation, or the end of its controller's next turn),
-  // 'thisAct' (end of the current activation), 'endNext' (end of player p's next turn).
-  expireStatuses(when, info) {
-    const serial = this.s.turnSerial;
-    const test = (e, owner) => {
-      if (!e) return false;
-      if (when === 'eot') {
-        return e.at === 'eot' || e.at === 'thisAct'
-          || (e.at === 'act' && info.p === owner && serial > e.cs)
-          || (e.at === 'endNext' && info.p === (e.p ?? owner) && serial > e.cs);
-      }
-      if (when === 'sot') return e.at === 'sot' && e.p === info.p && serial > e.cs;
-      return false;
-    };
-    for (const u of Object.values(this.s.units)) u.statuses = u.statuses.filter((st) => !test(st, u.owner));
-    const before = this.s.mods.length;
-    this.s.mods = this.s.mods.filter((m) => !test(m.exp, m.owner));
-    if (before !== this.s.mods.length) this.dirty();
+  removeMods(e, pred) {
+    const before = e.mods.length;
+    e.mods = e.mods.filter((m) => !pred(m));
+    if (e.mods.length !== before) this.dirty();
+  }
+  cleanse(e) { this.removeMods(e, (m) => m.bad); this.emit({ t: 'cleanse', target: refOf(e) }); }
+  immune(e, what) {
+    for (const { fx, src } of this.staticFx('immune')) if ((fx.what === what || fx.what === 'all') && this.fxApplies(fx, src, e)) return true;
+    return false;
+  }
+  expire(pred) {
+    for (const e of [...this.allUnits(), ...this.allStructs()]) this.removeMods(e, (m) => m.expire && pred(m.expire, e));
   }
 
-  // ---- cards -----------------------------------------------------------------
-  // Draw n cards (an empty deck reshuffles the discard pile). Cards beyond the
-  // hand maximum are discarded.
-  draw(p, n = 1, { toLimit = false } = {}) {
-    const P = this.P(p);
-    for (let i = 0; i < n; i++) {
-      if (toLimit && P.hand.length >= C.HAND_SIZE) break;
-      if (!P.deck.length) {
-        if (!P.discard.length) break;
-        P.deck = P.discard.splice(0);
-        this.shuffle(P.deck);
-        this.emit({ t: 'reshuffle', p, count: P.deck.length });
-        this.log(`${P.name} shuffles their discard pile into a new deck.`);
-      }
-      const iid = P.deck.pop();
-      if (P.hand.length >= C.HAND_SIZE) {
-        P.discard.push(iid);
-        this.emit({ t: 'burn', p, iid, cardId: this.s.inst[iid].cardId });
-        continue;
-      }
-      P.hand.push(iid);
-      this.emit({ t: 'draw', p, iid, cardId: this.s.inst[iid].cardId });
+  // ---- triggers -------------------------------------------------------------------
+  fire(on, data) {
+    if (this.s.over) return;
+    for (const src of this.sources()) {
+      src.abilities.forEach((ab, ai) => {
+        if (ab.kind !== 'trigger') return;
+        const ons = Array.isArray(ab.on) ? ab.on : [ab.on];
+        if (!ons.includes(on)) return;
+        if (!this.whoMatches(ab, src, data, on)) return;
+        const ctx = this.srcCtx(src);
+        const tgt = this.entityRef(data.target) || this.entityRef(data.source);
+        const subj = ctx.bearer || ctx.self || this.entityRef(data.unit) || data.snapshot || null;
+        if (ab.when && !(subj && FX.evalWhen(this, ab.when, { ...ctx, ev: data, subj, tgt }))) return;
+        if (ab.ev && !this.evMatches(ab.ev, src, data)) return;
+        const lkey = ab.limitKey ? `${src.iid}:${ab.limitKey}` : `${src.iid}:${src.key || ''}${ai}`;
+        if (ab.limit && !this.limitOk(ab.limit, lkey, src)) return;
+        if (ab.limit) this.useLimit(ab.limit, lkey, src);
+        this.s.trigQ.push({ owner: src.owner, cardId: src.cardId, ab, ctx: { p: ctx.p, self: refOf(ctx.self), bearer: refOf(ctx.bearer), lane: ctx.lane, ev: data, name: ab.name || ctx.name, cardId: src.cardId, kind: src.kind } });
+      });
     }
   }
-  drawToHandSize(p) { this.draw(p, C.HAND_SIZE, { toLimit: true }); }
-  discardFromHand(p, iid) {
-    const P = this.P(p);
-    const i = P.hand.indexOf(iid);
-    if (i >= 0) P.hand.splice(i, 1);
-    P.discard.push(iid);
-    this.emit({ t: 'discard', p, iid, cardId: this.s.inst[iid].cardId });
-  }
-  toDiscard(iid) {
-    const inst = this.s.inst[iid];
-    if (!inst) return;
-    const d = getCard(inst.cardId);
-    if (d.token) return;
-    this.P(inst.owner).discard.push(iid);
-  }
-  returnToHand(iid) {
-    const inst = this.s.inst[iid];
-    const P = this.P(inst.owner);
-    if (P.hand.length >= C.HAND_SIZE) P.discard.push(iid);
-    else P.hand.push(iid);
-  }
-  openingHand(p) {
-    const P = this.P(p);
-    // Opening-hand guarantee: a Zone, a Structure and an Identity if the deck has them.
-    for (const type of ['Zone', 'Structure', 'Identity']) {
-      const idx = P.deck.findIndex((iid) => this.def(iid).type === type);
-      if (idx >= 0) P.hand.push(P.deck.splice(idx, 1)[0]);
+  whoMatches(ab, src, d, on) {
+    const PLAYER_EVENTS = ['turnStart', 'turnEnd', 'play', 'capture', 'zone', 'build', 'destroy', 'eliminate'];
+    if (PLAYER_EVENTS.includes(on) && ab.who !== 'self') {
+      const who = ab.who || 'controller';
+      if (who === 'controller') return d.p === src.owner;
+      if (who === 'opponent') return d.p != null && this.foes(d.p, src.owner);
+      if (who === 'ally') return d.p != null && this.allied(d.p, src.owner);
+      return true;
     }
-    while (P.hand.length < C.HAND_SIZE && P.deck.length) P.hand.push(P.deck.pop());
-    this.shuffle(P.deck);
+    if (on === 'build' || on === 'zone' || on === 'destroy') return d.iid === src.iid;
+    const subjId = d.unit != null ? d.unit : d.struct;
+    const subj = this.entityRef(subjId) || d.snapshot || null;
+    const anchor = src.bearer || src.anchor;
+    const subjOwner = subj ? subj.owner : d.owner;
+    const who = ab.who || (src.kind === 'equip' || src.kind === 'cons' ? 'bearer' : src.kind === 'zone' ? 'ally' : 'self');
+    if ((who === 'self' || who === 'bearer') && !(anchor && subjId === anchor.iid)) return false;
+    if (who === 'ally' && !(subjOwner != null && this.allied(subjOwner, src.owner) && (!anchor || subjId !== anchor.iid))) return false;
+    if (who === 'allyOrSelf' && !(subjOwner != null && this.allied(subjOwner, src.owner))) return false;
+    if (who === 'enemy' && !(subjOwner != null && this.foes(subjOwner, src.owner))) return false;
+    if (ab.sameFaction && !(subj && anchor && this.def(subj.cardId).faction === this.faction(anchor))) return false;
+    const inLaneDefault = src.kind === 'zone';
+    if ((ab.inLane || (inLaneDefault && ab.inLane !== false)) && subj) {
+      const lane = src.lane || (anchor && this.laneOf(anchor));
+      if (!lane || this.laneOf(subj) !== lane) return false;
+    }
+    if (ab.near != null && subj && anchor) {
+      const near = ab.near === 'rp' ? (anchor.kind === 'unit' ? this.stat(anchor, 'rp') : 0) : ab.near;
+      if (cheb(subj, anchor) > near) return false;
+    }
+    return true;
+  }
+  evMatches(f, src, d) {
+    const anchor = src.bearer || src.anchor;
+    for (const k of Object.keys(f)) {
+      const v = f[k];
+      switch (k) {
+        case 'minSteps': if (!(d.steps >= v)) return false; break;
+        case 'adjEnemyAfter': if (!!d.adjEnemyAfter !== v) return false; break;
+        case 'adjAllyAfter': if (!!d.adjAllyAfter !== v) return false; break;
+        case 'usedAllAp': if (!!d.usedAllAp !== v) return false; break;
+        case 'byEnemy': if ((d.sourceP != null && this.foes(d.sourceP, src.owner)) !== v) return false; break;
+        case 'byEnemyUnit': { const si = d.source && this.s.inst[d.source]; if (!!(si && d.sourceUnit && this.foes(si.owner, src.owner)) !== v) return false; break; }
+        case 'kind': if (d.kind !== v) return false; break;
+        case 'ability': if ((d.kind === 'ability') !== v) return false; break;
+        case 'attack': if ((d.kind === 'attack') !== v) return false; break;
+        case 'tgtEnemyUnit': { const t = this.entityRef(d.target); if (!!(t && t.kind === 'unit' && this.foes(t.owner, src.owner)) !== v) return false; break; }
+        case 'tgtStruct': { const t = this.entityRef(d.target); if (!!(t && t.kind === 'struct') !== v) return false; break; }
+        case 'moved': if (!!d.moved !== v) return false; break;
+        case 'endNear': { const u = this.entityRef(d.unit); if (!u || !anchor || cheb(u, anchor) > v) return false; break; }
+        case 'type': if (d.type !== v) return false; break;
+        case 'actSpentMin': if (!(d.actSpent >= v)) return false; break;
+        case 'sameLane': { const u = this.entityRef(d.unit); if (!u || !anchor || (this.laneOf(u) === this.laneOf(anchor)) !== v) return false; break; }
+        case 'ranged': if (!!d.ranged !== v) return false; break;
+        case 'consumable': if ((d.kind === 'consumable') !== v) return false; break;
+        case 'tgtEquipped': { const t = this.entityRef(d.target); if (!!(t && t.eq) !== v) return false; break; }
+        case 'tgtDamagedByAlly': {
+          const t = this.entityRef(d.target);
+          if (!t || t.kind !== 'unit') return false;
+          const by = (t.hitBy || []).filter((id) => id !== d.unit && this.unitAllied(id, src.owner));
+          if ((by.length > 0) !== v) return false;
+          break;
+        }
+        case 'minAmount': if (!(d.amount >= v)) return false; break;
+        case 'faction': { const u = this.entityRef(d.unit) || d.snapshot; if (!u || this.def(u.cardId).faction !== v) return false; break; }
+        case 'token': { const u = this.entityRef(d.unit); if (!!(u && u.token) !== v) return false; break; }
+        case 'enemyTargeted': {
+          const any = (d.targets || []).some((r) => { const t = this.entityRef(r); return t && t.kind === 'unit' && this.foes(t.owner, src.owner); });
+          if (any !== v) return false;
+          break;
+        }
+        case 'cardType': if (d.type !== v) return false; break;
+        case 'viaSelf': if ((d.struct === src.iid) !== v) return false; break;
+        default: break;
+      }
+    }
+    return true;
+  }
+  limitOk(limit, key, src) {
+    const v = this.s.limits[key];
+    if (limit === 'turn') return v !== this.s.turn;
+    if (limit === 'match') return v == null;
+    if (limit === 'act') { const u = src.bearer || src.anchor; return !(u && v === `${this.s.turn}:${u.actCount}`); }
+    if (limit === 'round') return v !== this.s.round;
+    return true;
+  }
+  useLimit(limit, key, src) {
+    if (!limit) return;
+    if (limit === 'turn') this.s.limits[key] = this.s.turn;
+    else if (limit === 'match') this.s.limits[key] = 1;
+    else if (limit === 'act') { const u = src.bearer || src.anchor; this.s.limits[key] = u ? `${this.s.turn}:${u.actCount}` : this.s.turn; }
+    else if (limit === 'round') this.s.limits[key] = this.s.round;
+  }
+  flushTriggers() {
+    let guard = 0;
+    while (this.s.trigQ.length && !this.s.over) {
+      if (++guard > C.STACK_LOOP_GUARD) { this.s.trigQ = []; this.noContest('A repeating effect could not be resolved safely.'); return; }
+      // Controllers in turn order from the active player; stable within a controller.
+      const q = this.s.trigQ;
+      const n = this.s.players.length;
+      const order = (p) => (p - this.s.active + n) % n;
+      let bi = 0;
+      for (let i = 1; i < q.length; i++) if (order(q[i].owner) < order(q[bi].owner)) bi = i;
+      const [t] = q.splice(bi, 1);
+      let self = this.entityRef(t.ctx.self);
+      if (t.ctx.self && !self) {
+        const ev = t.ctx.ev;
+        const mine = ev && ev.snapshot && ((t.ctx.self.u != null && ev.unit === t.ctx.self.u) || (t.ctx.self.s != null && ev.struct === t.ctx.self.s));
+        if (mine) self = { ...ev.snapshot, snapshot: true };
+        else continue; // source left play
+      }
+      const ctx = { ...t.ctx, self, bearer: this.entityRef(t.ctx.bearer), targets: [] };
+      this.emit({ t: 'trigger', name: t.ab.name, cardId: t.cardId, p: t.owner, source: t.ctx.self });
+      FX.runOps(this, t.ab.ops || [], ctx);
+      this.settleDefeats();
+    }
   }
 
-  // =========================================================================
-  // Elimination & victory
-  // =========================================================================
-  checkEliminations() {
-    const s = this.s;
-    if (s.winner !== null || s.phase === 'setup') return;
-    for (let p = 0; p < this.n; p++) {
-      const P = this.P(p);
-      if (P.eliminated) continue;
-      const hasStuff = this.structsOf(p).length > 0 || this.unitsOf(p).length > 0;
-      if (hasStuff) P.established = true;
-      else if (P.established) this.eliminate(p, 'lost all Structures and Identities');
+  // ---- damage, healing and resources (GDD 18.12 / 18.24) -----------------------
+  damage(t, amount, info = {}) {
+    if (!t || this.gone(t) || this.s.over) return 0;
+    amount = Math.max(0, Math.round(amount || 0));
+    // Fundamental restriction: a player never damages their own (or an ally's) Structures.
+    if (t.kind === 'struct' && info.p != null && this.allied(info.p, t.owner)) return 0;
+    if (amount <= 0) return 0;
+    const srcUnit = info.source ? this.unit(info.source) : null;
+    let reduce = 0;
+    for (const m of t.mods) if (m.k === 'guard') reduce += m.n;
+    for (const { fx, src, key } of this.staticFx('defense')) {
+      if (fx.ranged && !info.ranged) continue;
+      if (fx.attackOnly && !(info.kind === 'attack' || info.kind === 'retaliation')) continue;
+      if (fx.enemyOnly && !(info.p != null && this.foes(info.p, t.owner))) continue;
+      if (!this.fxApplies(fx, src, t, srcUnit)) continue;
+      const fk = key + ':' + t.iid;
+      if (fx.first) { if (this.firstUsed(fk)) continue; this.useFirst(fk); }
+      reduce += fx.n || 0;
     }
-    this.checkVictory();
-  }
-  eliminate(p, why) {
-    const s = this.s;
-    const P = this.P(p);
-    if (P.eliminated) return;
-    P.eliminated = true;
-    // remove everything they control from the battlefield
-    for (const u of this.unitsOf(p)) { delete s.units[u.iid]; this.emit({ t: 'defeat', target: u.iid, cardId: u.cardId, owner: p, x: u.x, y: u.y, quiet: true }); }
-    for (const st of this.structsOf(p)) { delete s.structs[st.iid]; this.lane(st.lane).structure = null; this.emit({ t: 'destroy', target: st.iid, lane: st.lane, owner: p, cardId: st.cardId, quiet: true }); }
-    for (const ln of s.lanes) if (ln.ctrl === p) { ln.ctrl = null; ln.zone = null; ln.grace = null; this.emit({ t: 'unclaim', lane: ln.id }); }
-    s.chain = s.chain.filter((it) => it.p !== p);
-    s.mods = s.mods.filter((m) => m.owner !== p);
+    let dealt = Math.max(0, amount - reduce);
+    for (const m of t.mods) {
+      if (m.k !== 'shield' || dealt <= 0) continue;
+      const a = Math.min(m.n, dealt); m.n -= a; dealt -= a;
+    }
+    t.mods = t.mods.filter((m) => !(m.k === 'shield' && m.n <= 0));
     this.dirty();
-    // credit the elimination to whoever acted last
-    const by = s.active !== p ? s.active : null;
-    if (by !== null) s.stats[by].eliminations++;
-    this.emit({ t: 'eliminated', p });
-    this.log(`💀 ${P.name} has been eliminated (${why})!`);
-  }
-  checkVictory() {
-    const s = this.s;
-    if (s.winner !== null) return;
-    const alive = this.alivePlayers();
-    const teams = [...new Set(alive.map((p) => this.team(p)))];
-    if (teams.length <= 1) {
-      const team = teams.length ? teams[0] : this.team(s.active);
-      this.win(team, alive.length ? 'Elimination' : 'Draw');
+    if (dealt <= 0) { this.emit({ t: 'block', target: refOf(t), amount, kind: info.kind }); return 0; }
+    if (t.kind === 'unit' && this.curBp(t) - dealt <= 0) dealt = this.lethalCheck(t, dealt);
+    t.dmg = (t.dmg || 0) + dealt;
+    if (srcUnit) { t.lastHitBy = srcUnit.iid; }
+    if (info.p != null) t.lastHitP = info.p;
+    if (t.kind === 'unit') {
+      if (t.hitTurn !== this.s.turn) { t.hitTurn = this.s.turn; t.hitBy = []; }
+      if (srcUnit && !t.hitBy.includes(srcUnit.iid)) t.hitBy.push(srcUnit.iid);
     }
-  }
-  win(team, reason) {
-    const s = this.s;
-    if (s.winner !== null) return;
-    s.winner = team;
-    s.winners = s.players.map((_, i) => i).filter((i) => this.team(i) === team);
-    s.winReason = reason;
-    s.phase = 'over';
-    s.chain = [];
-    s.priority = null;
-    this.emit({ t: 'win', team, players: s.winners, reason });
-    this.log(`🏆 ${s.winners.map((i) => this.P(i).name).join(' & ')} win${s.winners.length > 1 ? '' : 's'} by ${reason}!`);
-  }
-  isWinner(p) { return this.s.winners.includes(p); }
-
-  // =========================================================================
-  // Turn flow
-  // =========================================================================
-  // The seat that opens each round: the first player, or the next one still in the game.
-  roundStarter() { return this.P(this.s.first).eliminated ? this.nextPlayer(this.s.first) : this.s.first; }
-  nextPlayer(p) {
-    for (let k = 1; k <= this.n; k++) {
-      const q = (p + k) % this.n;
-      if (!this.P(q).eliminated) return q;
-    }
-    return p;
-  }
-  startTurn(p) {
-    const s = this.s;
-    s.turnSerial++;
-    s.active = p;
-    s.activeUnit = null;
-    s.step = 'zone';
-    const P = this.P(p);
-    P.turns++;
-    if (p === this.roundStarter()) s.round++;
-    this.expireStatuses('sot', { p });
-    // Mind refreshes before their controller's turn; Body damage stays until healed
-    for (const u of this.unitsOf(p)) {
-      u.state = 'ready';
-      u.apSpent = 0;
-      u.apBonus = 0;
-      u.apBase = 0;
-      u.act = null;
-      u.firstStepUsed = false;
-      u.mp = this.maxMp(u);
-    }
-    this.emit({ t: 'turn', p, serial: s.turnSerial, round: s.round });
-    this.emit({ t: 'recover', p });
-    // Grace periods on the defender's own Lanes last through this turn
-    this.trigger('turnStart', { p });
-    if (s.winner !== null) return;
-    // Draw Phase
-    this.drawToHandSize(p);
-    this.emit({ t: 'step', step: 'zone' });
-    this.log(`— ${P.name}'s turn (Round ${s.round}) —`);
-  }
-
-  // End Phase: discard chosen cards, resolve end-of-turn effects, pass play on.
-  endTurn(p, discards = []) {
-    const s = this.s;
-    if (s.activeUnit) this.endActivation(this.unit(s.activeUnit));
-    s.step = 'end';
-    const P = this.P(p);
-    for (const iid of discards) if (P.hand.includes(iid)) this.discardFromHand(p, iid);
-    if (discards.length) this.log(`${P.name} discards ${discards.length} card${discards.length > 1 ? 's' : ''}.`);
-    this.trigger('turnEnd', { p });
-    if (s.winner !== null) return;
-    this.expireStatuses('eot', { p });
-    for (const u of this.unitsOf(p)) {
-      u.freeSteps = 0;
-      u.apBonus = 0;
-      if (u.state !== 'done') u.lastActMoved = false;
-      u.state = 'done';
-    }
-    // The defender's rebuild window ends with their own turn
-    for (const ln of s.lanes) if (ln.grace && ln.grace.p === p && s.turnSerial > ln.grace.cs) ln.grace = null;
-    s.obstacles = s.obstacles.filter((o) => o.until > s.turnSerial);
+    if (srcUnit) srcUnit.dealtTurn = this.s.turn;
     this.dirty();
-    s.undo = null;
-    if (!P.eliminated && P.turns >= 3) P.established = true;
-    this.checkEliminations();
-    if (s.winner !== null) return;
-    if (s.round >= C.ROUND_LIMIT && this.nextPlayer(p) === this.roundStarter()) { this.timeUp(); return; }
-    this.startTurn(this.nextPlayer(p));
+    if (info.p != null) this.s.stats[info.p].dmgDealt += dealt;
+    this.s.stats[t.owner].dmgTaken += dealt;
+    if (info.p != null && info.card) this.contrib(info.p, info.card);
+    if (srcUnit) this.contrib(srcUnit.owner, srcUnit.cardId);
+    this.emit({ t: 'damage', target: refOf(t), amount: dealt, raw: amount, kind: info.kind, source: info.source || null, p: info.p, bp: this.curBp(t), lethal: this.curBp(t) <= 0 });
+    const data = { unit: t.kind === 'unit' ? t.iid : null, struct: t.kind === 'struct' ? t.iid : null, target: t.iid, source: info.source || null, sourceUnit: !!srcUnit, sourceP: info.p, amount: dealt, kind: info.kind, ranged: !!info.ranged };
+    if (t.kind === 'unit') this.fire('damage', data);
+    else this.fire('structDamage', data);
+    if (srcUnit) this.fire('dealt', { unit: srcUnit.iid, target: t.iid, amount: dealt, kind: info.kind, ranged: !!info.ranged });
+    return dealt;
   }
-  timeUp() {
-    // Safety valve: the team with the most Structure BP + Identities wins
-    const score = {};
-    for (const p of this.alivePlayers()) {
-      const t = this.team(p);
-      score[t] = (score[t] || 0) + this.structsOf(p).reduce((n, st) => n + st.bp, 0) + this.unitsOf(p).length * 5;
+  lethalCheck(u, dealt) {
+    for (const { fx, src, key } of this.staticFx('lastStand')) {
+      if (!this.fxApplies(fx, src, u)) continue;
+      const fk = key + ':' + u.iid;
+      if (this.firstUsed(fk)) continue;
+      this.useFirst(fk);
+      this.log(`${this.cname(u)} refuses to fall (${this.def(src.cardId).name}).`, 'combat');
+      this.emit({ t: 'endure', target: refOf(u), name: fx.label || 'Last Stand' });
+      return Math.max(0, this.curBp(u) - 1);
     }
-    const best = Object.entries(score).sort((a, b) => b[1] - a[1])[0];
-    this.win(+best[0], 'Time limit');
-  }
-
-  beginActivation(u) {
-    const s = this.s;
-    if (u.state === 'active') return;
-    if (s.activeUnit && s.activeUnit !== u.iid) {
-      const prev = this.unit(s.activeUnit);
-      if (prev) this.endActivation(prev);
-    }
-    u.state = 'active';
-    u.actSerial = (u.actSerial || 0) + 1;
-    u.actStamp = s.turnSerial;
-    const kept = u.keepAct && u.act ? u.act : null;
-    u.keepAct = false;
-    if (!kept) u.apSpent = 0;
-    u.firstStepUsed = !!kept;
-    u.act = kept || { moved: 0, movedOnce: false, acted: false, mpSpent: 0, attacked: false, ability: false, usedItem: false, touchedEnemy: false, movedBeforeAttack: 0 };
-    s.activeUnit = u.iid;
-    this.trigger('activationStart', { unit: u.iid });
-    u.apBase = this.stat(u, 'ap', { activation: true }) + (u.apNext || 0);
-    u.apNext = 0;
-    this.emit({ t: 'activate', unit: u.iid });
-  }
-  endActivation(u) {
-    if (!u || u.state !== 'active') return;
-    u.state = 'done';
-    u.lastActMoved = (u.act && u.act.moved > 0) || false;
-    this.s.activeUnit = null;
-    this.trigger('activationEnd', { unit: u.iid });
-    const before = u.statuses.length;
-    u.statuses = u.statuses.filter((st) => !(st.at === 'act' && st.cs < u.actStamp) && !(st.at === 'thisAct'));
-    if (u.statuses.length !== before) this.dirty();
-    u.targetedSince = false;
-    this.emit({ t: 'deactivate', unit: u.iid });
-  }
-  // After attacking or using an ability the Identity's normal movement is over.
-  markActed(u) {
-    if (!u.act) return;
-    u.act.acted = true;
-  }
-
-  // =========================================================================
-  // Damage, healing, defeat
-  // =========================================================================
-  dealDamage(targetId, amount, o = {}) {
-    const s = this.s;
-    const u = this.unit(targetId);
-    const st = u ? null : this.struct(targetId);
-    if (!u && !st) return 0;
-    const dmg = { amount: Math.max(0, amount), kind: o.kind || 'effect', ranged: !!o.ranged, srcUnit: o.unit || null, p: o.p, target: targetId, isStruct: !!st, attack: o.kind === 'attack' || o.kind === 'retaliation' };
-    if (dmg.amount > 0) for (const { h, src } of this.sources()) if (h.incoming) h.incoming(this, src, dmg);
-    if (u && dmg.amount > 0) for (const g of u.statuses) if (g.kind === 'guard') dmg.amount -= g.v;
-    let amt = Math.max(0, Math.floor(dmg.amount));
-    let blocked = 0;
-    if (u && u.barrier > 0 && amt > 0) {
-      blocked = Math.min(u.barrier, amt);
-      u.barrier -= blocked;
-      amt -= blocked;
-    }
-    const ent = u || st;
-    ent.bp -= amt;
-    const attackerUnit = o.unit ? this.unit(o.unit) : null;
-    if (amt > 0 && o.p !== undefined && o.p !== null && o.p !== ent.owner) s.stats[o.p].damage += amt;
-    this.emit({ t: 'damage', target: targetId, amount: amt, blocked, bp: Math.max(0, ent.bp), kind: dmg.kind, struct: !!st });
-    if (u && amt > 0) {
-      u.hitBy = (u.hitBy || []).filter((h) => h.s === s.turnSerial);
-      if (attackerUnit) u.hitBy.push({ u: attackerUnit.iid, s: s.turnSerial, f: this.faction(attackerUnit), o: attackerUnit.owner });
-      if (attackerUnit) {
-        attackerUnit.dealtTo = (attackerUnit.dealtTo || []).filter((h) => h.s === s.turnSerial);
-        attackerUnit.dealtTo.push({ u: u.iid, s: s.turnSerial });
+    if (u.cons) {
+      const cd = this.def(this.s.inst[u.cons].cardId);
+      if (cd.auto === 'lethal') {
+        const cid = u.cons;
+        u.cons = null;
+        this.toDiscard(cid);
+        const keep = Math.max(1, Math.round(this.maxBp(u) * (cd.autoPct || 0.5)));
+        this.log(`${cd.name} saves ${this.cname(u)}!`, 'combat');
+        this.emit({ t: 'consumeFx', unit: u.iid, cardId: cd.id, auto: true });
+        this.s.stats[u.owner].consumables++;
+        this.useCard(u.owner, cd.id);
+        return Math.max(0, this.curBp(u) - keep);
       }
     }
-    if (amt > 0) this.trigger('damaged', { target: targetId, amount: amt, kind: dmg.kind, srcUnit: o.unit || null, p: o.p, isStruct: !!st, ranged: dmg.ranged });
-    if (u && this.s.units[u.iid] && u.bp <= 0) {
-      const save = this.hookAny('lethal', u, o);
-      if (save) {
-        u.bp = Math.max(1, u.bp);
-        this.emit({ t: 'status', target: u.iid, text: save.src.name + '!', good: true });
-      } else this.defeat(u, o);
-    } else if (st && this.s.structs[st.iid] && st.bp <= 0) {
-      this.destroyStruct(st, o);
-    }
+    return dealt;
+  }
+  heal(u, n, info = {}) {
+    if (!u || this.gone(u) || u.kind !== 'unit') return 0;
+    if (this.hasMod(u, 'noHeal')) return 0;
+    let amt = n;
+    if (info.kind === 'consumable') amt += this.healBonus(u, 'bp');
+    const cut = u.mods.find((m) => m.k === 'healCut');
+    if (cut) { amt -= cut.n; this.removeMods(u, (m) => m === cut); }
+    amt = Math.max(0, Math.min(amt, u.dmg || 0));
+    if (amt <= 0) return 0;
+    u.dmg -= amt;
+    this.dirty();
+    if (info.p != null) { this.s.stats[info.p].healed += amt; if (info.card) this.contrib(info.p, info.card); }
+    this.emit({ t: 'heal', target: refOf(u), amount: amt, bp: this.curBp(u) });
+    this.fire('heal', { unit: u.iid, amount: amt, kind: info.kind });
     return amt;
   }
-
-  defeat(u, o = {}) {
-    const s = this.s;
-    const d = this.def(u.cardId);
-    const killer = o.unit ? this.unit(o.unit) : null;
-    this.trigger('dying', { unit: u.iid, killer: killer ? killer.iid : null, p: o.p });
-    if (!this.s.units[u.iid]) return;
-    delete s.units[u.iid];
-    if (s.activeUnit === u.iid) s.activeUnit = null;
-    this.dirty();
-    const eq = u.eq;
-    const cons = u.cons;
-    this.toDiscard(u.iid);
-    if (eq) {
-      const back = this.hookAny('salvage', u, eq);
-      if (back) this.returnToHand(eq); else this.toDiscard(eq);
-      this.trigger('equipDiscarded', { unit: u.iid, card: eq, owner: u.owner });
+  healBonus(u, what) {
+    let n = 0;
+    for (const { fx, src, key } of this.staticFx('healBonus')) {
+      if (!this.fxApplies(fx, src, u)) continue;
+      const fk = key + ':' + u.iid + ':' + what;
+      if (fx.first) { if (this.firstUsed(fk)) continue; this.useFirst(fk); }
+      n += what === 'mp' ? fx.mp || 0 : fx.n || 0;
     }
-    if (cons) this.toDiscard(cons);
-    if (o.p !== undefined && o.p !== null && this.foe(o.p, u.owner)) s.stats[o.p].kills++;
-    this.emit({ t: 'defeat', target: u.iid, cardId: u.cardId, x: u.x, y: u.y, owner: u.owner });
-    this.log(`${d.name} is defeated!`);
-    this.trigger('defeated', { unit: u.iid, snapshot: u, killer: killer ? killer.iid : null, p: o.p, owner: u.owner, x: u.x, y: u.y, via: u.via });
-    this.flushLater();
+    return n;
   }
-
-  destroyStruct(st, o = {}) {
-    const s = this.s;
-    const d = this.def(st.cardId);
-    delete s.structs[st.iid];
-    const ln = this.lane(st.lane);
-    ln.structure = null;
-    // Phase 1: the Zone cannot be replaced this turn, and its owner gets their next turn to rebuild.
-    ln.grace = { p: st.owner, cs: s.turnSerial };
+  repair(st, n) {
+    if (!st || this.gone(st) || st.kind !== 'struct') return 0;
+    const amt = Math.max(0, Math.min(n, st.dmg || 0));
+    if (!amt) return 0;
+    st.dmg -= amt;
     this.dirty();
-    this.toDiscard(st.iid);
-    this.emit({ t: 'destroy', target: st.iid, lane: st.lane, owner: st.owner, cardId: st.cardId, x: st.x, y: st.y });
-    this.log(`${d.name} crumbles! ${this.laneName(st.lane)} is now vulnerable.`);
-    const by = o.p !== undefined && o.p !== null ? o.p : s.active;
-    if (this.foe(by, st.owner)) s.stats[by].structures++;
-    this.trigger('structDestroyed', { struct: st.iid, lane: st.lane, owner: st.owner, by });
+    this.emit({ t: 'heal', target: refOf(st), amount: amt, bp: this.curBp(st) });
+    return amt;
   }
-
-  heal(u, amount, o = {}) {
-    if (!u || amount <= 0) return 0;
-    const heal = { amount, stat: 'bp', kind: o.kind || 'effect' };
-    for (const { h, src } of this.sources()) if (h.healMod) h.healMod(this, src, u, heal);
-    const red = u.statuses.find((s) => s.kind === 'healReduce');
-    if (red) { heal.amount -= red.v; u.statuses = u.statuses.filter((s) => s !== red); }
-    const mx = this.maxBp(u);
-    const n = Math.max(0, Math.min(heal.amount, mx - u.bp));
-    if (n <= 0) return 0;
-    u.bp += n;
-    this.emit({ t: 'heal', target: u.iid, amount: n, bp: u.bp });
-    this.trigger('healed', { unit: u.iid, amount: n, kind: heal.kind });
-    return n;
+  restoreMp(u, n, info = {}) {
+    if (!u || this.gone(u)) return 0;
+    let amt = n;
+    if (info.kind === 'consumable') amt += this.healBonus(u, 'mp');
+    const before = this.curMp(u);
+    u.mpSpent = Math.max(0, u.mpSpent - amt);
+    this.dirty();
+    const got = this.curMp(u) - before;
+    if (got > 0) this.emit({ t: 'mp', target: refOf(u), amount: got, mp: this.curMp(u) });
+    return got;
   }
-  restoreMp(u, amount, o = {}) {
-    if (!u || amount <= 0) return 0;
-    const heal = { amount, stat: 'mp', kind: o.kind || 'effect' };
-    for (const { h, src } of this.sources()) if (h.healMod) h.healMod(this, src, u, heal);
-    const mx = this.maxMp(u);
-    const n = Math.max(0, Math.min(heal.amount, mx - u.mp));
-    if (n <= 0) return 0;
-    u.mp += n;
-    this.emit({ t: 'mp', target: u.iid, amount: n, mp: u.mp });
-    return n;
+  drainMp(u, n) {
+    if (!u || this.gone(u)) return 0;
+    const take = Math.min(n, this.curMp(u));
+    if (take <= 0) return 0;
+    u.mpSpent += take;
+    this.dirty();
+    this.emit({ t: 'mp', target: refOf(u), amount: -take, mp: this.curMp(u) });
+    return take;
   }
-  loseMp(u, amount) {
-    if (!u) return 0;
-    const n = Math.min(u.mp, amount);
-    if (n <= 0) return 0;
-    u.mp -= n;
-    this.emit({ t: 'mp', target: u.iid, amount: -n, mp: u.mp });
-    return n;
+  spendMp(u, n) {
+    if (n <= 0) return;
+    u.mpSpent += n;
+    u.actSpent = (u.actSpent || 0) + n;
+    this.dirty();
+    this.fire('mpSpent', { unit: u.iid, n, actSpent: u.actSpent });
+    if (this.curMp(u) === 0) this.fire('mpZero', { unit: u.iid });
   }
-  healStruct(st, amount) {
-    if (!st) return 0;
-    const n = Math.max(0, Math.min(amount, this.structMaxBp(st) - st.bp));
-    if (!n) return 0;
-    st.bp += n;
-    this.emit({ t: 'heal', target: st.iid, amount: n, bp: st.bp, struct: true });
-    return n;
-  }
-  grantFreeSteps(u, n = 1, why) {
-    if (!u || n <= 0) return;
-    u.freeSteps += n;
-    this.emit({ t: 'freeStep', unit: u.iid, n, why });
-  }
-  addApBonus(u, n, why) {
-    if (!u || !n) return;
-    u.apBonus += n;
-    this.emit({ t: 'status', target: u.iid, text: `${n > 0 ? '+' : ''}${n} AP${why ? ' · ' + why : ''}`, good: n > 0 });
-  }
-  giveBarrier(u, n) {
-    if (!u) return;
-    u.barrier += n;
-    this.emit({ t: 'status', target: u.iid, text: `Barrier ${n}`, good: true });
-  }
-  // "May keep acting": a finished Identity gets another activation but keeps its
-  // movement/attack record for this turn (so it cannot make a second normal move).
-  extend(u) {
-    if (!u) return;
-    if (u.state === 'done') { u.state = 'ready'; u.keepAct = true; }
-    this.emit({ t: 'status', target: u.iid, text: 'Act again!', good: true });
+  grantSteps(u, n, why) {
+    if (!u || this.gone(u)) return;
+    u.steps = (u.steps || 0) + n;
+    const P = this.s.players[u.owner];
+    u.stepsUntil = this.s.active === u.owner ? P.turnsStarted : P.turnsStarted + 1;
+    this.dirty();
+    this.emit({ t: 'steps', target: refOf(u), n, why });
   }
   refreshUnit(u) {
-    if (!u) return;
-    if (this.s.activeUnit === u.iid) this.endActivation(u);
-    u.state = 'ready';
-    u.apSpent = 0;
-    u.act = null;
-    u.mp = Math.max(u.mp, this.maxMp(u));
-    this.emit({ t: 'status', target: u.iid, text: 'Refreshed!', good: true });
-  }
-  createToken(p, tokenId, tile, via = null) {
-    if (!tile || !this.isEmpty(tile.x, tile.y)) return null;
-    if (this.unitsOf(p).filter((u) => this.def(u.cardId).token).length >= C.TOKEN_CAP) {
-      this.emit({ t: 'fizzle', text: 'Too many tokens on the battlefield!' });
-      return null;
-    }
-    const iid = this.newInst(tokenId, p);
-    const u = this.makeUnit(iid, p, tile.x, tile.y);
-    u.via = via;
-    this.s.units[iid] = u;
+    u.mpSpent = 0; u.apUsed = 0; u.moved = false; u.combat = false; u.actState = 'ready';
+    if (this.s.activeUnit === u.iid) this.s.activeUnit = null;
     this.dirty();
-    this.emit({ t: 'summon', unit: iid, p, cardId: tokenId, x: tile.x, y: tile.y, token: true });
-    this.trigger('summoned', { unit: iid, token: true });
-    return u;
+    this.emit({ t: 'refresh', target: refOf(u) });
   }
-  makeUnit(iid, p, x, y) {
-    const d = this.def(iid);
-    return {
-      iid, cardId: this.s.inst[iid].cardId, owner: p, x, y,
-      bp: d.stats.bp, mp: d.stats.mp,
-      apSpent: 0, apBonus: 0, apBase: 0, apNext: 0,
-      state: 'ready', eq: null, cons: null, statuses: [], barrier: 0, freeSteps: 0,
-      summonedSerial: this.s.turnSerial, via: null, flags: {}, act: null, lastActMoved: false,
-      boost: {}, actSerial: 0, actStamp: 0, firstStepUsed: false,
-    };
-  }
-  emptyAdjacentTiles(pos) {
-    const out = [];
-    for (const [dx, dy] of DIRS) {
-      const x = pos.x + dx, y = pos.y + dy;
-      if (this.isEmpty(x, y)) out.push({ x, y });
-    }
-    return out;
-  }
-  emptyTilesNear(pos, n = 1, sameLane = null) {
-    const out = [];
-    for (let x = pos.x - n; x <= pos.x + n; x++) for (let y = pos.y - n; y <= pos.y + n; y++) {
-      if ((x !== pos.x || y !== pos.y) && this.isEmpty(x, y) && (sameLane === null || this.laneAt(x, y) === sameLane)) out.push({ x, y });
-    }
-    return out.sort((a, b) => cheb(a, pos) - cheb(b, pos));
-  }
-  emptyTilesNearStruct(st, n = 1) { return this.emptyTilesNear(st, n); }
-  laneTiles(l, emptyOnly = true) {
-    const ln = this.lane(l);
-    const out = [];
-    for (let x = ln.x0; x < ln.x0 + ln.w; x++) for (let y = ln.y0; y < ln.y0 + ln.h; y++) if (!emptyOnly || this.isEmpty(x, y)) out.push({ x, y });
-    return out;
+  addSurvival(p, expire, name) {
+    this.s.players[p].survival.push({ expire, name });
+    this.log(`${this.pname(p)} is sustained by ${name}.`, 'event');
+    this.dirty();
   }
 
-  // =========================================================================
-  // Movement
-  // =========================================================================
-  canPassThrough(u, x, y) { return !!this.hookAny('passThrough', u, { x, y }); }
-  stepCost(u, from, to, stepIndex) {
-    let c = 1;
-    if (stepIndex === 0 && !u.firstStepUsed && u.state !== 'done' && this.hookAny('firstStepFree', u)) c = 0;
-    c += this.hookSum('moveCost', u, from, to);
-    return Math.max(0, c);
-  }
-  // Uniform-cost search over tiles. Returns Map "x,y" -> {cost, path} for legal end tiles.
-  reachable(u, budget = this.moveBudget(u)) {
-    const res = new Map();
-    if (this.hasStatus(u, 'stasis')) return res;
-    const freeFirst = !u.firstStepUsed && u.state !== 'done' && this.hookAny('firstStepFree', u);
-    if (budget <= 0 && !freeFirst) return res;
-    const occ = this.occ();
-    const hasMoveMods = this.sources().some(({ h }) => h.moveCost);
-    const best = new Map([[key(u.x, u.y), 0]]);
-    const buckets = [[{ x: u.x, y: u.y, path: [], steps: 0 }]];
-    for (let cost = 0; cost < buckets.length; cost++) {
-      const bucket = buckets[cost];
-      if (!bucket) continue;
-      for (const cur of bucket) {
-        if (best.get(key(cur.x, cur.y)) < cost) continue;
-        for (const [dx, dy] of DIRS) {
-          const nx = cur.x + dx, ny = cur.y + dy;
-          if (!this.inBounds(nx, ny)) continue;
-          const k = key(nx, ny);
-          const o = occ.get(k);
-          if (o && o !== u) {
-            if (o.state === undefined) continue; // structures & obstacles block
-            if (!this.canPassThrough(u, nx, ny)) continue;
-          }
-          const step = hasMoveMods || freeFirst ? this.stepCost(u, cur, { x: nx, y: ny }, cur.steps) : 1;
-          const c = cost + step;
-          if (c > budget) continue;
-          if (best.has(k) && best.get(k) <= c) continue;
-          best.set(k, c);
-          const path = [...cur.path, { x: nx, y: ny }];
-          (buckets[c] || (buckets[c] = [])).push({ x: nx, y: ny, path, steps: cur.steps + 1 });
-          if (!o) res.set(k, { cost: c, path });
-        }
+  // ---- displacement ------------------------------------------------------------------
+  forcedBlocked(u, info) {
+    const enemy = info.p != null && this.foes(info.p, u.owner);
+    if (!enemy) return { blocked: false, reduce: 0 };
+    if (this.immune(u, 'forced')) return { blocked: true, why: 'immune' };
+    for (const { fx, src } of this.staticFx('refuse')) {
+      if (this.fxApplies(fx, src, u) && this.curMp(u) >= (fx.mp || 1)) {
+        this.spendMp(u, fx.mp || 1);
+        this.log(`${this.cname(u)} spends ${fx.mp || 1} MP to hold its ground.`);
+        return { blocked: true, why: 'refuse' };
       }
     }
-    return res;
+    let reduce = 0;
+    for (const { fx, src, key } of this.staticFx('forcedReduce')) {
+      if (!this.fxApplies(fx, src, u)) continue;
+      const fk = key + ':' + u.iid;
+      if (fx.first) { if (this.firstUsed(fk)) continue; this.useFirst(fk); }
+      reduce += fx.n || 1;
+    }
+    return { blocked: false, reduce };
   }
-
-  walk(u, path, cost) {
+  displace(u, anchor, n, mode, info = {}) {
+    if (!u || this.gone(u) || this.doomed(u)) return 0; // a defeated target is not displaced (GDD 18.24)
+    const fb = this.forcedBlocked(u, info);
+    if (fb.blocked) { this.emit({ t: 'resist', target: refOf(u) }); return 0; }
+    n = Math.max(0, n - (fb.reduce || 0));
+    let dx = Math.sign(u.x - anchor.x), dy = Math.sign(u.y - anchor.y);
+    if (mode === 'toward') { dx = -dx; dy = -dy; }
+    if (!dx && !dy) return 0;
     const from = { x: u.x, y: u.y };
-    const usingNormal = this.canMoveNormally(u);
-    const spentAp = usingNormal ? Math.min(cost, this.apAvail(u)) : 0;
-    u.apSpent += spentAp;
-    u.freeSteps -= Math.max(0, cost - spentAp);
-    if (usingNormal && u.act) {
-      u.act.movedOnce = true; // one move per turn
-    }
-    if (path.length) u.firstStepUsed = true;
-    const done = [{ x: u.x, y: u.y }];
-    u.moveStopped = false;
-    for (const step of path) {
-      const prevLane = this.laneOf(u);
-      const prev = { x: u.x, y: u.y };
-      u.x = step.x;
-      u.y = step.y;
-      done.push({ x: u.x, y: u.y });
-      if (u.act) {
-        u.act.moved++;
-        if (this.enemiesAdjacent(u).length) u.act.touchedEnemy = true;
-      }
-      this.dirty();
-      const nl = this.laneOf(u);
-      if (nl !== prevLane && nl >= 0) this.trigger('enterLane', { unit: u.iid, lane: nl, from: prevLane });
-      this.trigger('step', { unit: u.iid, from: prev, to: { x: u.x, y: u.y } });
-      if (!this.s.units[u.iid] || u.moveStopped || this.s.winner !== null) break;
-    }
-    this.emit({ t: 'move', unit: u.iid, path: done });
-    if (this.s.units[u.iid]) this.trigger('moved', { unit: u.iid, from, to: { x: u.x, y: u.y }, steps: done.length - 1, forced: false });
-  }
-
-  // Forced movement (push / pull). dir = {dx, dy}. Returns tiles moved.
-  forceMove(u, dir, n, byP, o = {}) {
-    if (!u || n <= 0) return 0;
-    const byEnemy = this.foe(byP, u.owner);
-    if (byEnemy && this.hookAny('forcedImmune', u, byP)) {
-      this.emit({ t: 'status', target: u.iid, text: 'Unmoved!', good: true });
-      return 0;
-    }
-    n += this.hookSum('forcedDelta', u, byP, n);
-    if (n <= 0) { this.emit({ t: 'status', target: u.iid, text: 'Resisted', good: true }); return 0; }
-    const path = [{ x: u.x, y: u.y }];
+    const blocked = this.blockedFn(u);
     let moved = 0;
-    let collided = false;
     for (let i = 0; i < n; i++) {
-      const nx = u.x + dir.dx, ny = u.y + dir.dy;
-      if (!this.isEmpty(nx, ny)) { collided = true; break; }
-      u.x = nx; u.y = ny;
-      this.dirty();
-      path.push({ x: nx, y: ny });
-      moved++;
+      const nx = u.x + dx, ny = u.y + dy;
+      if (mode === 'toward' && cheb({ x: nx, y: ny }, anchor) < 1) break;
+      if (!canStep(this.topo, blocked, u.x, u.y, nx, ny)) break; // as far as legally possible
+      u.x = nx; u.y = ny; moved++;
     }
-    if (moved) this.emit({ t: 'move', unit: u.iid, path, forced: true });
-    if (collided) {
-      const extra = this.hookSum('collisionBonus', u, byP);
-      this.emit({ t: 'bump', unit: u.iid, dx: dir.dx, dy: dir.dy });
-      this.dealDamage(u.iid, C.COLLISION_DAMAGE + extra, { kind: 'collision', p: byP, unit: o.srcUnit || null });
-    }
-    if (this.s.units[u.iid]) this.trigger('forcedMove', { unit: u.iid, by: byP, moved, srcUnit: o.srcUnit || null });
+    if (!moved) { this.emit({ t: 'resist', target: refOf(u), blocked: true }); return 0; }
+    this.dirty();
+    this.emit({ t: 'forced', unit: u.iid, from, to: { x: u.x, y: u.y }, mode });
+    const byEnemy = info.p != null && this.foes(info.p, u.owner);
+    this.fire('forced', { unit: u.iid, sourceP: info.p, source: info.source, n: moved, byEnemy });
+    if (info.source && byEnemy) this.fire('forcedEnemy', { unit: info.source, target: u.iid, n: moved });
     return moved;
   }
-  push(u, fromPos, n, byP, o = {}) {
-    let dx = sign(u.x - fromPos.x), dy = sign(u.y - fromPos.y);
-    if (!dx && !dy) ({ dx, dy } = this.forward(byP));
-    return this.forceMove(u, { dx, dy }, n, byP, o);
-  }
-  pull(u, toPos, n, byP, o = {}) {
-    const d = Math.max(0, cheb(u, toPos) - 1);
-    return this.forceMove(u, { dx: sign(toPos.x - u.x), dy: sign(toPos.y - u.y) }, Math.min(n, d), byP, o);
-  }
-  teleport(u, tile, o = {}) {
-    if (!u || !this.isEmpty(tile.x, tile.y)) return false;
+  relocate(u, tile, info = {}) {
+    if (!u || this.gone(u) || !this.topo.onBoard(tile.x, tile.y) || this.occupied(tile.x, tile.y)) return false;
+    if (info.p != null && this.foes(info.p, u.owner) && this.forcedBlocked(u, info).blocked) return false;
     const from = { x: u.x, y: u.y };
     u.x = tile.x; u.y = tile.y;
     this.dirty();
-    this.emit({ t: 'teleport', unit: u.iid, from, to: { ...tile } });
-    this.trigger('moved', { unit: u.iid, from, to: { ...tile }, steps: 0, teleport: true, forced: !!o.forced });
+    this.emit({ t: 'blink', unit: u.iid, from, to: { x: u.x, y: u.y } });
+    this.fire('move', { unit: u.iid, from, to: tile, steps: cheb(from, tile), blink: true, adjEnemyAfter: this.adjacentUnits(u).some((x) => this.foes(x.owner, u.owner)) });
     return true;
   }
-  swap(a, b) {
-    const pa = { x: a.x, y: a.y };
-    a.x = b.x; a.y = b.y;
-    b.x = pa.x; b.y = pa.y;
+  swap(a, b, info = {}) {
+    for (const u of [a, b]) if (info.p != null && this.foes(info.p, u.owner) && this.forcedBlocked(u, info).blocked) return false;
+    const ax = a.x, ay = a.y;
+    a.x = b.x; a.y = b.y; b.x = ax; b.y = ay;
     this.dirty();
-    this.emit({ t: 'teleport', unit: a.iid, from: { x: b.x, y: b.y }, to: { x: a.x, y: a.y } });
-    this.emit({ t: 'teleport', unit: b.iid, from: { x: a.x, y: a.y }, to: { x: b.x, y: b.y } });
+    this.emit({ t: 'swap', a: a.iid, b: b.iid });
+    return true;
   }
-  stepToward(u, target) {
-    let best = null;
-    let bd = cheb(u, target);
-    for (const t of this.emptyAdjacentTiles(u)) {
-      const d = cheb(t, target);
-      if (d < bd) { bd = d; best = t; }
+
+  // ---- cards ------------------------------------------------------------------------
+  setZone(iid, zone) { if (this.s.inst[iid]) this.s.inst[iid].zone = zone; }
+  toDiscard(iid) {
+    const I = this.s.inst[iid];
+    if (!I) return;
+    if (I.token) { delete this.s.inst[iid]; return; }
+    I.zone = 'discard';
+    this.s.players[I.owner].discard.push(iid);
+  }
+  draw(p, n = 1) {
+    if (p == null) { for (const q of this.alivePlayers()) this.draw(q, n); return 0; }
+    const P = this.s.players[p];
+    let drawn = 0;
+    for (let i = 0; i < n; i++) {
+      if (P.hand.length >= C.HAND_SIZE) break; // ordinary draw beyond capacity stops (GDD 18.27)
+      if (!P.deck.length) {
+        if (!P.discard.length) break; // both empty: draw what you can; no deck-out loss
+        P.deck = this.shuffled(P.discard);
+        P.discard = [];
+        for (const x of P.deck) this.setZone(x, 'deck');
+        this.log(`${P.name} shuffles their discard pile into a new deck.`);
+        this.emit({ t: 'reshuffle', p });
+      }
+      const iid = P.deck.pop();
+      P.hand.push(iid);
+      this.setZone(iid, 'hand');
+      drawn++;
     }
-    if (!best) return false;
-    const from = { x: u.x, y: u.y };
-    u.x = best.x; u.y = best.y;
+    if (drawn) { this.dirty(); this.emit({ t: 'draw', p, n: drawn, priv: P.hand.slice(-drawn) }); }
+    return drawn;
+  }
+  discardRandom(p, n) {
+    const P = this.s.players[p];
+    for (let i = 0; i < n && P.hand.length; i++) {
+      const j = Math.floor(this.rand() * P.hand.length);
+      const [iid] = P.hand.splice(j, 1);
+      const cid = this.s.inst[iid].cardId;
+      this.toDiscard(iid);
+      this.emit({ t: 'discard', p, cardId: cid });
+      this.log(`${P.name} discards ${this.cname(cid)}.`);
+    }
     this.dirty();
-    this.emit({ t: 'move', unit: u.iid, path: [from, best] });
-    return true;
   }
-
-  // =========================================================================
-  // Costs & ranges
-  // =========================================================================
-  abilityCost(u, ab) {
-    if (u.statuses.some((s) => s.kind === 'abilitiesFree' || s.kind === 'freeAbility')) return 0;
-    return Math.max(0, ab.cost + this.hookSum('abilityCost', u, ab));
+  recover(p, type, n) {
+    const P = this.s.players[p];
+    let got = 0;
+    for (let i = P.discard.length - 1; i >= 0 && got < n; i--) {
+      if (P.hand.length >= C.HAND_SIZE) break;
+      const iid = P.discard[i];
+      if (type && this.def(this.s.inst[iid].cardId).type !== type) continue;
+      P.discard.splice(i, 1);
+      P.hand.push(iid);
+      this.setZone(iid, 'hand');
+      got++;
+      this.log(`${P.name} returns ${this.cname(this.s.inst[iid].cardId)} to their hand.`);
+    }
+    if (got) this.dirty();
+    return got;
   }
-  abilityRange(u) { return this.stat(u, 'rp') + this.hookSum('abilityRange', u); }
+  useCard(p, cardId) { const st = this.s.stats[p]; st.cardsUsed[cardId] = (st.cardsUsed[cardId] || 0) + 1; }
+  contrib(p, cardId) { const st = this.s.stats[p]; st.contrib[cardId] = (st.contrib[cardId] || 0) + 1; }
 
-  // =========================================================================
-  // Targeting
-  // =========================================================================
-  // spec: {type, side, range, near, filter, optional}
-  targetOptions(spec, ctx) {
-    const p = ctx.p;
-    const src = ctx.unit ? this.unit(ctx.unit) : null;
-    const within = (pos) => {
-      if (spec.range === undefined || !src) return true;
-      const r = spec.range === 'rp' ? this.abilityRange(src) : spec.range === 'rp+1' ? this.abilityRange(src) + 1 : spec.range;
-      return cheb(src, pos) <= r;
+  // ---- units & structures ---------------------------------------------------------------------
+  makeUnit(iid, p, x, y, extra = {}) {
+    const u = {
+      kind: 'unit', iid, cardId: this.s.inst[iid].cardId, owner: p, x, y, dmg: 0, mpSpent: 0, apUsed: 0,
+      moved: false, combat: false, actState: 'ready', actCount: 0, actMoved: 0, actSpent: 0, steps: 0, stepsUntil: 0,
+      eq: null, cons: null, house: null, assignedAt: null, unhousedAt: null, bornAt: ++this.s.seq,
+      mods: [], summonedTurn: this.s.turn, summonLane: this.laneAt(x, y), lastActMoved: null, hitTurn: null, hitBy: [],
+      atkTurn: null, atkBy: [], dealtTurn: null, enemyTargeted: false, ...extra,
     };
-    const sideOk = (owner) => spec.side === 'any' || !spec.side || (spec.side === 'friendly' ? this.ally(owner, p) : spec.side === 'own' ? owner === p : this.foe(owner, p));
-    const out = [];
-    const fromCard = ctx.card && ['Action', 'Event'].includes(this.def(ctx.card).type);
-    if (spec.type === 'unit' || spec.type === 'unitOrStruct') {
-      for (const u of this.allUnits()) {
-        if (!sideOk(u.owner) || !within(u)) continue;
-        if (spec.notSelf && src && u.iid === src.iid) continue;
-        if (spec.near && !this.allUnits().some((f) => f.iid !== u.iid && (spec.near.side === 'enemy' ? this.foe(f.owner, p) : this.ally(f.owner, p)) && cheb(f, u) <= spec.near.n)) continue;
-        if (fromCard && this.foe(u.owner, p) && this.hookAny('untargetable', u, p)) continue;
-        if (spec.filter && !spec.filter(this, u, ctx)) continue;
-        out.push(u.iid);
+    this.s.units[iid] = u;
+    this.setZone(iid, 'field');
+    this.s.players[p].established = true;
+    this.dirty();
+    return u;
+  }
+  createToken(p, tokenId, anchor, lane) {
+    if (this.unitsOf(p).filter((u) => u.token).length >= C.TOKEN_CAP) return null;
+    const d = this.def(tokenId);
+    if (!d) return null;
+    const tile = this.nearestEmpty(anchor || this.homeAnchor(p), lane);
+    if (!tile) return null;
+    const iid = this.newInst(tokenId, p, 'field');
+    this.s.inst[iid].token = true;
+    this.makeUnit(iid, p, tile.x, tile.y, { token: true });
+    this.emit({ t: 'summon', unit: iid, cardId: tokenId, p, x: tile.x, y: tile.y, token: true });
+    this.log(`${this.pname(p)} creates a ${d.name} token.`);
+    this.fire('summon', { unit: iid, p, token: true });
+    return this.unit(iid);
+  }
+  homeAnchor(p) { const side = this.s.players[p].side; const l = this.topo.lanes.find((x) => x.side === side && x.index === 1); return this.laneCenter(l.id); }
+  nearestEmpty(from, lane) {
+    if (!from) return null;
+    for (let r = 0; r <= 10; r++) {
+      for (let y = from.y - r; y <= from.y + r; y++) for (let x = from.x - r; x <= from.x + r; x++) {
+        if (Math.max(Math.abs(x - from.x), Math.abs(y - from.y)) !== r) continue;
+        if (!this.topo.onBoard(x, y) || this.occupied(x, y)) continue;
+        if (lane && this.laneAt(x, y) !== lane) continue;
+        return { x, y };
       }
-    }
-    if (spec.type === 'struct' || spec.type === 'unitOrStruct') {
-      for (const st of Object.values(this.s.structs)) {
-        if (!sideOk(st.owner) || !within(st)) continue;
-        if (spec.near && !this.allUnits().some((f) => this.ally(f.owner, p) && cheb(f, st) <= spec.near.n)) continue;
-        if (spec.filter && !spec.filter(this, st, ctx)) continue;
-        out.push(st.iid);
-      }
-    }
-    if (spec.type === 'tile') {
-      const N = this.s.size;
-      let x0 = 0, x1 = N - 1, y0 = 0, y1 = N - 1;
-      if (spec.range !== undefined && src) {
-        const r = spec.range === 'rp' ? this.abilityRange(src) : spec.range;
-        x0 = Math.max(0, src.x - r); x1 = Math.min(N - 1, src.x + r); y0 = Math.max(0, src.y - r); y1 = Math.min(N - 1, src.y + r);
-      }
-      if (spec.lane !== undefined) {
-        const lanes = typeof spec.lane === 'function' ? spec.lane(this, ctx) : [spec.lane];
-        for (const l of lanes) for (const t of this.laneTiles(l, !spec.occupied)) if (within(t) && (!spec.filter || spec.filter(this, t, ctx))) out.push(t);
-        return out;
-      }
-      for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
-        const t = { x, y };
-        if (!spec.occupied && !this.isEmpty(x, y)) continue;
-        if (!within(t)) continue;
-        if (spec.filter && !spec.filter(this, t, ctx)) continue;
-        out.push(t);
-      }
-    }
-    if (spec.type === 'lane') {
-      for (const ln of this.s.lanes) if (!spec.filter || spec.filter(this, ln.id, ctx)) out.push(ln.id);
-    }
-    if (spec.type === 'chain') {
-      this.s.chain.forEach((it, i) => { if (!spec.filter || spec.filter(this, it, ctx)) out.push(i); });
-    }
-    return out;
-  }
-  validTarget(spec, value, ctx) {
-    const opts = this.targetOptions(spec, ctx);
-    if (spec.type === 'tile') return opts.some((t) => value && t.x === value.x && t.y === value.y);
-    return opts.includes(value);
-  }
-  targetCombos(specs, ctx, limit = 400) {
-    const out = [];
-    const rec = (i, acc) => {
-      if (out.length >= limit) return;
-      if (i >= specs.length) { out.push(acc); return; }
-      const opts = this.targetOptions(specs[i], { ...ctx, targets: acc });
-      if (!opts.length && specs[i].optional) { rec(i + 1, [...acc, null]); return; }
-      for (const o of opts) rec(i + 1, [...acc, o]);
-    };
-    rec(0, []);
-    return out;
-  }
-  hasTargets(specs, ctx) {
-    if (!specs || !specs.length) return true;
-    return this.targetCombos(specs, ctx, 1).length > 0;
-  }
-  checkTargets(specs, targets, ctx) {
-    specs = specs || [];
-    targets = targets || [];
-    for (let i = 0; i < specs.length; i++) {
-      const t = targets[i];
-      if ((t === null || t === undefined) && specs[i].optional) continue;
-      if (!this.validTarget(specs[i], t, { ...ctx, targets: targets.slice(0, i) })) return false;
-    }
-    return true;
-  }
-
-  // =========================================================================
-  // Queries for UI / AI
-  // =========================================================================
-  canAct(p) {
-    const s = this.s;
-    if (s.winner !== null || this.P(p).eliminated) return false;
-    if (s.phase === 'setup') return s.active === p;
-    if (s.phase !== 'play') return false;
-    if (s.chain.length) return s.priority === p;
-    return s.active === p;
-  }
-  stepOk(needed) {
-    return STEP_INDEX[this.s.step] <= STEP_INDEX[needed];
-  }
-  // Legal Zone lanes for player p (Phase 1 §4.1 / §4.2)
-  zoneLanes(p) {
-    const out = [];
-    for (const ln of this.s.lanes) if (this.zoneLaneOk(p, ln.id)) out.push(ln.id);
-    return out;
-  }
-  zoneLaneOk(p, l) {
-    const ln = this.lane(l);
-    const home = ln.home === p;
-    const present = this.unitsInLane(l, p).length > 0;
-    if (this.s.phase === 'setup') return home && ln.zone === null;
-    if (ln.zone === null) return home || present;
-    if (ln.ctrl === p) return !this.structInLane(l) && (home || present);
-    if (this.ally(ln.ctrl, p)) return false;
-    // enemy Zone: Structure destroyed, rebuild window over, and one of your Identities in the Lane
-    if (this.structInLane(l) || ln.grace) return false;
-    const need = 1 + this.hookSum('captureReq', l, p);
-    return this.unitsInLane(l, p).length >= need;
-  }
-  structLanes(p) {
-    return this.s.lanes.filter((ln) => ln.ctrl === p && !this.structInLane(ln.id) && this.laneTiles(ln.id).length).map((ln) => ln.id);
-  }
-  summonTiles(p, st = null) {
-    const out = [];
-    const seen = new Set();
-    for (const s of st ? [st] : this.structsOf(p)) {
-      if (this.housedCount(s) >= this.structHousing(s)) continue;
-      const extra = this.hookSum('summonRange', s);
-      const tiles = this.laneTiles(s.lane);
-      if (extra > 0) tiles.push(...this.emptyTilesNear(s, extra));
-      for (const t of tiles) {
-        const k = key(t.x, t.y);
-        if (seen.has(k)) continue;
-        seen.add(k);
-        out.push({ ...t, struct: s.iid });
-      }
-    }
-    return out;
-  }
-  structForSummon(p, tile) {
-    for (const st of this.structsOf(p)) {
-      if (this.housedCount(st) >= this.structHousing(st)) continue;
-      if (!this.isEmpty(tile.x, tile.y)) continue;
-      if (this.laneAt(tile.x, tile.y) === st.lane) return st;
-      const extra = this.hookSum('summonRange', st);
-      if (extra > 0 && cheb(tile, st) <= extra) return st;
     }
     return null;
   }
-  // Which turn step a card belongs to
-  cardStep(d) {
-    return { Zone: 'zone', Structure: 'build', Identity: 'summon', Equipment: 'equip', Consumable: 'equip' }[d.type] || null;
-  }
-  playSpecs(iid) {
-    const d = this.def(iid);
-    const p = this.s.inst[iid].owner;
-    switch (d.type) {
-      case 'Zone': return [{ type: 'lane', label: 'Choose a Lane to claim', filter: (E, l) => E.zoneLaneOk(p, l) }];
-      case 'Structure': return [{ type: 'tile', label: 'Choose a tile in a Lane you control', lane: (E) => E.structLanes(p) }];
-      case 'Identity': return [{ type: 'tile', label: 'Choose a tile in a Lane with your Structure', filter: (E, t) => !!E.structForSummon(p, t) }];
-      case 'Equipment': return [{ type: 'unit', side: 'own', label: 'Equip which Identity?' }];
-      case 'Consumable': return [{ type: 'unit', side: 'own', label: 'Give to which Identity?' }];
-      default: return (d.play && d.play.targets) || [];
-    }
-  }
-  canPlay(p, iid, { ignoreTargets = false } = {}) {
-    const s = this.s;
-    if (!this.canAct(p)) return false;
-    const P = this.P(p);
-    if (!P.hand.includes(iid)) return false;
-    const d = this.def(iid);
-    if (!d) return false;
-    if (s.phase === 'setup') {
-      if (d.type !== 'Zone') return false;
-    } else if (s.chain.length) {
-      if (!(['Action', 'Event'].includes(d.type) && d.play && d.play.timing === 'response')) return false;
-    } else {
-      const step = this.cardStep(d);
-      if (step && !this.stepOk(step)) return false;
-    }
-    if (d.type === 'Identity' && !this.summonTiles(p).length) return false;
-    if (d.type === 'Structure' && !this.structLanes(p).length) return false;
-    if (d.type === 'Zone' && !this.zoneLanes(p).length) return false;
-    if (d.play && d.play.condition && !d.play.condition(this, { p, card: iid })) return false;
-    if (ignoreTargets) return true;
-    return this.hasTargets(this.playSpecs(iid), { p, card: iid });
-  }
-  playableCards(p) { return this.P(p).hand.filter((iid) => this.canPlay(p, iid)); }
-  responseConsumables(p) {
-    return this.unitsOf(p).filter((u) => u.cons && this.consumableUsable(u, true));
-  }
-  hasResponse(p) {
-    if (this.P(p).eliminated) return false;
-    const saved = this.s.priority;
-    this.s.priority = p;
-    const any = this.P(p).hand.some((iid) => { const d = this.def(iid); return d && d.play && d.play.timing === 'response' && this.canPlay(p, iid); })
-      || this.responseConsumables(p).length > 0;
-    this.s.priority = saved;
-    return any;
-  }
-  canAttack(u) {
-    if (!u || u.state === 'done' || this.hasStatus(u, 'stasis') || this.hasStatus(u, 'noAttack')) return false;
-    return u.mp >= this.attackCost(u);
-  }
-  attackTargets(u, from = null) {
-    if (!this.canAttack(u)) return [];
-    const pos = from || u;
-    const rp = this.stat(u, 'rp', { position: pos });
-    const out = [];
-    for (const e of this.allUnits()) if (this.foe(e.owner, u.owner) && cheb(pos, e) <= rp) out.push(e.iid);
-    for (const st of Object.values(this.s.structs)) if (this.foe(st.owner, u.owner) && cheb(pos, st) <= rp) out.push(st.iid);
-    return out;
-  }
-  unitAbilities(u) {
-    const out = [];
-    const d = this.def(u.cardId);
-    if (d.unique && d.unique.active) out.push({ key: 'unique', ab: d.unique.active, name: d.unique.active.name || d.unique.name });
-    if (u.eq) { const e = this.def(u.eq); if (e.active) out.push({ key: 'equip', ab: e.active, name: e.active.name || e.name }); }
-    return out;
-  }
-  abilityUsable(u, k) {
-    if (!u || u.state === 'done' || this.hasStatus(u, 'stasis')) return false;
-    const entry = this.unitAbilities(u).find((a) => a.key === k);
-    if (!entry) return false;
-    if (entry.ab.oncePerTurn && this.usedThisTurn(u, 'abT_' + k)) return false;
-    if (u.mp < this.abilityCost(u, entry.ab)) return false;
-    if (entry.ab.condition && !entry.ab.condition(this, { p: u.owner, unit: u.iid })) return false;
-    return this.hasTargets(entry.ab.targets, { p: u.owner, unit: u.iid });
-  }
-  consumableUsable(u, asResponse = false) {
-    if (!u || !u.cons) return false;
-    const d = this.def(u.cons);
-    if (!d.use) return false;
-    if (asResponse && d.use.timing !== 'response') return false;
-    if (d.use.condition && !d.use.condition(this, { p: u.owner, unit: u.iid })) return false;
-    return this.hasTargets(d.use.targets, { p: u.owner, unit: u.iid, card: u.cons });
-  }
-
-  // =========================================================================
-  // Actions (the only way the outside world mutates the game)
-  // =========================================================================
-  act(p, a) {
-    this.events = [];
-    const s = this.s;
-    try {
-      if (s.phase === 'over') return this.fail('The match is over.');
-      if (a.type === 'concede') {
-        if (this.P(p).eliminated) return this.fail('Already out.');
-        this.log(`${this.P(p).name} concedes.`);
-        this.eliminate(p, 'conceded');
-        this.checkVictory();
-        if (s.winner === null) this.afterAction(p);
-        return this.ok();
-      }
-      if (a.type === 'setAutoRetaliate') { this.P(p).autoRetaliate = !!a.on; return this.ok(); }
-      if (!this.canAct(p)) return this.fail("It isn't your turn to act.");
-      if (s.phase === 'setup') {
-        if (a.type === 'play') return this.doPlay(p, a.iid, a.targets || []);
-        if (a.type === 'ready') return this.doReady(p);
-        return this.fail('During setup you may only place Zones in your Home Lanes.');
-      }
-      if (a.type === 'undo') return this.doUndo(p);
-      const snapshot = a.type === 'move' && !s.chain.length && !this.noUndo ? JSON.stringify({ ...s, undo: null }) : null;
-      let r;
-      switch (a.type) {
-        case 'pass': r = this.doPass(p); break;
-        case 'endTurn': r = this.doEndTurn(p, a.discard || []); break;
-        case 'nextStep': r = this.doNextStep(p); break;
-        case 'play': r = this.doPlay(p, a.iid, a.targets || []); break;
-        case 'move': r = this.doMove(p, a.unit, a.to); break;
-        case 'attack': r = this.doAttack(p, a.unit, a.target); break;
-        case 'ability': r = this.doAbility(p, a.unit, a.key || 'unique', a.targets || []); break;
-        case 'consume': r = this.doConsume(p, a.unit, a.targets || []); break;
-        case 'wait': r = this.doWait(p, a.unit); break;
-        default: return this.fail('Unknown action.');
-      }
-      if (r.ok) {
-        this.afterAction(p);
-        const clean = r.events.every((e) => UNDO_SAFE.has(e.t));
-        s.undo = snapshot && clean && s.winner === null ? snapshot : null;
-      }
-      return r;
-    } catch (err) {
-      console.error(err);
-      return this.fail('Engine error: ' + err.message);
-    }
-  }
-  // Eliminations can happen mid-turn; if the active player is knocked out, play passes on.
-  afterAction() {
-    const s = this.s;
-    this.checkEliminations();
-    if (s.winner !== null) return;
-    if (s.priority !== null && this.P(s.priority).eliminated) { s.priority = this.nextPlayer(s.priority); this.advancePriority(); }
-    if (this.P(s.active).eliminated && s.phase === 'play') {
-      s.chain = [];
-      s.priority = null;
-      this.startTurn(this.nextPlayer(s.active));
-    }
-  }
-  ok() { return { ok: true, events: this.events }; }
-  fail(err) { return { ok: false, error: err, events: [] }; }
-
-  // ---- setup ----------------------------------------------------------------
-  doReady(p) {
-    const s = this.s;
-    s.setupDone[p] = true;
-    this.emit({ t: 'ready', p });
-    const next = s.players.findIndex((_, i) => !s.setupDone[(s.first + i) % this.n] ) ;
-    if (next === -1) {
-      s.phase = 'play';
-      this.log('Setup complete — let the battle begin!');
-      this.startTurn(s.first);
-    } else {
-      s.active = (s.first + next) % this.n;
-      this.emit({ t: 'setupTurn', p: s.active });
-    }
-    return this.ok();
-  }
-
-  doUndo(p) {
-    const s = this.s;
-    if (!s.undo || s.active !== p) return this.fail('Nothing to undo.');
-    const prev = JSON.parse(s.undo);
-    for (const k of Object.keys(s)) delete s[k];
-    Object.assign(s, prev);
-    s.undo = null;
-    this.dirty();
-    this.emit({ t: 'undo' });
-    return this.ok();
-  }
-
-  advanceStep(to) {
-    const s = this.s;
-    if (STEP_INDEX[to] > STEP_INDEX[s.step]) {
-      if (STEP_INDEX[to] > STEP_INDEX.summon && s.activeUnit === null) {/* nothing */}
-      s.step = to;
-      this.emit({ t: 'step', step: to });
-    }
-  }
-  doNextStep(p) {
-    const s = this.s;
-    if (s.chain.length) return this.fail('Resolve the chain first.');
-    const i = STEP_INDEX[s.step];
-    if (i >= STEP_INDEX.combat) return this.fail('Use End Turn to finish.');
-    this.advanceStep(C.STEPS[i + 1]);
-    return this.ok();
-  }
-  doEndTurn(p, discard) {
-    if (this.s.chain.length) return this.fail('Resolve the chain first.');
-    this.endTurn(p, discard);
-    return this.ok();
-  }
-
-  doWait(p, uid) {
-    const u = this.unit(uid);
-    if (!u || u.owner !== p) return this.fail('Not your Identity.');
-    if (this.s.chain.length) return this.fail('Resolve the chain first.');
-    if (u.state === 'done') return this.fail('Already done.');
-    if (!this.stepOk('combat')) return this.fail('Too late in the turn.');
-    this.advanceStep('combat');
-    if (u.state === 'ready') this.beginActivation(u);
-    this.endActivation(u);
-    return this.ok();
-  }
-
-  doMove(p, uid, to) {
-    const u = this.unit(uid);
-    if (!u || u.owner !== p) return this.fail('Not your Identity.');
-    if (this.s.chain.length) return this.fail('Resolve the chain first.');
-    if (!to) return this.fail('No destination.');
-    if (!this.stepOk('combat')) return this.fail('Too late in the turn.');
-    if (this.hasStatus(u, 'stasis')) return this.fail('That Identity is held in Stasis.');
-    const normal = this.canMoveNormally(u);
-    if (!normal && u.freeSteps <= 0) return this.fail(u.state === 'done' ? 'That Identity has finished its activation.' : 'It has already moved or acted this turn.');
-    this.advanceStep('combat');
-    if (normal && u.state === 'ready') this.beginActivation(u);
-    const budget = this.moveBudget(u);
-    const r = this.reachable(u, budget).get(key(to.x, to.y));
-    if (!r) return this.fail('Cannot reach that tile.');
-    this.walk(u, r.path, r.cost);
-    return this.ok();
-  }
-
-  doAttack(p, uid, targetId) {
-    const u = this.unit(uid);
-    if (!u || u.owner !== p) return this.fail('Not your Identity.');
-    if (this.s.chain.length) return this.fail('Resolve the chain first.');
-    if (!this.stepOk('combat')) return this.fail('Too late in the turn.');
-    if (!this.attackTargets(u).includes(targetId)) return this.fail(this.canAttack(u) ? 'Target out of range.' : 'Not enough MP to attack.');
-    this.advanceStep('combat');
-    if (u.state === 'ready') this.beginActivation(u);
-    const cost = this.attackCost(u);
-    u.mp -= cost;
-    u.act.mpSpent += cost;
-    u.act.attacked = true;
-    u.act.attacks = (u.act.attacks || 0) + 1;
-    u.act.movedBeforeAttack = u.act.moved;
-    this.markActed(u);
-    const tgt = this.entity(targetId);
-    this.emit({ t: 'declare', unit: uid, target: targetId, cost });
-    this.log(`${this.def(u.cardId).name} attacks ${this.def(tgt.cardId).name}!`);
-    this.openChain({ kind: 'attack', p, unit: uid, target: targetId, mods: { reduce: 0 } });
-    if (this.s.units[uid] && u.mp === 0 && cost > 0) this.trigger('mpZero', { unit: uid });
-    return this.ok();
-  }
-
-  doAbility(p, uid, k, targets) {
-    const u = this.unit(uid);
-    if (!u || u.owner !== p) return this.fail('Not your Identity.');
-    if (this.s.chain.length) return this.fail('Resolve the chain first.');
-    if (!this.stepOk('combat')) return this.fail('Too late in the turn.');
-    if (!this.abilityUsable(u, k)) return this.fail('Ability not available.');
-    const entry = this.unitAbilities(u).find((a) => a.key === k);
-    const ab = entry.ab;
-    const ctx = { p, unit: uid, targets };
-    if (!this.checkTargets(ab.targets, targets, ctx)) return this.fail('Invalid target.');
-    this.advanceStep('combat');
-    if (u.state === 'ready') this.beginActivation(u);
-    const cost = this.abilityCost(u, ab);
-    u.mp -= cost;
-    u.act.mpSpent += cost;
-    u.act.ability = true;
-    this.markActed(u);
-    if (ab.oncePerTurn) this.once(u, 'abT_' + k);
-    const free = u.statuses.find((s) => s.kind === 'freeAbility');
-    if (free) u.statuses = u.statuses.filter((s) => s !== free);
-    this.emit({ t: 'ability', unit: uid, name: entry.name, cost, targets });
-    this.log(`${this.def(u.cardId).name} uses ${entry.name}!`);
-    for (const t of targets) {
-      const tu = this.unit(t);
-      if (tu && this.foe(tu.owner, p)) { tu.targetedSince = true; this.trigger('targeted', { unit: tu.iid, by: p, srcUnit: uid }); }
-    }
-    ab.resolve(this, ctx);
-    if (this.s.units[uid]) {
-      this.trigger('abilityUsed', { unit: uid, cost, targets, key: k });
-      if (u.mp === 0 && cost > 0) this.trigger('mpZero', { unit: uid });
-    }
-    return this.ok();
-  }
-
-  // Using an attached Consumable goes on the response sequence (Phase 1 §14.6).
-  doConsume(p, uid, targets) {
-    const s = this.s;
-    const u = this.unit(uid);
-    if (!u || u.owner !== p) return this.fail('Not your Identity.');
-    const responding = s.chain.length > 0;
-    if (!this.consumableUsable(u, responding)) return this.fail(responding ? 'That Consumable cannot be used as a response.' : 'No usable Consumable.');
-    if (!responding && !this.stepOk('combat')) return this.fail('Too late in the turn.');
-    const cid = u.cons;
-    const d = this.def(cid);
-    const ctx = { p, unit: uid, targets, card: cid };
-    if (!this.checkTargets(d.use.targets, targets, ctx)) return this.fail('Invalid target.');
-    if (!responding && d.use.timing !== 'response') this.advanceStep('combat');
-    u.cons = null;
-    this.dirty();
-    if (u.act) u.act.usedItem = true;
-    this.emit({ t: 'consume', unit: uid, cardId: this.s.inst[cid].cardId, name: d.name });
-    this.log(`${this.def(u.cardId).name} uses ${d.name}.`);
-    this.openChain({ kind: 'consume', p, unit: uid, card: cid, targets, cardId: this.s.inst[cid].cardId });
-    return this.ok();
-  }
-
-  doPlay(p, iid, targets) {
-    const s = this.s;
-    const P = this.P(p);
-    if (!this.canPlay(p, iid, { ignoreTargets: true })) return this.fail(this.whyNot(p, iid));
-    const d = this.def(iid);
-    const specs = this.playSpecs(iid);
-    const ctx = { p, card: iid, targets };
-    if (!this.checkTargets(specs, targets, ctx)) return this.fail('Invalid target.');
-    const step = this.cardStep(d);
-    if (step && s.phase === 'play') this.advanceStep(step);
+  attachFromHand(p, u, type) {
+    const P = this.s.players[p];
+    const slot = type === 'Equipment' ? 'eq' : 'cons';
+    if (u[slot] || (u.token && type === 'Equipment')) return false;
+    const iid = P.hand.find((x) => this.def(this.s.inst[x].cardId).type === type);
+    if (!iid) return false;
     P.hand.splice(P.hand.indexOf(iid), 1);
-    s.stats[p].cards++;
-    this.emit({ t: 'play', p, iid, cardId: this.s.inst[iid].cardId, targets });
-    this.trigger('cardPlayed', { p, card: iid, type: d.type });
-    switch (d.type) {
-      case 'Zone': this.placeZone(p, iid, targets[0]); break;
-      case 'Structure': this.placeStruct(p, iid, targets[0]); break;
-      case 'Identity': this.summon(p, iid, targets[0], this.structForSummon(p, targets[0])); break;
-      case 'Equipment': this.attachEquip(p, iid, targets[0]); break;
-      case 'Consumable': this.attachCons(p, iid, targets[0]); break;
-      default:
-        this.log(`${P.name} plays ${d.name}.`);
-        for (const t of targets) {
-          const tu = this.unit(t);
-          if (tu && this.foe(tu.owner, p)) { tu.targetedSince = true; this.trigger('targeted', { unit: tu.iid, by: p, card: iid }); }
-        }
-        this.openChain({ kind: 'card', p, iid, targets, cardId: this.s.inst[iid].cardId });
+    u[slot] = iid;
+    this.setZone(iid, 'attached');
+    this.dirty();
+    this.emit({ t: 'attach', unit: u.iid, cardId: this.s.inst[iid].cardId, p, slot });
+    this.log(`${P.name} attaches ${this.cname(this.s.inst[iid].cardId)} to ${this.cname(u)}.`);
+    return true;
+  }
+  detach(u, slot) {
+    for (const k of slot === 'any' ? ['eq', 'cons'] : [slot]) {
+      if (!u[k]) continue;
+      const iid = u[k];
+      const cid = this.s.inst[iid] && this.s.inst[iid].cardId;
+      u[k] = null;
+      this.toDiscard(iid);
+      this.emit({ t: 'detach', unit: u.iid, cardId: cid });
+      this.log(`${this.cname(u)} loses ${cid ? this.cname(cid) : 'an attachment'}.`);
+      this.fire('detach', { unit: u.iid, slot: k });
     }
-    return this.ok();
+    this.dirty();
+  }
+  removeUnit(u, how) {
+    for (const k of ['eq', 'cons']) if (u[k]) { this.toDiscard(u[k]); u[k] = null; }
+    delete this.s.units[u.iid];
+    if (this.s.activeUnit === u.iid) this.s.activeUnit = null;
+    if (how === 'hand') {
+      const P = this.s.players[u.owner];
+      if (u.token) delete this.s.inst[u.iid];
+      else if (P.hand.length < C.HAND_SIZE) { P.hand.push(u.iid); this.setZone(u.iid, 'hand'); } else this.toDiscard(u.iid);
+    } else if (how === 'discard') this.toDiscard(u.iid);
+    else if (u.token) delete this.s.inst[u.iid];
+    else this.setZone(u.iid, 'removed');
+    this.dirty();
+  }
+  bounce(u) {
+    this.log(`${this.cname(u)} returns to ${this.pname(u.owner)}'s hand.`);
+    this.emit({ t: 'bounce', unit: u.iid, cardId: u.cardId });
+    this.removeUnit(u, 'hand');
+  }
+  defeat(u) {
+    const snapshot = { ...u, mods: [], kind: 'unit' };
+    const killer = u.lastHitBy && this.unit(u.lastHitBy);
+    this.log(`${this.cname(u)} is defeated.`, 'combat');
+    this.emit({ t: 'defeat', unit: u.iid, cardId: u.cardId, x: u.x, y: u.y, p: u.owner, token: !!u.token });
+    this.s.stats[u.owner].losses++;
+    if (killer && this.foes(killer.owner, u.owner)) { this.s.stats[killer.owner].kills++; this.contrib(killer.owner, killer.cardId); }
+    else if (u.lastHitP != null && this.foes(u.lastHitP, u.owner)) this.s.stats[u.lastHitP].kills++;
+    // Collect on-defeat triggers while the Identity (and its attachments) are still present;
+    // they resolve afterwards against a snapshot of its last known state.
+    this.fire('defeat', { unit: u.iid, snapshot, killer: killer ? killer.iid : null, owner: u.owner });
+    this.removeUnit(u, 'discard');
+    if (killer) this.fire('kill', { unit: killer.iid, victim: u.iid });
+  }
+  destroyStruct(st) {
+    const lane = this.s.lanes[st.lane];
+    const P = this.s.players[st.owner];
+    this.log(`${this.cname(st)} is destroyed!`, 'territory');
+    this.emit({ t: 'destroy', struct: st.iid, cardId: st.cardId, x: st.x, y: st.y, p: st.owner, lane: st.lane });
+    if (st.lastHitP != null && this.foes(st.lastHitP, st.owner)) this.s.stats[st.lastHitP].structKills++;
+    this.fire('destroy', { struct: st.iid, iid: st.iid, p: st.owner, byP: st.lastHitP, snapshot: { ...st, mods: [] } });
+    for (const u of this.housed(st)) { u.house = null; u.unhousedAt = ++this.s.seq; }
+    delete this.s.structs[st.iid];
+    this.toDiscard(st.iid);
+    if (lane) {
+      lane.struct = null;
+      lane.destroyedTurn = this.s.turn;
+      // The defender receives their next full personal turn to rebuild (GDD 18.26).
+      lane.protect = { defender: st.owner, untilCompleted: P.turnsStarted + 1 };
+    }
+    this.dirty();
+  }
+  settleDefeats() {
+    for (let guard = 0; guard < 100; guard++) {
+      const deadU = this.allUnits().filter((u) => this.curBp(u) <= 0);
+      const deadS = this.allStructs().filter((x) => this.curBp(x) <= 0);
+      if (!deadU.length && !deadS.length) break;
+      for (const u of deadU) if (!this.gone(u)) this.defeat(u);
+      for (const st of deadS) if (!this.gone(st)) this.destroyStruct(st);
+    }
+    this.rehouse();
+  }
+
+  // ---- housing (GDD 18.9 / 18.26): fully automatic --------------------------------------------------
+  rehouse() {
+    for (const P of this.s.players) {
+      if (!P.alive) continue;
+      const structs = this.structsOf(P.idx).sort((a, b) => a.builtSeq - b.builtSeq);
+      for (const st of structs) {
+        const cap = this.capacity(st);
+        const list = this.housed(st).sort((a, b) => b.assignedAt - a.assignedAt);
+        while (list.length > cap) { const u = list.shift(); u.house = null; u.unhousedAt = ++this.s.seq; this.dirty(); }
+      }
+      const unhoused = this.unitsOf(P.idx).filter((u) => !u.token && !u.house)
+        .sort((a, b) => (a.unhousedAt ?? 0) - (b.unhousedAt ?? 0) || a.bornAt - b.bornAt || (a.iid < b.iid ? -1 : 1));
+      for (const u of unhoused) {
+        const free = structs.filter((st) => !this.gone(st) && this.housed(st).length < this.capacity(st));
+        if (!free.length) break;
+        const lane = this.laneOf(u);
+        free.sort((a, b) => (a.lane === lane ? 0 : 1) - (b.lane === lane ? 0 : 1) || cheb(a, u) - cheb(b, u) || a.builtSeq - b.builtSeq || (a.iid < b.iid ? -1 : 1));
+        const st = free[0];
+        u.house = st.iid; u.assignedAt = ++this.s.seq; u.unhousedAt = null;
+        this.dirty();
+        this.emit({ t: 'rehouse', unit: u.iid, struct: st.iid });
+        this.log(`${this.cname(u)} is rehoused at ${this.cname(st)}.`, 'territory');
+      }
+    }
+  }
+
+  // ---- stack & responses (GDD 18.14 / 18.25) -------------------------------------------------------
+  pushStack(item) {
+    item.id = 'k' + ++this.s.seq;
+    this.s.stack.push(item);
+    this.dirty();
+    this.emit({ t: 'stack', item: { ...item } });
+    return item;
+  }
+  openWindow(from) {
+    this.s.prio = { p: this.nextAlive(from), passes: 0 };
+    this.dirty();
+    this.emit({ t: 'priority', p: this.s.prio.p });
+  }
+  nextAlive(p) {
+    const n = this.s.players.length;
+    for (let i = 1; i <= n; i++) { const q = (p + i) % n; if (this.s.players[q].alive) return q; }
+    return p;
+  }
+  negateStack(idx, ctx) {
+    const it = this.s.stack[idx];
+    if (!it) return;
+    it.negated = true;
+    this.log(`${this.pname(ctx.p)} cancels ${this.stackLabel(it)}.`, 'response');
+    this.emit({ t: 'negate', id: it.id });
+    this.dirty();
+  }
+  stackLabel(it) {
+    if (it.kind === 'attack') return `${this.cname(it.cardId)}'s attack`;
+    if (it.kind === 'ability') return it.name;
+    if (it.cardId) return this.def(it.cardId).name;
+    return 'an effect';
+  }
+  resolveStack() {
+    this.s.prio = null;
+    let guard = 0;
+    // Resolve newest to oldest without new voluntary windows between effects.
+    while (this.s.stack.length && !this.s.over) {
+      if (++guard > C.STACK_LOOP_GUARD) { this.noContest('Response stack failed to terminate.'); return; }
+      const it = this.s.stack.pop();
+      this.dirty();
+      this.resolveItem(it);
+      this.settleDefeats();
+    }
+    this.flushTriggers();
+    this.checkpoint();
+  }
+  resolveItem(it) {
+    this.emit({ t: 'resolve', id: it.id, kind: it.kind, negated: !!it.negated });
+    if (it.kind === 'attack') this.resolveAttack(it);
+    else if (it.kind === 'ability') this.resolveAbility(it);
+    else if (it.kind === 'card') this.resolveCard(it);
+    else if (it.kind === 'consume') this.resolveConsume(it);
+  }
+
+  // ---- combat ------------------------------------------------------------------------------------------
+  attackBonus(att, tgt, consume) {
+    let n = 0;
+    for (const { fx, src, key } of this.staticFx('attack')) {
+      if (fx.vsStruct && tgt.kind !== 'struct') continue;
+      if (!this.fxApplies(fx, src, att, tgt)) continue;
+      const fk = key + ':' + att.iid;
+      if (fx.first) { if (this.firstUsed(fk)) continue; if (consume) this.useFirst(fk); }
+      n += fx.n || 0;
+    }
+    for (const m of att.mods) if (m.k === 'nextAttack') n += (m.n || 0) + (tgt.kind === 'struct' ? m.vsStruct || 0 : 0);
+    for (const m of tgt.mods || []) if (m.k === 'mark') n += m.n || 0;
+    return n;
+  }
+  attackDamage(att, tgt, consume = false) { return Math.max(0, this.stat(att, 'sp') + this.attackBonus(att, tgt, consume)); }
+  retaliationCost(def, consume = false) {
+    let n = C.RETALIATION_COST;
+    for (const { fx, src, key } of this.staticFx('retalCost')) {
+      if (!this.fxApplies(fx, src, def)) continue;
+      const fk = key + ':' + def.iid;
+      if (fx.first) { if (this.firstUsed(fk)) continue; if (consume) this.useFirst(fk); }
+      n += fx.n || 0;
+    }
+    return Math.max(0, n);
+  }
+  canRetaliate(def, att) {
+    if (!def || def.kind !== 'unit' || this.gone(def) || this.doomed(def)) return false;
+    if (this.hasMod(def, 'stun')) return false;
+    if (this.hasMod(att, 'unanswerable')) return false;
+    for (const { fx, src } of this.staticFx('noRetal')) if (this.fxApplies(fx, src, att)) return false;
+    if (cheb(def, att) > this.stat(def, 'rp')) return false;
+    return this.curMp(def) >= this.retaliationCost(def);
+  }
+  resolveAttack(it) {
+    const att = this.unit(it.unit);
+    const def = this.entityRef(it.target);
+    if (it.negated) { this.log('The attack is cancelled; its MP stays spent.', 'combat'); return; }
+    if (!att || this.doomed(att)) { this.log('The attack fails: the attacker is gone.', 'combat'); return; }
+    if (!def || this.doomed(def)) { this.log('The attack fails: the target is gone.', 'combat'); this.emit({ t: 'miss', unit: att.iid }); return; }
+    if (cheb(att, def) > this.stat(att, 'rp')) {
+      this.log(`${this.cname(att)}'s attack misses: the target is out of Range.`, 'combat');
+      this.emit({ t: 'miss', unit: att.iid, target: refOf(def) });
+      return;
+    }
+    const A = this.attackDamage(att, def, true);
+    const splash = (it.splash || 0) + att.mods.filter((m) => m.k === 'nextAttack').reduce((n, m) => n + (m.splash || 0), 0);
+    att.mods = att.mods.filter((m) => m.k !== 'nextAttack');
+    const retal = !!it.retaliate && def.kind === 'unit' && cheb(def, att) <= this.stat(def, 'rp') && !this.hasMod(def, 'stun');
+    const R = retal ? Math.max(0, this.stat(def, 'sp') + (att.mods || []).filter((m) => m.k === 'mark').reduce((n, m) => n + m.n, 0)) : 0;
+    this.emit({ t: 'strike', unit: att.iid, target: refOf(def), amount: A, retaliation: retal ? R : null });
+    if (def.kind === 'unit') { if (def.atkTurn !== this.s.turn) { def.atkTurn = this.s.turn; def.atkBy = []; } def.atkBy.push(att.iid); }
+    // Simultaneous exchange: both outcomes computed above, applied together, defeat evaluated after.
+    const ranged = cheb(att, def) >= 2;
+    const dealt = this.damage(def, A, { p: att.owner, source: att.iid, kind: 'attack', ranged });
+    if (retal) {
+      const back = this.damage(att, R, { p: def.owner, source: def.iid, kind: 'retaliation', ranged });
+      this.s.stats[def.owner].retaliations++;
+      this.contrib(def.owner, def.cardId);
+      this.log(`${this.cname(att)} deals ${dealt}; ${this.cname(def)} retaliates for ${back}.`, 'combat');
+    } else {
+      this.log(`${this.cname(att)} deals ${dealt} to ${this.cname(def)}.`, 'combat');
+      if (it.retaliate) this.log(`${this.cname(def)}'s retaliation fails.`, 'combat');
+    }
+    if (splash) for (const e of this.adjacentUnits(def)) if (this.foes(e.owner, att.owner)) this.damage(e, splash, { p: att.owner, source: att.iid, kind: 'effect' });
+    this.fire('attackDone', { unit: att.iid, target: def.iid, kind: 'attack' });
+  }
+  resolveAbility(it) {
+    const u = this.unit(it.unit);
+    if (it.negated) { this.log(`${it.name} is cancelled; its MP stays spent.`, 'response'); return; }
+    if (!u || this.doomed(u)) { this.log(`${it.name} fails: its source is gone.`); return; }
+    const ab = this.abilityByKey(u, it.key);
+    if (!ab) return;
+    const targets = this.liveTargets(it.targets, ab.targets, { p: it.p, self: u });
+    if ((ab.targets || []).length && targets.every((t) => t == null)) { this.log(`${ab.name} fails: no legal targets remain.`); return; }
+    const ctx = { p: it.p, self: u, targets, kind: 'ability', name: ab.name, cardId: u.cardId };
+    this.emit({ t: 'abilityFx', unit: u.iid, name: ab.name, targets: it.targets, recipe: ab.recipe || null });
+    FX.runOps(this, ab.ops || [], ctx);
+    this.s.stats[it.p].abilities++;
+    this.contrib(it.p, u.cardId);
+    this.fire('ability', { unit: u.iid, targets: it.targets, cost: it.cost, kind: 'ability' });
+  }
+  liveTargets(targets, specs, ctx) {
+    return (targets || []).map((t, i) => {
+      if (!t) return null;
+      if (t.u != null || t.s != null) {
+        const e = this.entityRef(t);
+        if (!e || this.doomed(e)) return null;
+        const sp = specs && specs[i] && FX.spec(specs[i]);
+        if (sp && sp.range != null && ctx.self) {
+          const R = sp.range === 'rp' ? this.stat(ctx.self, 'rp') + this.abilityRangeBonus(ctx.self) : sp.range + this.abilityRangeBonus(ctx.self);
+          if (cheb(ctx.self, e) > R) return null;
+        }
+        return t;
+      }
+      if (t.x != null && this.occupied(t.x, t.y)) return null;
+      return t;
+    });
+  }
+  resolveCard(it) {
+    const d = this.def(it.cardId);
+    if (it.negated) { this.toDiscard(it.card); this.log(`${d.name} is cancelled.`, 'response'); return; }
+    const play = d.play || {};
+    const targets = this.liveTargets(it.targets, play.targets, { p: it.p });
+    if ((play.targets || []).length && targets.every((t) => t == null)) { this.toDiscard(it.card); this.log(`${d.name} fails: no legal targets remain.`); return; }
+    const ctx = { p: it.p, self: null, targets, kind: d.type === 'Event' ? 'event' : 'action', name: d.name, cardId: d.id, lane: targets[0] && targets[0].lane };
+    this.emit({ t: 'cardFx', p: it.p, cardId: d.id, targets: it.targets, type: d.type });
+    FX.runOps(this, play.ops || [], ctx);
+    if (d.type === 'Event' && play.duration) {
+      this.s.events.push({ iid: it.card, cardId: d.id, owner: it.p, expire: FX.expiry(this, play.duration, ctx, null), since: this.s.turn });
+      this.setZone(it.card, 'field');
+      this.log(`${d.name} takes hold${FX.durText(play.duration)}.`, 'event');
+    } else this.toDiscard(it.card);
+    this.s.stats[it.p][d.type === 'Event' ? 'events' : 'actions']++;
+    this.useCard(it.p, d.id);
+    this.dirty();
+    this.fire('play', { p: it.p, cardId: d.id, type: d.type });
+  }
+  resolveConsume(it) {
+    const d = this.def(it.cardId);
+    const u = this.unit(it.unit);
+    if (it.negated) { this.toDiscard(it.card); this.log(`${d.name} is cancelled.`, 'response'); return; }
+    if (!u || this.doomed(u)) { this.toDiscard(it.card); this.log(`${d.name} fizzles.`); return; }
+    const use = d.use || {};
+    const ctx = { p: it.p, self: u, bearer: u, targets: this.liveTargets(it.targets, use.targets, { p: it.p, self: u }), kind: 'consumable', name: d.name, cardId: d.id };
+    this.emit({ t: 'consumeFx', unit: u.iid, cardId: d.id, targets: it.targets });
+    FX.runOps(this, use.ops || [], ctx);
+    this.toDiscard(it.card);
+    this.s.stats[it.p].consumables++;
+    this.useCard(it.p, d.id);
+    this.fire('consume', { unit: u.iid, cardId: d.id, kind: 'consumable' });
+  }
+
+  // ---- abilities ------------------------------------------------------------------------------------------
+  abilityList(u) {
+    const d = this.def(u.cardId);
+    const out = [];
+    (d.abilities || []).forEach((ab, i) => { if (ab.kind === 'active') out.push({ key: 'a' + i, ab, from: d.id }); });
+    if (u.eq) {
+      const ed = this.def(this.s.inst[u.eq].cardId);
+      (ed.abilities || []).forEach((ab, i) => { if (ab.kind === 'active') out.push({ key: 'e' + i, ab, from: ed.id }); });
+    }
+    return out;
+  }
+  abilityByKey(u, key) { const e = this.abilityList(u).find((x) => x.key === key); return e ? e.ab : null; }
+  abilityRangeBonus(u) {
+    if (!u || u.kind !== 'unit' || u.snapshot) return 0;
+    let n = 0;
+    for (const { fx, src } of this.staticFx('rangeBonus')) if (this.fxApplies(fx, src, u)) n += fx.n || 0;
+    return n;
+  }
+  abilityCost(u, ab, consume = false) {
+    let n = ab.cost || 0;
+    for (const { fx, src, key } of this.staticFx('cost')) {
+      if (!this.fxApplies(fx, src, u)) continue;
+      const fk = key + ':' + u.iid;
+      if (fx.first) { if (this.firstUsed(fk)) continue; if (consume) this.useFirst(fk); }
+      n += fx.n || 0;
+    }
+    const disc = u.mods.find((m) => m.k === 'discount');
+    if (disc) { n -= disc.n; if (consume) { disc.uses = (disc.uses || 1) - 1; if (disc.uses <= 0) this.removeMods(u, (m) => m === disc); } }
+    return Math.max(0, n);
+  }
+
+  // ---- turn flow (GDD 18.6 / 18.27) ----------------------------------------------------------------------------
+  startTurn(p) {
+    const s = this.s;
+    const P = s.players[p];
+    s.turn++;
+    if (p === s.first || s.round === 0) s.round++;
+    s.active = p;
+    s.phase = 'draw';
+    s.activeUnit = null;
+    P.turnsStarted++;
+    P.actedThisTurn = false;
+    this.expire((ex) => ex.at === 'turnStart' && ex.p === p && P.turnsStarted >= ex.n);
+    for (const Q of s.players) Q.survival = Q.survival.filter((sv) => !(sv.expire && sv.expire.at === 'turnStart' && sv.expire.p === p && P.turnsStarted >= sv.expire.n));
+    const keep = [];
+    for (const ev of s.events) {
+      if (ev.expire && ev.expire.at === 'turnStart' && ev.expire.p === p && P.turnsStarted >= ev.expire.n) {
+        this.toDiscard(ev.iid);
+        this.log(`${this.def(ev.cardId).name} ends.`, 'event');
+        this.emit({ t: 'eventEnd', cardId: ev.cardId });
+      } else keep.push(ev);
+    }
+    s.events = keep;
+    for (const u of this.unitsOf(p)) {
+      u.actState = 'ready'; u.moved = false; u.combat = false; u.apUsed = 0; u.actMoved = 0; u.actSpent = 0;
+      u.mpSpent = 0; // MP refreshes at the controller's turn start; BP damage persists.
+    }
+    this.dirty();
+    this.log(`— Turn ${s.turn} · ${P.name} —`, 'turn');
+    this.emit({ t: 'turn', p, turn: s.turn, round: s.round });
+    this.fire('turnStart', { p });
+    this.flushTriggers();
+    this.checkpoint();
+    if (s.over) return;
+    if (!P.alive) { this.startTurn(this.nextAlive(p)); return; }
+    const need = C.HAND_SIZE - P.hand.length;
+    if (need > 0) this.draw(p, need);
+    s.phase = 'zone';
+    this.emit({ t: 'phase', phase: 'zone', p });
+  }
+  setPhase(ph) {
+    const s = this.s;
+    if (PHASE_INDEX[ph] <= PHASE_INDEX[s.phase]) return;
+    if (PHASE_INDEX[s.phase] <= PHASE_INDEX.build && PHASE_INDEX[ph] > PHASE_INDEX.build) {
+      // The player has now had a Build Phase opportunity for every Zone they control.
+      for (const l of Object.values(s.lanes)) if (l.zone && l.zone.owner === s.active) l.zone.buildOpp = true;
+    }
+    s.phase = ph;
+    this.dirty();
+    this.emit({ t: 'phase', phase: ph, p: s.active });
+  }
+  beginActivation(u) {
+    const cur = this.s.activeUnit && this.unit(this.s.activeUnit);
+    if (cur && cur !== u) this.finishActivation(cur);
+    if (u.actState === 'active') return;
+    u.actState = 'active';
+    u.actCount++;
+    u.actMoved = 0;
+    u.actSpent = 0;
+    this.s.activeUnit = u.iid;
+    this.dirty();
+    this.emit({ t: 'actStart', unit: u.iid });
+    this.fire('actStart', { unit: u.iid });
+    this.flushTriggers();
+    this.settleDefeats();
+  }
+  finishActivation(u) {
+    if (!u || u.actState !== 'active') return;
+    u.actState = 'done';
+    u.lastActMoved = (u.actMoved || 0) > 0;
+    u.enemyTargeted = false;
+    if (this.s.activeUnit === u.iid) this.s.activeUnit = null;
+    const started = this.s.players[u.owner].turnsStarted;
+    this.removeMods(u, (m) => m.expire && m.expire.at === 'act' && started >= m.expire.n);
+    this.dirty();
+    this.emit({ t: 'actEnd', unit: u.iid });
+    this.fire('actEnd', { unit: u.iid, moved: (u.actMoved || 0) > 0 });
+    this.flushTriggers();
+    this.settleDefeats();
+  }
+  endTurn(p, discard = [], timeout = false) {
+    const s = this.s;
+    const P = s.players[p];
+    const cur = s.activeUnit && this.unit(s.activeUnit);
+    if (cur) this.finishActivation(cur);
+    this.setPhase('end');
+    for (const iid of discard) {
+      const i = P.hand.indexOf(iid);
+      if (i >= 0) { P.hand.splice(i, 1); this.toDiscard(iid); }
+    }
+    if (discard.length) { this.log(`${P.name} discards ${discard.length} card${discard.length === 1 ? '' : 's'}.`); this.emit({ t: 'flush', p, n: discard.length }); }
+    this.fire('turnEnd', { p });
+    this.flushTriggers();
+    this.settleDefeats();
+    this.expire((ex) => (ex.at === 'turnEnd' && ex.turn <= s.turn) || (ex.at === 'act' && ex.p === p && P.turnsStarted >= ex.n));
+    for (const u of this.unitsOf(p)) if (u.steps && u.stepsUntil <= P.turnsStarted) u.steps = 0;
+    P.turnsCompleted++;
+    if (timeout && !P.actedThisTurn) P.inactiveStreak++;
+    else if (P.actedThisTurn) P.inactiveStreak = 0;
+    this.dirty();
+    this.emit({ t: 'turnEnd', p });
+    if (P.inactiveStreak >= C.FORFEIT_INACTIVE_TURNS) {
+      this.log(`${P.name} has been inactive for two full turns and forfeits.`, 'elim');
+      this.eliminate(p, 'forfeit');
+    }
+    this.checkpoint();
+    if (s.over) return;
+    this.startTurn(this.nextAlive(p));
+  }
+
+  // ---- elimination & victory (GDD 18.16 / 18.28) ------------------------------------------------------------
+  survives(p) {
+    const P = this.s.players[p];
+    if (this.unitsOf(p).length || this.structsOf(p).length) return true;
+    if (P.survival.length) return true; // an Event keeps this player active
+    if (!P.established && P.turnsCompleted < C.OPENING_PROTECTION_TURNS) return true; // opening protection
+    return false;
+  }
+  checkpoint() {
+    const s = this.s;
+    if (s.over || s.stack.length || s.pending) return;
+    this.settleDefeats();
+    const out = [];
+    for (const P of s.players) if (P.alive && !this.survives(P.idx)) out.push(P.idx);
+    for (const p of out) this.eliminate(p, 'eliminated');
+    this.checkVictory(out);
+  }
+  eliminate(p, why) {
+    const s = this.s;
+    const P = s.players[p];
+    if (!P.alive) return;
+    P.alive = false;
+    P.elimTurn = s.turn;
+    P.elimReason = why;
+    // System cleanup — not combat destruction, so no defeat/destruction triggers.
+    for (const l of Object.values(s.lanes)) if (l.zone && l.zone.owner === p) { this.toDiscard(l.zone.iid); l.zone = null; l.protect = null; }
+    for (const u of this.unitsOf(p)) this.removeUnit(u, 'removed');
+    for (const st of this.structsOf(p)) { const l = s.lanes[st.lane]; if (l) l.struct = null; delete s.structs[st.iid]; this.setZone(st.iid, 'removed'); }
+    P.survival = [];
+    if (s.prio && s.prio.p === p) s.prio.p = this.nextAlive(p);
+    this.dirty();
+    this.log(`${P.name} is ${why === 'surrender' ? 'out (surrendered)' : why === 'forfeit' ? 'out (forfeit)' : 'eliminated'}.`, 'elim');
+    this.emit({ t: 'eliminate', p, why });
+  }
+  checkVictory(justOut = []) {
+    const s = this.s;
+    if (s.over) return;
+    const alive = s.players.filter((P) => P.alive);
+    const teams = [...new Set(alive.map((P) => P.team))];
+    if (teams.length > 1) return;
+    s.over = true;
+    s.phase = 'over';
+    if (teams.length === 1) {
+      const team = teams[0];
+      s.result = { draw: false, team, winners: s.players.filter((P) => P.team === team).map((P) => P.idx), reason: 'elimination' };
+      this.log(`${s.result.winners.map((i) => s.players[i].name).join(' & ')} win${s.result.winners.length === 1 ? 's' : ''}!`, 'over');
+    } else {
+      s.result = { draw: true, team: null, winners: [], drawWith: justOut.length ? justOut : s.players.map((P) => P.idx), reason: 'simultaneous elimination' };
+      this.log('The match ends in a draw.', 'over');
+    }
+    this.placements();
+    this.dirty();
+    this.emit({ t: 'over', result: s.result });
+  }
+  placements() {
+    const s = this.s;
+    const ranked = [...s.players].sort((a, b) => {
+      const aw = s.result.winners.includes(a.idx) ? 1 : 0, bw = s.result.winners.includes(b.idx) ? 1 : 0;
+      if (aw !== bw) return bw - aw;
+      return (b.elimTurn || 1e9) - (a.elimTurn || 1e9);
+    });
+    ranked.forEach((P, i) => { P.place = i + 1; });
+  }
+  noContest(reason) {
+    const s = this.s;
+    if (s.over) return;
+    s.over = true;
+    s.phase = 'over';
+    s.result = { draw: false, noContest: true, team: null, winners: [], reason };
+    this.log(`Technical no-contest: ${reason}`, 'over');
+    this.emit({ t: 'over', result: s.result });
+  }
+
+  // ---- decisions (for hosts: timers, AI, UI) -----------------------------------------------------------------
+  decision() {
+    const s = this.s;
+    if (s.over) return null;
+    if (s.pending) return { p: s.pending.p, kind: s.pending.kind };
+    if (s.prio) return { p: s.prio.p, kind: 'response' };
+    return { p: s.active, kind: 'turn', phase: s.phase };
+  }
+
+  // ===================================================================================================
+  // Commands (GDD 18.7). act(p, cmd) -> { ok, code?, msg? }. Illegal commands cost nothing.
+  // ===================================================================================================
+  act(p, cmd) {
+    const s = this.s;
+    if (s.over) return no('over', 'The match is over.');
+    if (cmd.id) {
+      const seen = s.cmdSeen.find((c) => c.id === cmd.id);
+      if (seen) return { ...seen.res, duplicate: true }; // already processed: return the original result
+    }
+    let res;
+    try {
+      res = this.dispatch(p, cmd);
+    } catch (err) {
+      res = no('error', err.message);
+      this.log(`Rules error: ${err.message}`, 'error');
+      if (typeof process !== 'undefined' && process.env && process.env.RULES_DEBUG) console.error(err);
+    }
+    if (res.ok) {
+      s.actionSeq++;
+      if (cmd.t !== 'timeout' && s.players[p]) s.players[p].actedThisTurn = true;
+    }
+    if (cmd.id) { s.cmdSeen.push({ id: cmd.id, res }); if (s.cmdSeen.length > 200) s.cmdSeen.shift(); }
+    return res;
+  }
+  dispatch(p, cmd) {
+    const s = this.s;
+    if (cmd.t === 'surrender') return this.cmdSurrender(p);
+    if (!s.players[p] || !s.players[p].alive) return no('out', 'You are no longer in this match.');
+    if (cmd.t === 'retaliate') return this.cmdRetaliate(p, !!cmd.yes);
+    if (s.pending) return no('pending', `Waiting for ${this.pname(s.pending.p)} to decide on retaliation.`);
+    if (cmd.t === 'pass') return this.cmdPass(p);
+    if (s.prio) {
+      if (s.prio.p !== p) return no('priority', `${this.pname(s.prio.p)} has priority.`);
+      if (cmd.t === 'play') return this.cmdPlay(p, cmd.card, cmd.targets || [], true);
+      if (cmd.t === 'consume') return this.cmdConsume(p, cmd.unit, cmd.targets || [], true);
+      if (cmd.t === 'ability') return this.cmdAbility(p, cmd.unit, cmd.key, cmd.targets || [], true);
+      return no('response', 'Only responses or Pass are possible right now.');
+    }
+    if (cmd.t === 'timeout') return this.cmdTimeout(p);
+    if (s.active !== p) return no('turn', `It is ${this.pname(s.active)}'s turn.`);
+    switch (cmd.t) {
+      case 'advance': return this.cmdAdvance(cmd.to);
+      case 'zone': return this.cmdZone(p, cmd.card, cmd.lane);
+      case 'build': return this.cmdBuild(p, cmd.card, cmd.tile);
+      case 'summon': return this.cmdSummon(p, cmd.card, cmd.struct, cmd.tile);
+      case 'attach': return this.cmdAttach(p, cmd.card, cmd.unit);
+      case 'move': return this.cmdMove(p, cmd.unit, cmd.to, cmd.path);
+      case 'step': return this.cmdStep(p, cmd.unit, cmd.to);
+      case 'attack': return this.cmdAttack(p, cmd.unit, cmd.target);
+      case 'ability': return this.cmdAbility(p, cmd.unit, cmd.key, cmd.targets || [], false);
+      case 'consume': return this.cmdConsume(p, cmd.unit, cmd.targets || [], false);
+      case 'play': return this.cmdPlay(p, cmd.card, cmd.targets || [], false);
+      case 'finish': return this.cmdFinish(p, cmd.unit);
+      case 'endTurn': return this.cmdEndTurn(p, cmd.discard || []);
+      default: return no('unknown', 'Unknown command.');
+    }
+  }
+  handCard(p, iid, type) {
+    const P = this.s.players[p];
+    if (!P.hand.includes(iid)) return [null, no('card', 'That card is not in your hand.')];
+    const d = this.def(this.s.inst[iid].cardId);
+    if (type && d.type !== type) return [null, no('type', `That is not ${/^[AEIOU]/.test(type) ? 'an' : 'a'} ${type} card.`)];
+    return [d, null];
+  }
+  phaseOk(ph) {
+    if (PHASE_INDEX[this.s.phase] > PHASE_INDEX[ph]) return no('phase', `The ${C.PHASE_NAMES[ph]} Phase has passed this turn.`);
+    return null;
+  }
+  removeFromHand(p, iid) { const P = this.s.players[p]; P.hand.splice(P.hand.indexOf(iid), 1); this.dirty(); }
+
+  cmdAdvance(to) {
+    const cur = PHASE_INDEX[this.s.phase];
+    const target = to && PHASE_INDEX[to] != null ? to : C.PHASES[cur + 1];
+    if (!target || PHASE_INDEX[target] <= cur) return no('phase', 'You cannot return to an earlier phase.');
+    if (target === 'end') { const u = this.s.activeUnit && this.unit(this.s.activeUnit); if (u) this.finishActivation(u); }
+    this.setPhase(target);
+    return ok();
+  }
+
+  // ---- Zone (GDD 18.8 / 18.26) ----
+  zoneCheck(p, laneId) {
+    const s = this.s;
+    const lane = s.lanes[laneId];
+    if (!lane) return no('lane', 'There is no Lane there (the Void and inactive arms cannot be claimed).');
+    const P = s.players[p];
+    const presence = this.unitsInLane(laneId).some((u) => u.owner === p);
+    if (!lane.zone) {
+      if (lane.homeOf === p && P.turnsStarted <= C.HOME_ZONE_EXCEPTION_TURNS) return ok();
+      if (!presence) return no('presence', 'You need one of your Identities in this Lane to claim it.');
+      return ok();
+    }
+    if (lane.zone.owner === p) return no('own', 'You already control this Lane; your own Zone cannot be voluntarily replaced.');
+    if (this.allied(lane.zone.owner, p)) return no('ally', 'That Lane belongs to your teammate.');
+    if (lane.struct) return no('structure', 'The enemy Structure must be destroyed before this Zone can be replaced.');
+    if (lane.destroyedTurn === s.turn) return no('destruction-turn', 'A Lane cannot be captured on the turn its Structure was destroyed.');
+    const prot = lane.protect;
+    if (prot && s.players[prot.defender].alive && s.players[prot.defender].turnsCompleted < prot.untilCompleted) {
+      return no('rebuilding', 'The defender has a full turn to rebuild before this Lane can be captured.');
+    }
+    if (!lane.zone.buildOpp && !lane.everStruct) return no('build-opportunity', 'Its controller has not yet had a Build Phase to fortify this Zone.');
+    if (!presence) return no('presence', 'You need one of your Identities in this Lane to capture it.');
+    return ok({ capture: true });
+  }
+  cmdZone(p, iid, laneId) {
+    const [d, err] = this.handCard(p, iid, 'Zone');
+    if (err) return err;
+    const pe = this.phaseOk('zone');
+    if (pe) return pe;
+    const chk = this.zoneCheck(p, laneId);
+    if (!chk.ok) return chk;
+    const s = this.s;
+    const lane = s.lanes[laneId];
+    this.removeFromHand(p, iid);
+    let from = null;
+    if (lane.zone) { from = lane.zone.owner; this.toDiscard(lane.zone.iid); s.stats[p].captures++; }
+    lane.zone = { iid, cardId: d.id, owner: p, placedTurn: s.turn, buildOpp: false };
+    lane.everStruct = false;
+    lane.protect = null;
+    this.setZone(iid, 'field');
+    s.stats[p].zones++;
+    this.useCard(p, d.id);
+    this.dirty();
+    if (from != null) {
+      this.log(`${this.pname(p)} captures the ${this.laneName(laneId)} from ${this.pname(from)} with ${d.name}!`, 'territory');
+      this.emit({ t: 'capture', lane: laneId, p, from, cardId: d.id });
+      this.fire('capture', { p, lane: laneId, from });
+    } else {
+      this.log(`${this.pname(p)} claims the ${this.laneName(laneId)} with ${d.name}.`, 'territory');
+      this.emit({ t: 'zone', lane: laneId, p, cardId: d.id });
+    }
+    this.fire('zone', { p, lane: laneId, iid });
+    this.flushTriggers();
+    this.checkpoint();
+    return ok();
+  }
+
+  // ---- Build ----
+  buildCheck(p, tile) {
+    if (!tile || !this.topo.onBoard(tile.x, tile.y)) return no('tile', 'That tile is not on the battlefield.');
+    const laneId = this.laneAt(tile.x, tile.y);
+    if (!laneId) return no('void', 'Structures cannot be built in the Void.');
+    const lane = this.s.lanes[laneId];
+    if (!lane.zone || lane.zone.owner !== p) return no('zone', 'Build on a Lane where you control the Zone.');
+    if (lane.struct) return no('one-per-lane', 'Each Lane holds only one Structure.');
+    if (this.occupied(tile.x, tile.y)) return no('occupied', 'That tile is occupied.');
+    return ok({ lane: laneId });
+  }
+  cmdBuild(p, iid, tile) {
+    const [d, err] = this.handCard(p, iid, 'Structure');
+    if (err) return err;
+    const pe = this.phaseOk('build');
+    if (pe) return pe;
+    const chk = this.buildCheck(p, tile);
+    if (!chk.ok) return chk;
+    this.setPhase('build');
+    this.removeFromHand(p, iid);
+    const lane = this.s.lanes[chk.lane];
+    const st = { kind: 'struct', iid, cardId: d.id, owner: p, x: tile.x, y: tile.y, lane: chk.lane, dmg: 0, mods: [], builtSeq: ++this.s.seq, builtTurn: this.s.turn };
+    this.s.structs[iid] = st;
+    this.setZone(iid, 'field');
+    lane.struct = iid;
+    lane.everStruct = true;
+    lane.protect = null;
+    this.s.players[p].established = true;
+    this.s.stats[p].builds++;
+    this.useCard(p, d.id);
+    this.dirty();
+    this.log(`${this.pname(p)} builds ${d.name} in the ${this.laneName(chk.lane)}.`, 'territory');
+    this.emit({ t: 'build', struct: iid, cardId: d.id, p, x: tile.x, y: tile.y, lane: chk.lane });
+    this.fire('build', { p, struct: iid, iid });
+    this.rehouse();
+    this.flushTriggers();
+    this.checkpoint();
+    return ok();
+  }
+
+  // ---- Summon ----
+  summonCheck(p, structIid, tile) {
+    const st = this.struct(structIid);
+    if (!st || st.owner !== p) return no('structure', 'Summon through one of your own Structures.');
+    if (this.housed(st).length >= this.capacity(st)) return no('housing', `${this.cname(st)} has no free Housing.`);
+    if (!tile || this.laneAt(tile.x, tile.y) !== st.lane) return no('lane', "Deploy on a vacant tile in that Structure's Lane.");
+    if (this.occupied(tile.x, tile.y)) return no('occupied', 'That tile is occupied.');
+    return ok();
+  }
+  cmdSummon(p, iid, structIid, tile) {
+    const [d, err] = this.handCard(p, iid, 'Identity');
+    if (err) return err;
+    const pe = this.phaseOk('summon');
+    if (pe) return pe;
+    this.rehouse(); // mandatory reassignment happens before any new summon
+    const chk = this.summonCheck(p, structIid, tile);
+    if (!chk.ok) return chk;
+    this.setPhase('summon');
+    this.removeFromHand(p, iid);
+    const u = this.makeUnit(iid, p, tile.x, tile.y);
+    u.house = structIid;
+    u.assignedAt = ++this.s.seq;
+    this.s.stats[p].summons++;
+    this.useCard(p, d.id);
+    this.log(`${this.pname(p)} summons ${d.name}.`, 'summon');
+    this.emit({ t: 'summon', unit: iid, cardId: d.id, p, x: tile.x, y: tile.y, struct: structIid });
+    this.fire('summon', { unit: iid, p, struct: structIid });
+    this.flushTriggers();
+    this.checkpoint();
+    return ok();
+  }
+
+  // ---- Equipment ----
+  attachCheck(p, d, uid) {
+    const u = this.unit(uid);
+    if (!u || u.owner !== p) return no('unit', 'Attach to one of your Identities.');
+    if (u.token && d.type === 'Equipment') return no('token', 'Tokens cannot carry Equipment.');
+    const slot = d.type === 'Equipment' ? 'eq' : 'cons';
+    if (u[slot]) return no('slot', `${this.cname(u)} has no free ${d.type} slot.`);
+    if (d.attachTo && !FX.evalWhen(this, d.attachTo, { p, self: u, subj: u })) return no('eligibility', `${d.name} cannot be attached to ${this.cname(u)}.`);
+    return ok({ slot });
+  }
+  cmdAttach(p, iid, uid) {
+    const [d, err] = this.handCard(p, iid);
+    if (err) return err;
+    if (d.type !== 'Equipment' && d.type !== 'Consumable') return no('type', 'Only Equipment and Consumables can be attached.');
+    const pe = this.phaseOk('equip');
+    if (pe) return pe;
+    const chk = this.attachCheck(p, d, uid);
+    if (!chk.ok) return chk;
+    this.setPhase('equip');
+    this.removeFromHand(p, iid);
+    const u = this.unit(uid);
+    u[chk.slot] = iid;
+    this.setZone(iid, 'attached');
+    if (d.type === 'Equipment') { this.s.stats[p].equips++; this.useCard(p, d.id); }
+    this.dirty();
+    this.log(`${this.pname(p)} attaches ${d.name} to ${this.cname(u)}.`, 'card');
+    this.emit({ t: 'attach', unit: uid, cardId: d.id, p, slot: chk.slot });
+    this.fire('attach', { unit: uid, cardId: d.id, type: d.type });
+    this.flushTriggers();
+    this.checkpoint();
+    return ok();
+  }
+
+  // ---- Movement & combat (GDD 18.10 / 18.11) ----
+  ownUnit(p, uid) {
+    const u = this.unit(uid);
+    if (!u || u.owner !== p) return [null, no('unit', 'Select one of your Identities.')];
+    return [u, null];
+  }
+  combatReady(u) {
+    if (PHASE_INDEX[this.s.phase] > PHASE_INDEX.combat) return no('phase', 'Movement & Combat has ended this turn.');
+    if (u.actState === 'done') return no('finished', `${this.cname(u)} has completed its activation.`);
+    if (this.hasMod(u, 'stun')) return no('stunned', `${this.cname(u)} is stunned.`);
+    return null;
+  }
+  reachFor(u) {
+    if (!u || u.moved || u.combat || this.hasMod(u, 'root') || this.hasMod(u, 'stun')) return new Map([[tileKey(u.x, u.y), { cost: 0, prev: -1 }]]);
+    return reachable(this.topo, this.blockedFn(u), u, this.apLeft(u));
+  }
+  moveCheck(u) {
+    const r = this.combatReady(u);
+    if (r) return r;
+    if (u.combat) return no('combat-begun', 'Movement ends once an Identity attacks or uses an ability.');
+    if (u.moved) return no('moved', `${this.cname(u)} has already moved this turn.`);
+    if (this.hasMod(u, 'root')) return no('rooted', `${this.cname(u)} is rooted and cannot move.`);
+    return null;
+  }
+  cmdMove(p, uid, to, path) {
+    const [u, err] = this.ownUnit(p, uid);
+    if (err) return err;
+    const bad = this.moveCheck(u);
+    if (bad) return bad;
+    if (!to && path && path.length) to = path[path.length - 1];
+    if (!to) return no('tile', 'Choose a destination.');
+    this.setPhase('combat');
+    this.beginActivation(u);
+    if (this.gone(u)) return ok();
+    let route;
+    if (path && path.length) {
+      if (!validRoute(this.topo, this.blockedFn(u), u, path)) return no('path', 'That route is not legal.');
+      if (path.length > this.apLeft(u)) return no('ap', `That route needs ${path.length} AP; ${this.cname(u)} has ${this.apLeft(u)}.`);
+      route = path;
+    } else {
+      const reach = this.reachFor(u);
+      const k = tileKey(to.x, to.y);
+      if (!reach.has(k) || (to.x === u.x && to.y === u.y)) return no('reach', this.occupied(to.x, to.y) ? 'That tile is occupied.' : `Out of reach (${this.apLeft(u)} AP).`);
+      route = pathTo(reach, k).slice(1);
+    }
+    const from = { x: u.x, y: u.y };
+    u.x = to.x; u.y = to.y;
+    u.apUsed += route.length;
+    u.actMoved = (u.actMoved || 0) + route.length;
+    u.moved = true;
+    this.s.stats[p].tiles += route.length;
+    this.dirty();
+    this.emit({ t: 'move', unit: uid, from, path: route });
+    const adj = this.adjacentUnits(u);
+    this.fire('move', {
+      unit: uid, from, to, steps: route.length,
+      adjEnemyAfter: adj.some((x) => this.foes(x.owner, u.owner)),
+      adjAllyAfter: adj.some((x) => x !== u && this.allied(x.owner, u.owner)),
+      usedAllAp: this.apLeft(u) === 0,
+    });
+    this.flushTriggers();
+    this.checkpoint();
+    return ok();
+  }
+  cmdStep(p, uid, to) {
+    const [u, err] = this.ownUnit(p, uid);
+    if (err) return err;
+    if (!u.steps) return no('steps', `${this.cname(u)} has no free movement.`);
+    if (this.hasMod(u, 'root') || this.hasMod(u, 'stun')) return no('rooted', `${this.cname(u)} cannot move.`);
+    if (!to || cheb(u, to) !== 1 || !canStep(this.topo, this.blockedFn(u), u.x, u.y, to.x, to.y)) return no('tile', 'Free movement is one legal step to an adjacent vacant tile.');
+    const from = { x: u.x, y: u.y };
+    u.x = to.x; u.y = to.y; u.steps--;
+    this.dirty();
+    this.emit({ t: 'move', unit: uid, from, path: [to], free: true });
+    this.fire('move', { unit: uid, from, to, steps: 1, free: true, adjEnemyAfter: this.adjacentUnits(u).some((x) => this.foes(x.owner, u.owner)) });
+    this.flushTriggers();
+    this.checkpoint();
+    return ok();
+  }
+  attackTargets(u) {
+    if (!u) return [];
+    const R = this.stat(u, 'rp');
+    const out = [];
+    for (const e of [...this.allUnits(), ...this.allStructs()]) {
+      if (!this.foes(e.owner, u.owner) || this.doomed(e)) continue;
+      if (cheb(u, e) > R) continue;
+      if (e.kind === 'unit' && this.hasMod(e, 'untargetable')) continue;
+      out.push(refOf(e));
+    }
+    return out;
+  }
+  attackCheck(u, tref) {
+    const r = this.combatReady(u);
+    if (r) return r;
+    const t = this.entityRef(tref);
+    if (!t || this.doomed(t)) return no('target', 'Choose an enemy Identity or Structure.');
+    if (!this.foes(t.owner, u.owner)) return no('target', 'You can only attack opponents.');
+    if (t.kind === 'unit' && this.hasMod(t, 'untargetable')) return no('target', `${this.cname(t)} cannot be targeted right now.`);
+    const R = this.stat(u, 'rp');
+    if (cheb(u, t) > R) return no('range', `Out of Range: ${cheb(u, t)} tiles away, ${this.cname(u)} has ${R} RP.`);
+    if (this.curMp(u) < C.ATTACK_COST) return no('mp', `Requires ${C.ATTACK_COST} MP; ${this.cname(u)} has ${this.curMp(u)}.`);
+    return null;
+  }
+  cmdAttack(p, uid, tref) {
+    const [u, err] = this.ownUnit(p, uid);
+    if (err) return err;
+    const bad = this.attackCheck(u, tref);
+    if (bad) return bad;
+    this.setPhase('combat');
+    this.beginActivation(u);
+    if (this.gone(u)) return ok();
+    const bad2 = this.attackCheck(u, tref);
+    if (bad2) return bad2;
+    const t = this.entityRef(tref);
+    u.combat = true; // attacking ends ordinary movement
+    this.spendMp(u, C.ATTACK_COST);
+    if (t.kind === 'unit') t.enemyTargeted = true;
+    this.s.stats[p].attacks++;
+    const item = this.pushStack({ kind: 'attack', p, unit: u.iid, cardId: u.cardId, target: refOf(t), retaliate: false });
+    this.log(`${this.cname(u)} attacks ${this.cname(t)}.`, 'combat');
+    this.emit({ t: 'declare', unit: u.iid, target: refOf(t) });
+    this.fire('attack', { unit: u.iid, target: t.iid, kind: 'attack' });
+    if (t.kind === 'unit') this.fire('attacked', { unit: t.iid, source: u.iid, kind: 'attack' });
+    this.flushTriggers();
+    this.settleDefeats();
+    if (this.s.over) return ok();
+    if (!this.gone(u) && t.kind === 'unit' && !this.gone(t) && this.canRetaliate(t, u)) {
+      this.s.pending = { kind: 'retaliate', p: t.owner, unit: t.iid, attacker: u.iid, item: item.id, cost: this.retaliationCost(t) };
+      this.dirty();
+      this.emit({ t: 'retaliateAsk', p: t.owner, unit: t.iid, attacker: u.iid });
+      return ok();
+    }
+    this.openWindow(p);
+    return ok();
+  }
+  cmdRetaliate(p, yes) {
+    const s = this.s;
+    const pend = s.pending;
+    if (!pend || pend.kind !== 'retaliate' || pend.p !== p) return no('pending', 'There is no retaliation decision for you.');
+    const def = this.unit(pend.unit);
+    const att = this.unit(pend.attacker);
+    const item = s.stack.find((x) => x.id === pend.item);
+    s.pending = null;
+    if (yes && def && att && item && this.canRetaliate(def, att)) {
+      const cost = this.retaliationCost(def, true);
+      this.spendMp(def, cost); // the defender commits MP at declaration
+      item.retaliate = true;
+      this.log(`${this.cname(def)} commits ${cost} MP to retaliate.`, 'combat');
+      this.emit({ t: 'retaliateYes', unit: def.iid });
+    } else this.emit({ t: 'retaliateNo', unit: pend.unit });
+    this.dirty();
+    this.openWindow(item ? item.p : s.active);
+    return ok();
+  }
+  abilityCheck(u, key, targets, asResponse) {
+    const ab = this.abilityByKey(u, key);
+    if (!ab) return [null, no('ability', 'Unknown ability.')];
+    if (asResponse) {
+      if (!ab.response) return [null, no('timing', `${ab.name} cannot be used as a response.`)];
+      if (this.hasMod(u, 'stun')) return [null, no('stunned', `${this.cname(u)} is stunned.`)];
+    } else {
+      const r = this.combatReady(u);
+      if (r) return [null, r];
+    }
+    if (ab.limit && !this.limitOk(ab.limit, `${u.iid}:${key}`, { anchor: u })) return [null, no('limit', `${ab.name} can only be used once per ${ab.limit === 'act' ? 'activation' : ab.limit}.`)];
+    const cost = this.abilityCost(u, ab);
+    if (this.curMp(u) < cost) return [null, no('mp', `Requires ${cost} MP; ${this.cname(u)} has ${this.curMp(u)}.`)];
+    if (targets && !FX.checkTargets(this, ab.targets, targets, { p: u.owner, self: u })) return [null, no('targets', `Choose legal targets for ${ab.name}.`)];
+    return [ab, null];
+  }
+  cmdAbility(p, uid, key, targets, asResponse) {
+    const [u, err] = this.ownUnit(p, uid);
+    if (err) return err;
+    const [ab, bad] = this.abilityCheck(u, key, targets, asResponse);
+    if (bad) return bad;
+    if (!asResponse) {
+      this.setPhase('combat');
+      this.beginActivation(u);
+      if (this.gone(u)) return ok();
+      u.combat = true; // using an ability ends ordinary movement
+    }
+    const cost = this.abilityCost(u, ab, true);
+    if (this.curMp(u) < cost) return no('mp', `Requires ${cost} MP.`);
+    this.useLimit(ab.limit, `${u.iid}:${key}`, { anchor: u });
+    this.spendMp(u, cost);
+    for (const t of targets) { const e = this.entityRef(t); if (e && e.kind === 'unit' && this.foes(e.owner, p)) e.enemyTargeted = true; }
+    this.pushStack({ kind: 'ability', p, unit: u.iid, key, name: ab.name, cardId: u.cardId, targets, cost });
+    this.log(`${this.cname(u)} uses ${ab.name}${cost ? ` (${cost} MP)` : ''}.`, 'ability');
+    this.emit({ t: 'abilityDeclare', unit: u.iid, name: ab.name, targets, recipe: ab.recipe || null });
+    if (asResponse) this.s.stats[p].responses++;
+    this.flushTriggers();
+    this.openWindow(p);
+    return ok();
+  }
+  consumeCheck(u, targets, asResponse) {
+    if (!u.cons) return [null, no('consumable', `${this.cname(u)} has no Consumable attached.`)];
+    const d = this.def(this.s.inst[u.cons].cardId);
+    if (!d.use) return [null, no('consumable', `${d.name} works automatically.`)];
+    if (asResponse && !d.response) return [null, no('timing', `${d.name} cannot be used as a response.`)];
+    if (!asResponse && this.s.phase === 'draw') return [null, no('phase', 'Not during the Draw Phase.')];
+    if (d.use.req && !FX.evalWhen(this, d.use.req, { p: u.owner, self: u, subj: u })) return [null, no('condition', `${d.name}'s condition is not met.`)];
+    if (targets && !FX.checkTargets(this, d.use.targets, targets, { p: u.owner, self: u, bearer: u })) return [null, no('targets', `Choose legal targets for ${d.name}.`)];
+    return [d, null];
+  }
+  cmdConsume(p, uid, targets, asResponse) {
+    const [u, err] = this.ownUnit(p, uid);
+    if (err) return err;
+    const [d, bad] = this.consumeCheck(u, targets, asResponse);
+    if (bad) return bad;
+    const iid = u.cons;
+    u.cons = null;
+    this.setZone(iid, 'stack');
+    this.dirty();
+    this.pushStack({ kind: 'consume', p, unit: u.iid, card: iid, cardId: d.id, targets });
+    this.log(`${this.cname(u)} uses ${d.name}.`, 'card');
+    this.emit({ t: 'consumeDeclare', unit: u.iid, cardId: d.id });
+    if (asResponse) this.s.stats[p].responses++;
+    this.openWindow(p);
+    return ok();
+  }
+  cardCheck(p, iid, targets, asResponse) {
+    const [d, err] = this.handCard(p, iid);
+    if (err) return [null, err];
+    if (d.type !== 'Action' && d.type !== 'Event') return [null, no('type', 'Only Actions and Events are played this way.')];
+    const play = d.play || {};
+    const timing = play.timing || 'main';
+    if (asResponse && timing === 'main') return [null, no('timing', `${d.name} cannot be played as a response.`)];
+    if (!asResponse) {
+      if (timing === 'response') return [null, no('timing', `${d.name} can only be played as a response.`)];
+      if (this.s.phase === 'draw') return [null, no('phase', 'Not during the Draw Phase.')];
+    }
+    if (play.req && !this.reqOk(p, play.req)) return [null, no('condition', play.reqText || `${d.name}'s requirement is not met.`)];
+    if (targets && !FX.checkTargets(this, play.targets, targets, { p })) return [null, no('targets', `Choose legal targets for ${d.name}.`)];
+    return [d, null];
+  }
+  reqOk(p, req) {
+    if (req.units != null && this.unitsOf(p).length < req.units) return false;
+    if (req.structs != null && this.structsOf(p).length < req.structs) return false;
+    if (req.lanes != null && this.lanesControlled(p) < req.lanes) return false;
+    if (req.enemyUnits != null && this.allUnits().filter((u) => this.foes(u.owner, p)).length < req.enemyUnits) return false;
+    if (req.faction && !this.unitsOf(p).some((u) => this.faction(u) === req.faction)) return false;
+    if (req.vulnerable && !(this.unitsOf(p).length + this.structsOf(p).length <= req.vulnerable)) return false;
+    return true;
+  }
+  cmdPlay(p, iid, targets, asResponse) {
+    const [d, bad] = this.cardCheck(p, iid, targets, asResponse);
+    if (bad) return bad;
+    this.removeFromHand(p, iid);
+    this.setZone(iid, 'stack');
+    for (const t of targets) { const e = this.entityRef(t); if (e && e.kind === 'unit' && this.foes(e.owner, p)) e.enemyTargeted = true; }
+    this.pushStack({ kind: 'card', p, card: iid, cardId: d.id, targets });
+    this.log(`${this.pname(p)} plays ${d.name}${asResponse ? ' in response' : ''}.`, 'card');
+    this.emit({ t: 'cardDeclare', p, cardId: d.id, targets, response: asResponse });
+    if (asResponse) this.s.stats[p].responses++;
+    this.openWindow(p);
+    return ok();
+  }
+  cmdPass(p) {
+    const s = this.s;
+    if (!s.prio) return no('priority', 'There is nothing to respond to.');
+    if (s.prio.p !== p) return no('priority', `${this.pname(s.prio.p)} has priority.`);
+    s.prio.passes++;
+    this.emit({ t: 'pass', p });
+    this.dirty();
+    if (s.prio.passes >= this.alivePlayers().length) this.resolveStack();
+    else { s.prio.p = this.nextAlive(p); this.emit({ t: 'priority', p: s.prio.p }); }
+    return ok();
+  }
+  cmdFinish(p, uid) {
+    const [u, err] = this.ownUnit(p, uid);
+    if (err) return err;
+    if (u.actState === 'done') return no('finished', 'Already finished.');
+    if (u.actState === 'ready') { const cur = this.s.activeUnit && this.unit(this.s.activeUnit); if (cur) this.finishActivation(cur); u.actState = 'active'; u.actCount++; this.s.activeUnit = u.iid; }
+    this.finishActivation(u);
+    this.checkpoint();
+    return ok();
+  }
+  cmdEndTurn(p, discard) {
+    const P = this.s.players[p];
+    for (const iid of discard) if (!P.hand.includes(iid)) return no('card', 'You can only discard cards from your hand.');
+    this.endTurn(p, discard, false);
+    return ok();
+  }
+  cmdTimeout(p) {
+    if (this.s.active !== p) return no('turn', 'Not your turn.');
+    this.log(`${this.pname(p)}'s turn timer expires; their hand is kept.`, 'turn');
+    this.emit({ t: 'timeout', p });
+    this.endTurn(p, [], true);
+    return ok();
+  }
+  cmdSurrender(p) {
+    const s = this.s;
+    if (!s.players[p] || !s.players[p].alive) return no('out', 'Already out.');
+    s.players[p].surrendered = true;
+    const wasActive = s.active === p;
+    if (s.pending && s.pending.p === p) s.pending = null;
+    this.eliminate(p, 'surrender');
+    this.checkVictory([p]);
+    if (s.over) return ok();
+    if (wasActive) {
+      for (const it of s.stack) if (it.card) this.toDiscard(it.card);
+      s.stack = []; s.prio = null; s.pending = null;
+      this.startTurn(this.nextAlive(p));
+    }
+    return ok();
+  }
+
+  // ===================================================================================================
+  // Queries for interfaces and AI
+  // ===================================================================================================
+  zoneLanes(p) { return this.laneIds().filter((l) => this.zoneCheck(p, l).ok); }
+  buildTiles(p) {
+    const out = [];
+    for (const l of this.laneIds()) {
+      const lane = this.s.lanes[l];
+      if (!lane.zone || lane.zone.owner !== p || lane.struct) continue;
+      for (const t of this.topo.laneTiles(l)) if (!this.occupied(t.x, t.y)) out.push(t);
+    }
+    return out;
+  }
+  summonOptions(p) {
+    const out = [];
+    for (const st of this.structsOf(p)) {
+      if (this.housed(st).length >= this.capacity(st)) continue;
+      const tiles = this.topo.laneTiles(st.lane).filter((t) => !this.occupied(t.x, t.y));
+      if (tiles.length) out.push({ struct: st.iid, tiles });
+    }
+    return out;
+  }
+  attachTargets(p, iid) {
+    const d = this.def(this.s.inst[iid].cardId);
+    return this.unitsOf(p).filter((u) => this.attachCheck(p, d, u.iid).ok).map((u) => u.iid);
   }
   whyNot(p, iid) {
     const s = this.s;
-    const d = this.def(iid);
-    if (!d) return "You can't play that.";
-    if (s.phase === 'setup') return d.type === 'Zone' ? 'No open Home Lane for that Zone.' : 'During setup you may only place Zones.';
-    if (s.chain.length) return 'Only ⚡Response cards can be played now.';
-    if (s.active !== p) return "It isn't your turn.";
-    const step = this.cardStep(d);
-    if (step && !this.stepOk(step)) return `The ${C.STEP_NAMES[step]} Phase has already passed this turn.`;
-    if (d.type === 'Identity') return 'No Structure with free Housing.';
-    if (d.type === 'Structure') return 'You need a Lane you control without a Structure.';
-    if (d.type === 'Zone') return 'No Lane you can claim right now.';
-    return 'No valid target.';
+    if (!s.inst[iid]) return 'Unknown card.';
+    const d = this.def(s.inst[iid].cardId);
+    if (s.over) return 'The match is over.';
+    if (s.pending) return 'Waiting for a retaliation decision.';
+    if (s.prio) {
+      if (s.prio.p !== p) return 'Waiting for another player to respond.';
+      if (d.type === 'Action' || d.type === 'Event') {
+        const [, e] = this.cardCheck(p, iid, null, true);
+        if (e) return e.msg;
+        return FX.hasTargets(this, (d.play || {}).targets, { p }) ? null : 'No legal targets.';
+      }
+      return 'Only responses can be played now.';
+    }
+    if (s.active !== p) return 'It is not your turn.';
+    switch (d.type) {
+      case 'Zone': { const e = this.phaseOk('zone'); if (e) return e.msg; return this.zoneLanes(p).length ? null : 'No Lane can take this Zone right now.'; }
+      case 'Structure': { const e = this.phaseOk('build'); if (e) return e.msg; return this.buildTiles(p).length ? null : 'You need a Lane with your Zone and no Structure.'; }
+      case 'Identity': { const e = this.phaseOk('summon'); if (e) return e.msg; return this.summonOptions(p).length ? null : 'No Structure has free Housing.'; }
+      case 'Equipment': case 'Consumable': { const e = this.phaseOk('equip'); if (e) return e.msg; return this.attachTargets(p, iid).length ? null : `No Identity has a free ${d.type} slot.`; }
+      default: {
+        const [, e] = this.cardCheck(p, iid, null, false);
+        if (e) return e.msg;
+        return FX.hasTargets(this, (d.play || {}).targets, { p }) ? null : 'No legal targets.';
+      }
+    }
   }
-
-  placeZone(p, iid, l) {
-    const ln = this.lane(l);
-    const prev = ln.zone;
-    const capture = ln.ctrl !== null && this.foe(ln.ctrl, p);
-    const prevCtrl = ln.ctrl;
-    if (prev) this.toDiscard(prev);
-    ln.zone = iid;
-    ln.ctrl = p;
-    ln.grace = null;
-    this.dirty();
-    this.emit({ t: 'zone', lane: l, p, iid, cardId: this.s.inst[iid].cardId, replaced: !!prev, capture, from: prevCtrl });
-    this.log(`${this.P(p).name} ${capture ? 'captures' : 'claims'} ${this.laneName(l)} with ${this.def(iid).name}.`);
-    if (capture) this.s.stats[p].captures++;
-    this.trigger('zonePlaced', { lane: l, p, capture, card: iid });
+  responseOptions(p) {
+    const s = this.s;
+    const out = [];
+    if (!s.prio || s.prio.p !== p) return out;
+    for (const iid of s.players[p].hand) {
+      const d = this.def(s.inst[iid].cardId);
+      if (d.type !== 'Action' && d.type !== 'Event') continue;
+      const timing = (d.play && d.play.timing) || 'main';
+      if (timing === 'main') continue;
+      const [, e] = this.cardCheck(p, iid, null, true);
+      if (!e && FX.hasTargets(this, d.play.targets, { p })) out.push({ kind: 'card', card: iid, cardId: d.id });
+    }
+    for (const u of this.unitsOf(p)) {
+      if (u.cons) {
+        const d = this.def(s.inst[u.cons].cardId);
+        if (d.response && d.use && FX.hasTargets(this, d.use.targets, { p, self: u, bearer: u })) out.push({ kind: 'consume', unit: u.iid, cardId: d.id });
+      }
+      for (const a of this.abilityList(u)) {
+        if (!a.ab.response || this.hasMod(u, 'stun')) continue;
+        if (this.curMp(u) < this.abilityCost(u, a.ab)) continue;
+        if (a.ab.limit && !this.limitOk(a.ab.limit, `${u.iid}:${a.key}`, { anchor: u })) continue;
+        if (FX.hasTargets(this, a.ab.targets, { p, self: u })) out.push({ kind: 'ability', unit: u.iid, key: a.key, name: a.ab.name });
+      }
+    }
+    return out;
   }
-  placeStruct(p, iid, tile) {
-    const d = this.def(iid);
-    const l = this.laneAt(tile.x, tile.y);
-    const st = { iid, cardId: this.s.inst[iid].cardId, owner: p, lane: l, x: tile.x, y: tile.y, bp: d.bp, bonusBp: 0, flags: {}, builtSerial: this.s.turnSerial };
-    this.s.structs[iid] = st;
-    this.lane(l).structure = iid;
-    this.lane(l).grace = null;
-    this.dirty();
-    st.bp = this.structMaxBp(st);
-    this.P(p).established = true;
-    this.emit({ t: 'struct', lane: l, p, iid, cardId: st.cardId, bp: st.bp, x: st.x, y: st.y });
-    this.log(`${this.P(p).name} builds ${d.name} in ${this.laneName(l)}.`);
-    this.trigger('structBuilt', { struct: iid, lane: l, p });
-  }
-  summon(p, iid, tile, st) {
-    const u = this.makeUnit(iid, p, tile.x, tile.y);
-    u.via = st.iid;
-    u.summonLane = this.laneAt(tile.x, tile.y);
-    this.s.units[iid] = u;
-    this.s.stats[p].summoned++;
-    this.P(p).established = true;
-    this.dirty();
-    this.emit({ t: 'summon', unit: iid, p, cardId: u.cardId, x: tile.x, y: tile.y, struct: st.iid });
-    this.log(`${this.P(p).name} summons ${this.def(iid).name}!`);
-    this.trigger('summoned', { unit: iid, struct: st.iid, lane: u.summonLane });
-  }
-  attachEquip(p, iid, uid) {
+  hasLegalResponse(p) { return this.responseOptions(p).length > 0; }
+  previewReach(uid) {
+    // Reach as it will be once the activation begins (activation-start effects included).
     const u = this.unit(uid);
-    if (u.eq) { this.toDiscard(u.eq); this.trigger('equipDiscarded', { unit: uid, card: u.eq, owner: u.owner }); }
-    const beforeMax = this.maxBp(u);
-    const beforeMp = this.maxMp(u);
-    u.eq = iid;
-    this.dirty();
-    const afterMax = this.maxBp(u);
-    if (afterMax > beforeMax) u.bp += afterMax - beforeMax;
-    u.bp = Math.min(u.bp, afterMax);
-    const afterMp = this.maxMp(u);
-    if (afterMp > beforeMp) u.mp += afterMp - beforeMp;
-    u.mp = Math.min(u.mp, afterMp);
-    this.emit({ t: 'attach', unit: uid, iid, cardId: this.s.inst[iid].cardId, slot: 'eq' });
-    this.log(`${this.def(u.cardId).name} equips ${this.def(iid).name}.`);
-    this.trigger('equipped', { unit: uid, card: iid });
-  }
-  attachCons(p, iid, uid) {
-    const u = this.unit(uid);
-    if (u.cons) this.toDiscard(u.cons);
-    u.cons = iid;
-    this.dirty();
-    this.emit({ t: 'attach', unit: uid, iid, cardId: this.s.inst[iid].cardId, slot: 'cons' });
-    this.log(`${this.def(u.cardId).name} readies ${this.def(iid).name}.`);
-  }
-  detachEquip(u) {
-    if (!u || !u.eq) return;
-    const eq = u.eq;
-    u.eq = null;
-    this.dirty();
-    u.bp = Math.min(u.bp, this.maxBp(u));
-    u.mp = Math.min(u.mp, this.maxMp(u));
-    this.toDiscard(eq);
-    this.emit({ t: 'detach', unit: u.iid, cardId: this.s.inst[eq].cardId });
-    this.trigger('equipDiscarded', { unit: u.iid, card: eq, owner: u.owner });
-  }
-  bounce(u) {
-    if (!u) return;
-    delete this.s.units[u.iid];
-    if (this.s.activeUnit === u.iid) this.s.activeUnit = null;
-    this.dirty();
-    if (u.eq) this.toDiscard(u.eq);
-    if (u.cons) this.toDiscard(u.cons);
-    const d = this.def(u.cardId);
-    this.emit({ t: 'bounce', target: u.iid, cardId: u.cardId, x: u.x, y: u.y });
-    if (!d.token) this.returnToHand(u.iid);
-    this.log(`${d.name} returns to ${this.P(u.owner).name}'s hand.`);
-  }
-
-  // =========================================================================
-  // Response sequence (Phase 1 §14) — every player may respond, newest resolves first
-  // =========================================================================
-  openChain(item) {
-    const s = this.s;
-    s.chain.push(item);
-    s.passes = 0;
-    s.priority = this.nextPlayer(item.p);
-    this.emit({ t: 'chain', items: s.chain.map((c) => ({ ...c })), priority: s.priority });
-    this.advancePriority();
-  }
-  // Skip players who have nothing to respond with; resolve once everyone has passed in a row.
-  advancePriority() {
-    const s = this.s;
-    const count = this.alivePlayers().length;
-    let guard = 0;
-    while (s.chain.length && s.passes < count && guard++ < 16) {
-      // the player who added the newest item already had their chance to act
-      const mine = s.chain[s.chain.length - 1].p === s.priority;
-      if (!mine && this.hasResponse(s.priority)) {
-        this.emit({ t: 'priority', p: s.priority });
-        return;
-      }
-      s.passes++;
-      s.priority = this.nextPlayer(s.priority);
-    }
-    this.resolveChain();
-  }
-  doPass(p) {
-    const s = this.s;
-    if (!s.chain.length) return this.fail('Nothing to pass on.');
-    s.passes++;
-    s.priority = this.nextPlayer(p);
-    this.advancePriority();
-    return this.ok();
-  }
-  resolveChain() {
-    const s = this.s;
-    s.priority = null;
-    s.passes = 0;
-    while (s.chain.length && s.winner === null) {
-      const item = s.chain.pop();
-      if (item.kind === 'attack') this.resolveAttack(item);
-      else if (item.kind === 'card') this.resolveCard(item);
-      else if (item.kind === 'consume') this.resolveConsume(item);
-    }
-    s.chain = [];
-    this.emit({ t: 'chainEnd' });
-  }
-  resolveConsume(item) {
-    const d = this.def(item.card);
-    const u = this.unit(item.unit);
-    if (item.negated || !u) {
-      this.emit({ t: 'fizzle', text: `${d.name} fizzles.`, cardId: item.cardId });
-      this.toDiscard(item.card);
-      return;
-    }
-    const ctx = { p: item.p, unit: item.unit, targets: item.targets, card: item.card };
-    if (!this.checkTargets(d.use.targets, item.targets, ctx)) {
-      this.emit({ t: 'fizzle', text: `${d.name} fizzles — its target is gone.`, cardId: item.cardId });
-      this.toDiscard(item.card);
-      return;
-    }
-    this.emit({ t: 'resolve', cardId: item.cardId, p: item.p, targets: item.targets, consumable: true });
-    d.use.resolve(this, ctx);
-    this.toDiscard(item.card);
-    if (this.s.units[item.unit]) this.trigger('consumableUsed', { unit: item.unit, card: item.card, restores: !!d.restores });
-  }
-  resolveCard(item) {
-    const d = this.def(item.iid);
-    if (item.negated) {
-      this.emit({ t: 'fizzle', text: `${d.name} was negated!`, cardId: item.cardId });
-      this.toDiscard(item.iid);
-      return;
-    }
-    const ctx = { p: item.p, card: item.iid, targets: item.targets, chainItem: item };
-    const specs = (d.play && d.play.targets) || [];
-    if (!this.checkTargets(specs, item.targets, ctx)) {
-      this.emit({ t: 'fizzle', text: `${d.name} fizzles — its target is gone.`, cardId: item.cardId });
-      this.log(`${d.name} fizzles.`);
-      this.toDiscard(item.iid);
-      return;
-    }
-    this.emit({ t: 'resolve', cardId: item.cardId, p: item.p, targets: item.targets });
-    d.play.resolve(this, ctx);
-    this.toDiscard(item.iid);
-    this.trigger('cardResolved', { p: item.p, card: item.iid, type: d.type });
-  }
-  resolveAttack(item) {
-    const u = this.unit(item.unit);
-    const tgt = this.entity(item.target);
-    if (item.negated) {
-      this.emit({ t: 'fizzle', text: 'The attack was negated!' });
-      if (u && item.reflect) this.dealDamage(u.iid, this.stat(u, 'sp'), { kind: 'effect', p: item.reflectBy });
-      return;
-    }
-    if (!u || !tgt) { this.emit({ t: 'fizzle', text: 'The attack fizzles.' }); return; }
-    const dist = cheb(u, tgt);
-    if (dist > this.stat(u, 'rp')) {
-      this.emit({ t: 'fizzle', text: `${this.def(tgt.cardId).name} dodged out of range!`, target: tgt.iid });
-      this.log('The attack misses — target out of range.');
-      return;
-    }
-    const isStruct = !!this.struct(tgt.iid);
-    const ranged = dist >= 2;
-    this.trigger('beforeAttack', { unit: u.iid, target: tgt.iid, ranged, dist, isStruct });
-    if (!this.s.units[u.iid] || !this.entity(tgt.iid)) return;
-    const sp = this.attackDamage(u, tgt, { dist, ranged, isStruct, consume: true }) - (item.mods.reduce || 0);
-    if (!isStruct) {
-      tgt.attackedBy = (tgt.attackedBy || []).filter((h) => h.s === this.s.turnSerial);
-      tgt.attackedBy.push({ u: u.iid, s: this.s.turnSerial, o: u.owner });
-    }
-    this.emit({ t: 'attack', unit: u.iid, target: tgt.iid, ranged, amount: Math.max(0, sp) });
-    const splash = u._splash || 0;
-    u._splash = 0;
-    this.dealDamage(tgt.iid, Math.max(0, sp), { kind: 'attack', unit: u.iid, p: u.owner, ranged });
-    if (splash && !isStruct) {
-      for (const e of this.allUnits()) if (this.foe(e.owner, u.owner) && e.iid !== tgt.iid && cheb(e, tgt) === 1) this.dealDamage(e.iid, splash, { kind: 'effect', unit: u.iid, p: u.owner });
-    }
-    this.trigger('afterAttack', { unit: u.iid, target: tgt.iid, ranged, dist, isStruct, killed: !this.entity(tgt.iid) });
-    // Retaliation (Phase 1 §13.4): the defender may strike back if the attacker is in its Range
-    // and it can pay the attack's MP cost.
-    const def = this.unit(tgt.iid);
-    const att = this.unit(u.iid);
-    if (def && att && !isStruct && cheb(def, att) <= this.stat(def, 'rp') && this.P(def.owner).autoRetaliate && !this.hasStatus(def, 'stasis') && !this.hasStatus(def, 'noAttack')) {
-      const cost = this.retaliationCost(def);
-      if (def.mp >= cost) {
-        def.mp -= cost;
-        const d2 = cheb(def, att);
-        const dmg = this.attackDamage(def, att, { dist: d2, ranged: d2 >= 2, isStruct: false, retaliation: true });
-        this.emit({ t: 'retaliate', unit: def.iid, target: att.iid, amount: dmg, cost, mp: def.mp });
-        this.trigger('retaliating', { unit: def.iid, target: att.iid });
-        this.dealDamage(att.iid, dmg, { kind: 'retaliation', unit: def.iid, p: def.owner, ranged: d2 >= 2 });
-      }
-    }
-  }
-  // Damage an attack by u would deal to tgt (used by previews too).
-  attackDamage(u, tgt, { dist, ranged, isStruct, consume = false, retaliation = false }) {
-    const ctx = { attack: true, target: tgt.iid, dist, ranged, isStruct, retaliation };
-    let sp = this.stat(u, 'sp', ctx) + this.hookSum('attackBonus', u, tgt, ctx);
-    let mult = 1;
-    let splash = 0;
-    if (!retaliation) {
-      for (const st of u.statuses) {
-        if (st.kind === 'nextAttack') {
-          sp += st.v || 0;
-          if (st.mult) mult = Math.max(mult, st.mult);
-          if (st.splash) splash += st.splash;
-          if (isStruct && st.vsStruct) sp += st.vsStruct;
-        }
-      }
-      if (consume) { u.statuses = u.statuses.filter((st) => st.kind !== 'nextAttack'); u._splash = splash; }
-    }
-    if (!isStruct && tgt.statuses) for (const st of tgt.statuses) if (st.kind === 'marked') sp += st.v;
-    return Math.max(0, sp * mult);
+    if (!u) return new Map();
+    if (u.actState !== 'ready' || this.s.active !== u.owner) return this.reachFor(u);
+    const clone = new Game(JSON.parse(JSON.stringify(this.s)));
+    const cu = clone.unit(uid);
+    clone.beginActivation(cu);
+    return clone.gone(cu) ? new Map() : clone.reachFor(cu);
   }
 }
 
-export function statusLabel(st) {
-  if (st.label) return st.label;
-  if (st.stat) return `${st.v > 0 ? '+' : ''}${st.v} ${st.stat.toUpperCase()}`;
-  return st.kind;
-}
-
 // ---------------------------------------------------------------------------
-// Views (hide private information) and helpers
+// Authorised view for one seat (GDD 18.17): opponents' hands and all deck order are hidden.
 // ---------------------------------------------------------------------------
-export function viewFor(state, p) {
-  const v = JSON.parse(JSON.stringify({ ...state, undo: null }));
-  v.canUndo = !!state.undo && state.active === p;
-  v.you = p;
+export function viewFor(state, p, spectator = false) {
+  const v = JSON.parse(JSON.stringify(state));
   const hidden = new Set();
-  state.players.forEach((P, q) => {
+  v.players.forEach((P, i) => {
+    if (spectator || i !== p) { for (const iid of P.hand) hidden.add(iid); P.hand = P.hand.map(() => null); }
     for (const iid of P.deck) hidden.add(iid);
-    if (q !== p) for (const iid of P.hand) hidden.add(iid);
-  });
-  v.players.forEach((P, q) => {
-    P.deckCount = P.deck.length;
-    P.deck = [];
-    P.handCount = P.hand.length;
-    if (q !== p) P.hand = P.hand.map(() => null);
+    P.deck = P.deck.map(() => null);
+    if (P.ai) P.ai = { computer: true, persona: P.ai.persona || null };
   });
   for (const iid of hidden) delete v.inst[iid];
+  v.ev = redactEvents(state.ev, p, spectator);
+  v.cmdSeen = [];
+  v.rng = 0;
   return v;
 }
-
-export function redactEvents(events, p) {
-  return events.map((e) => {
-    if ((e.t === 'draw' || e.t === 'burn' || e.t === 'discard') && e.p !== p && e.t === 'draw') return { t: 'draw', p: e.p };
-    if (e.t === 'chain') return { ...e, items: e.items.map((c) => ({ ...c })) };
-    return e;
-  });
+export function redactEvents(evs, p, spectator = false) {
+  return (evs || []).map((e) => (e.t === 'draw' && (spectator || e.p !== p) ? { ...e, priv: null } : e));
 }
 
-export { key as tileKey, DIRS };
+export { keyXY, tileKey, cheb };

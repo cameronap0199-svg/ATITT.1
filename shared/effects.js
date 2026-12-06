@@ -1,0 +1,495 @@
+// Universal effect language (GDD 18.13). Cards are data: abilities are built from
+// triggers, conditions, selectors and operations defined here. The engine passes
+// itself in as E so this module stays free of state.
+//
+// Ability shapes (see docs/CARD_DATA.md):
+//   { kind:'active',  name, cost, targets:[spec], ops:[op], limit?, response? }
+//   { kind:'trigger', name, on:'event', who?, when?, ev?, ops:[op], limit? }
+//   { kind:'static',  name, fx:[{ k:'stat'|'attack'|'defense'|..., ... }] }
+// Card plays (Action / Event / Consumable use):
+//   { timing:'main'|'response'|'any', targets:[spec], req?, ops:[op], duration?, abilities? }
+
+import { cheb } from './board.js';
+
+// ---------------------------------------------------------------------------
+// Durations -> expiry descriptors
+// ---------------------------------------------------------------------------
+export function expiry(E, dur, ctx, onUnit) {
+  const s = E.s;
+  if (dur == null || dur === 'perm') return null;
+  if (dur === 'turn') return { at: 'turnEnd', turn: s.turn };
+  if (dur === 'act') {
+    // Until the end of the unit's current activation (if active) or its next one,
+    // with a fallback at the end of its controller's next opportunity to act.
+    if (!onUnit) return { at: 'turnEnd', turn: s.turn };
+    const O = s.players[onUnit.owner];
+    const ownTurn = s.active === onUnit.owner;
+    const n = ownTurn && onUnit.actState !== 'done' ? O.turnsStarted : O.turnsStarted + 1;
+    return { at: 'act', unit: onUnit.iid, p: onUnit.owner, n };
+  }
+  if (dur === 'nextAct') {
+    // Until the end of the unit's next activation in its controller's next turn.
+    if (!onUnit) return { at: 'turnEnd', turn: s.turn };
+    return { at: 'act', unit: onUnit.iid, p: onUnit.owner, n: s.players[onUnit.owner].turnsStarted + 1 };
+  }
+  const p = ctx && ctx.p != null ? ctx.p : s.active;
+  const P = s.players[p];
+  if (dur === 'next') return { at: 'turnStart', p, n: P.turnsStarted + 1 };
+  if (typeof dur === 'object' && dur.rounds) return { at: 'turnStart', p, n: P.turnsStarted + dur.rounds };
+  if (typeof dur === 'string' && dur.startsWith('rounds:')) return { at: 'turnStart', p, n: P.turnsStarted + Number(dur.slice(7)) };
+  return { at: 'turnEnd', turn: s.turn };
+}
+export function durText(dur) {
+  if (dur == null || dur === 'perm') return '';
+  if (dur === 'turn') return ' this turn';
+  if (dur === 'act') return ' until the end of its activation';
+  if (dur === 'nextAct') return ' until the end of its next activation';
+  if (dur === 'next') return ' until your next turn';
+  const n = typeof dur === 'object' ? dur.rounds : Number(String(dur).slice(7));
+  return ` for ${n} round${n === 1 ? '' : 's'}`;
+}
+
+// ---------------------------------------------------------------------------
+// Conditions. Each predicate receives (E, ctx, value) where ctx.subj is the
+// entity being evaluated ("this Identity") and ctx.tgt an optional target.
+// ---------------------------------------------------------------------------
+const isUnit = (x) => x && x.kind === 'unit';
+const isStruct = (x) => x && x.kind === 'struct';
+const truthy = (b, v) => (v === false ? !b : !!b);
+
+export const CONDS = {
+  inOwnLane: (E, c, v) => truthy(E.inFriendlyLane(c.subj), v),
+  inEnemyLane: (E, c, v) => truthy(E.inEnemyLane(c.subj), v),
+  inVoid: (E, c, v) => truthy(E.inVoid(c.subj), v),
+  inHomeLane: (E, c, v) => truthy(E.inHomeLane(c.subj), v),
+  nearStruct: (E, c, n) => E.structsOfTeam(c.subj.owner).some((st) => cheb(st, c.subj) <= n),
+  soleNearStruct: (E, c, n) => E.structsOfTeam(c.subj.owner).some((st) => cheb(st, c.subj) <= n
+    && E.unitsOfTeam(c.subj.owner).filter((u) => cheb(u, st) <= n).length === 1),
+  adjAlly: (E, c, v) => truthy(E.adjacentUnits(c.subj).some((u) => u.iid !== c.subj.iid && E.allied(u.owner, c.subj.owner)), v),
+  adjAllyFaction: (E, c, v) => truthy(E.adjacentUnits(c.subj).some((u) => u.iid !== c.subj.iid && E.allied(u.owner, c.subj.owner) && E.faction(u) === E.faction(c.subj)), v),
+  adjAllies: (E, c, n) => E.adjacentUnits(c.subj).filter((u) => u.iid !== c.subj.iid && E.allied(u.owner, c.subj.owner)).length >= n,
+  adjEnemy: (E, c, v) => truthy(E.adjacentUnits(c.subj).some((u) => E.foes(u.owner, c.subj.owner)), v),
+  adjEnemies: (E, c, n) => E.adjacentUnits(c.subj).filter((u) => E.foes(u.owner, c.subj.owner)).length >= n,
+  bpHalf: (E, c, v) => truthy(isUnit(c.subj) || isStruct(c.subj) ? E.curBp(c.subj) * 2 <= E.maxBp(c.subj) : false, v),
+  bpFull: (E, c, v) => truthy(E.curBp(c.subj) >= E.maxBp(c.subj), v),
+  bpMax: (E, c, n) => E.curBp(c.subj) <= n,
+  mpMax: (E, c, n) => isUnit(c.subj) && E.curMp(c.subj) <= n,
+  mpMin: (E, c, n) => isUnit(c.subj) && E.curMp(c.subj) >= n,
+  handMax: (E, c, n) => E.s.players[c.subj.owner].hand.length <= n,
+  handMin: (E, c, n) => E.s.players[c.subj.owner].hand.length >= n,
+  bare: (E, c, v) => truthy(isUnit(c.subj) && !c.subj.eq && !c.subj.cons, v),
+  equipped: (E, c, v) => truthy(isUnit(c.subj) && !!c.subj.eq, v),
+  laneFaction: (E, c, v) => truthy(E.laneMonoFaction(c.subj), v),
+  outnumbered: (E, c, v) => truthy(E.laneOutnumbered(c.subj), v),
+  lanesMin: (E, c, n) => E.lanesControlled(c.subj.owner) >= n,
+  structsMin: (E, c, n) => E.structsOf(c.subj.owner).length >= n,
+  unitsMin: (E, c, n) => E.unitsOf(c.subj.owner).length >= n,
+  unitsMax: (E, c, n) => E.unitsOf(c.subj.owner).length <= n,
+  summonedThisTurn: (E, c, v) => truthy(c.subj.summonedTurn === E.s.turn, v),
+  myTurn: (E, c, v) => truthy(E.s.active === c.subj.owner, v),
+  movedMin: (E, c, n) => (c.subj.actMoved || 0) >= n,
+  untargeted: (E, c, v) => truthy(!c.subj.enemyTargeted, v),
+  faction: (E, c, f) => E.faction(c.subj) === f,
+  damagedThisTurn: (E, c, v) => truthy(c.subj.hitTurn === E.s.turn, v),
+  inLaneOfSource: (E, c, v) => truthy(c.lane && E.laneOf(c.subj) === c.lane, v),
+  dealtThisTurn: (E, c, v) => truthy(c.subj.dealtTurn === E.s.turn, v),
+  hitBySelf: (E, c, v) => truthy(c.self && c.subj.hitTurn === E.s.turn && (c.subj.hitBy || []).includes(c.self.iid), v),
+  combatThisAct: (E, c, v) => truthy(!!c.subj.combat, v),
+  isToken: (E, c, v) => truthy(!!c.subj.token, v),
+  cls: (E, c, k) => E.def(c.subj.cardId).cls === k,
+  hasCons: (E, c, v) => truthy(!!c.subj.cons, v),
+  noUnitsInLane: (E, c, v) => truthy(E.unitsInLane(E.laneOf(c.subj)).filter((u) => u !== c.subj).length === 0, v),
+  enemiesInLaneMin: (E, c, n) => E.unitsInLane(E.laneOf(c.subj)).filter((u) => E.foes(u.owner, c.subj.owner)).length >= n,
+  alliesInLaneMin: (E, c, n) => E.unitsInLane(E.laneOf(c.subj)).filter((u) => u !== c.subj && E.allied(u.owner, c.subj.owner)).length >= n,
+  roundMin: (E, c, n) => E.s.round >= n,
+  activating: (E, c, v) => truthy(c.subj.actState === 'active' && E.s.active === c.subj.owner, v),
+  ready: (E, c, v) => truthy(c.subj.actState === 'ready', v),
+  token: (E, c, v) => truthy(!!c.subj.token, v),
+  wounded: (E, c, v) => truthy((c.subj.dmg || 0) > 0, v),
+  housed: (E, c, v) => truthy(!!c.subj.house, v),
+  lanesMax: (E, c, n) => E.lanesControlled(c.subj.owner) <= n,
+  done: (E, c, v) => truthy(c.subj.actState === 'done', v),
+  notFaction: (E, c, f) => E.faction(c.subj) !== f,
+  enemyLaneCount: (E, c, n) => E.laneIds().filter((l) => E.laneTeamOwner(l) != null && E.foes(E.laneTeamOwner(l), c.subj.owner)).length >= n,
+  // target predicates
+  tgtStruct: (E, c, v) => truthy(isStruct(c.tgt), v),
+  tgtUnit: (E, c, v) => truthy(isUnit(c.tgt), v),
+  tgtAdj: (E, c, v) => truthy(c.tgt && cheb(c.subj, c.tgt) <= 1, v),
+  tgtDistMin: (E, c, n) => c.tgt && cheb(c.subj, c.tgt) >= n,
+  tgtHalf: (E, c, v) => truthy(c.tgt && E.curBp(c.tgt) * 2 <= E.maxBp(c.tgt), v),
+  tgtFull: (E, c, v) => truthy(c.tgt && E.curBp(c.tgt) >= E.maxBp(c.tgt), v),
+  tgtBpMax: (E, c, n) => c.tgt && E.curBp(c.tgt) <= n,
+  tgtInOwnLane: (E, c, v) => truthy(c.tgt && E.laneTeam(E.laneOf(c.tgt)) != null && E.allied(E.laneTeamOwner(E.laneOf(c.tgt)), c.subj.owner), v),
+  tgtAdjAlly: (E, c, v) => truthy(c.tgt && E.adjacentUnits(c.tgt).some((u) => u.iid !== c.subj.iid && E.allied(u.owner, c.subj.owner)), v),
+  tgtDamagedByAlly: (E, c, v) => truthy(isUnit(c.tgt) && c.tgt.hitTurn === E.s.turn && (c.tgt.hitBy || []).some((id) => id !== c.subj.iid && E.unitAllied(id, c.subj.owner)), v),
+  tgtDamagedByAllyFaction: (E, c, v) => truthy(isUnit(c.tgt) && c.tgt.hitTurn === E.s.turn && (c.tgt.hitBy || []).some((id) => id !== c.subj.iid && E.unitAllied(id, c.subj.owner) && E.unitFaction(id) === E.faction(c.subj)), v),
+  tgtAttackedByAlly: (E, c, v) => truthy(isUnit(c.tgt) && c.tgt.atkTurn === E.s.turn && (c.tgt.atkBy || []).some((id) => id !== c.subj.iid && E.unitAllied(id, c.subj.owner)), v),
+  tgtStill: (E, c, v) => truthy(isUnit(c.tgt) && c.tgt.lastActMoved === false, v),
+  tgtSameLane: (E, c, v) => truthy(c.tgt && E.laneOf(c.tgt) && E.laneOf(c.tgt) === E.laneOf(c.subj), v),
+  tgtEquipped: (E, c, v) => truthy(isUnit(c.tgt) && !!c.tgt.eq, v),
+  tgtFaction: (E, c, f) => isUnit(c.tgt) && E.faction(c.tgt) === f,
+  tgtSummonLane: (E, c, v) => truthy(c.tgt && c.subj.summonLane && E.laneOf(c.tgt) === c.subj.summonLane, v),
+  ranged: (E, c, v) => truthy(c.tgt && cheb(c.subj, c.tgt) >= 2, v),
+  tgtRooted: (E, c, v) => truthy(c.tgt && E.hasMod(c.tgt, 'root'), v),
+  tgtInLaneOfSource: (E, c, v) => truthy(c.tgt && c.lane && E.laneOf(c.tgt) === c.lane, v),
+};
+
+export function evalWhen(E, when, ctx) {
+  if (!when) return true;
+  for (const k of Object.keys(when)) {
+    const f = CONDS[k];
+    if (!f) throw new Error('Unknown condition ' + k);
+    if (!ctx.subj) return false;
+    if (!f(E, ctx, when[k])) return false;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Selectors
+// ---------------------------------------------------------------------------
+function anchorOf(E, ctx, name) {
+  switch (name) {
+    case undefined: case 'self': return ctx.self || null;
+    case 'bearer': return ctx.bearer || ctx.self || null;
+    case 'T0': return E.entityRef(ctx.targets && ctx.targets[0]);
+    case 'T1': return E.entityRef(ctx.targets && ctx.targets[1]);
+    case 'ev.unit': return ctx.ev && E.entityRef(ctx.ev.unit);
+    case 'ev.source': return ctx.ev && E.entityRef(ctx.ev.source);
+    case 'ev.target': return ctx.ev && E.entityRef(ctx.ev.target);
+    case 'ev.killer': return ctx.ev && E.entityRef(ctx.ev.killer);
+    default: return null;
+  }
+}
+
+export function select(E, sel, ctx) {
+  if (sel == null) sel = ctx.targets && ctx.targets.length ? 'T0' : 'self';
+  if (typeof sel === 'string') {
+    if (sel === 'controller') return [];
+    if (sel === 'ev.targets' || sel === 'ev.enemyTargets') {
+      const list = ((ctx.ev && ctx.ev.targets) || []).map((r) => E.entityRef(r)).filter(Boolean);
+      return sel === 'ev.enemyTargets' ? list.filter((x) => E.foes(x.owner, ctx.p)) : list;
+    }
+    const a = anchorOf(E, ctx, sel);
+    return a ? [a] : [];
+  }
+  const p = ctx.p;
+  let pool;
+  const kind = sel.kind || 'unit';
+  if (kind === 'unit') pool = E.allUnits();
+  else if (kind === 'struct') pool = E.allStructs();
+  else pool = [...E.allUnits(), ...E.allStructs()];
+  const side = sel.side || 'any';
+  pool = pool.filter((x) => {
+    if (side === 'enemy') return E.foes(x.owner, p);
+    if (side === 'ally') return E.allied(x.owner, p);
+    if (side === 'own') return x.owner === p;
+    return true;
+  });
+  const anchor = sel.of ? anchorOf(E, ctx, sel.of) : (ctx.self || ctx.bearer || null);
+  if (sel.within != null) {
+    if (!anchor) return [];
+    pool = pool.filter((x) => cheb(x, anchor) <= sel.within);
+  }
+  if (sel.lane) {
+    let lane = null;
+    if (sel.lane === 'this') lane = ctx.lane || (anchor && E.laneOf(anchor));
+    else if (sel.lane === 'target') lane = (ctx.targets && ctx.targets[0] && ctx.targets[0].lane) || (anchorOf(E, ctx, 'T0') && E.laneOf(anchorOf(E, ctx, 'T0')));
+    else lane = anchor && E.laneOf(anchor);
+    pool = lane ? pool.filter((x) => E.laneOf(x) === lane) : [];
+  }
+  if (!sel.includeSelf && ctx.self) pool = pool.filter((x) => x !== ctx.self);
+  if (sel.exceptOf && anchor) pool = pool.filter((x) => x !== anchor);
+  if (sel.faction) pool = pool.filter((x) => E.faction(x) === (sel.faction === 'same' && ctx.self ? E.faction(ctx.self) : sel.faction));
+  if (sel.cls) pool = pool.filter((x) => E.def(x.cardId).cls === sel.cls);
+  if (sel.when) pool = pool.filter((x) => evalWhen(E, sel.when, { ...ctx, subj: x }));
+  if (sel.damaged) pool = pool.filter((x) => (x.dmg || 0) > 0);
+  const pick = sel.pick || 'all';
+  if (pick !== 'all') {
+    const ref = anchor || ctx.self;
+    const by = {
+      nearest: (a, b) => (ref ? cheb(a, ref) - cheb(b, ref) : 0) || E.curBp(a) - E.curBp(b),
+      lowest: (a, b) => E.curBp(a) - E.curBp(b) || (ref ? cheb(a, ref) - cheb(b, ref) : 0),
+      highest: (a, b) => E.curBp(b) - E.curBp(a),
+      strongest: (a, b) => (isUnit(b) ? E.stat(b, 'sp') : 0) - (isUnit(a) ? E.stat(a, 'sp') : 0),
+      wounded: (a, b) => (b.dmg || 0) - (a.dmg || 0),
+    }[pick];
+    if (pick === 'random') pool = E.shuffled(pool);
+    else if (by) pool = [...pool].sort((a, b) => by(a, b) || (a.iid < b.iid ? -1 : 1));
+    pool = pool.slice(0, sel.n || 1);
+  }
+  return pool;
+}
+
+// ---------------------------------------------------------------------------
+// Amounts
+// ---------------------------------------------------------------------------
+export function amount(E, n, ctx, target) {
+  if (typeof n === 'number') return n;
+  if (n == null) return 0;
+  if (n === 'sp') return ctx.self && isUnit(ctx.self) ? E.stat(ctx.self, 'sp') : 0;
+  if (typeof n === 'object') {
+    let base = 0;
+    const src = n.src ? anchorOf(E, ctx, n.src) : ctx.self;
+    switch (n.of) {
+      case 'sp': base = src && isUnit(src) ? E.stat(src, 'sp') : 0; break;
+      case 'tgtMax': base = target ? E.maxBp(target) : 0; break;
+      case 'missing': base = src ? E.maxBp(src) - E.curBp(src) : 0; break;
+      case 'tgtMissing': base = target ? E.maxBp(target) - E.curBp(target) : 0; break;
+      case 'adjEnemies': base = src ? E.adjacentUnits(src).filter((u) => E.foes(u.owner, src.owner)).length : 0; break;
+      case 'adjAllies': base = src ? E.adjacentUnits(src).filter((u) => u !== src && E.allied(u.owner, src.owner)).length : 0; break;
+      case 'lanes': base = E.lanesControlled(ctx.p); break;
+      case 'structs': base = E.structsOf(ctx.p).length; break;
+      case 'units': base = E.unitsOf(ctx.p).length; break;
+      case 'hand': base = E.s.players[ctx.p].hand.length; break;
+      case 'mp': base = src && isUnit(src) ? E.curMp(src) : 0; break;
+      case 'moved': base = src ? src.actMoved || 0 : 0; break;
+      default: base = 0;
+    }
+    let v = base * (n.x != null ? n.x : 1) + (n.plus || 0);
+    if (n.max != null) v = Math.min(v, n.max);
+    if (n.min != null) v = Math.max(v, n.min);
+    return Math.round(v);
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Operations
+// ---------------------------------------------------------------------------
+function each(E, op, ctx, fn) {
+  const list = select(E, op.to, ctx);
+  for (const t of list) {
+    if (!t || E.gone(t)) continue;
+    if (isUnit(t) && E.doomed(t) && op.op !== 'damage') continue; // defeated targets are skipped by later operations
+    fn(t);
+  }
+}
+const info = (ctx, extra = {}) => ({ p: ctx.p, source: ctx.self && isUnit(ctx.self) ? ctx.self.iid : null, card: ctx.cardId, kind: ctx.kind || 'effect', ...extra });
+
+export const OPS = {
+  damage(E, op, ctx) {
+    each(E, op, ctx, (t) => E.damage(t, amount(E, op.n, ctx, t), info(ctx, { ranged: ctx.self ? cheb(ctx.self, t) >= 2 : true, ability: ctx.kind === 'ability' })));
+  },
+  heal(E, op, ctx) {
+    each(E, op, ctx, (t) => {
+      if (isStruct(t)) E.repair(t, op.n === 'full' ? E.maxBp(t) : amount(E, op.n, ctx, t), info(ctx));
+      else E.heal(t, op.n === 'full' ? E.maxBp(t) : amount(E, op.n, ctx, t), info(ctx));
+    });
+  },
+  repair(E, op, ctx) { each(E, { ...op, to: op.to || { kind: 'struct', side: 'own', pick: 'wounded' } }, ctx, (t) => isStruct(t) && E.repair(t, amount(E, op.n, ctx, t), info(ctx))); },
+  mp(E, op, ctx) { each(E, op, ctx, (t) => isUnit(t) && E.restoreMp(t, op.n === 'full' ? 99 : amount(E, op.n, ctx, t), info(ctx))); },
+  drain(E, op, ctx) { each(E, op, ctx, (t) => isUnit(t) && E.drainMp(t, amount(E, op.n, ctx, t))); },
+  stat(E, op, ctx) {
+    each(E, op, ctx, (t) => E.addMod(t, { k: 'stat', stat: op.stat, n: amount(E, op.n, ctx, t), pct: op.pct || 0, label: op.label || ctx.name, src: ctx.cardId, expire: expiry(E, op.dur || 'turn', ctx, isUnit(t) ? t : null) }));
+  },
+  shield(E, op, ctx) { each(E, op, ctx, (t) => E.addMod(t, { k: 'shield', n: amount(E, op.n, ctx, t), label: op.label || ctx.name, src: ctx.cardId, expire: expiry(E, op.dur || 'next', ctx, null) })); },
+  guard(E, op, ctx) { each(E, op, ctx, (t) => E.addMod(t, { k: 'guard', n: amount(E, op.n, ctx, t), label: op.label || ctx.name, src: ctx.cardId, expire: expiry(E, op.dur || 'next', ctx, null) })); },
+  push(E, op, ctx) {
+    const from = op.from ? anchorOf(E, ctx, op.from) : ctx.self;
+    each(E, op, ctx, (t) => isUnit(t) && from && E.displace(t, from, op.n || 1, 'away', info(ctx)));
+  },
+  pull(E, op, ctx) {
+    const to = op.toward ? anchorOf(E, ctx, op.toward) : ctx.self;
+    each(E, op, ctx, (t) => isUnit(t) && to && E.displace(t, to, op.n || 1, 'toward', info(ctx)));
+  },
+  teleport(E, op, ctx) {
+    const tile = ctx.targets && ctx.targets[op.tile != null ? op.tile : 1];
+    each(E, op, ctx, (t) => isUnit(t) && tile && tile.x != null && E.relocate(t, tile, info(ctx)));
+  },
+  swap(E, op, ctx) {
+    const a = anchorOf(E, ctx, op.a || 'T0');
+    const b = anchorOf(E, ctx, op.b || 'T1');
+    if (a && b && isUnit(a) && isUnit(b) && !E.doomed(a) && !E.doomed(b)) E.swap(a, b, info(ctx));
+  },
+  steps(E, op, ctx) { each(E, op, ctx, (t) => isUnit(t) && E.grantSteps(t, op.n || 1, ctx.name)); },
+  draw(E, op, ctx) { E.draw(op.who === 'all' ? null : ctx.p, op.n || 1); },
+  discard(E, op, ctx) {
+    const ps = op.who === 'enemies' ? E.foesOf(ctx.p) : op.who === 'target' ? [E.entityRef(ctx.targets[0]) && E.entityRef(ctx.targets[0]).owner].filter((x) => x != null) : [ctx.p];
+    for (const pp of ps) E.discardRandom(pp, op.n || 1);
+  },
+  recover(E, op, ctx) { E.recover(ctx.p, op.type || null, op.n || 1); },
+  token(E, op, ctx) {
+    const anchor = op.near ? anchorOf(E, ctx, op.near) : ctx.self || (ctx.lane ? E.laneCenter(ctx.lane) : null);
+    for (let i = 0; i < (op.n || 1); i++) E.createToken(ctx.p, op.id, anchor, op.lane ? ctx.lane : null);
+  },
+  refresh(E, op, ctx) { each(E, op, ctx, (t) => isUnit(t) && E.refreshUnit(t)); },
+  root(E, op, ctx) { each(E, op, ctx, (t) => isUnit(t) && E.addMod(t, { k: 'root', label: op.label || 'Rooted', src: ctx.cardId, expire: expiry(E, op.dur || 'act', ctx, t), bad: true })); },
+  stun(E, op, ctx) { each(E, op, ctx, (t) => isUnit(t) && E.addMod(t, { k: 'stun', label: op.label || 'Stunned', src: ctx.cardId, expire: expiry(E, op.dur || 'act', ctx, t), bad: true })); },
+  mark(E, op, ctx) { each(E, op, ctx, (t) => E.addMod(t, { k: 'mark', n: amount(E, op.n, ctx, t), label: op.label || 'Marked', src: ctx.cardId, expire: expiry(E, op.dur || 'turn', ctx, null), bad: true })); },
+  untargetable(E, op, ctx) { each(E, op, ctx, (t) => E.addMod(t, { k: 'untargetable', label: op.label || 'Hidden', src: ctx.cardId, expire: expiry(E, op.dur || 'next', ctx, null) })); },
+  cleanse(E, op, ctx) { each(E, op, ctx, (t) => E.cleanse(t)); },
+  detach(E, op, ctx) { each(E, op, ctx, (t) => isUnit(t) && E.detach(t, op.slot || 'eq')); },
+  bounce(E, op, ctx) { each(E, op, ctx, (t) => isUnit(t) && E.bounce(t)); },
+  survive(E, op, ctx) { E.addSurvival(ctx.p, expiry(E, op.dur || { rounds: 1 }, ctx, null), ctx.name); },
+  discount(E, op, ctx) { each(E, op, ctx, (t) => isUnit(t) && E.addMod(t, { k: 'discount', n: op.n || 1, uses: op.uses || 1, label: op.label || `Next ability −${op.n || 1} MP`, src: ctx.cardId, expire: expiry(E, op.dur || 'turn', ctx, t) })); },
+  nextAttack(E, op, ctx) { each(E, op, ctx, (t) => isUnit(t) && E.addMod(t, { k: 'nextAttack', n: op.n || 0, vsStruct: op.vsStruct || 0, splash: op.splash || 0, uses: 1, label: op.label || ctx.name, src: ctx.cardId, expire: expiry(E, op.dur || 'turn', ctx, t) })); },
+  housing(E, op, ctx) { each(E, { ...op, to: op.to || { kind: 'struct', side: 'own', lane: 'this' } }, ctx, (t) => isStruct(t) && E.addMod(t, { k: 'housing', n: op.n || 1, label: ctx.name, src: ctx.cardId, expire: expiry(E, op.dur || 'perm', ctx, null) })); },
+  negate(E, op, ctx) {
+    const ref = ctx.targets && ctx.targets.find((t) => t && t.stack != null);
+    if (ref) E.negateStack(ref.stack, ctx);
+  },
+  healCut(E, op, ctx) { each(E, op, ctx, (t) => isUnit(t) && E.addMod(t, { k: 'healCut', n: amount(E, op.n, ctx, t), uses: 1, label: op.label || 'Weakened recovery', src: ctx.cardId, expire: null, bad: true })); },
+  attachFromHand(E, op, ctx) { each(E, op, ctx, (t) => isUnit(t) && E.attachFromHand(ctx.p, t, op.type || 'Consumable')); },
+  unanswerable(E, op, ctx) { each(E, op, ctx, (t) => isUnit(t) && E.addMod(t, { k: 'unanswerable', label: op.label || 'Unanswerable', src: ctx.cardId, expire: expiry(E, op.dur || 'turn', ctx, t) })); },
+  noHeal(E, op, ctx) { each(E, op, ctx, (t) => isUnit(t) && E.addMod(t, { k: 'noHeal', label: op.label || 'Cannot heal', src: ctx.cardId, expire: expiry(E, op.dur || 'next', ctx, t), bad: true })); },
+  revealHand(E, op, ctx) { E.log(`${E.pname(ctx.p)} peeks at the opposing hands.`); },
+  lose(E, op, ctx) { each(E, op, ctx, (t) => isUnit(t) && E.addMod(t, { k: 'stat', stat: op.stat || 'ap', n: -(op.n || 1), label: op.label || ctx.name, src: ctx.cardId, expire: expiry(E, op.dur || 'act', ctx, t), bad: true })); },
+  if(E, op, ctx) {
+    const subj = op.subj ? anchorOf(E, ctx, op.subj) : ctx.self;
+    const tgt = op.tgt ? anchorOf(E, ctx, op.tgt) : anchorOf(E, ctx, 'T0');
+    if (evalWhen(E, op.when, { ...ctx, subj, tgt })) runOps(E, op.then || [], ctx);
+    else if (op.else) runOps(E, op.else, ctx);
+  },
+  repeat(E, op, ctx) { for (let i = 0; i < (op.n || 1); i++) runOps(E, op.ops || [], ctx); },
+};
+
+export function runOps(E, ops, ctx) {
+  for (const op of ops || []) {
+    const f = OPS[op.op];
+    if (!f) throw new Error('Unknown op ' + op.op);
+    f(E, op, ctx);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Targets. A target spec describes one required choice. Shorthand strings are
+// expanded: 'enemy', 'ally', 'own', 'unit', 'enemyStruct', 'enemyAny', 'tile', 'lane', 'stack'.
+// ---------------------------------------------------------------------------
+const SHORT = {
+  enemy: { t: 'unit', side: 'enemy' },
+  ally: { t: 'unit', side: 'ally' },
+  own: { t: 'unit', side: 'own' },
+  otherAlly: { t: 'unit', side: 'ally', notSelf: true },
+  unit: { t: 'unit', side: 'any' },
+  enemyStruct: { t: 'struct', side: 'enemy' },
+  ownStruct: { t: 'struct', side: 'own' },
+  enemyAny: { t: 'any', side: 'enemy' },
+  tile: { t: 'tile', empty: true },
+  lane: { t: 'lane' },
+  stack: { t: 'stack' },
+};
+export const spec = (s) => (typeof s === 'string' ? SHORT[s] || { t: s } : s);
+
+// candidates(E, spec, ctx, prior) -> array of target refs: {u}, {s}, {x,y}, {lane}, {stack}
+export function candidates(E, sp, ctx, prior = []) {
+  sp = spec(sp);
+  const p = ctx.p;
+  const origin = ctx.self || null;
+  const rangeOf = () => {
+    if (sp.range == null) return null;
+    if (sp.range === 'rp') return origin ? E.stat(origin, 'rp') + E.abilityRangeBonus(origin) : null;
+    return sp.range + (origin ? E.abilityRangeBonus(origin) : 0);
+  };
+  const r = rangeOf();
+  const okSide = (x) => {
+    const side = sp.side || 'any';
+    if (side === 'enemy') return E.foes(x.owner, p);
+    if (side === 'ally') return E.allied(x.owner, p);
+    if (side === 'own') return x.owner === p;
+    return true;
+  };
+  const nearFriendly = (x) => sp.near == null || E.unitsOfTeam(p).some((u) => cheb(u, x) <= sp.near);
+  const fromPrior = (x) => {
+    if (sp.within == null) return true;
+    const a = E.entityRef(prior[sp.withinOf || 0]);
+    return a && cheb(a, x) <= sp.within;
+  };
+  const filt = (x) => !sp.when || evalWhen(E, sp.when, { ...ctx, subj: x, tgt: x });
+  const visible = (x) => !E.foes(x.owner, p) || !E.hasMod(x, 'untargetable');
+  const inRange = (x) => r == null || (origin && cheb(origin, x) <= r);
+  const notChosen = (ref) => !prior.some((q) => q && JSON.stringify(q) === JSON.stringify(ref));
+  const out = [];
+  if (sp.t === 'unit' || sp.t === 'any') {
+    for (const u of E.allUnits()) {
+      if (E.doomed(u)) continue;
+      if (sp.notSelf && origin && u === origin) continue;
+      if (sp.self === false && origin && u === origin) continue;
+      if (okSide(u) && inRange(u) && nearFriendly(u) && fromPrior(u) && visible(u) && filt(u) && notChosen({ u: u.iid })) out.push({ u: u.iid });
+    }
+    if (sp.selfOnly && origin) return [{ u: origin.iid }];
+  }
+  if (sp.t === 'struct' || sp.t === 'any') {
+    for (const st of E.allStructs()) {
+      if (okSide(st) && inRange(st) && nearFriendly(st) && fromPrior(st) && filt(st) && notChosen({ s: st.iid })) out.push({ s: st.iid });
+    }
+  }
+  if (sp.t === 'tile') {
+    const a = sp.from != null ? E.entityRef(prior[sp.from]) : origin;
+    const R = sp.range != null ? sp.range : 99;
+    const tiles = a ? E.tilesWithin(a, R) : E.allTiles();
+    for (const t of tiles) {
+      if (sp.empty !== false && E.occupied(t.x, t.y)) continue;
+      if (sp.laneOwn && !E.allied(E.laneTeamOwner(E.laneAt(t.x, t.y)), p)) continue;
+      if (sp.adjEnemy && !E.allUnits().some((u) => E.foes(u.owner, p) && cheb(u, t) === 1)) continue;
+      if (sp.noVoid && E.isVoid(t.x, t.y)) continue;
+      out.push({ x: t.x, y: t.y });
+    }
+  }
+  if (sp.t === 'lane') {
+    for (const l of E.laneIds()) {
+      if (sp.side === 'own' && E.laneTeamOwner(l) !== p) continue;
+      if (sp.side === 'ally' && !E.allied(E.laneTeamOwner(l), p)) continue;
+      if (sp.side === 'enemy' && !(E.laneTeamOwner(l) != null && E.foes(E.laneTeamOwner(l), p))) continue;
+      if (sp.occupied === 'ally' && !E.unitsInLane(l).some((u) => E.allied(u.owner, p))) continue;
+      if (sp.occupied === 'enemy' && !E.unitsInLane(l).some((u) => E.foes(u.owner, p))) continue;
+      if (sp.zoned && !E.s.lanes[l].zone) continue;
+      out.push({ lane: l });
+    }
+  }
+  if (sp.t === 'stack') {
+    E.s.stack.forEach((it, i) => {
+      if (it.negated) return;
+      if (sp.kind && sp.kind !== 'any' && it.kind !== sp.kind && !(sp.kind === 'card' && (it.kind === 'card'))) return;
+      if (sp.cardType && (!it.cardId || E.def(it.cardId).type !== sp.cardType)) return;
+      if (sp.side === 'enemy' && !E.foes(it.p, p)) return;
+      if (sp.vsAlly && !(it.kind === 'attack' && E.entityRef(it.target) && E.allied(E.entityRef(it.target).owner, p))) return;
+      out.push({ stack: i });
+    });
+  }
+  return out;
+}
+
+export function sameRef(a, b) {
+  if (!a || !b) return false;
+  if (a.u != null) return a.u === b.u;
+  if (a.s != null) return a.s === b.s;
+  if (a.lane != null) return a.lane === b.lane;
+  if (a.stack != null) return a.stack === b.stack;
+  return a.x === b.x && a.y === b.y;
+}
+
+export function checkTargets(E, specs, targets, ctx) {
+  specs = specs || [];
+  if ((targets || []).length !== specs.length) return false;
+  for (let i = 0; i < specs.length; i++) {
+    const c = candidates(E, specs[i], ctx, targets.slice(0, i));
+    if (!c.some((r) => sameRef(r, targets[i]))) return false;
+  }
+  return true;
+}
+
+export function hasTargets(E, specs, ctx) {
+  specs = specs || [];
+  if (!specs.length) return true;
+  const rec = (i, prior) => {
+    if (i >= specs.length) return true;
+    const c = candidates(E, specs[i], ctx, prior);
+    for (const r of c.slice(0, 40)) if (rec(i + 1, [...prior, r])) return true;
+    return false;
+  };
+  return rec(0, []);
+}
+
+export function targetPrompt(sp) {
+  sp = spec(sp);
+  if (sp.label) return sp.label;
+  const who = { enemy: 'an enemy', ally: 'a friendly', own: 'one of your', any: 'any' }[sp.side || 'any'];
+  if (sp.t === 'unit') return `Choose ${who} Identity`;
+  if (sp.t === 'struct') return `Choose ${who} Structure`;
+  if (sp.t === 'any') return `Choose ${who} Identity or Structure`;
+  if (sp.t === 'tile') return 'Choose a tile';
+  if (sp.t === 'lane') return 'Choose a Lane';
+  if (sp.t === 'stack') return 'Choose a pending effect';
+  return 'Choose a target';
+}
