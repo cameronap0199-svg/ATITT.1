@@ -56,7 +56,65 @@ export function validateDeck(deck, collection = null) {
   if (!t.Structure) warnings.push('No Structures: you will have nowhere to summon Identities.');
   if (!t.Identity) warnings.push('No Identities: nothing can move or attack.');
   if (t.Identity && t.Structure && deckHousing(deck) < 6) warnings.push('Very little Housing: most Identities will wait in your hand.');
-  return { ok: errors.length === 0, errors, warnings, size };
+  const risk = size ? openingRisk(deck) : 0;
+  if (t.Zone && t.Structure && risk > OPENING_RISK_WARN) {
+    warnings.push(`Infrastructure: about ${Math.round(risk * 100)}% of openings fail to place a Zone and a Structure by the end of your second turn (opening protection ends then). More Zones and Structures lower this.`);
+  }
+  return { ok: errors.length === 0, errors, warnings, size, openingRisk: risk };
+}
+
+// ---------------------------------------------------------------------------
+// Opening consistency (GDD 07 deck analysis / 18.26). Exact probability that a shuffled
+// deck fails to establish (Zone in the Home Lane + a Structure on it) by the end of the
+// second personal turn, assuming the best hand management: a Zone drawn on turn 1 is
+// placed at once, a lone Structure is kept, everything else is discarded so the turn-2
+// Draw Phase sees as many new cards as possible. Events that keep a player active and
+// card-draw effects are ignored, so this is a slight overestimate.
+// ---------------------------------------------------------------------------
+export const OPENING_RISK_WARN = 0.1;
+function logChoose(n, k) {
+  if (k < 0 || k > n) return -Infinity;
+  let s = 0;
+  for (let i = 1; i <= k; i++) s += Math.log(n - k + i) - Math.log(i);
+  return s;
+}
+const choose = (n, k) => (k < 0 || k > n ? 0 : Math.exp(logChoose(n, k)));
+export function openingRiskFor(N, Z, S, H = C.HAND_SIZE) {
+  if (N < H || !Z || !S) return 1;
+  const O = N - Z - S;
+  const total = choose(N, H);
+  const R = N - H;
+  const none = (K, d) => choose(R - K, d) / choose(R, d); // no copy of K in d draws from the rest
+  let fail = 0;
+  for (let a = 0; a <= H; a++) {
+    for (let b = 0; a + b <= H; b++) {
+      if (a > 0 && b > 0) continue; // established on turn 1
+      const p = (choose(Z, a) * choose(S, b) * choose(O, H - a - b)) / total;
+      if (!p) continue;
+      let f;
+      if (!a && !b) f = none(Z, H) + none(S, H) - choose(R - Z - S, H) / choose(R, H);
+      else if (!a) f = none(Z, H - 1); // keep one Structure, draw six looking for a Zone
+      else f = none(S, H); // Zone placed on turn 1, redraw seven looking for a Structure
+      fail += p * f;
+    }
+  }
+  return Math.max(0, Math.min(1, fail));
+}
+export function openingRisk(deck) {
+  const t = deckTypeCounts(deck);
+  return openingRiskFor(deckSize(deck), t.Zone, t.Structure);
+}
+// Deal a sample opening (seven cards) for the deck builder's draw simulator.
+export function sampleOpening(deck, rand = Math.random, n = C.HAND_SIZE) {
+  return shuffled(deckToList(deck), rand).slice(0, n);
+}
+function shuffled(list, rand) {
+  const a = [...list];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
 }
 
 // ---------------------------------------------------------------------------
@@ -199,7 +257,32 @@ export function buildDeck(rand, { personality = 'Generalist', skill = 0.5, facti
     deck[c.id] = (deck[c.id] || 0) + 1;
     n++;
   }
+  // Deck construction is a competence dimension (GDD 20.9): stronger opponents build decks
+  // that establish reliably. Swap support cards for Zones/Structures until the opening risk
+  // is under a skill-dependent target (about 14% at skill 0, 4% at skill 1).
+  tuneInfrastructure(rand, deck, 0.14 - 0.1 * skill, rw);
   return deck;
+}
+
+function tuneInfrastructure(rand, deck, target, rw) {
+  for (let guard = 0; guard < 24 && openingRisk(deck) > target; guard++) {
+    const t = deckTypeCounts(deck);
+    // add whichever of Zone/Structure lowers the risk more
+    const n = deckSize(deck);
+    const addType = openingRiskFor(n, t.Zone + 1, t.Structure) <= openingRiskFor(n, t.Zone, t.Structure + 1) ? 'Zone' : 'Structure';
+    const pool = cardsOfType(addType).filter((c) => (deck[c.id] || 0) < C.COPY_LIMIT);
+    if (!pool.length) break;
+    // trim whichever other type has the most cards above its floor, so the deck keeps its
+    // personality's proportions
+    const floor = { Identity: 15, Equipment: 2, Consumable: 2, Action: 2, Event: 2 };
+    const drop = Object.keys(floor).filter((x) => t[x] > floor[x]).sort((a, b) => (t[b] - floor[b]) - (t[a] - floor[a]))[0];
+    if (!drop) break;
+    const victims = Object.keys(deck).filter((id) => getCard(id).type === drop);
+    const v = victims[Math.floor(rand() * victims.length)];
+    if (--deck[v] <= 0) delete deck[v];
+    const add = pickWeighted(rand, pool, (c) => (rw[c.rarity] || 0.1) * (deck[c.id] ? 1.6 : 1));
+    deck[add.id] = (deck[add.id] || 0) + 1;
+  }
 }
 
 // Deck-builder convenience: fill a deck to 60 from owned cards keeping a sensible mix.

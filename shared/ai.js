@@ -1,538 +1,693 @@
-// Knotwood AI. A one-ply planner that simulates candidate plans on cloned states
-// and scores them with a positional evaluation. Difficulty (1–10) scales search
-// breadth, threat awareness, follow-up combos, response usage and noise.
-// Works for any seat in 1v1, 2v2 and free-for-all matches.
+// Computer opponents (GDD Section 20). One shared policy for public matches, practice,
+// the tutorial and automated testing.
+//
+// - Hybrid of rule-based setup, tactical evaluation and bounded search: candidate plans
+//   are simulated on a sanitised clone of the state and scored by a positional evaluation.
+// - Competence scales candidate breadth, search budget, threat awareness, response use and
+//   evaluation noise. Weak policies make more (and bigger) legal mistakes; strong ones fewer.
+// - Personality shifts preferences, never legality (GDD 20.5).
+// - No hidden information: simulations reshuffle the AI's own deck, re-seed the RNG and never
+//   look at opposing hands; opponents are assumed to pass inside simulations (GDD 20.4).
+// - Stateless: every call recomputes from the state, so hosts can call it from anywhere and
+//   replays stay deterministic (the AI's randomness is seeded from its seed and the state).
 
-import { Game, cheb, STEP_INDEX } from './engine.js';
+import { Game, tileKey, keyXY, cheb } from './engine.js';
+import * as FX from './effects.js';
 import * as C from './constants.js';
+import { makeRng, hashString } from './rng.js';
 
-const clone = (s) => (typeof structuredClone === 'function' ? structuredClone({ ...s, undo: null }) : JSON.parse(JSON.stringify({ ...s, undo: null })));
+// ---------------------------------------------------------------------------
+// Personalities (GDD 20.5) — evaluation weights.
+// ---------------------------------------------------------------------------
+const BASE_W = {
+  unit: 1, struct: 1, lane: 1, aggression: 1, risk: 1, keepMp: 1, kill: 1, structHit: 1, heal: 1, cards: 1, play: 1, respond: 1,
+};
+export const PROFILES = {
+  Aggressor: { label: 'Aggressor', share: 0.8, w: { aggression: 1.7, risk: 0.6, keepMp: 0.5, kill: 1.3, structHit: 1.2, play: 1.1 } },
+  Guardian: { label: 'Guardian', share: 0.35, w: { aggression: 0.6, risk: 1.5, keepMp: 1.7, struct: 1.4, respond: 1.4 } },
+  Expansionist: { label: 'Expansionist', share: 0.6, w: { lane: 1.9, aggression: 0.9, struct: 1.2 } },
+  Tactician: { label: 'Tactician', share: 0.55, w: { risk: 1.25, keepMp: 1.2, kill: 1.15 } },
+  Opportunist: { label: 'Opportunist', share: 0.7, w: { kill: 1.6, structHit: 1.5, aggression: 1.15, risk: 0.9 } },
+  Manipulator: { label: 'Manipulator', share: 0.5, w: { play: 1.6, respond: 1.6, cards: 0.7 } },
+  Survivalist: { label: 'Survivalist', share: 0.4, w: { risk: 1.6, heal: 1.6, unit: 1.15, aggression: 0.8 } },
+  Generalist: { label: 'Generalist', share: 0.55, w: {} },
+};
+export const PERSONALITY_NAMES = Object.keys(PROFILES);
 
-function makeRand(seed) {
-  let a = seed | 0;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-export function difficultyProfile(d) {
-  d = Math.max(1, Math.min(10, d | 0));
+// skill 0..1 -> search and accuracy parameters (GDD 20.4 / 20.13 / 20.14)
+export function policy(cfg = {}, state = null) {
+  const skill = Math.max(0, Math.min(1, cfg.skill != null ? cfg.skill : 0.5));
+  const prof = PROFILES[cfg.persona] || PROFILES.Generalist;
+  const w = { ...BASE_W, ...prof.w };
+  const salt = state ? `${state.turn}:${state.actionSeq}:${state.ver}` : '0';
   return {
-    d,
-    noise: (10 - d) * 1.6,
-    blunder: d <= 2 ? 0.3 : d <= 4 ? 0.12 : d <= 6 ? 0.04 : 0,
-    threat: d <= 2 ? 0 : d <= 4 ? 0.4 : d <= 7 ? 0.6 : 0.7,
-    followups: d >= 4,
-    tileSample: d <= 2 ? 0.5 : d <= 4 ? 0.8 : 1,
-    responses: d >= 3,
-    moveTiles: d <= 3 ? 3 : d <= 6 ? 5 : d <= 8 ? 7 : 9,
-    attackFrom: d <= 3 ? 1 : d <= 6 ? 2 : 3,
-    comboLimit: d <= 3 ? 8 : d <= 6 ? 14 : 24,
-    maxPlans: d <= 3 ? 60 : d <= 6 ? 140 : d <= 8 ? 240 : 320,
-    lookahead: d >= 9 ? 6 : d >= 7 ? 4 : 0,
-    lookaheadWidth: d >= 9 ? 90 : 50,
-    lazy: d <= 1 ? 0.22 : d <= 2 ? 0.12 : 0,
-    smartDiscard: d >= 4,
+    skill, persona: cfg.persona || 'Generalist', w, share: prof.share,
+    rand: makeRng(hashString(`${cfg.seed || 1}:${salt}`)),
+    noise: 260 * Math.pow(1 - skill, 1.6) + 8,      // evaluation noise (plausible misjudgement)
+    miss: 0.32 * Math.pow(1 - skill, 1.4),           // chance to overlook a candidate
+    tiles: Math.round(3 + 11 * skill),               // movement destinations considered per Identity
+    targets: Math.round(3 + 9 * skill),              // target combinations considered per card/ability
+    budget: Math.round(40 + 260 * skill),            // simulations per decision
+    threat: skill > 0.25,                             // considers enemy reach when positioning
+    respond: 0.25 + 0.75 * skill,                     // chance to consider responses at all
+    retalSense: skill > 0.35,                         // weighs retaliation instead of always yes
   };
 }
 
-// Run actions on a cloned state; everyone else auto-passes any response sequence.
-function simulate(state, p, actions) {
-  const G = new Game(clone(state));
-  G.noUndo = true;
-  for (const a of actions) {
-    if (!a) continue;
-    const r = G.act(p, a);
+// ---------------------------------------------------------------------------
+// Entry point: the next command for seat p, or null if p has no decision.
+// cfg: { skill, persona, seed }
+// ---------------------------------------------------------------------------
+export function aiCommand(state, p, cfg = {}) {
+  const G = new Game(state);
+  const d = G.decision();
+  if (!d || d.p !== p) return null;
+  const pol = policy(cfg, state);
+  pol.strat = strategy(G, p, pol);
+  try {
+    if (d.kind === 'retaliate') return decideRetaliation(G, p, pol);
+    if (d.kind === 'response') return decideResponse(G, p, pol);
+    return decideTurn(G, p, pol);
+  } catch (err) {
+    if (typeof process !== 'undefined' && process.env && process.env.AI_DEBUG) console.error(err);
+    // Legal fallback (GDD 20.10): pass or end the turn.
+    if (d.kind === 'retaliate') return { t: 'retaliate', yes: false };
+    if (d.kind === 'response') return { t: 'pass' };
+    return { t: 'endTurn' };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Simulation on a sanitised clone
+// ---------------------------------------------------------------------------
+export function sanitized(G, p, pol) {
+  const s = JSON.parse(JSON.stringify({ ...G.s, log: [], ev: [], cmdSeen: [] }));
+  s.rng = Math.floor(pol.rand() * 2 ** 31);
+  const P = s.players[p];
+  pol.rand.shuffle(P.deck); // own deck order is unknown
+  // Opposing hands are never consulted by the evaluation; keep their size only.
+  return s;
+}
+const cloneState = (s) => JSON.parse(JSON.stringify(s));
+
+// Apply commands for p, then auto-resolve: everyone passes, defenders retaliate when able.
+export function simulate(base, p, cmds) {
+  const G = new Game(cloneState(base));
+  for (const cmd of cmds) {
+    if (G.s.over) break;
+    const r = G.act(p, cmd);
     if (!r.ok) return null;
-    settleChain(G);
-    if (G.s.winner !== null) break;
+    settle(G, p);
   }
   return G;
 }
-function settleChain(G) {
-  let guard = 0;
-  while (G.s.chain.length && G.s.priority !== null && guard++ < 12) G.act(G.s.priority, { type: 'pass' });
+function settle(G, p) {
+  for (let guard = 0; guard < 40 && !G.s.over; guard++) {
+    const d = G.decision();
+    if (!d) return;
+    if (d.kind === 'retaliate') { G.act(d.p, { t: 'retaliate', yes: true }); continue; }
+    if (d.kind === 'response') { G.act(d.p, { t: 'pass' }); continue; }
+    return;
+  }
 }
 
 // ---------------------------------------------------------------------------
-// Evaluation
+// Evaluation (perspective of p's team)
 // ---------------------------------------------------------------------------
-const AGGRO = { Poacher: 1, Understory: 0.9, Hydrologist: 0.75, Forager: 0.55, Silviculturist: 0.4 };
+export function unitWorth(G, u) {
+  const sp = G.stat(u, 'sp'), bp = G.maxBp(u);
+  const base = sp * 1.1 + bp * 0.38 + G.stat(u, 'mp') * 35 + G.stat(u, 'ap') * 28 + G.stat(u, 'rp') * 45;
+  return (u.token ? 0.6 : 1) * base + (u.eq ? 90 : 0) + (u.cons ? 60 : 0);
+}
+function structWorth(G, st) { return 260 + G.maxBp(st) * 0.22 + G.capacity(st) * 70; }
 
-function baseStat(G, u, k) {
-  let v = G.stat(u, k);
-  for (const st of u.statuses) if (st.stat === k && (st.at === 'eot' || st.at === 'thisAct')) v -= st.v;
-  return v;
-}
-
-export function unitValue(G, u) {
-  const d = G.def(u.cardId);
-  const base = d.token ? 3 : 5 + d.cost * 2.4;
-  return base + baseStat(G, u, 'sp') * 0.8 + baseStat(G, u, 'rp') * 0.25 + baseStat(G, u, 'ap') * 0.2
-    + (u.eq ? 2.5 : 0) + (u.cons ? 1.2 : 0);
-}
-
-// What each enemy could do on its coming turn: reach (move + range) and damage.
-function threatMap(G, p) {
-  const out = [];
-  for (const e of G.allUnits()) {
-    if (!G.foe(e.owner, p) || G.hasStatus(e, 'stasis')) continue;
-    const ap = G.stat(e, 'ap', { activation: true });
-    const hits = Math.max(1, Math.floor(G.maxMp(e) / Math.max(1, G.attackCost(e))));
-    out.push({ x: e.x, y: e.y, reach: ap + G.stat(e, 'rp'), sp: G.stat(e, 'sp'), dmg: G.stat(e, 'sp') * Math.min(hits, 3) });
-  }
-  return out;
-}
-function threatAt(threats, t) {
-  let pot = 0;
-  for (const e of threats) if (Math.max(Math.abs(e.x - t.x), Math.abs(e.y - t.y)) <= e.reach) pot += e.dmg;
-  return pot;
-}
-
-// Walking-distance fields (8-way BFS over the plus-shaped board, ignoring units) from
-// the things player p wants to reach. Computed once per decision and reused by every
-// simulated position, so evaluation stays cheap.
-let FIELD = null;
-function bfsField(G, sources) {
-  const N = G.s.size;
-  const f = new Int16Array(N * N).fill(99);
-  const q = [];
-  for (const t of sources) { const i = t.y * N + t.x; if (f[i] > 0) { f[i] = 0; q.push(i); } }
-  for (let h = 0; h < q.length; h++) {
-    const i = q[h], x = i % N, y = (i / N) | 0, d = f[i] + 1;
-    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-      const nx = x + dx, ny = y + dy;
-      if ((!dx && !dy) || !G.inBounds(nx, ny)) continue;
-      const j = ny * N + nx;
-      if (f[j] > d) { f[j] = d; q.push(j); }
-    }
-  }
-  return f;
-}
-function buildField(G, p) {
-  const N = G.s.size;
-  const structs = [];
-  for (const st of Object.values(G.s.structs)) if (G.foe(st.owner, p)) structs.push(st);
-  for (const ln of G.s.lanes) if (ln.ctrl !== null && G.foe(ln.ctrl, p) && !ln.structure) structs.push({ x: ln.x0 + (ln.w >> 1), y: ln.y0 + (ln.h >> 1) });
-  const units = G.allUnits().filter((e) => G.foe(e.owner, p));
-  const fS = bfsField(G, structs), fU = bfsField(G, units);
-  const f = new Int16Array(N * N);
-  for (let i = 0; i < f.length; i++) f[i] = Math.min(fS[i], fU[i] + 2);
-  return { p, N, f, key: G.s.turnSerial + ':' + G.s.nextId };
-}
-function fieldDist(t) {
-  if (!FIELD) return 20;
-  return Math.min(30, FIELD.f[t.y * FIELD.N + t.x]);
-}
-// Rises to 1 by round 12: bots grow bolder so standoffs don't drag games out.
-function urgency(G) { return Math.min(1, G.s.round / 12); }
-
-export function evaluate(G, p, prof = difficultyProfile(6)) {
+// Strategic layer, computed once per decision from the real state (never from a
+// simulation) so every candidate plan is judged against the same intent:
+// - assault (0..2) rises with army dominance and with the round number, so long attrition
+//   tips into decisive attacks and a beaten opponent is finished off;
+// - share: how many Identities take the attacker role (more under assault);
+// - target: the enemy Structure the attackers converge on (near and damaged first).
+export function strategy(G, p, pol) {
   const s = G.s;
-  const myTeam = G.team(p);
-  if (s.winner !== null) return s.winner === myTeam ? 1e6 : -1e6;
-  if (G.P(p).eliminated) return -5e5;
-  const enemies = G.enemiesOf(p);
-  const foeW = 1 / Math.sqrt(Math.max(1, enemies.length));
-  // In free-for-all, gang up on the weakest opponent so games actually finish.
-  const focus = {};
-  if (enemies.length > 1) {
-    const power = (q) => G.structsOf(q).length * 3 + G.unitsOf(q).length;
-    const weakest = enemies.reduce((a, b) => (power(b) < power(a) ? b : a));
-    for (const q of enemies) focus[q] = q === weakest ? 1.35 : 0.85;
+  const mine = (e) => G.allied(e.owner, p);
+  const units = G.allUnits();
+  const myU = units.filter(mine);
+  const foeU = units.filter((u) => !mine(u));
+  const str = (list) => list.reduce((n, u) => n + unitWorth(G, u) * (0.3 + 0.7 * G.curBp(u) / Math.max(1, G.maxBp(u))), 0);
+  const a = str(myU), b = str(foeU);
+  const dominance = a + b > 0 ? a / (a + b) : 0.5;
+  const late = Math.min(1, s.round / 12);
+  const assault = Math.max(0, Math.min(2, 0.6 * late + 2.2 * (dominance - 0.5) + 0.06 * Math.max(0, s.round - 12)));
+  const share = Math.min(1, pol.share + (1 - pol.share) * Math.min(1, assault * 0.8));
+  const foeS = G.allStructs().filter((x) => !mine(x));
+  let target = null;
+  if (foeS.length) {
+    let best = Infinity;
+    for (const st of foeS) {
+      let d = 0;
+      for (const u of myU) d += cheb(u, st);
+      const k = (myU.length ? d / myU.length : 0) + G.curBp(st) / 150;
+      if (k < best) { best = k; target = { iid: st.iid, x: st.x, y: st.y }; }
+    }
   }
-  const w = (owner) => (G.ally(owner, p) ? (owner === p ? 1 : 0.8) : -foeW * (focus[owner] || 1));
+  return { dominance, assault, share, late, target, foeStructs: new Set(foeS.map((x) => x.iid)) };
+}
+
+export function evaluate(G, p, pol) {
+  const s = G.s;
+  const w = pol.w;
+  if (s.over) {
+    if (s.result && s.result.winners && s.result.winners.some((q) => G.allied(q, p))) return 1e6;
+    if (s.result && s.result.draw) return -2e5;
+    return -1e6;
+  }
+  if (!s.players[p].alive) return -9e5;
+  const st8 = pol.strat || strategy(G, p, pol);
   let score = 0;
-
-  // players still standing
-  for (let q = 0; q < G.n; q++) if (q !== p && G.foe(q, p) && G.P(q).eliminated) score += 400;
-
-  // Lanes & Structures
-  for (const ln of s.lanes) {
-    if (ln.ctrl !== null && ln.ctrl !== undefined) score += w(ln.ctrl) * 10;
+  const mine = (e) => G.allied(e.owner, p);
+  const units = G.allUnits();
+  const structs = G.allStructs();
+  const myU = units.filter(mine);
+  const foesU = units.filter((u) => !mine(u));
+  const myS = structs.filter(mine);
+  const foesS = structs.filter((x) => !mine(x));
+  const late = st8.late;
+  for (const u of units) {
+    const frac = G.curBp(u) / Math.max(1, G.maxBp(u));
+    const v = unitWorth(G, u) * (0.3 + 0.7 * frac) * w.unit;
+    score += mine(u) ? v : -v * w.kill;
   }
-  for (const st of Object.values(s.structs)) {
-    const free = Math.max(0, G.structHousing(st) - G.housedCount(st));
-    const last = G.structsOf(st.owner).length === 1 ? 10 : 0;
-    score += w(st.owner) * (14 + st.bp * (G.ally(st.owner, p) ? 0.55 : 0.85) + free * 1.2 + last);
+  // Roles (stable per Identity): attackers converge on the target Structure, defenders hold
+  // the approaches to their own.
+  const isAttacker = (u) => (hashString(u.iid) % 100) / 100 < st8.share || !myS.length;
+  const attackers = myU.filter(isAttacker);
+  const defenders = myU.filter((u) => !isAttacker(u));
+  for (const x of myS) {
+    const frac = G.curBp(x) / Math.max(1, G.maxBp(x));
+    score += (structWorth(G, x) * (0.25 + 0.75 * frac) + 450) * w.struct;
   }
-  // hand
-  for (let q = 0; q < G.n; q++) {
-    if (G.P(q).eliminated) continue;
-    const n = q === p ? G.P(q).hand.length : (G.P(q).handCount ?? G.P(q).hand.length);
-    score += w(q) * n * 0.5;
+  // Standing enemy Structures block victory and cost more the healthier they are.
+  for (const x of foesS) {
+    const frac = G.curBp(x) / Math.max(1, G.maxBp(x));
+    score -= (structWorth(G, x) * (0.25 + 0.75 * frac) + 650 + frac * 500) * w.structHit * (1 + 0.8 * late + 0.25 * st8.assault);
   }
-
-  const threats = prof.threat ? threatMap(G, p) : [];
-  const caution = prof.threat * (1 - 0.6 * urgency(G));
-  for (const u of G.allUnits()) {
-    const v = unitValue(G, u);
-    const mine = G.ally(u.owner, p);
-    if (!mine) {
-      // Damage sticks, so wearing enemies down is real progress.
-      const frac = Math.max(0, u.bp) / Math.max(1, G.maxBp(u));
-      score += w(u.owner) * v * (0.4 + 0.6 * frac);
-      continue;
+  // Attackers are drawn to the target. If the target fell during the plan, every attacker
+  // counts as having arrived, so destroying it never scores below standing beside it.
+  const T = st8.target;
+  if (T) {
+    const fallen = !foesS.some((x) => x.iid === T.iid);
+    const pull = 520 * w.aggression * (0.45 + st8.assault);
+    for (const u of attackers) {
+      const gap = fallen ? 0 : Math.max(0, cheb(u, T) - G.stat(u, 'rp'));
+      score += pull * (1 - Math.min(1, gap / 44));
     }
-    const own = u.owner === p ? 1 : 0.8;
-    const frac = Math.max(0, u.bp) / Math.max(1, G.maxBp(u));
-    score += own * v * (0.6 + 0.4 * frac);
-    if (u.owner !== p) continue;
-    const d = G.def(u.cardId);
-    const aggro = AGGRO[d.cls] ?? 0.7;
-    score -= fieldDist(u) * (0.3 + 0.9 * urgency(G)) * aggro;
-    const l = G.laneOf(u);
-    if (l >= 0) {
-      const ln = s.lanes[l];
-      if (ln.ctrl !== null && G.foe(ln.ctrl, p)) score += (ln.structure ? 0.8 : 4) * aggro;
-      if (ln.ctrl === p && G.foesInLane(l, p).length) score += 1.2;
+  }
+  // Opponents close to elimination are worth finishing.
+  for (const P of s.players) {
+    if (!P.alive || G.allied(P.idx, p)) continue;
+    const assets = G.unitsOf(P.idx).length + G.structsOf(P.idx).length * 2;
+    score += Math.max(0, 8 - assets) * 160 * (0.5 + late);
+  }
+  for (const l of Object.values(s.lanes)) {
+    if (!l.zone) continue;
+    const v = 330 * w.lane;
+    score += G.allied(l.zone.owner, p) ? v : -v;
+  }
+  for (const P of s.players) {
+    const k = G.allied(P.idx, p) ? 1 : -1;
+    if (!P.alive) score += k * -60000;
+    score += k * P.hand.length * 18 * w.cards;
+  }
+  // Intruders near own Structures are costs; nearby defenders reduce (never invert) them,
+  // so killing an intruder always helps.
+  for (const e of foesU) {
+    let toHome = 99;
+    for (const x of myS) toHome = Math.min(toHome, cheb(e, x));
+    if (toHome > 8) continue;
+    let guard = 0;
+    for (const u of defenders) guard += Math.max(0, 1 - cheb(u, e) / 12);
+    score -= 150 * w.struct * (1 - toHome / 9) * (1 - 0.6 * Math.min(1, guard / 2));
+    if (toHome <= 2) score -= 40 * w.struct;
+  }
+  const exposureScale = (1 - 0.6 * late) * (1 - 0.4 * Math.min(1, st8.assault));
+  for (const u of myU) {
+    let nearU = 99;
+    for (const e of foesU) { const dd = cheb(u, e); if (dd < nearU) nearU = dd; }
+    if (isAttacker(u)) {
+      if (nearU < 99) score += 40 * w.aggression * Math.max(0, 1 - nearU / 20);
+    } else {
+      let home = 99;
+      for (const x of myS) home = Math.min(home, cheb(u, x));
+      if (home < 99) score += 220 * Math.max(0, 1 - Math.max(0, home - 3) / 20);
+      if (nearU < 99) score += 30 * Math.max(0, 1 - nearU / 20);
     }
-    // Keeping enough MP to retaliate deters attacks.
-    if (u.mp >= G.retaliationCost(u)) score += 1;
-    if (caution) {
-      const pot = threatAt(threats, u);
-      if (pot > 0) {
-        const eff = Math.max(0, pot - u.barrier);
-        if (eff >= u.bp) score -= v * 0.5 * caution;
-        else score -= eff * 0.25 * caution;
+    // Unspent MP is a resource (attacks and abilities later this turn, retaliation in
+    // theirs), so spending it has to buy something; more so when enemies can reach.
+    const mp = G.curMp(u);
+    score += Math.min(mp, 6) * 11 * w.keepMp;
+    if (mp >= C.RETALIATION_COST && foesU.some((e) => cheb(e, u) <= G.stat(e, 'ap') + G.stat(e, 'rp'))) score += 45 * w.keepMp;
+    // exposure: enemies that could reach and hit this unit next turn
+    if (pol.threat) {
+      let incoming = 0;
+      for (const e of foesU) {
+        const reach = G.stat(e, 'ap') + G.stat(e, 'rp');
+        if (cheb(e, u) <= reach) incoming += G.stat(e, 'sp') * Math.min(2, Math.floor(G.stat(e, 'mp') / C.ATTACK_COST) || 1);
+      }
+      if (incoming > 0) {
+        const lethal = incoming >= G.curBp(u);
+        score -= (lethal ? unitWorth(G, u) * 0.32 : incoming * 0.08) * w.risk * exposureScale;
       }
     }
   }
-  if (prof.threat) {
-    for (const st of G.structsOf(p)) {
-      const pot = threatAt(threats, st);
-      if (pot >= st.bp) score -= (14 + (G.structsOf(p).length === 1 ? 30 : 8)) * 0.5 * prof.threat;
-      else score -= pot * 0.2 * prof.threat;
-    }
+  // Enemy units within our reach are opportunities
+  for (const e of foesU) {
+    let our = 0;
+    for (const u of myU) if (cheb(u, e) <= G.stat(u, 'ap') + G.stat(u, 'rp')) our += G.stat(u, 'sp');
+    if (our >= G.curBp(e)) score += unitWorth(G, e) * 0.12 * w.kill;
   }
   return score;
 }
 
+function noisy(pol, v) { return v + (pol.rand() + pol.rand() + pol.rand() - 1.5) * pol.noise; }
+
 // ---------------------------------------------------------------------------
-// Candidate generation
+// Turn decisions
 // ---------------------------------------------------------------------------
-function backness(G, ln, t) {
-  // 0 at the Lane's inner edge (toward the Void), 11 at the outer edge
-  switch (ln.side) {
-    case 'S': return t.y - ln.y0;
-    case 'N': return ln.y0 + ln.h - 1 - t.y;
-    case 'W': return ln.x0 + ln.w - 1 - t.x;
-    default: return t.x - ln.x0;
-  }
-}
+const PHASE_IX = Object.fromEntries(C.PHASES.map((ph, i) => [ph, i]));
 
-function structTiles(G, p, l) {
-  const ln = G.s.lanes[l];
-  const foes = G.allUnits().filter((u) => G.foe(u.owner, p));
-  const tiles = G.laneTiles(l).map((t) => {
-    let near = 12;
-    for (const e of foes) near = Math.min(near, cheb(e, t));
-    const mid = Math.abs(ln.side === 'S' || ln.side === 'N' ? t.x - (ln.x0 + 2) : t.y - (ln.y0 + 2));
-    return { t, v: backness(G, ln, t) * 0.6 + Math.min(near, 8) - mid * 0.4 - (backness(G, ln, t) >= 11 ? 3 : 0) };
-  });
-  return tiles.sort((a, b) => b.v - a.v).slice(0, 2).map((x) => x.t);
-}
-
-function summonScore(G, p, t, objs, threats) {
-  return -fieldDist(t) - threatAt(threats, t) * 0.15;
-}
-
-function positional(G, p, u, t, objs, threats) {
-  const d = G.def(u.cardId);
-  const aggro = AGGRO[d.cls] ?? 0.7;
-  return -fieldDist(t) * aggro - threatAt(threats, t) * 0.12 * (1 - 0.6 * urgency(G));
-}
-
-function shuffleWith(arr, rand) {
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(rand() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
-}
-
-// Plans grouped by the turn step they belong to, so the AI plays its turn in order.
-function candidatePlans(G, p, prof, rand) {
+function decideTurn(G, p, pol) {
   const s = G.s;
-  const groups = { zone: [], build: [], summon: [], equip: [], combat: [] };
-  const P = G.P(p);
-  const threats = threatMap(G, p);
-  const objs = null;
+  const ph = PHASE_IX[s.phase];
+  if (ph <= PHASE_IX.zone) { const c = chooseZone(G, p, pol); if (c) return c; }
+  if (ph <= PHASE_IX.build) { const c = chooseBuild(G, p, pol); if (c) return c; }
+  if (ph <= PHASE_IX.summon) { const c = chooseSummon(G, p, pol); if (c) return c; }
+  if (ph <= PHASE_IX.equip) { const c = chooseAttach(G, p, pol); if (c) return c; }
+  if (ph <= PHASE_IX.combat) {
+    const base = sanitized(G, p, pol);
+    const ctx = { base, sims: 0 };
+    const card = chooseCardPlay(G, p, pol, ctx);
+    if (card) return card;
+    const act = chooseUnitAction(G, p, pol, ctx);
+    if (act) return act;
+  }
+  return { t: 'endTurn', discard: chooseDiscards(G, p, pol) };
+}
 
-  for (const iid of P.hand) {
-    if (!G.canPlay(p, iid)) continue;
-    const d = G.def(iid);
-    const step = G.cardStep(d) || 'combat';
-    let combos;
-    if (d.type === 'Structure') {
-      combos = G.structLanes(p).flatMap((l) => structTiles(G, p, l).map((t) => [t]));
-    } else if (d.type === 'Identity') {
-      const tiles = G.summonTiles(p).sort((a, b) => summonScore(G, p, b, objs, threats) - summonScore(G, p, a, objs, threats));
-      combos = tiles.slice(0, 3).map((t) => [{ x: t.x, y: t.y }]);
-    } else {
-      combos = G.targetCombos(G.playSpecs(iid), { p, card: iid }, 200);
-      if (d.type === 'Equipment' || d.type === 'Consumable') {
-        combos = combos.sort((a, b) => unitValue(G, G.unit(b[0])) - unitValue(G, G.unit(a[0]))).slice(0, 3);
-      } else if (combos.length > prof.comboLimit) {
-        shuffleWith(combos, rand);
-        combos = combos.slice(0, prof.comboLimit);
+function handOf(G, p, type) { return G.s.players[p].hand.filter((iid) => G.def(G.s.inst[iid].cardId).type === type); }
+const cardOf = (G, iid) => G.def(G.s.inst[iid].cardId);
+
+// ---- Zone ----------------------------------------------------------------------
+function chooseZone(G, p, pol) {
+  const zones = handOf(G, p, 'Zone');
+  if (!zones.length) return null;
+  const lanes = G.zoneLanes(p);
+  if (!lanes.length) return null;
+  if (pol.rand() < pol.miss * 0.5) return null; // overlooked
+  const s = G.s;
+  let best = null;
+  for (const l of lanes) {
+    const lane = s.lanes[l];
+    let v = 1;
+    if (lane.zone) v += 4 * pol.w.lane;                       // capture
+    else if (lane.homeOf === p) v += 2.5;                      // home lane
+    else v += 1.2 * pol.w.lane;
+    const mineIn = G.unitsInLane(l).filter((u) => G.allied(u.owner, p)).length;
+    const foeIn = G.unitsInLane(l).filter((u) => G.foes(u.owner, p)).length;
+    v += mineIn * 0.3 - foeIn * 0.4 * pol.w.risk;
+    for (const iid of zones) {
+      const d = cardOf(G, iid);
+      const score = noisy(pol, (v + d.tier * 0.25) * 100);
+      if (!best || score > best.score) best = { score, cmd: { t: 'zone', card: iid, lane: l } };
+    }
+  }
+  return best && best.cmd;
+}
+
+// ---- Build ---------------------------------------------------------------------
+function chooseBuild(G, p, pol) {
+  const cards = handOf(G, p, 'Structure');
+  if (!cards.length) return null;
+  const tiles = G.buildTiles(p);
+  if (!tiles.length) return null;
+  const s = G.s;
+  const foes = G.allUnits().filter((u) => G.foes(u.owner, p));
+  const byLane = new Map();
+  for (const t of tiles) { const l = G.laneAt(t.x, t.y); if (!byLane.has(l)) byLane.set(l, []); byLane.get(l).push(t); }
+  let best = null;
+  for (const [l, ts] of byLane) {
+    const lane = s.lanes[l];
+    const center = G.laneCenter(l);
+    // Back of the Lane (away from the Void) is safer; the Void is the board centre.
+    const mid = (C.SIZE - 1) / 2;
+    for (const t of pickSome(pol, ts, 10, (a) => Math.max(Math.abs(a.x - mid), Math.abs(a.y - mid)) * 2 - Math.abs(a.x - center.x) - Math.abs(a.y - center.y))) {
+      const depth = Math.max(Math.abs(t.x - mid), Math.abs(t.y - mid));
+      const danger = foes.filter((e) => cheb(e, t) <= G.stat(e, 'ap') + G.stat(e, 'rp')).length;
+      for (const iid of cards) {
+        const d = cardOf(G, iid);
+        let v = d.tier * 30 + d.housing * 25 + depth * 6 * pol.w.risk - danger * 40 * pol.w.risk;
+        if (lane.homeOf === p) v += 40;
+        if (d.cls === 'Bastion' && danger) v += 60;
+        const score = noisy(pol, v);
+        if (!best || score > best.score) best = { score, cmd: { t: 'build', card: iid, tile: t } };
       }
     }
-    for (const t of combos) groups[step].push({ kind: 'card', type: d.type, card: iid, actions: [{ type: 'play', iid, targets: t }], followup: prof.followups && ['Action', 'Event'].includes(d.type) });
   }
+  return best && best.cmd;
+}
 
-  const units = G.unitsOf(p).filter((u) => u.state !== 'done' || u.freeSteps > 0);
-  for (const u of units) {
-    if (u.state === 'done' || !G.canMoveNormally(u)) {
-      // Already acted / active: extra steps, remaining attacks, abilities
-      if (u.freeSteps > 0 && !G.hasStatus(u, 'stasis')) {
-        const reach = [...G.reachable(u, u.freeSteps).values()].map((r) => r.path[r.path.length - 1]);
-        reach.sort((a, b) => positional(G, p, u, b, objs, threats) - positional(G, p, u, a, objs, threats));
-        for (const t of reach.slice(0, 3)) groups.combat.push({ kind: 'move', actions: [{ type: 'move', unit: u.iid, to: t }] });
+function pickSome(pol, arr, n, key) {
+  const sorted = [...arr].sort((a, b) => key(b) - key(a));
+  const k = Math.max(1, Math.round(n * (0.5 + pol.skill)));
+  const out = sorted.slice(0, k);
+  if (pol.skill < 0.5 && arr.length > k) out.push(arr[Math.floor(pol.rand() * arr.length)]);
+  return out;
+}
+
+// ---- Summon --------------------------------------------------------------------
+function chooseSummon(G, p, pol) {
+  const ids = handOf(G, p, 'Identity');
+  if (!ids.length) return null;
+  const opts = G.summonOptions(p);
+  if (!opts.length) return null;
+  const foes = [...G.allUnits(), ...G.allStructs()].filter((e) => G.foes(e.owner, p));
+  let best = null;
+  const cards = ids.map((iid) => ({ iid, d: cardOf(G, iid) }))
+    .sort((a, b) => cardValue(b.d) - cardValue(a.d));
+  const pick = pol.rand() < pol.miss ? cards[Math.floor(pol.rand() * cards.length)] : cards[0];
+  for (const o of opts) {
+    const tiles = pickSome(pol, o.tiles, 8, (t) => -nearest(foes, t));
+    for (const t of tiles) {
+      const dist = nearest(foes, t);
+      const threatened = G.allUnits().filter((e) => G.foes(e.owner, p) && cheb(e, t) <= G.stat(e, 'ap') + G.stat(e, 'rp')).length;
+      let v = -dist * 4 * pol.w.aggression - threatened * 25 * pol.w.risk;
+      if (pick.d.cls === 'Silviculturist') v += 10 - cheb(t, G.struct(o.struct)) * 3; // stays near home
+      const score = noisy(pol, v);
+      if (!best || score > best.score) best = { score, cmd: { t: 'summon', card: pick.iid, struct: o.struct, tile: t } };
+    }
+  }
+  return best && best.cmd;
+}
+function nearest(list, t) { let b = 60; for (const e of list) { const d = cheb(e, t); if (d < b) b = d; } return b; }
+function cardValue(d) {
+  if (d.stats) return d.stats.sp * 1.1 + d.stats.bp * 0.38 + d.stats.mp * 35 + d.stats.ap * 28 + d.stats.rp * 45 + d.tier * 20;
+  return d.tier * 50;
+}
+
+// ---- Equip ---------------------------------------------------------------------
+function chooseAttach(G, p, pol) {
+  const s = G.s;
+  for (const type of ['Equipment', 'Consumable']) {
+    const cards = handOf(G, p, type);
+    for (const iid of cards) {
+      const targets = G.attachTargets(p, iid);
+      if (!targets.length) continue;
+      if (pol.rand() < pol.miss * 0.6) continue;
+      const d = cardOf(G, iid);
+      let best = null;
+      for (const uid of targets) {
+        const u = G.unit(uid);
+        let v = unitWorth(G, u);
+        const txt = JSON.stringify(d.abilities || []) + (d.text || '');
+        if (/"stat":"sp"|attack/.test(txt) && u.kind === 'unit') v += G.stat(u, 'sp') * 0.8;
+        if (/defense|"bp"/.test(txt)) v += G.maxBp(u) * 0.2;
+        if (type === 'Consumable' && G.curBp(u) < G.maxBp(u)) v += 80;
+        v = noisy(pol, v);
+        if (!best || v > best.v) best = { v, uid };
       }
-      if (u.state !== 'done') addActs(G, p, u, [{ x: u.x, y: u.y, stay: true }], groups.combat, prof, rand, objs, threats);
-      if (u.cons && G.consumableUsable(u)) addConsume(G, u, groups.combat, prof);
-      continue;
-    }
-    if (G.hasStatus(u, 'stasis')) continue;
-    const tiles = [{ x: u.x, y: u.y, stay: true, cost: 0 }];
-    for (const r of G.reachable(u).values()) {
-      const t = r.path[r.path.length - 1];
-      if (rand() <= prof.tileSample) tiles.push({ x: t.x, y: t.y, cost: r.cost });
-    }
-    addActs(G, p, u, tiles, groups.combat, prof, rand, objs, threats);
-    const moveTiles = tiles.filter((t) => !t.stay).sort((a, b) => positional(G, p, u, b, objs, threats) - positional(G, p, u, a, objs, threats)).slice(0, prof.moveTiles);
-    for (const t of moveTiles) groups.combat.push({ kind: 'move', actions: [{ type: 'move', unit: u.iid, to: { x: t.x, y: t.y } }] });
-    if (u.cons && G.consumableUsable(u)) addConsume(G, u, groups.combat, prof);
-  }
-  for (const k of Object.keys(groups)) if (groups[k].length > prof.maxPlans) groups[k] = shuffleWith(groups[k], rand).slice(0, prof.maxPlans);
-  return groups;
-}
-
-function addActs(G, p, u, tiles, out, prof, rand, objs, threats) {
-  const rp = G.stat(u, 'rp');
-  if (G.canAttack(u)) {
-    const targets = [...G.allUnits().filter((e) => G.foe(e.owner, p)), ...Object.values(G.s.structs).filter((st) => G.foe(st.owner, p))];
-    for (const tgt of targets) {
-      const from = tiles.filter((t) => cheb(t, tgt) <= rp);
-      if (!from.length) continue;
-      // prefer safe tiles, and tiles out of the target's retaliation range
-      const trp = tgt.state !== undefined ? G.stat(tgt, 'rp') : -1;
-      from.sort((a, b) => ((cheb(a, tgt) <= trp) - (cheb(b, tgt) <= trp)) * 4 + (threatAt(threats, a) - threatAt(threats, b)) * 0.1 + ((a.cost || 0) - (b.cost || 0)) * 0.01);
-      for (const t of from.slice(0, prof.attackFrom)) {
-        const acts = [];
-        if (!t.stay) acts.push({ type: 'move', unit: u.iid, to: { x: t.x, y: t.y } });
-        acts.push({ type: 'attack', unit: u.iid, target: tgt.iid });
-        out.push({ kind: 'attack', actions: acts, unit: u.iid, chase: true });
-      }
+      if (best) return { t: 'attach', card: iid, unit: best.uid };
     }
   }
-  for (const ab of G.unitAbilities(u)) {
-    if (u.mp < G.abilityCost(u, ab.ab)) continue;
-    if (ab.ab.oncePerTurn && G.usedThisTurn(u, 'abT_' + ab.key)) continue;
-    const spots = [tiles[0], ...tiles.slice(1).sort((a, b) => positional(G, p, u, b, objs, threats) - positional(G, p, u, a, objs, threats)).slice(0, 2)];
-    for (const t of spots) {
-      const pre = t.stay ? [] : [{ type: 'move', unit: u.iid, to: { x: t.x, y: t.y } }];
-      const G1 = pre.length ? simulate(G.s, p, pre) : G;
-      if (!G1) continue;
-      const u1 = G1.unit(u.iid);
-      if (!u1 || !G1.abilityUsable(u1, ab.key)) continue;
-      let combos = G1.targetCombos(ab.ab.targets || [], { p, unit: u.iid }, 60);
-      if (combos.length > 5) { shuffleWith(combos, rand); combos = combos.slice(0, 5); }
-      for (const c of combos) out.push({ kind: 'ability', actions: [...pre, { type: 'ability', unit: u.iid, key: ab.key, targets: c }], unit: u.iid, chase: true, followup: prof.followups });
-    }
-  }
+  return null;
 }
 
-function addConsume(G, u, plans, prof) {
-  const d = G.def(u.cons);
-  let combos = G.targetCombos(d.use.targets || [], { p: u.owner, unit: u.iid, card: u.cons }, 40);
-  if (combos.length > 5) combos = combos.slice(0, 5);
-  for (const c of combos) plans.push({ kind: 'consume', actions: [{ type: 'consume', unit: u.iid, targets: c }], followup: prof.followups });
-}
-
-// After an attack/ability, keep spending the same Identity's MP on the best hits.
-function chaseAttacks(G, p, uid, prof, depth = 4) {
-  const actions = [];
-  let cur = G;
-  let score = evaluate(cur, p, prof);
-  for (let i = 0; i < depth; i++) {
-    const u = cur.unit(uid);
-    if (!u || u.state !== 'active' || !cur.canAttack(u)) break;
-    let best = null;
-    for (const t of cur.attackTargets(u)) {
-      const a = { type: 'attack', unit: uid, target: t };
-      const G2 = simulate(cur.s, p, [a]);
-      if (!G2) continue;
-      const sc = evaluate(G2, p, prof);
-      if (!best || sc > best.sc) best = { sc, a, G2 };
-    }
-    if (!best || best.sc <= score) break;
-    actions.push(best.a);
-    cur = best.G2;
-    score = best.sc;
-  }
-  return { actions, score, G: cur };
-}
-
-// Best immediate attack by any Identity (no movement) — used to value buffs.
-function bestFollowup(G, p, prof) {
-  let best = { score: evaluate(G, p, prof), actions: [] };
-  for (const u of G.unitsOf(p)) {
-    if (!G.canAttack(u) || !G.canMoveNormally(u) && u.state !== 'active') continue;
-    for (const t of G.attackTargets(u)) {
-      const acts = [{ type: 'attack', unit: u.iid, target: t }];
-      const G2 = simulate(G.s, p, acts);
-      if (!G2) continue;
-      const sc = evaluate(G2, p, prof);
-      if (sc > best.score) best = { score: sc, actions: acts };
-    }
-  }
-  return best;
-}
-
-function scorePlan(state, p, plan, prof) {
-  const G2 = simulate(state, p, plan.actions);
-  if (!G2) return null;
-  let sc = evaluate(G2, p, prof);
-  let actions = plan.actions;
-  if (plan.chase && G2.s.winner === null) {
-    const c = chaseAttacks(G2, p, plan.unit, prof, prof.d >= 5 ? 4 : 2);
-    if (c.actions.length) { sc = c.score; actions = [...actions, ...c.actions]; }
-  }
-  if (plan.followup && G2.s.winner === null) {
-    const f = bestFollowup(G2, p, prof);
-    if (f.actions.length && f.score > sc) { sc = f.score - 0.2; actions = [...actions, ...f.actions]; }
-  }
-  return { plan, actions, score: sc };
-}
-
-// ---------------------------------------------------------------------------
-// Card value & discards
-// ---------------------------------------------------------------------------
-export function aiDiscards(state, p, difficulty = 5) {
-  const prof = difficultyProfile(difficulty);
-  const G = new Game(clone(state));
-  const P = G.P(p);
-  if (!prof.smartDiscard || !P.hand.length) return [];
-  const openHome = G.s.lanes.filter((ln) => ln.home === p && ln.zone === null).length;
-  const capturable = G.s.lanes.filter((ln) => ln.ctrl !== null && G.foe(ln.ctrl, p) && !ln.structure).length;
-  const emptyLanes = G.s.lanes.filter((ln) => ln.ctrl === p && !ln.structure).length;
-  let zonesKept = 0, structsKept = 0;
+// ---- Actions & Events ------------------------------------------------------------
+function enumTargets(G, specs, ctx, pol, limit) {
+  specs = specs || [];
+  if (!specs.length) return [[]];
   const out = [];
-  const byCost = [...P.hand].sort((a, b) => G.def(b).cost - G.def(a).cost);
-  for (const iid of byCost) {
-    const d = G.def(iid);
-    if (d.type === 'Zone') {
-      if (zonesKept < Math.max(1, openHome + capturable + emptyLanes > 0 ? openHome + capturable + 1 : 1)) zonesKept++;
-      else out.push(iid);
-    } else if (d.type === 'Structure') {
-      if (structsKept < Math.max(1, emptyLanes + openHome)) structsKept++;
-      else if (structsKept >= 2) out.push(iid);
-      else structsKept++;
-    } else if (d.type === 'Equipment' || d.type === 'Consumable') {
-      if (!G.unitsOf(p).length && P.hand.filter((i) => G.def(i).type === 'Identity').length === 0) out.push(iid);
-    }
-  }
-  return out.slice(0, 3);
-}
-
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
-function setupPlan(G, p) {
-  const P = G.P(p);
-  const zones = P.hand.filter((i) => G.def(i).type === 'Zone').sort((a, b) => G.def(b).cost - G.def(a).cost);
-  const lanes = G.zoneLanes(p).sort((a, b) => Math.abs(G.s.lanes[a].i - 1) - Math.abs(G.s.lanes[b].i - 1));
-  if (zones.length && lanes.length) return [{ type: 'play', iid: zones[0], targets: [lanes[0]] }];
-  return [{ type: 'ready' }];
-}
-
-function endTurnAction(state, p, difficulty) {
-  return { type: 'endTurn', discard: aiDiscards(state, p, difficulty) };
-}
-
-export function aiPlan(state, p, difficulty = 5, seed = 1) {
-  const prof = difficultyProfile(difficulty);
-  const rand = makeRand(seed ^ (state.turnSerial * 7919) ^ (state.nextId * 31));
-  const G = new Game(clone(state));
-  G.noUndo = true;
-  if (G.s.winner !== null || G.P(p).eliminated) return [];
-  if (G.s.phase === 'setup') return G.s.active === p ? setupPlan(G, p) : [];
-  if (G.s.chain.length) return G.s.priority === p ? [aiRespond(state, p, difficulty, seed)] : [];
-  if (G.s.active !== p) return [];
-
-  FIELD = buildField(G, p);
-  const baseline = evaluate(G, p, prof);
-  const groups = candidatePlans(G, p, prof, rand);
-  if (prof.lazy && rand() < prof.lazy && G.s.turnSerial > 2 && G.s.step === 'combat') return [endTurnAction(state, p, difficulty)];
-
-  // Walk the turn steps in order; take the best plan of the earliest step that helps.
-  const cur = STEP_INDEX[G.s.step];
-  for (const step of C.STEPS) {
-    if (STEP_INDEX[step] < cur || step === 'end') continue;
-    const plans = groups[step];
-    if (!plans || !plans.length) continue;
-    const scored = [];
-    for (const plan of plans) {
-      const r = scorePlan(state, p, plan, prof);
-      if (!r) continue;
-      const noise = prof.noise ? (rand() + rand() + rand() - 1.5) * prof.noise : 0;
-      scored.push({ ...r, noisy: r.score + noise });
-    }
-    if (!scored.length) continue;
-    scored.sort((a, b) => b.noisy - a.noisy);
-    if (prof.lookahead && step === 'combat') {
-      for (const cand of scored.slice(0, prof.lookahead)) {
-        const G2 = simulate(state, p, cand.actions);
-        if (!G2 || G2.s.winner !== null || G2.s.active !== p) continue;
-        const next = candidatePlans(G2, p, { ...prof, tileSample: 0.6, moveTiles: 3, attackFrom: 1, comboLimit: 6, maxPlans: prof.lookaheadWidth }, rand).combat;
-        let best = cand.score;
-        for (const plan of next.slice(0, prof.lookaheadWidth)) {
-          const G3 = simulate(G2.s, p, plan.actions);
-          if (G3) best = Math.max(best, evaluate(G3, p, prof));
-        }
-        cand.noisy = cand.score * 0.35 + best * 0.65;
-      }
-      scored.sort((a, b) => b.noisy - a.noisy);
-    }
-    let pick = scored[0];
-    if (prof.blunder && rand() < prof.blunder) {
-      const ok = scored.filter((x) => x.score > baseline - 3).slice(0, 5);
-      if (ok.length) pick = ok[Math.floor(rand() * ok.length)];
-    }
-    const threshold = pick.plan.kind === 'move' ? 0.3 : 0.05;
-    if (pick.score > baseline + threshold) return pick.actions;
-  }
-  // Finish any activation cleanly, then end the turn.
-  return [endTurnAction(state, p, difficulty)];
-}
-
-export function aiRespond(state, p, difficulty = 5, seed = 1) {
-  const prof = difficultyProfile(difficulty);
-  if (!prof.responses) return { type: 'pass' };
-  const G = new Game(clone(state));
-  G.noUndo = true;
-  FIELD = buildField(G, p);
-  const passG = simulate(state, p, [{ type: 'pass' }]);
-  const passScore = passG ? evaluate(passG, p, prof) : -Infinity;
-  let best = { score: passScore + 1.5, action: { type: 'pass' } };
-  const tryAct = (a) => {
-    const G2 = simulate(state, p, [a]);
-    if (!G2) return;
-    const sc = evaluate(G2, p, prof);
-    if (sc > best.score) best = { score: sc, action: a };
+  const rec = (i, prior) => {
+    if (out.length >= limit) return;
+    if (i >= specs.length) { out.push(prior); return; }
+    let c = FX.candidates(G, specs[i], ctx, prior);
+    if (c.length > limit) c = pol.rand.shuffle([...c]).slice(0, limit);
+    for (const r of c) { rec(i + 1, [...prior, r]); if (out.length >= limit) return; }
   };
-  for (const iid of G.P(p).hand) {
-    if (!G.canPlay(p, iid)) continue;
-    for (const t of G.targetCombos(G.playSpecs(iid), { p, card: iid }, 30)) tryAct({ type: 'play', iid, targets: t });
+  rec(0, []);
+  return out;
+}
+
+function chooseCardPlay(G, p, pol, ctx) {
+  const s = G.s;
+  const hand = s.players[p].hand;
+  const baseG = new Game(ctx.base);
+  const baseline = evaluate(baseG, p, pol);
+  let best = null;
+  for (const iid of hand) {
+    const d = cardOf(G, iid);
+    if (d.type !== 'Action' && d.type !== 'Event') continue;
+    if ((d.play.timing || 'main') === 'response') continue;
+    if (G.whyNot(p, iid)) continue;
+    if (pol.rand() < pol.miss) continue;
+    const combos = enumTargets(G, d.play.targets, { p }, pol, pol.targets);
+    for (const targets of combos) {
+      if (ctx.sims >= pol.budget * 0.5) break;
+      ctx.sims++;
+      const R = simulate(ctx.base, p, [{ t: 'play', card: iid, targets }]);
+      if (!R) continue;
+      // Cards refill every turn, so a modest gain is enough to spend one.
+      const gain = noisy(pol, evaluate(R, p, pol) - baseline) * pol.w.play;
+      if (gain > 25 && (!best || gain > best.gain)) best = { gain, cmd: { t: 'play', card: iid, targets } };
+    }
   }
-  for (const u of G.responseConsumables(p)) {
-    const d = G.def(u.cons);
-    for (const t of G.targetCombos(d.use.targets || [], { p, unit: u.iid, card: u.cons }, 12)) tryAct({ type: 'consume', unit: u.iid, targets: t });
+  return best && best.cmd;
+}
+
+// ---- Movement & combat -----------------------------------------------------------
+function chooseUnitAction(G, p, pol, ctx) {
+  const s = G.s;
+  const active = s.activeUnit && G.unit(s.activeUnit);
+  const continuing = active && active.owner === p && active.actState === 'active' && !G.hasMod(active, 'stun');
+  const units = continuing ? [active]
+    : G.unitsOf(p).filter((u) => u.actState !== 'done' && !G.hasMod(u, 'stun')).sort((a, b) => unitUrgency(G, b, p) - unitUrgency(G, a, p));
+  if (!units.length) return null;
+  const consider = units.slice(0, Math.max(2, Math.round(2 + pol.skill * 6)));
+  const per = Math.max(14, Math.floor((pol.budget - ctx.sims) / consider.length));
+  let best = null;
+  for (const u of consider) {
+    const plan = bestPlan(G, p, u, pol, ctx, ctx.sims + per);
+    if (plan && plan.cmds.length && (!best || plan.gain > best.gain)) best = plan;
   }
-  return best.action;
+  if (best) return best.cmds[0];
+  if (continuing) return { t: 'finish', unit: active.iid };
+  return null; // nothing worthwhile left: end the turn
+}
+function unitUrgency(G, u, p) {
+  let v = G.stat(u, 'sp');
+  if (G.attackTargets(u).length) v += 400;
+  if (u.steps) v += 50;
+  return v;
+}
+
+export function bestPlan(G, p, u, pol, ctx, limit = pol.budget) {
+  const base = ctx.base;
+  const B = new Game(base);
+  const bu = B.unit(u.iid);
+  if (!bu) return null;
+  const baseline = evaluate(B, p, pol);
+  const plans = [];
+  const foes = [...B.allUnits(), ...B.allStructs()].filter((e) => B.foes(e.owner, p));
+  // Movement candidates
+  const moves = [null];
+  if (!bu.moved && !bu.combat && !B.hasMod(bu, 'root')) {
+    const reach = [...B.reachFor(bu).keys()].map(keyXY).filter((t) => !(t.x === bu.x && t.y === bu.y));
+    const rp = B.stat(bu, 'rp');
+    const foeS = foes.filter((e) => e.kind === 'struct');
+    const scored = reach.map((t) => {
+      let d = 60, inRange = 0, ds = 60;
+      for (const e of foes) { const dd = cheb(e, t); if (dd < d) d = dd; if (dd <= rp) inRange++; }
+      for (const e of foeS) ds = Math.min(ds, cheb(e, t));
+      return { t, ds, k: (inRange ? 30 + inRange * 5 : 0) - d * 2 + (pol.rand() - 0.5) * 6 };
+    });
+    // Candidates: the tiles nearest enemies, plus the best approaches to enemy Structures
+    // and the safest retreats, so the evaluation (not the generator) picks the plan.
+    const pickSet = new Set();
+    const take = (arr, n) => { for (const x of arr.slice(0, n)) pickSet.add(x); };
+    take([...scored].sort((a, b) => b.k - a.k), pol.tiles);
+    take([...scored].sort((a, b) => a.ds - b.ds), Math.max(2, Math.round(pol.tiles / 3)));
+    if (pol.skill > 0.4) take([...scored].sort((a, b) => b.k - a.k).reverse(), 2);
+    for (const x of pickSet) if (pol.rand() >= pol.miss) moves.push(x.t);
+  }
+  // Free steps (granted by effects) are taken one at a time.
+  if (bu.steps && moves.length === 1) {
+    const adj = B.tilesWithin(bu, 1).filter((t) => !B.occupied(t.x, t.y));
+    const sorted = adj.map((t) => ({ t, d: nearest(foes, t) })).sort((a, b) => a.d - b.d);
+    if (sorted.length && sorted[0].d < nearest(foes, bu)) plans.push({ cmds: [{ t: 'step', unit: u.iid, to: sorted[0].t }], first: true });
+  }
+  for (const to of moves) {
+    if (ctx.sims >= limit) break;
+    const pre = to ? [{ t: 'move', unit: u.iid, to }] : [];
+    // simulate the move once to enumerate actions from the destination
+    let M = B, mu = bu;
+    if (to) { ctx.sims++; M = simulate(base, p, pre); if (!M) continue; mu = M.unit(u.iid); if (!mu) { plans.push({ cmds: pre, G: M }); continue; } }
+    if (to) plans.push({ cmds: pre, G: M });
+    // attacks
+    if (M.curMp(mu) >= C.ATTACK_COST && !M.hasMod(mu, 'stun')) {
+      for (const tr of M.attackTargets(mu)) {
+        if (ctx.sims >= limit) break;
+        if (pol.rand() < pol.miss * 0.5) continue;
+        ctx.sims++;
+        const R = simulate(base, p, [...pre, { t: 'attack', unit: u.iid, target: tr }]);
+        if (R) plans.push({ cmds: [...pre, { t: 'attack', unit: u.iid, target: tr }], G: R });
+      }
+    }
+    // abilities
+    for (const a of M.abilityList(mu)) {
+      if (M.curMp(mu) < M.abilityCost(mu, a.ab)) continue;
+      if (a.ab.limit && !M.limitOk(a.ab.limit, `${mu.iid}:${a.key}`, { anchor: mu })) continue;
+      const combos = enumTargets(M, a.ab.targets, { p, self: mu }, pol, pol.targets);
+      for (const targets of combos) {
+        if (ctx.sims >= limit) break;
+        ctx.sims++;
+        const cmd = { t: 'ability', unit: u.iid, key: a.key, targets };
+        const R = simulate(base, p, [...pre, cmd]);
+        if (R) plans.push({ cmds: [...pre, cmd], G: R });
+      }
+    }
+    // consumable
+    if (mu.cons) {
+      const cd = M.def(M.s.inst[mu.cons].cardId);
+      if (cd.use) {
+        for (const targets of enumTargets(M, cd.use.targets, { p, self: mu, bearer: mu }, pol, pol.targets)) {
+          if (ctx.sims >= limit) break;
+          ctx.sims++;
+          const cmd = { t: 'consume', unit: u.iid, targets };
+          const R = simulate(base, p, [...pre, cmd]);
+          if (R) plans.push({ cmds: [...pre, cmd], G: R });
+        }
+      }
+    }
+  }
+  let best = null;
+  for (const pl of plans) {
+    const v = pl.G ? noisy(pol, evaluate(pl.G, p, pol)) : baseline + 1;
+    if (!best || v > best.v) best = { v, cmds: pl.cmds };
+  }
+  // Doing nothing more is a candidate too.
+  const idle = noisy(pol, baseline);
+  if (!best || best.v <= idle + 4) return { cmds: [], gain: 0 };
+  return { cmds: best.cmds, gain: best.v - idle };
+}
+
+// ---- End of turn ----------------------------------------------------------------
+// The hand only refills to seven, so unusable cards must be discarded to draw new ones.
+// Before a player is established (no Structure or Identity yet) everything but Zones and
+// Structures is dead weight, and the opening protection ends after the second turn.
+function chooseDiscards(G, p, pol) {
+  const s = G.s;
+  const P = s.players[p];
+  const cards = P.hand.map((iid) => ({ iid, d: cardOf(G, iid) }));
+  const sloppy = pol.rand() < pol.miss; // weak policies sometimes mismanage the hand
+  const established = G.unitsOf(p).length > 0 || G.structsOf(p).length > 0;
+  const out = [];
+  if (!established) {
+    // Keep only what establishing still needs (one Zone unless one is placed, one
+    // Structure); every other slot becomes a fresh draw before protection runs out.
+    const ownZones = G.laneIds().filter((l) => s.lanes[l].zone && s.lanes[l].zone.owner === p).length;
+    let keepZ = ownZones ? 0 : 1, keepS = 1;
+    for (const c of cards.sort((a, b) => a.d.tier - b.d.tier)) {
+      if (c.d.type === 'Zone' && keepZ > 0) { keepZ--; continue; }
+      if (c.d.type === 'Structure' && keepS > 0) { keepS--; continue; }
+      out.push(c.iid);
+    }
+    return sloppy ? out.slice(0, Math.ceil(out.length * 0.6)) : out;
+  }
+  if (sloppy || pol.skill < 0.15) return [];
+  const units = G.unitsOf(p);
+  const zonesUseful = G.laneIds().some((l) => {
+    const lane = s.lanes[l];
+    if (!lane.zone) return G.unitsInLane(l).some((u) => u.owner === p);
+    return G.foes(lane.zone.owner, p) && !lane.struct;
+  });
+  const buildable = G.laneIds().some((l) => s.lanes[l].zone && s.lanes[l].zone.owner === p && !s.lanes[l].struct);
+  const housing = G.structsOf(p).reduce((n, st) => n + Math.max(0, G.capacity(st) - G.housed(st).length), 0);
+  const freeEq = units.filter((u) => !u.token && !u.eq).length;
+  const freeCons = units.filter((u) => !u.cons).length;
+  let ids = 0, zones = 0, structs = 0, eqs = 0, cons = 0;
+  for (const c of cards.sort((a, b) => b.d.tier - a.d.tier)) {
+    const t = c.d.type;
+    if (t === 'Zone') { if (!zonesUseful && !buildable || ++zones > 2) out.push(c.iid); }
+    else if (t === 'Structure') { if (++structs > (buildable ? 2 : 1)) out.push(c.iid); }
+    else if (t === 'Identity') { if (++ids > Math.max(1, housing + 1)) out.push(c.iid); }
+    else if (t === 'Equipment') { if (++eqs > Math.max(1, freeEq)) out.push(c.iid); }
+    else if (t === 'Consumable') { if (++cons > Math.max(1, freeCons)) out.push(c.iid); }
+  }
+  return out.slice(0, Math.round(2 + 3 * pol.skill));
+}
+
+// ---------------------------------------------------------------------------
+// Responses and retaliation
+// ---------------------------------------------------------------------------
+function decideRetaliation(G, p, pol) {
+  const pend = G.s.pending;
+  const def = G.unit(pend.unit);
+  const att = G.unit(pend.attacker);
+  if (!def || !att) return { t: 'retaliate', yes: false };
+  if (!pol.retalSense) return { t: 'retaliate', yes: pol.rand() > pol.miss };
+  const base = sanitized(G, p, pol);
+  const yes = simulate(base, p, [{ t: 'retaliate', yes: true }]);
+  const no = simulate(base, p, [{ t: 'retaliate', yes: false }]);
+  const vy = yes ? noisy(pol, evaluate(yes, p, pol)) : -Infinity;
+  const vn = no ? noisy(pol, evaluate(no, p, pol)) : -Infinity;
+  return { t: 'retaliate', yes: vy >= vn - 10 * pol.w.keepMp };
+}
+
+function decideResponse(G, p, pol) {
+  const s = G.s;
+  const top = s.stack[s.stack.length - 1];
+  // Only consider responding to opposing items, and only sometimes when weak.
+  if (!top || G.allied(top.p, p) || pol.rand() > pol.respond) return { t: 'pass' };
+  const opts = G.responseOptions(p);
+  if (!opts.length) return { t: 'pass' };
+  const base = sanitized(G, p, pol);
+  const passG = simulate(base, p, [{ t: 'pass' }]);
+  const vPass = passG ? evaluate(passG, p, pol) : -Infinity;
+  let best = { v: vPass + 40 / pol.w.respond, cmd: { t: 'pass' } };
+  let sims = 0;
+  for (const o of opts) {
+    let specs, ctx, mk;
+    if (o.kind === 'card') { const d = G.def(o.cardId); specs = d.play.targets; ctx = { p }; mk = (t) => ({ t: 'play', card: o.card, targets: t }); }
+    else if (o.kind === 'consume') { const u = G.unit(o.unit); const d = G.def(s.inst[u.cons].cardId); specs = d.use.targets; ctx = { p, self: u, bearer: u }; mk = (t) => ({ t: 'consume', unit: o.unit, targets: t }); }
+    else { const u = G.unit(o.unit); const ab = G.abilityByKey(u, o.key); specs = ab.targets; ctx = { p, self: u }; mk = (t) => ({ t: 'ability', unit: o.unit, key: o.key, targets: t }); }
+    for (const targets of enumTargets(G, specs, ctx, pol, pol.targets)) {
+      if (sims++ > pol.budget / 3) break;
+      const R = simulate(base, p, [mk(targets)]);
+      if (!R) continue;
+      const v = noisy(pol, evaluate(R, p, pol));
+      if (v > best.v) best = { v, cmd: mk(targets) };
+    }
+  }
+  return best.cmd;
+}
+
+// ---------------------------------------------------------------------------
+// Host helper: run AI seats until a human (or nobody) must decide. Returns the
+// commands applied. aiFor(p) -> cfg or null for humans.
+// ---------------------------------------------------------------------------
+export function runAi(G, aiFor, maxSteps = 400) {
+  const applied = [];
+  for (let i = 0; i < maxSteps && !G.s.over; i++) {
+    const d = G.decision();
+    if (!d) break;
+    const cfg = aiFor(d.p);
+    if (!cfg) break;
+    const cmd = aiCommand(G.s, d.p, cfg) || { t: d.kind === 'response' ? 'pass' : 'endTurn' };
+    let r = G.act(d.p, cmd);
+    if (!r.ok) {
+      const fb = d.kind === 'retaliate' ? { t: 'retaliate', yes: false } : d.kind === 'response' ? { t: 'pass' } : cmd.unit && cmd.t !== 'finish' ? { t: 'finish', unit: cmd.unit } : { t: 'endTurn' };
+      r = G.act(d.p, fb);
+      if (!r.ok) r = G.act(d.p, d.kind === 'turn' ? { t: 'endTurn' } : { t: 'pass' });
+      applied.push({ p: d.p, cmd: fb, rejected: cmd });
+    } else applied.push({ p: d.p, cmd });
+  }
+  return applied;
 }

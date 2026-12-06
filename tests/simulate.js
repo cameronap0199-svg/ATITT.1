@@ -1,73 +1,69 @@
-// Headless AI-vs-AI simulation. Usage: node tests/simulate.js [games] [diffA] [diffB] [format]
-import { createMatch, Game } from '../shared/engine.js';
-import { aiPlan } from '../shared/ai.js';
-import { deckToList, buildDeck } from '../shared/decks.js';
-import { makeRng } from '../shared/rng.js';
-import { FORMATS } from '../shared/constants.js';
+// Headless AI-vs-AI simulation (GDD 20.18): match length, seat bias, skill separation,
+// decision latency.
+// Usage: node tests/simulate.js [matches=10] [format=1v1] [skillA=0.8] [skillB=0.3] [--mirror]
+// --mirror gives every seat the same personality and deck so results isolate competence;
+// the stronger policy alternates seats either way so seat order cancels out.
 
-export function playGame({ seed = 1, diffs = [5, 5], format = '1v1', decks = null, maxActions = 6000, verbose = false } = {}) {
-  const rng = makeRng(seed);
-  const n = FORMATS[format].players;
+import { createMatch, Game } from '../shared/engine.js';
+import { runAi, PERSONALITY_NAMES } from '../shared/ai.js';
+import { buildDeck, deckToList } from '../shared/decks.js';
+import { makeRng } from '../shared/rng.js';
+import * as C from '../shared/constants.js';
+
+export function playAiMatch(seed, { format = '1v1', skills = null, personas = null, verbose = false, turnCap = 160, mirror = false } = {}) {
+  const rand = makeRng(seed * 7 + 3);
+  const n = C.FORMATS[format].players;
+  const cfgs = [];
   const players = [];
-  for (let i = 0; i < n; i++) players.push({ name: 'P' + i, deck: decks ? decks[i] : deckToList(buildDeck(rng, { quality: 0.4 })), bot: true });
-  const state = createMatch({ seed, players, format, first: seed % n });
-  const G = new Game(state);
-  G.noUndo = true;
-  const diff = (p) => diffs[p % diffs.length];
-  let actions = 0;
-  const errors = [];
-  const t0 = Date.now();
-  let plansThisTurn = 0;
-  let lastSerial = -1;
-  const respond = () => {
-    let guard = 0;
-    while (state.chain.length && state.priority !== null && guard++ < 12) {
-      const q = state.priority;
-      const [resp] = aiPlan(state, q, diff(q), seed + actions);
-      const r2 = G.act(q, resp || { type: 'pass' });
-      if (!r2.ok) G.act(q, { type: 'pass' });
-    }
-  };
-  while (state.winner === null && actions < maxActions) {
-    const p = state.chain.length ? state.priority : state.active;
-    if (state.turnSerial !== lastSerial) { lastSerial = state.turnSerial; plansThisTurn = 0; }
-    let plan = aiPlan(state, p, diff(p), seed + actions);
-    if (++plansThisTurn > 80 && !state.chain.length && state.phase === 'play') plan = [{ type: 'endTurn' }];
-    if (!plan.length) plan = [state.chain.length ? { type: 'pass' } : state.phase === 'setup' ? { type: 'ready' } : { type: 'endTurn' }];
-    for (const a of plan) {
-      if (state.chain.length && state.priority !== p) break; // someone else must respond first
-      const r = G.act(p, a);
-      actions++;
-      if (!r.ok) {
-        errors.push(`${r.error} :: ${JSON.stringify(a).slice(0, 160)}`);
-        if (r.error.startsWith('Engine error')) throw new Error(r.error);
-        break;
-      }
-      respond();
-      if (state.winner !== null || state.active !== p) break;
-    }
+  let shared = null;
+  for (let i = 0; i < n; i++) {
+    const persona = mirror && shared ? shared.persona : personas ? personas[i] : PERSONALITY_NAMES[Math.floor(rand() * PERSONALITY_NAMES.length)];
+    const skill = skills ? skills[i] : 0.5;
+    cfgs.push({ skill, persona, seed: seed * 31 + i });
+    const deck = mirror && shared ? shared.deck : deckToList(buildDeck(rand, { personality: persona, skill: mirror ? 0.6 : skill }));
+    if (mirror && !shared) shared = { persona, deck };
+    players.push({ name: `${persona}-${i}`, deck, ai: { persona, skill } });
   }
-  const out = {
-    winner: state.winner, winners: state.winners, reason: state.winReason, rounds: state.round, actions,
-    ms: Date.now() - t0, errors, stats: state.stats,
-    left: state.players.map((P, i) => (P.eliminated ? 'x' : `${G.structsOf(i).length}s/${G.unitsOf(i).length}u`)).join(' '),
+  const s = createMatch({ seed, format, players, rules: { fixedSeats: true } });
+  const G = new Game(s);
+  let decisions = 0, ms = 0, worst = 0;
+  while (!s.over && s.turn < turnCap) {
+    const t0 = Date.now();
+    const applied = runAi(G, (p) => cfgs[s.players[p].slot], 1);
+    const dt = Date.now() - t0;
+    ms += dt; decisions++; worst = Math.max(worst, dt);
+    if (!applied.length) break;
+    if (verbose && applied[0].rejected) console.log('rejected', JSON.stringify(applied[0].rejected));
+  }
+  return {
+    seed, format, over: s.over, turns: s.turn, rounds: s.round, result: s.result,
+    winners: s.result ? s.result.winners.map((i) => s.players[i].slot) : [],
+    first: s.players[s.first].slot, decisions, avgMs: ms / Math.max(1, decisions), worstMs: worst,
+    stats: s.stats,
   };
-  if (verbose) console.log(state.log.slice(-20).join('\n'));
-  return out;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  const n = +(process.argv[2] || 4);
-  const dA = +(process.argv[3] || 5);
-  const dB = +(process.argv[4] || 5);
-  const format = process.argv[5] || '1v1';
-  const res = [];
-  for (let i = 0; i < n; i++) {
-    const r = playGame({ seed: 1000 + i, diffs: [dA, dB], format, verbose: process.env.VERBOSE === '1' });
-    res.push(r);
-    console.log(`game ${i}: winners=${r.winners} (${r.reason}) rounds=${r.rounds} left=[${r.left}] actions=${r.actions} ${r.ms}ms errs=${r.errors.length}`, r.errors.slice(0, 3));
+if (process.argv[1] && process.argv[1].endsWith('simulate.js')) {
+  const args = process.argv.slice(2).filter((x) => !x.startsWith('--'));
+  const mirror = process.argv.includes('--mirror');
+  const N = Number(args[0] || 10);
+  const format = args[1] || '1v1';
+  const a = Number(args[2] || 0.8), b = Number(args[3] || 0.3);
+  const n = C.FORMATS[format].players;
+  const skillsFor = (i) => Array.from({ length: n }, (_, k) => ((k + i) % 2 === 0 ? a : b));
+  const wins = { [a]: 0, [b]: 0 };
+  let draws = 0, unfinished = 0, rounds = 0, firstWins = 0, decided = 0, avgMs = 0, worst = 0;
+  const t0 = Date.now();
+  for (let i = 0; i < N; i++) {
+    const skills = skillsFor(i);
+    // mirrored runs replay each seed with the seats swapped
+    const r = playAiMatch(1000 + (mirror ? i >> 1 : i), { format, skills, mirror });
+    rounds += r.rounds; avgMs += r.avgMs; worst = Math.max(worst, r.worstMs);
+    if (!r.over) unfinished++;
+    else if (r.result.draw || r.result.noContest) draws++;
+    else { wins[skills[r.winners[0]]]++; decided++; if (r.winners.includes(r.first)) firstWins++; }
+    console.log(`#${i} ${r.over ? (r.result.draw ? 'draw' : `won by skill ${skills[r.winners[0]]}`) : 'unfinished'} in ${r.rounds} rounds (${r.turns} turns), ${r.avgMs.toFixed(1)} ms/decision`);
   }
-  const wins = {};
-  res.forEach((r) => { const k = r.winners.join('+'); wins[k] = (wins[k] || 0) + 1; });
-  console.log('wins', wins, 'avg rounds', (res.reduce((a, r) => a + r.rounds, 0) / n).toFixed(1));
+  console.log(`\n${format}${mirror ? ' mirror' : ''}: skill ${a} won ${wins[a]}, skill ${b} won ${wins[b]}, draws ${draws}, unfinished ${unfinished}`);
+  console.log(`avg ${(rounds / N).toFixed(1)} rounds; first player won ${firstWins}/${decided}; ${(avgMs / N).toFixed(1)} ms/decision avg, worst ${worst} ms; total ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 }

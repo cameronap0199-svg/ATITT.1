@@ -120,7 +120,7 @@ export const CLASS_WEIGHTS = {
   Forager: { bp: 0.21, sp: 0.18, mp: 0.25, ap: 0.18, rp: 0.18 },
 };
 // Calibrated against the GDD examples (BP ~800-1500, SP ~350-550, MP ~4). [placeholder]
-export const STAT_SCALE = { bp: 210, sp: 65, mp: 0.75, ap: 0.7, rp: 0.33 };
+export const STAT_SCALE = { bp: 210, sp: 65, mp: 0.75, ap: 0.85, rp: 0.33 };
 export const STAT_ROUND = { bp: 50, sp: 10, mp: 1, ap: 1, rp: 1 };
 export const STAT_LIMITS = { mp: [3, 9], ap: [3, 9], rp: [1, 6], bp: [300, 99999], sp: [100, 9999] };
 export const STAT_KEYS = ['bp', 'sp', 'mp', 'ap', 'rp'];
@@ -129,7 +129,7 @@ export const STAT_SHORT = { bp: 'BP', sp: 'SP', mp: 'MP', ap: 'AP', rp: 'RP' };
 
 // Structures: Housing Capacity by Class; BP grows with tier.
 export const HOUSING_BY_CLASS = { Shelter: 3, Bastion: 2, Den: 5, Landmark: 3, Facility: 3 };
-export const STRUCTURE_BP = { base: 900, perTier: 380, Bastion: 1.35, Den: 0.8, Shelter: 1, Landmark: 1.1, Facility: 0.95 };
+export const STRUCTURE_BP = { base: 600, perTier: 250, Bastion: 1.35, Den: 0.8, Shelter: 1, Landmark: 1.1, Facility: 0.95 };
 
 export const FACTIONS = ['Feathered', 'Pelted', 'Scaled', 'Artho', 'Ghoul', 'Knot-Bot', 'Unnatural', 'Character'];
 export const FACTION_INFO = {

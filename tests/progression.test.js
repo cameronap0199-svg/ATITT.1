@@ -1,0 +1,71 @@
+// Progression and economy (GDD 13).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as P from '../shared/progression.js';
+import { getCard } from '../shared/cards/index.js';
+
+test('card XP curve reproduces the GDD cumulative targets', () => {
+  const at = (L) => { let xp = 0; while (P.cardLevel(xp).level < L) xp++; return xp; };
+  assert.equal(at(25), 142);
+  assert.equal(at(50), 412);
+  assert.equal(at(75), 807);
+  assert.equal(at(100), 1327);
+  assert.equal(P.CARD_XP_TOTAL, 1327);
+});
+
+test('player levels cost 250 XP forever', () => {
+  assert.equal(P.playerLevel(0).level, 1);
+  assert.equal(P.playerLevel(249).level, 1);
+  assert.equal(P.playerLevel(250).level, 2);
+  assert.equal(P.playerLevel(250 * 999).level, 1000);
+});
+
+test('card XP per match respects base, bonuses and caps', () => {
+  assert.equal(P.cardXpForMatch('Identity', { used: true, contrib: 0, won: false }), 50);
+  assert.equal(P.cardXpForMatch('Identity', { used: true, contrib: 5, won: true }), 80);
+  assert.equal(P.cardXpForMatch('Event', { used: true, contrib: 1, won: true }), 140);
+  assert.equal(P.cardXpForMatch('Zone', { used: false, contrib: 3, won: true }), 0);
+});
+
+test('new accounts get quests, a welcome letter with the starter claim, and default cosmetics', () => {
+  const a = P.newAccount({ name: 'T', now: Date.UTC(2026, 11, 6) });
+  assert.equal(a.quests.daily.length, 3);
+  assert.equal(a.quests.weekly.length, 3);
+  assert.ok(a.mailbox[0].rewards.some((r) => r.kind === 'starter'));
+  for (const k of ['portrait', 'banner', 'cardBack', 'frame', 'title', 'board', 'menuBg']) assert.ok(a.unlocks.includes(a.equipped[k]), k);
+});
+
+test('quest rotation is deterministic per day and completing one mails its reward', () => {
+  const t = Date.UTC(2026, 11, 6);
+  const a = P.newAccount({ name: 'T', id: 'x', now: t });
+  const b = P.newAccount({ name: 'T', id: 'x', now: t });
+  assert.deepEqual(a.quests.daily.map((q) => q.id), b.quests.daily.map((q) => q.id));
+  const q = a.quests.daily[0];
+  const before = a.mailbox.length;
+  P.bump(a, q.counter, q.n, t);
+  assert.ok(q.done);
+  assert.equal(a.mailbox.length, before + 1);
+  const lines = P.claimMail(a, a.mailbox[0].id);
+  assert.ok(lines.length > 0);
+});
+
+test('recycling refunds by rarity and never touches protected copies', () => {
+  const a = P.newAccount({ name: 'T' });
+  P.addCard(a, 'KF-001', 5);
+  a.collection['KF-001'].protect = 3;
+  const bad = P.recycleQuote(a, { 'KF-001': 3 });
+  assert.ok(bad.errors.length);
+  const before = a.currency.lesser;
+  const ok = P.recycle(a, { 'KF-001': 2 });
+  assert.equal(ok.errors.length, 0);
+  assert.equal(a.collection['KF-001'].n, 3);
+  assert.equal(a.currency.lesser - before, 2 * P.RECYCLE[getCard('KF-001').rarity]);
+});
+
+test('awards are granted once per tier', () => {
+  const a = P.newAccount({ name: 'T' });
+  P.bump(a, 'matches', 1);
+  const first = P.checkAwards(a);
+  assert.ok(first.some((x) => x.id === 'CR01'));
+  assert.equal(P.checkAwards(a).length, 0);
+});
