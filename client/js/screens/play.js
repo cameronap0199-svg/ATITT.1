@@ -1,0 +1,249 @@
+// Play (GDD 06): Quick Play, Competitive and Custom Game, each combining format, deck
+// and Find Match on one screen. AI participation is disclosed at queue entry and the
+// saved consent / human-only preference is honoured (6.7, 20.19). The first-launch
+// guided 1v1 lives here during onboarding (A.1.2 / 19).
+import { el, emoji, fmt, tabs, toast, modal, confirmBox, promptBox, pct } from '../ui.js';
+import * as store from '../store.js';
+import * as C from '../../../shared/constants.js';
+import * as PG from '../../../shared/progression.js';
+import { PRACTICE_DECKS, buildDeck, deckToList } from '../../../shared/decks.js';
+import { PRACTICE_DIFFICULTY, makeProfile } from '../../../shared/opponents.js';
+import { PERSONALITY_NAMES } from '../../../shared/ai.js';
+import { makeRng, hashString, randomSeed } from '../../../shared/rng.js';
+import { deckSelector, readiness, explain } from '../deckPicker.js';
+import { startQueue, cancelQueue, queueState, onQueue, buildAiSetup } from '../matchmaking.js';
+import { startTutorial, resumeTutorial } from '../battle/tutorial.js';
+import { skipIntro } from '../shell.js';
+import * as net from '../net.js';
+import { sfx } from '../sfx.js';
+
+const FORMAT_INFO = {
+  '1v1': { icon: '⚔️', blurb: 'Two players on opposite arms. Eliminate your opponent.' },
+  '2v2': { icon: '🤝', blurb: 'Teammates sit on opposite arms; adjacent arms are opponents. A team wins together.' },
+  ffa4: { icon: '🌀', blurb: 'Four players, every arm hostile. Last one standing wins; placements are recorded.' },
+};
+
+export default {
+  autoRefresh: true,
+  render(ctx) {
+    const { params, state, go, refresh } = ctx;
+    const A = store.acct();
+    state.tab = state.tab || params.tab || 'quick';
+    state.deckId = state.deckId || params.deckId || (store.activeDeck() && store.activeDeck().id) || null;
+    const onboarding = ['welcome', 'claimed', 'inspected', 'tutorial'].includes(A.onboarding.stage) && !A.onboarding.tutorialDone;
+    const unq = onQueue(() => { if (ctx.entry === undefined) return; });
+    ctx.cleanup(unq);
+    const t = tabs([{ id: 'quick', label: 'Quick Play', icon: '⚡' }, { id: 'competitive', label: 'Competitive', icon: '🏆' }, { id: 'custom', label: 'Custom Game', icon: '🛠️' }], state.tab, (id) => { state.tab = id; refresh(); });
+    const body = state.tab === 'competitive' ? competitive(ctx) : state.tab === 'custom' ? custom(ctx) : quick(ctx, onboarding);
+    return el('div.play-wrap',
+      el('div.screen-head', el('h1', 'Play'), el('span.crumb', 'Quick Play · Competitive · Custom Game')),
+      t.node, body);
+  },
+};
+
+// ---------------------------------------------------------------------------
+function formatPicker(state, { multi = true, onChange }) {
+  state.formats = state.formats || [...store.acct().preferredFormats];
+  state.format = state.format || store.acct().lastFormat || '1v1';
+  const row = el('div.format-row');
+  for (const f of C.FORMAT_IDS) {
+    const on = multi ? state.formats.includes(f) : state.format === f;
+    row.appendChild(el('button.choice' + (on ? '.on' : ''), { 'data-format': f, 'aria-pressed': on ? 'true' : 'false', onclick: () => {
+      sfx('toggle');
+      if (multi) { const i = state.formats.indexOf(f); if (i >= 0 && state.formats.length > 1) state.formats.splice(i, 1); else if (i < 0) state.formats.push(f); }
+      state.format = f;
+      onChange && onChange();
+    } },
+      el('span.ch-icon', FORMAT_INFO[f].icon), el('b', C.FORMATS[f].name), el('small', `${C.FORMATS[f].players} players · ${FORMAT_INFO[f].blurb}`)));
+  }
+  return row;
+}
+
+async function ensureConsent() {
+  const S = store.settings();
+  if (S.social.aiFill != null) return true;
+  const v = await modal({
+    title: '🤖 Computer-controlled fill',
+    body: el('div', el('p', 'Human players always get priority. When a match cannot be filled in reasonable time, computer-controlled participants can complete it. They are always disclosed in match details.'), el('p.small.muted', 'You can change this any time in Settings → Account & Social.')),
+    actions: [{ label: 'Human players only', value: 'human', cls: 'ghost' }, { label: 'Allow computer fill', value: 'allow', cls: 'gold' }],
+  });
+  if (!v) return false;
+  store.setSetting('social', 'aiFill', v === 'allow');
+  store.setSetting('social', 'humanOnly', v === 'human');
+  return true;
+}
+
+function quick(ctx, onboarding) {
+  const { state, go, refresh } = ctx;
+  const A = store.acct();
+  const S = store.settings();
+  const q = queueState();
+  if (onboarding) return onboardingPanel(ctx);
+  const deck = store.getDeck(state.deckId);
+  const r = deck ? readiness(deck) : null;
+  const find = el('button.btn.gold.big', { 'data-act': 'find', disabled: !r || !r.ok || !!q, 'data-tip': !deck ? 'Select a deck' : !r.ok ? explain(r) : null, onclick: async () => {
+    if (!(await ensureConsent())) return;
+    store.mutate((a) => { a.preferredFormats = [...state.formats]; a.lastFormat = state.formats[0]; a.activeDeck = deck.id; });
+    const human = store.settings().social.humanOnly;
+    const conn = net.connected() ? net : null;
+    if (human && !conn) { toast('Human-only search needs a game server connection (Settings → Account & Social). Searching will continue until you cancel.', 'warn', 5); }
+    startQueue({ mode: 'quick', formats: [...state.formats], deckId: deck.id, net: conn, humanOnly: human });
+    sfx('confirm');
+    refresh();
+  } }, q ? 'Searching…' : '⚡ Find Match');
+  return el('div.col', { style: { gap: '14px' } },
+    el('div.panel', el('div.panel-title', 'Formats', el('span.grow'), el('span.small.muted', 'Select one or more — the search covers every selected format and never switches silently')), formatPicker(state, { multi: true, onChange: refresh })),
+    el('div.panel', deckSelector({ selected: state.deckId, onSelect: (d) => { state.deckId = d.id; store.setActiveDeck(d.id); }, go })),
+    el('div.panel.row', { style: { alignItems: 'center' } },
+      el('div.col', { style: { gap: '4px', flex: 1 } },
+        el('label.check', el('input', { type: 'checkbox', checked: S.social.aiFill !== false && !S.social.humanOnly, onchange: (e) => { store.setSetting('social', 'aiFill', e.target.checked); store.setSetting('social', 'humanOnly', !e.target.checked); } }), ' Allow disclosed computer-controlled fill when humans are unavailable'),
+        el('div.small.muted', net.connected() ? `Connected to ${net.serverName()}: human players are matched first.` : 'Offline: computer-controlled opponents complete the match after a short search. Connect to a server in Settings → Account & Social to meet people.'),
+        el('div.small.muted', 'Quick Play grants player XP, card XP, quest progress and ordinary Awards. No rating changes.')),
+      q ? el('div.search-box', el('div.loading', el('div.ring')), el('b', q.label), el('span.small.muted', `${Math.floor(q.elapsed)} s elapsed`), el('button.btn.small.ghost', { onclick: () => { cancelQueue(); refresh(); } }, 'Cancel Search')) : find));
+}
+
+function onboardingPanel({ state, go, refresh }) {
+  const A = store.acct();
+  const deck = store.activeDeck();
+  const resume = A.tutorial && A.tutorial.checkpoint;
+  return el('div.panel', { style: { maxWidth: '760px', margin: '10px auto', textAlign: 'center' } },
+    el('div', { style: { fontSize: '54px' } }, '🌳'),
+    el('h2', 'Your first match'),
+    el('p', 'A guided 1v1 against a computer opponent, using your own starter deck. It teaches territory, Structures, summoning, movement, combat and the response window — one step at a time.'),
+    el('p.small.muted', 'This introduction happens once per account. It grants no ordinary rewards, and nothing about it affects your matchmaking.'),
+    !A.onboarding.starterClaimed ? el('p.warn', 'Claim your starter deck in the Mailbox first.') : null,
+    el('div.row', { style: { justifyContent: 'center', marginTop: '12px' } },
+      A.onboarding.starterClaimed ? el('button.btn.gold.big', { 'data-act': 'tutorial', onclick: () => resume ? resumeTutorial(go) : startTutorial(go, deck) }, resume ? '▶ Resume guided match' : '▶ Start guided 1v1') : el('button.btn.gold.big', { onclick: () => go('mailbox') }, '📬 Open Mailbox'),
+      A.onboarding.starterClaimed ? el('button.btn.ghost', { onclick: async () => { await skipIntro(); refresh(); } }, 'Skip Introduction') : null));
+}
+
+// ---------------------------------------------------------------------------
+function competitive(ctx) {
+  const { state, go, refresh } = ctx;
+  const A = store.acct();
+  state.format = state.format || '1v1';
+  const R = A.rating[state.format];
+  const rk = PG.rankOf(R.r);
+  const familiar = A.onboarding.tutorialDone && A.onboarding.stage === 'done' || (A.counters.matches || 0) >= 3;
+  const deck = store.getDeck(state.deckId);
+  const r = deck ? readiness(deck) : null;
+  const q = queueState();
+  const rankIcon = { Bronze: '🥉', Silver: '🥈', Gold: '🥇', Platinum: '💠', Diamond: '💎', Master: '🔮', Grandmaster: '👑', Champion: '🏆' };
+  const left = el('div.col', { style: { gap: '14px' } },
+    el('div.panel', el('div.panel-title', 'Ranked format'), formatPicker(state, { multi: false, onChange: refresh })),
+    el('div.panel', deckSelector({ selected: state.deckId, onSelect: (d) => { state.deckId = d.id; store.setActiveDeck(d.id); }, go })),
+    el('div.panel.row',
+      el('div.rank-badge', emoji(rankIcon[rk.rank]), el('b', `${rk.rank} ${rk.div}`), el('span.small.muted', `${R.games} ranked games`)),
+      el('div.col', { style: { flex: 1, gap: '4px' } },
+        el('div', `Rating ${fmt(R.r)} · Peak ${fmt(R.peak)}`),
+        el('div.small.muted', `Season ${PG.seasonKey()} · each format has its own rating, rank and leaderboard. Ratings reflect outcomes (and placement in Free-for-All) only.`),
+        !familiar ? el('div.small.warn', 'Competitive unlocks after the guided introduction or three Quick Play matches — familiarity, never a purchase.') : null),
+      q ? el('div.search-box', el('div.loading', el('div.ring')), el('b', q.label), el('button.btn.small.ghost', { onclick: () => { cancelQueue(); refresh(); } }, 'Cancel Search'))
+        : el('button.btn.gold.big', { disabled: !familiar || !r || !r.ok, 'data-tip': !familiar ? 'Complete the introduction or three Quick Play matches' : r && !r.ok ? explain(r) : null, onclick: async () => {
+          if (!(await ensureConsent())) return;
+          startQueue({ mode: 'competitive', formats: [state.format], deckId: deck.id, net: net.connected() ? net : null, humanOnly: store.settings().social.humanOnly });
+          refresh();
+        } }, '🏆 Find Ranked Match')));
+  return el('div.two-col', left, el('div.col', { style: { gap: '14px' } }, leaderboard(A, state.format), seasonRewards()));
+}
+function leaderboard(A, format) {
+  // Offline placeholder standings generated around the player (clearly labelled).
+  const rand = makeRng(hashString(PG.seasonKey() + format));
+  const rows = [];
+  const used = new Set();
+  for (let i = 0; i < 9; i++) { const p = makeProfile(rand, used); rows.push({ name: p.name, icon: p.portrait, r: Math.round(1450 - i * 55 - rand() * 30) }); }
+  rows.push({ name: A.name, icon: '⭐', r: A.rating[format].r, me: true });
+  rows.sort((a, b) => b.r - a.r);
+  return el('div.panel', el('div.panel-title', '📊 Leaderboard', el('span.grow'), el('span.tiny.muted', 'offline sample standings')),
+    rows.map((x, i) => el('div.lb-row' + (x.me ? '.me' : ''), el('b', `#${i + 1}`), el('span', emoji(x.icon), ' ', x.name), el('span.small.muted', `${PG.rankOf(x.r).rank} ${PG.rankOf(x.r).div}`), el('b', fmt(x.r)))));
+}
+function seasonRewards() {
+  const list = [['Bronze', '🥉 Season emblem'], ['Silver', '🖼 Silver banner trim'], ['Gold', '🃏 Gilded card back'], ['Platinum', '✨ Animated title'], ['Diamond', '💎 Diamond frame'], ['Master+', '🔮 Seasonal portrait']];
+  return el('div.panel', el('div.panel-title', '🎁 Season rewards'), el('p.tiny.muted', 'Placeholder cosmetic rewards for the highest rank reached this season.'), list.map(([r, w]) => el('div.row.small', el('b', { style: { width: '80px' } }, r), el('span', w))));
+}
+
+// ---------------------------------------------------------------------------
+function custom(ctx) {
+  const { state, go, refresh } = ctx;
+  state.sub = state.sub || ctx.params.sub || 'home';
+  if (state.sub === 'practice') return practice(ctx);
+  if (state.sub === 'spectate') return spectate(ctx);
+  if (state.sub === 'browse') return browse(ctx);
+  const tile = (icon, title, text, fn, attrs = {}) => el('button.choice', { onclick: fn, ...attrs }, el('span.ch-icon', icon), el('b', title), el('small', text));
+  return el('div.col', { style: { gap: '14px' } },
+    el('div.tile-grid',
+      tile('🏗️', 'Create Game', 'Choose a format and rules, fill seats with friends or computer opponents, then start.', () => go('lobby', { create: true }), { 'data-custom': 'create' }),
+      tile('🔎', 'Browse Games', 'Find public lobbies by format, open slots and rules.', () => { state.sub = 'browse'; refresh(); }),
+      tile('🔑', 'Join by Code', 'Enter an invitation code from a host.', () => joinByCode(go)),
+      tile('🧪', 'Practice', 'Train against computer opponents at a chosen difficulty and test decks. No rewards or ownership.', () => { state.sub = 'practice'; refresh(); }, { 'data-custom': 'practice' }),
+      tile('👁️', 'Spectate', 'Watch computer opponents play a full match with every hand hidden.', () => { state.sub = 'spectate'; refresh(); })),
+    el('p.small.muted', 'Custom Games keep their own statistics and history. They grant no competitive rating and, by default, no ordinary mastery or gameplay Awards.'));
+}
+async function joinByCode(go) {
+  const code = await promptBox('Lobby code', { title: 'Join by Code', placeholder: 'e.g. KW7Q2', max: 12 });
+  if (!code) return;
+  if (!net.connected()) { toast('Joining another player’s lobby needs a game server connection (Settings → Account & Social).', 'bad', 5); return; }
+  go('lobby', { join: code.trim().toUpperCase() });
+}
+function browse({ state, go, refresh }) {
+  const back = el('button.btn.small.ghost', { onclick: () => { state.sub = 'home'; refresh(); } }, '← Custom Game');
+  const list = el('div.col', { style: { gap: '8px' } });
+  if (!net.connected()) list.appendChild(el('div.empty', el('span.big', '📡'), 'Public lobbies come from a game server. You are offline.', el('div.row', el('button.btn', { onclick: () => go('settings', { group: 'social' }) }, 'Server settings'), el('button.btn.gold', { onclick: () => go('lobby', { create: true }) }, 'Create Game'))));
+  else {
+    list.appendChild(el('div.loading', el('div.ring')));
+    net.request({ t: 'lobby.list' }, 'lobbies', 5000).then((m) => {
+      list.replaceChildren();
+      if (!m.list.length) list.appendChild(el('div.empty', 'No public lobbies right now.', el('button.btn.gold', { onclick: () => go('lobby', { create: true }) }, 'Create Game')));
+      for (const l of m.list) list.appendChild(el('div.slot', el('b', l.name), el('span.small.muted', `${C.FORMATS[l.format].name} · host ${l.host} · ${l.filled}/${l.capacity} · ${l.rules === 'standard' ? 'Standard rules' : 'Modified rules'}`), el('span.grow'), l.password ? emoji('🔒') : null, el('button.btn.small', { disabled: l.filled >= l.capacity, onclick: () => go('lobby', { join: l.code }) }, 'Join')));
+    }).catch(() => { list.replaceChildren(el('div.empty', 'Could not load lobbies.')); });
+  }
+  return el('div', el('div.row', back, el('h3', 'Browse Games')), list);
+}
+
+function practice({ state, go, refresh }) {
+  state.diff = state.diff || 'Normal';
+  state.oppDeck = state.oppDeck || 'random';
+  state.format = state.format || '1v1';
+  const deck = store.getDeck(state.deckId);
+  const r = deck ? readiness(deck) : null;
+  // Practice may use unowned cards (theorycrafting); construction rules still apply.
+  const legal = r && r.legal.ok;
+  return el('div.col', { style: { gap: '14px' } },
+    el('div.row', el('button.btn.small.ghost', { onclick: () => { state.sub = 'home'; refresh(); } }, '← Custom Game'), el('h3', '🧪 Practice')),
+    el('div.panel', el('div.panel-title', 'Format'), formatPicker(state, { multi: false, onChange: refresh })),
+    el('div.panel', el('div.panel-title', 'Difficulty'), el('div.format-row', { style: { gridTemplateColumns: 'repeat(5,1fr)' } }, Object.keys(PRACTICE_DIFFICULTY).map((d) => el('button.choice' + (state.diff === d ? '.on' : ''), { onclick: () => { state.diff = d; refresh(); } }, el('b', d), el('small', { Beginner: 'Gentle, makes clear mistakes', Easy: 'Plays simply', Normal: 'Solid fundamentals', Hard: 'Punishes errors', Expert: 'Plays near its best' }[d]))))),
+    el('div.panel', el('div.panel-title', 'Opponent deck'), el('div.chipset', el('span.chip' + (state.oppDeck === 'random' ? '.on' : ''), { onclick: () => { state.oppDeck = 'random'; refresh(); } }, '🎲 Generated'), PRACTICE_DECKS.map((p) => el('span.chip' + (state.oppDeck === p.id ? '.on' : ''), { onclick: () => { state.oppDeck = p.id; refresh(); } }, `${p.cover} ${p.name}`)))),
+    el('div.panel', deckSelector({ selected: state.deckId, onSelect: (d) => { state.deckId = d.id; refresh(); }, go, title: 'Your deck (unowned cards allowed in Practice)' })),
+    el('div.row', el('span.small.muted', 'Practice grants no ownership, rewards or competitive progress.'), el('span.grow'),
+      el('button.btn.gold.big', { 'data-act': 'practice', disabled: !legal, 'data-tip': !deck ? 'Select a deck' : !legal ? r.legal.errors.join('<br>') : null, onclick: () => {
+        const setup = buildAiSetup({ mode: 'practice', format: state.format, deckId: deck.id, practice: { difficulty: state.diff, deckId: state.oppDeck === 'random' ? null : state.oppDeck } });
+        setup.eligible = false;
+        setup.practiceLabel = `${state.diff} · ${state.oppDeck === 'random' ? 'Generated deck' : PRACTICE_DECKS.find((p) => p.id === state.oppDeck).name}`;
+        go('battle', { setup });
+      } }, '▶ Start practice')));
+}
+
+function spectate({ state, go, refresh }) {
+  state.format = state.format || '1v1';
+  state.diff = state.diff || 'Normal';
+  return el('div.col', { style: { gap: '14px' } },
+    el('div.row', el('button.btn.small.ghost', { onclick: () => { state.sub = 'home'; refresh(); } }, '← Custom Game'), el('h3', '👁️ Spectate')),
+    el('div.panel', el('div.panel-title', 'Format'), formatPicker(state, { multi: false, onChange: refresh })),
+    el('div.panel', el('div.panel-title', 'Skill of the computer players'), el('div.chipset', Object.keys(PRACTICE_DIFFICULTY).map((d) => el('span.chip' + (state.diff === d ? '.on' : ''), { onclick: () => { state.diff = d; refresh(); } }, d)))),
+    el('p.small.muted', 'Spectators never see hands or deck order. Control the pace with the speed buttons during the match.'),
+    el('button.btn.gold.big', { 'data-act': 'spectate', onclick: () => go('battle', { setup: spectateSetup(state.format, PRACTICE_DIFFICULTY[state.diff]) }) }, '▶ Watch a match'));
+}
+export function spectateSetup(format, skill) {
+  const seed = randomSeed();
+  const rand = makeRng(seed);
+  const used = new Set();
+  const fm = C.FORMATS[format];
+  const players = [];
+  for (let i = 0; i < fm.players; i++) {
+    const p = makeProfile(rand, used);
+    const persona = PERSONALITY_NAMES[Math.floor(rand() * PERSONALITY_NAMES.length)];
+    const sk = Math.min(1, Math.max(0, skill + (rand() - 0.5) * 0.1));
+    players.push({ name: p.name, avatar: p.portrait, title: 'Computer-controlled', profile: p, ai: { skill: sk, persona, seed: Math.floor(rand() * 1e9) }, deck: deckToList(buildDeck(makeRng(Math.floor(rand() * 1e9)), { personality: persona, skill: sk })) });
+  }
+  return { mode: 'spectate', format, seed, players, mySlot: null, rules: { fixedSeats: true }, eligible: false, spectate: true };
+}

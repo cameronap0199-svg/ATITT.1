@@ -1,0 +1,198 @@
+// Codex (GDD 09): Cards, Progress and Unlockables. Every released card is catalogued by
+// name and artwork; statistics and rules unlock on encounter or acquisition, lore and
+// mastery on acquisition (9.12). Search never reveals locked text (9.3).
+import { el, emoji, fmt, pct, tabs, debounce, timeAgo } from '../ui.js';
+import * as store from '../store.js';
+import * as C from '../../../shared/constants.js';
+import * as PG from '../../../shared/progression.js';
+import { allCards, getCard, plainText } from '../../../shared/cards/index.js';
+import { ALBUMS, AUDIOBOOKS } from '../../../shared/radio.js';
+import { cardEl, inspectCard } from '../cardView.js';
+import { cardBack, bannerCss, portraitIcon } from '../art.js';
+
+const PAGE = 60;
+const DEFAULT_F = () => ({ q: '', type: null, faction: null, rarity: null, disc: null, cls: null, sort: 'set', view: 'grid', fav: false, wish: false, fresh: false, only: null });
+const STATE_LABEL = { undiscovered: '🔒 Undiscovered', encountered: '👁 Encountered', obtained: '✓ Obtained' };
+
+export default {
+  autoRefresh: true,
+  render(ctx) {
+    const { state, params, refresh } = ctx;
+    state.tab = state.tab || params.tab || 'cards';
+    if (params.highlight && !state.hlApplied) { state.hlApplied = true; state.f = { ...(state.f || {}), only: params.highlight }; }
+    const A = store.acct();
+    const fresh = Object.keys(A.newCards).length;
+    const t = tabs([{ id: 'cards', label: 'Cards', icon: '🃏', badge: fresh || null }, { id: 'progress', label: 'Progress', icon: '📈' }, { id: 'unlockables', label: 'Unlockables', icon: '🎁' }], state.tab, (id) => { state.tab = id; refresh(); });
+    const body = state.tab === 'progress' ? progress(ctx) : state.tab === 'unlockables' ? unlockables(ctx) : cards(ctx);
+    return el('div', el('div.screen-head', el('h1', 'Codex'), el('span.crumb', `${C.SET.name} · ${C.SET.size} cards`), el('span.grow')), t.node, el('div', { style: { marginTop: '12px' } }, body));
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Cards
+// ---------------------------------------------------------------------------
+function cards(ctx) {
+  const { state, refresh } = ctx;
+  const A = store.acct();
+  const f = state.f = { ...DEFAULT_F(), ...(state.f || {}) };
+  state.limit = state.limit || PAGE;
+  const q = f.q.trim().toLowerCase();
+  let list = allCards().filter((c) => !c.token);
+  if (f.only) list = list.filter((c) => f.only.includes(c.id));
+  if (f.type) list = list.filter((c) => c.type === f.type);
+  if (f.faction) list = list.filter((c) => c.faction === f.faction);
+  if (f.rarity) list = list.filter((c) => c.rarity === f.rarity);
+  if (f.cls) list = list.filter((c) => c.cls === f.cls);
+  if (f.disc) list = list.filter((c) => store.discoveryState(c.id) === f.disc);
+  if (f.fav) list = list.filter((c) => A.favorites.includes(c.id));
+  if (f.wish) list = list.filter((c) => A.wishlist.includes(c.id));
+  if (f.fresh) list = list.filter((c) => A.newCards[c.id]);
+  if (q) {
+    // names, IDs and classification for everything; rules text only once discovered
+    list = list.filter((c) => {
+      const pub = `${c.name} ${c.id} ${c.type} ${c.cls} ${c.faction || ''} ${c.archetype || ''} ${c.rarity}`.toLowerCase();
+      if (pub.includes(q)) return true;
+      return store.discoveryState(c.id) !== 'undiscovered' && plainText(c).toLowerCase().includes(q);
+    });
+  }
+  const rank = (c) => C.RARITY_RANK[c.rarity];
+  const sorters = {
+    set: (a, b) => a.num - b.num,
+    name: (a, b) => a.name.localeCompare(b.name),
+    rarity: (a, b) => rank(b) - rank(a) || a.num - b.num,
+    type: (a, b) => C.CARD_TYPES.indexOf(a.type) - C.CARD_TYPES.indexOf(b.type) || a.num - b.num,
+    acquired: (a, b) => ((A.collection[b.id] || {}).acquired || 0) - ((A.collection[a.id] || {}).acquired || 0) || a.num - b.num,
+  };
+  list.sort(sorters[f.sort] || sorters.set);
+  const ids = list.map((c) => c.id);
+  const set = (k, v) => { f[k] = f[k] === v ? null : v; state.limit = PAGE; refresh(); };
+  const search = el('input.field', { type: 'search', placeholder: 'Search names, IDs and discovered rules…', value: f.q, 'aria-label': 'Search cards', style: { minWidth: '260px', flex: 1 } });
+  search.addEventListener('input', debounce(() => { f.q = search.value; state.limit = PAGE; refresh(); requestAnimationFrame(() => { const s = document.querySelector('.codex-top input[type=search]'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }); }, 220));
+  const chip = (label, on, onclick, tip) => el('button.chip' + (on ? '.on' : ''), { onclick, 'data-tip': tip || null }, label);
+  const top = el('div.codex-top',
+    search,
+    el('select.field', { 'aria-label': 'Sort', onchange: (e) => { f.sort = e.target.value; refresh(); } }, [['set', 'Set order'], ['name', 'Name'], ['rarity', 'Rarity'], ['type', 'Card type'], ['acquired', 'Recently acquired']].map(([v, l]) => el('option', { value: v, selected: f.sort === v }, l))),
+    el('button.btn.small.ghost', { onclick: () => { f.view = f.view === 'grid' ? 'list' : 'grid'; refresh(); }, 'aria-label': 'Toggle grid or list view' }, f.view === 'grid' ? '☰ List' : '▦ Grid'),
+    Object.keys(A.newCards).length ? el('button.btn.small.ghost', { onclick: () => { store.markAllSeen(); refresh(); } }, 'Mark all as seen') : null);
+  const filters = el('div.col', { style: { gap: '6px', marginBottom: '10px' } },
+    el('div.chipset', C.CARD_TYPES.map((t) => chip(`${C.TYPE_ICONS[t]} ${t}`, f.type === t, () => { f.cls = null; set('type', t); }))),
+    f.type ? el('div.chipset', C.CLASSES[f.type].map((k) => chip(k, f.cls === k, () => set('cls', k)))) : null,
+    el('div.chipset', C.FACTIONS.map((x) => chip(`${C.FACTION_INFO[x].icon} ${x}`, f.faction === x, () => set('faction', x), C.FACTION_INFO[x].blurb))),
+    el('div.chipset', C.RARITIES.map((r) => chip(r, f.rarity === r, () => set('rarity', r))),
+      el('span', { style: { width: '12px' } }),
+      ['undiscovered', 'encountered', 'obtained'].map((d) => chip(STATE_LABEL[d], f.disc === d, () => set('disc', d))),
+      chip('★ Favorites', f.fav, () => { f.fav = !f.fav; refresh(); }), chip('💜 Wishlist', f.wish, () => { f.wish = !f.wish; refresh(); }), chip('✨ New', f.fresh, () => { f.fresh = !f.fresh; refresh(); })),
+    f.only ? el('div.row.small', el('span.pill.tear', `Showing ${f.only.length} highlighted cards`), el('button.btn.tiny.ghost', { onclick: () => { f.only = null; refresh(); } }, 'Show all')) : null);
+  const shown = list.slice(0, state.limit);
+  const open = (id) => inspectCard(id, { mode: 'codex', list: ids });
+  let view;
+  if (!list.length) view = el('div.empty', el('span.big', '🔍'), 'No cards match these filters.', el('div', el('button.btn.small', { onclick: () => { state.f = null; refresh(); } }, 'Clear filters')));
+  else if (f.view === 'list') {
+    view = el('table.list-table', el('tr', el('th', '#'), el('th', 'Name'), el('th', 'Type'), el('th', 'Rarity'), el('th', 'Faction'), el('th', 'Status'), el('th', 'Owned')),
+      shown.map((c) => { const st = store.discoveryState(c.id); return el('tr', { onclick: () => open(c.id) }, el('td.tiny.muted', c.id), el('td', emoji(c.emoji), ' ', c.name, A.newCards[c.id] ? el('span.pill.gold.small', { style: { marginLeft: '6px' } }, 'NEW') : null), el('td.small', c.type), el('td.small', c.rarity), el('td.small', c.faction || '—'), el('td.small', STATE_LABEL[st]), el('td.small', PG.owned(A, c.id) || '—')); }));
+  } else {
+    view = el('div.tile-grid', { style: { gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', justifyItems: 'center' } },
+      shown.map((c) => { const st = store.discoveryState(c.id); const own = A.collection[c.id]; return cardEl(c, { size: 'small', state: st === 'undiscovered' ? 'undiscovered' : st, count: own ? own.n : null, newBadge: !!A.newCards[c.id], level: own ? PG.cardLevel(A.cardXp[c.id] || 0).level : null, dim: st === 'undiscovered', onClick: () => open(c.id) }); }));
+  }
+  const disc = allCards().filter((c) => !c.token && store.discoveryState(c.id) !== 'undiscovered').length;
+  return el('div',
+    el('div.row.small.muted', { style: { marginBottom: '8px' } }, `${fmt(list.length)} cards shown · ${disc}/${C.SET.size} mechanically discovered · ${Object.keys(A.collection).filter((id) => A.collection[id].n > 0).length}/${C.SET.size} owned`),
+    top, filters, view,
+    list.length > state.limit ? el('div.row', { style: { justifyContent: 'center', marginTop: '12px' } }, el('button.btn', { onclick: () => { state.limit += PAGE; refresh(); } }, `Show more (${list.length - state.limit} left)`)) : null);
+}
+
+// ---------------------------------------------------------------------------
+// Progress (9.5 / 9.6)
+// ---------------------------------------------------------------------------
+function bar(have, total, tone = '') { return el('div.bar' + tone, { style: { width: '100%' } }, el('i', { style: { width: (total ? (have / total) * 100 : 0) + '%' } })); }
+function progress(ctx) {
+  const { state, refresh } = ctx;
+  const A = store.acct();
+  const all = allCards().filter((c) => !c.token);
+  const everObtained = (c) => !!A.collection[c.id];
+  const ownedNow = (c) => !!(A.collection[c.id] && A.collection[c.id].n > 0);
+  const discovered = (c) => store.discoveryState(c.id) !== 'undiscovered';
+  const totals = { cat: all.length, disc: all.filter(discovered).length, ever: all.filter(everObtained).length, now: all.filter(ownedNow).length };
+  const copies = Object.values(A.collection).reduce((n, e) => n + e.n, 0);
+  const variants = Object.values(A.collection).reduce((n, e) => n + Object.entries(e.variants || {}).filter(([v, k]) => v !== '0' && k > 0).length, 0);
+  const foils = Object.values(A.collection).reduce((n, e) => n + (e.foil || 0), 0);
+  const jump = (f) => { state.tab = 'cards'; state.f = { ...DEFAULT_F(), ...f }; state.limit = PAGE; refresh(); };
+  const tile = (label, sub, have, total, onclick) => el('div.prog-tile', { onclick, role: onclick ? 'button' : null, tabindex: onclick ? 0 : null, style: { cursor: onclick ? 'pointer' : 'default' } },
+    el('div.row', el('b', label), el('span.grow'), el('span.small.muted', `${have}/${total}`)), bar(have, total), el('div.tiny.muted', sub || `${pct(total ? have / total : 0)} · ${total - have} missing`));
+  const byType = C.CARD_TYPES.map((t) => { const l = all.filter((c) => c.type === t); return tile(`${C.TYPE_ICONS[t]} ${t}`, null, l.filter(ownedNow).length, l.length, () => jump({ type: t })); });
+  const byFaction = C.FACTIONS.map((f) => { const l = all.filter((c) => c.faction === f); return tile(`${C.FACTION_INFO[f].icon} ${f}`, C.FACTION_INFO[f].blurb, l.filter(ownedNow).length, l.length, () => jump({ faction: f })); });
+  const byRarity = C.RARITIES.map((r) => { const l = all.filter((c) => c.rarity === r); return tile(r, null, l.filter(ownedNow).length, l.length, () => jump({ rarity: r })); });
+  const leveled = Object.keys(A.cardXp).map((id) => ({ c: getCard(id), L: PG.cardLevel(A.cardXp[id]) })).filter((x) => x.c).sort((a, b) => b.L.level - a.L.level).slice(0, 12);
+  const recent = Object.entries(A.collection).sort((a, b) => b[1].acquired - a[1].acquired).slice(0, 10);
+  return el('div.col',
+    el('div.stat-grid',
+      el('div.stat-tile', el('b', `${totals.cat}`), el('span', 'Catalogued (released)')),
+      el('div.stat-tile', el('b', `${totals.disc}`), el('span', `Mechanically discovered · ${pct(totals.disc / totals.cat)}`)),
+      el('div.stat-tile', el('b', `${totals.ever}`), el('span', `Ever obtained (lifetime) · ${pct(totals.ever / totals.cat)}`)),
+      el('div.stat-tile', el('b', `${totals.now}`), el('span', 'Unique cards owned now')),
+      el('div.stat-tile', el('b', fmt(copies)), el('span', 'Total copies')),
+      el('div.stat-tile', el('b', fmt(variants)), el('span', `Alternate palettes owned · ${fmt(foils)} foil copies`))),
+    el('div.panel', el('div.panel-title', '🌳 Knotwood Forest', el('span.grow'), el('button.btn.tiny.ghost', { onclick: () => jump({ disc: 'undiscovered' }) }, 'Show undiscovered')),
+      el('div.small.muted', 'Discovery counts every card you have encountered in eligible matches or obtained. Collection counts cards you own; duplicates and variants never inflate it.'),
+      el('div.row.small', { style: { marginTop: '8px' } }, el('span', 'Discovery'), el('span.grow'), `${totals.disc}/${totals.cat}`), bar(totals.disc, totals.cat, '.tear'),
+      el('div.row.small', { style: { marginTop: '6px' } }, el('span', 'Collection'), el('span.grow'), `${totals.now}/${totals.cat}`), bar(totals.now, totals.cat)),
+    el('h3', 'By card type'), el('div.progress-grid', byType),
+    el('h3', 'By faction (Identities)'), el('div.progress-grid', byFaction),
+    el('h3', 'By rarity'), el('div.progress-grid', byRarity),
+    el('div.three-col',
+      el('div.panel', el('div.panel-title', '🏵 Highest card levels'), leveled.length ? leveled.map((x) => el('div.row.nowrap.small', { style: { cursor: 'pointer', padding: '3px 0' }, onclick: () => inspectCard(x.c.id, { mode: 'codex' }) }, emoji(x.c.emoji), el('span.grow', x.c.name), el('b', `Lv ${x.L.level}`))) : el('p.small.muted', 'Card XP comes from eligible Quick Play and Competitive matches.')),
+      el('div.panel', el('div.panel-title', '🆕 Recent acquisitions'), recent.length ? recent.map(([id, e]) => el('div.row.nowrap.small', { style: { cursor: 'pointer', padding: '3px 0' }, onclick: () => inspectCard(id, { mode: 'codex' }) }, emoji(getCard(id).emoji), el('span.grow', getCard(id).name), el('span.tiny.muted', timeAgo(e.acquired)))) : el('p.small.muted', 'Nothing yet.')),
+      el('div.panel', el('div.panel-title', '💜 Wishlist'), A.wishlist.length ? A.wishlist.map((id) => el('div.row.nowrap.small', { style: { cursor: 'pointer', padding: '3px 0' }, onclick: () => inspectCard(id, { mode: 'codex' }) }, emoji(getCard(id).emoji), el('span.grow', getCard(id).name), PG.owned(A, id) ? el('span.pill.good.small', 'Owned') : el('span.tiny.muted', getCard(id).rarity))) : el('p.small.muted', 'Add unowned cards to your wishlist from their Codex entry.'))));
+}
+
+// ---------------------------------------------------------------------------
+// Unlockables (9.7): the rewards themselves, with requirement, progress and status.
+// ---------------------------------------------------------------------------
+function requirement(u, A) {
+  const s = u.source;
+  if (s.type === 'default') return { text: 'Available from the start', prog: null };
+  if (s.type === 'level') { const L = PG.playerLevel(A.xp).level; return { text: `Reach player level ${s.level}`, prog: [Math.min(L, s.level), s.level] }; }
+  if (s.type === 'shop') return { text: `Shop · ${s.price.lesser ? fmt(s.price.lesser) + ' ' + PG.CURRENCY.lesser.name : ''}${s.price.primary ? fmt(s.price.primary) + ' ' + PG.CURRENCY.primary.name : ''}`, prog: null, link: 'shop' };
+  if (s.type === 'award') { const aw = PG.awardById(s.award); if (!aw) return { text: 'Award reward', prog: null }; const tier = s.tier || 1; const need = aw.tiers[tier - 1]; const have = Math.min(need, A.counters[aw.counter] || 0); return { text: aw.hidden && !(A.awards[aw.id]) ? 'Secret Award' : `Award: ${aw.name} (tier ${tier})`, prog: aw.hidden && !A.awards[aw.id] ? null : [have, need], link: 'profile' }; }
+  if (s.type === 'quest') return { text: 'Quest reward (Mailbox)', prog: null, link: 'mailbox' };
+  if (s.type === 'collection') { const l = allCards().filter((c) => c.type === 'Identity' && c.faction === s.faction); return { text: `Own every ${s.faction} Identity`, prog: [l.filter((c) => PG.owned(A, c.id) > 0).length, l.length] }; }
+  return { text: s.text || s.type, prog: null };
+}
+function preview(u, A) {
+  if (u.kind === 'cardBack') return el('div.cos-prev', el('div.cardback', { style: { width: '48px', height: '64px' }, html: cardBack(u.id) }));
+  if (u.kind === 'banner' || u.kind === 'board' || u.kind === 'menuBg') return el('div.cos-prev', { style: { background: u.css || bannerCss(u.id) } }, u.icon || '');
+  if (u.kind === 'frame') return el('div.cos-prev', el('div.avatar', { style: { borderColor: u.css || '#6b4a2b' } }, portraitIcon(A.equipped.portrait)));
+  if (u.kind === 'title') return el('div.cos-prev', { style: { fontSize: '14px', fontFamily: 'var(--font-title)', color: 'var(--gold)', textAlign: 'center' } }, u.name);
+  return el('div.cos-prev', u.icon || '✨');
+}
+function unlockables(ctx) {
+  const { state, refresh, go } = ctx;
+  const A = store.acct();
+  const kinds = Object.keys(PG.UNLOCK_KINDS).filter((k) => PG.UNLOCKABLES.some((u) => u.kind === k));
+  state.uk = state.uk || 'all';
+  state.uo = state.uo || 'all';
+  const media = [...ALBUMS, ...AUDIOBOOKS].map((m) => ({ id: m.id, kind: 'audio', name: m.title, icon: m.cover.icon, css: m.cover.css, source: m.source || { type: 'default' }, media: true }));
+  let list = [...PG.UNLOCKABLES, ...media];
+  if (state.uk !== 'all') list = list.filter((u) => u.kind === state.uk);
+  const ownedU = (u) => (u.media ? A.radio.owned.includes(u.id) : A.unlocks.includes(u.id));
+  if (state.uo === 'owned') list = list.filter(ownedU);
+  if (state.uo === 'locked') list = list.filter((u) => !ownedU(u));
+  const total = [...PG.UNLOCKABLES, ...media];
+  return el('div.col',
+    el('div.row', el('span.pill.gold', `${total.filter(ownedU).length}/${total.length} unlocked`), el('span.grow'),
+      ['all', 'owned', 'locked'].map((o) => el('button.chip' + (state.uo === o ? '.on' : ''), { onclick: () => { state.uo = o; refresh(); } }, o === 'all' ? 'All' : o === 'owned' ? 'Unlocked' : 'Locked'))),
+    el('div.chipset', el('button.chip' + (state.uk === 'all' ? '.on' : ''), { onclick: () => { state.uk = 'all'; refresh(); } }, 'Everything'),
+      [...kinds, 'audio'].map((k) => el('button.chip' + (state.uk === k ? '.on' : ''), { onclick: () => { state.uk = k; refresh(); } }, k === 'audio' ? 'Audio' : PG.UNLOCK_KINDS[k]))),
+    el('div.cos-grid', list.map((u) => {
+      const own = ownedU(u);
+      const r = requirement(u, A);
+      const equipped = !u.media && Object.values(A.equipped).flat().includes(u.id);
+      return el('div.cos-tile' + (own ? '.on' : '.locked'), { style: { position: 'relative' } },
+        u.media ? el('div.cos-prev', { style: { background: u.css } }, u.icon) : preview(u, A),
+        !own ? el('span.lock', '🔒') : null,
+        el('b.small', u.name), el('div.tiny.muted', u.media ? 'Audio' : PG.UNLOCK_KINDS[u.kind] || u.kind),
+        el('div.tiny', r.text), r.prog ? [bar(r.prog[0], r.prog[1]), el('div.tiny.muted', `${fmt(r.prog[0])}/${fmt(r.prog[1])}`)] : null,
+        own ? (u.media ? el('button.btn.tiny', { onclick: () => go('radio', { open: u.id }) }, '▶ Open in Radio') : equipped ? el('span.pill.good.small', 'Equipped') : el('button.btn.tiny', { onclick: () => go('profile', { tab: 'customize', kind: u.kind }) }, 'Equip in Profile'))
+          : r.link === 'shop' ? el('button.btn.tiny.ghost', { onclick: () => go('shop', { tab: u.media ? 'audio' : 'cosmetics' }) }, 'View in Shop') : r.link === 'profile' ? el('button.btn.tiny.ghost', { onclick: () => go('profile', { tab: 'awards' }) }, 'View Award') : null);
+    })));
+}

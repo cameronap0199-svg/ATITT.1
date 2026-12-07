@@ -5,7 +5,7 @@
 import { allCards, getCard, CARD_IDS } from './cards/index.js';
 import { makeRng, hashString } from './rng.js';
 import { newAiRecord } from './opponents.js';
-import { RADIO_FREE } from './radio.js';
+import { RADIO_FREE, mediaUnlocksAtLevel, QUEST_MEDIA, mediaById } from './radio.js';
 import * as C from './constants.js';
 
 // ---------------------------------------------------------------------------
@@ -298,6 +298,7 @@ function rollQuests(kind, key, n, salt) {
   return pool.slice(0, n).map((q, i) => {
     const reward = { ...QUEST_REWARD[kind] };
     if (kind !== 'daily' && i === 0 && QUEST_COSMETICS.length) reward.unlock = QUEST_COSMETICS[Math.floor(rand() * QUEST_COSMETICS.length)];
+    if (kind !== 'daily' && i === 1 && QUEST_MEDIA.length) reward.audio = [QUEST_MEDIA[Math.floor(rand() * QUEST_MEDIA.length)]];
     return { uid: `${kind}:${key}:${q.id}`, id: q.id, kind, text: q.text.replace('{n}', q.n.toLocaleString('en')), counter: q.counter, n: q.n, absolute: !!q.absolute, progress: 0, done: false, reward };
   });
 }
@@ -369,8 +370,17 @@ export function grant(acct, r, lines = []) {
   if (r.xp) addPlayerXp(acct, r.xp, lines);
   for (const u of [r.unlock, r.unlock2, ...(r.unlocks || [])]) if (u) unlock(acct, u, lines);
   if (r.cards) for (const c of r.cards) addCard(acct, c.id, c.n || 1, c.variant || 0, !!c.foil, lines);
-  if (r.audio) for (const a of r.audio) if (!acct.radio.owned.includes(a)) { acct.radio.owned.push(a); lines.push(`📻 Added to your Radio library`); }
+  if (r.audio) for (const a of r.audio) grantMedia(acct, a, lines);
   return lines;
+}
+// Add Radio media (an album brings its tracks) to the account library.
+export function grantMedia(acct, id, lines = []) {
+  const m = mediaById(id);
+  if (!m || acct.radio.owned.includes(id)) return false;
+  acct.radio.owned.push(id);
+  for (const t of m.tracks || []) if (!acct.radio.owned.includes(t)) acct.radio.owned.push(t);
+  lines.push(`📻 ${m.title} added to your Radio library`);
+  return true;
 }
 export function unlock(acct, id, lines = []) {
   if (acct.unlocks.includes(id)) return false;
@@ -391,6 +401,7 @@ export function addPlayerXp(acct, n, lines = []) {
     if (r.primary) acct.currency.primary += r.primary;
     for (const u of UNLOCKABLES) if (u.source.type === 'level' && u.source.level === L) unlock(acct, u.id, lines);
     if (r.unlock2) unlock(acct, r.unlock2, lines);
+    for (const id of mediaUnlocksAtLevel(L)) grantMedia(acct, id, lines);
   }
   return after - before;
 }
@@ -427,6 +438,12 @@ export function collectionCounters(acct) {
 }
 
 // Re-evaluate Awards against current counters; new tiers deliver rewards to the Mailbox.
+// Current counter value behind an award (shared with the Profile's progress bars).
+export function awardMeter(acct) {
+  const col = collectionCounters(acct);
+  const val = (k) => (k in col ? col[k] : acct.counters[k] || 0);
+  return (a) => (a.counter === 'versatile' ? Math.min(val('wins_1v1'), val('wins_2v2'), val('wins_ffa4')) : val(a.counter));
+}
 export function checkAwards(acct, now = Date.now()) {
   const col = collectionCounters(acct);
   const val = (k) => (k in col ? col[k] : acct.counters[k] || 0);
@@ -641,15 +658,20 @@ export function buyUnlockable(acct, id) {
   return true;
 }
 // Recycle selected copies (7.10): never below protected minimums, partial lesser refund.
+// picks: { cardId: n } or { cardId: { variantId: n } } (exact per-palette selection).
+const pickCount = (p) => (typeof p === 'number' ? p : Object.values(p || {}).reduce((a, b) => a + b, 0));
 export function recycleQuote(acct, picks) {
   let total = 0;
   const errors = [];
-  for (const [id, n] of Object.entries(picks)) {
+  for (const [id, pick] of Object.entries(picks)) {
     const e = acct.collection[id];
     const c = getCard(id);
-    if (!e || !c) continue;
+    const n = pickCount(pick);
+    if (!e || !c || !n) continue;
+    if (n > e.n) errors.push(`${c.name}: you own ${e.n}`);
     const keep = Math.max(e.protect || 0, e.fav ? 1 : 0);
     if (e.n - n < keep) errors.push(`${c.name}: protected copies`);
+    if (typeof pick === 'object') for (const [v, k] of Object.entries(pick)) if (k > (e.variants[v] || 0)) errors.push(`${c.name}: not enough copies of that palette`);
     total += RECYCLE[c.rarity] * n;
   }
   return { total, errors };
@@ -657,17 +679,23 @@ export function recycleQuote(acct, picks) {
 export function recycle(acct, picks) {
   const q = recycleQuote(acct, picks);
   if (q.errors.length) return q;
-  for (const [id, n] of Object.entries(picks)) {
+  for (const [id, pick] of Object.entries(picks)) {
     const e = acct.collection[id];
-    if (!e) continue;
+    const n = pickCount(pick);
+    if (!e || !n) continue;
     e.n -= n;
-    // remove from the highest variant counts first; never choose palettes the player marked
-    let left = n;
-    for (const v of Object.keys(e.variants).sort((a, b) => e.variants[b] - e.variants[a])) {
-      const take = Math.min(left, e.variants[v]);
-      e.variants[v] -= take; left -= take;
-      if (!left) break;
+    if (typeof pick === 'object') {
+      for (const [v, k] of Object.entries(pick)) e.variants[v] -= k;
+    } else {
+      // a bare count removes from the largest palette stacks first
+      let left = n;
+      for (const v of Object.keys(e.variants).sort((a, b) => e.variants[b] - e.variants[a])) {
+        const take = Math.min(left, e.variants[v]);
+        e.variants[v] -= take; left -= take;
+        if (!left) break;
+      }
     }
+    for (const v of Object.keys(e.variants)) if (e.variants[v] <= 0) delete e.variants[v];
     if (e.foil > e.n) e.foil = e.n;
   }
   acct.currency.lesser += q.total;

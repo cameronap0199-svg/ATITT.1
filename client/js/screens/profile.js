@@ -1,0 +1,427 @@
+// Player Profile (GDD 02): Overview, Customize, Statistics, History and Awards.
+// Statistics report what the authoritative match summaries recorded; Customize only
+// changes cosmetics; nothing here affects gameplay.
+import { el, emoji, fmt, pct, fmtDuration, tabs, timeAgo, toast, modal, promptBox, confirmBox, copyText } from '../ui.js';
+import * as store from '../store.js';
+import * as C from '../../../shared/constants.js';
+import * as PG from '../../../shared/progression.js';
+import { allCards, getCard } from '../../../shared/cards/index.js';
+import { cardEl, inspectCard } from '../cardView.js';
+import { cardBack, bannerCss, frameColor, portraitIcon, titleName } from '../art.js';
+import { renderTopbar } from '../shell.js';
+import { BOARD_THEMES } from '../battle/render.js';
+import { sfx } from '../sfx.js';
+
+const MODES = { quick: 'Quick Play', competitive: 'Competitive', custom: 'Custom Game', practice: 'Practice' };
+const PUBLIC = ['quick', 'competitive'];
+const CAT_ICON = { Career: '🏅', Gameplay: '⚔️', Competitive: '🏆', Collection: '📚', Special: '✨', Mastery: '🌳' };
+const MAX_SHOWCASE = 4, MAX_TRACKED = 3, MAX_EMOTES = 6;
+const ORD = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
+
+export default {
+  autoRefresh: true,
+  render(ctx) {
+    const { state, params, refresh } = ctx;
+    state.tab = state.tab || params.tab || 'overview';
+    if (params.kind && !state.kindApplied) { state.kindApplied = true; state.kind = params.kind; }
+    const A = store.acct();
+    const t = tabs([
+      { id: 'overview', label: 'Overview', icon: '🪪' }, { id: 'customize', label: 'Customize', icon: '🎨' },
+      { id: 'stats', label: 'Statistics', icon: '📊' }, { id: 'history', label: 'History', icon: '🗂️' },
+      { id: 'awards', label: 'Awards', icon: '🏅', badge: Object.values(A.awards).filter((s) => s.tier > 0).length || null },
+    ], state.tab, (id) => { state.tab = id; refresh(); });
+    const body = { overview, customize, stats, history, awards }[state.tab] || overview;
+    return el('div', playerCard(A, ctx), t.node, el('div', { style: { marginTop: '12px' } }, body(ctx)));
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Player Card (2.1): banner, framed icon, name, title, level emblem and rank
+// ---------------------------------------------------------------------------
+function emblem(level) {
+  const stamp = PG.playerStamp(level);
+  const col = stamp >= 100 ? '#c86bff' : stamp >= 75 ? '#6fe3ff' : stamp >= 50 ? '#f6d98b' : stamp >= 25 ? '#b8c4cc' : '#c98d5a';
+  return el('span', { style: { display: 'inline-grid', placeItems: 'center', minWidth: '34px', height: '34px', padding: '0 6px', borderRadius: '10px', background: `radial-gradient(circle at 40% 30%, ${col}, rgba(0,0,0,.6))`, fontWeight: 800, fontSize: '14px', boxShadow: '0 2px 8px rgba(0,0,0,.5)' }, 'data-tip': `Player level ${level}${stamp ? ` · ${stamp}-level emblem` : ''}` }, String(level));
+}
+function playerCard(A, ctx, preview = null) {
+  const eq = { ...A.equipped, ...(preview || {}) };
+  const L = PG.playerLevel(A.xp);
+  const f = A.lastFormat || '1v1';
+  const R = A.rating[f];
+  const rk = R && R.games ? PG.rankOf(R.r) : null;
+  const own = !preview;
+  return el('div.profile-head', { style: { background: bannerCss(eq.banner) } },
+    el('div.avatar.lg', { style: { borderColor: frameColor(eq.frame), borderWidth: '4px' } }, portraitIcon(eq.portrait)),
+    el('div.col', { style: { gap: '3px', flex: 1, minWidth: '220px' } },
+      el('div.row', { style: { gap: '8px' } }, el('h1', { style: { margin: 0 } }, A.name),
+        own ? el('button.btn.tiny.ghost', { 'aria-label': 'Change name', onclick: async () => { const n = await promptBox('Choose a display name (2–20 characters).', { title: 'Change name', value: A.name, max: 20 }); if (n == null) return; if (store.rename(n)) { renderTopbar(); toast('Name changed'); ctx.refresh(); } else toast('Names need 2–20 characters', 'bad'); } }, '✎') : null),
+      el('div.gold-text', titleName(eq.title)),
+      el('div.row.small', { style: { marginTop: '4px' } }, emblem(L.level), el('span', `Level ${L.level}`),
+        el('div.bar', { style: { width: '170px' } }, el('i', { style: { width: Math.round((L.into / L.need) * 100) + '%' } })), el('span.tiny', `${L.into}/${L.need} XP`)),
+      el('div.tiny', { style: { opacity: 0.8 } }, `Member since ${new Date(A.created).toLocaleDateString()} · Friend code ${A.friendCode}`)),
+    el('div.col', { style: { gap: '6px', alignItems: 'flex-end' } },
+      rk ? el('span.pill.gold', { style: { fontSize: '14px', padding: '4px 12px' } }, `🏆 ${rk.rank} ${rk.div}`.trim()) : el('span.pill', 'Unranked'),
+      el('span.tiny', `${C.FORMATS[f].name} · rating ${fmt(R ? R.r : 1000)}`)));
+}
+
+// ---------------------------------------------------------------------------
+// shared stats helpers
+// ---------------------------------------------------------------------------
+function outcomeOf(h) {
+  if (h.noContest) return { k: 'nc', label: 'No contest', short: 'NC', cls: 'res-draw' };
+  if (h.draw) return { k: 'd', label: 'Draw', short: 'D', cls: 'res-draw' };
+  if (h.format === 'ffa4' && h.placement) return { k: h.placement === 1 ? 'w' : 'l', label: `${ORD(h.placement)} place`, short: ORD(h.placement), cls: h.placement === 1 ? 'res-win' : 'res-loss' };
+  return h.won ? { k: 'w', label: 'Victory', short: 'W', cls: 'res-win' } : { k: 'l', label: 'Defeat', short: 'L', cls: 'res-loss' };
+}
+function filtered(A, f) {
+  const now = Date.now();
+  const since = f.period === '7' ? now - 7 * 864e5 : f.period === '30' ? now - 30 * 864e5 : 0;
+  return A.history.filter((h) => (f.mode === 'public' ? PUBLIC.includes(h.mode) : h.mode === f.mode) && (f.format === 'all' || h.format === f.format) && h.at >= since);
+}
+function totals(list) {
+  let wins = 0, losses = 0, draws = 0, time = 0, streak = 0, best = 0, cur = 0;
+  for (const h of [...list].reverse()) {
+    const o = outcomeOf(h);
+    time += h.duration || 0;
+    if (o.k === 'w') { wins++; cur++; best = Math.max(best, cur); } else if (o.k === 'd' || o.k === 'nc') { draws++; } else { losses++; cur = 0; }
+  }
+  streak = cur;
+  return { matches: list.length, wins, losses, draws, time, best, streak };
+}
+const tileStat = (v, label, onclick) => el('div.stat-tile', { onclick, style: { cursor: onclick ? 'pointer' : 'default' } }, el('b', v), el('span', label));
+const wr = (w, n) => (n ? pct(w / n) : '—');
+function openMatch(h) {
+  const o = outcomeOf(h);
+  const st = h.stats || {};
+  const deck = {};
+  for (const id of h.deckList || []) deck[id] = (deck[id] || 0) + 1;
+  const ids = Object.keys(deck).sort((a, b) => (getCard(a) ? getCard(a).num : 0) - (getCard(b) ? getCard(b).num : 0));
+  modal({
+    title: `${o.label} · ${MODES[h.mode] || h.mode} · ${C.FORMATS[h.format] ? C.FORMATS[h.format].name : h.format}`,
+    cls: 'wide',
+    body: el('div.col',
+      el('div.row.small.muted', `${new Date(h.at).toLocaleString()} · ${h.rounds || '?'} rounds · ${fmtDuration(h.duration || 0)} · Deck: ${h.deckName}`, h.eligible ? el('span.pill.good', 'Progression-eligible') : el('span.pill', 'No progression')),
+      el('div.small', 'Opponents: ', (h.opponents || []).map((p) => `${p.name}${p.ai ? ' (computer)' : ''}`).join(', ') || '—'),
+      el('div.stat-grid', [['Identities summoned', st.summons], ['Opposing Identities defeated', st.kills], ['Identities lost', st.losses], ['Damage dealt', st.dmgDealt], ['Damage received', st.dmgTaken], ['Healing', st.healed], ['Zones placed', st.zones], ['Structures built', st.builds], ['Structures destroyed', st.structKills], ['Lanes captured', st.captures], ['Attacks / retaliations', `${st.attacks || 0} / ${st.retaliations || 0}`], ['Tiles moved', st.tiles]].map(([l, v]) => el('div.stat-tile', el('b', typeof v === 'number' ? fmt(v) : v || '0'), el('span', l)))),
+      ids.length ? el('div', el('h3', `Deck at match time (${(h.deckList || []).length} cards)`), el('div.chipset', ids.map((id) => { const c = getCard(id); return c ? el('button.chip', { onclick: () => inspectCard(id, { mode: 'codex' }) }, `${deck[id]}× ${c.name}`) : null; }))) : null),
+    actions: [
+      ids.length ? { label: '🛠 Open this list in the Deck Builder', value: 'builder' } : null,
+      { label: h.saved ? '★ Saved' : '☆ Keep this match', value: 'save' },
+      { label: 'Close', value: null, cls: 'gold' },
+    ].filter(Boolean),
+  }).then((v) => {
+    if (v === 'builder') import('../router.js').then((r) => r.go('builder', { cards: deck, name: `${h.deckName} (from history)` }));
+    if (v === 'save') store.mutate((a) => { const x = a.history.find((y) => y.id === h.id && y.at === h.at); if (x) x.saved = !x.saved; });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Overview (2.1)
+// ---------------------------------------------------------------------------
+function overview(ctx) {
+  const { state, refresh, go } = ctx;
+  const A = store.acct();
+  const pub = A.history.filter((h) => PUBLIC.includes(h.mode));
+  const byMode = PUBLIC.map((m) => A.stats.byMode[m]).filter(Boolean);
+  const matches = byMode.reduce((n, b) => n + b.matches, 0), wins = byMode.reduce((n, b) => n + b.wins, 0);
+  const f = A.lastFormat || '1v1';
+  const rk = A.rating[f] && A.rating[f].games ? PG.rankOf(A.rating[f].r) : null;
+  const aff = A.affiliation;
+  const featured = aff.identity && getCard(aff.identity);
+  const showcase = (A.equipped.showcase || []).map(PG.awardById).filter(Boolean);
+  const toStats = () => { state.tab = 'stats'; refresh(); };
+  const meter = PG.awardMeter(A);
+  return el('div.col',
+    el('div.row', el('h3', { style: { margin: 0 } }, 'Career snapshot'), el('span.tiny.muted', 'Quick Play and Competitive · lifetime')),
+    el('div.stat-grid', tileStat(fmt(matches), 'Matches played', toStats), tileStat(fmt(wins), 'Victories', toStats), tileStat(wr(wins, matches), 'Win rate', toStats), tileStat(rk ? `${rk.rank} ${rk.div}`.trim() : '—', `Rank · ${C.FORMATS[f].name}`, () => { state.tab = 'stats'; state.sv = 'competitive'; refresh(); })),
+    pub.length ? el('div.row.small', el('span.muted', 'Latest results'), pub.slice(0, 10).map((h) => { const o = outcomeOf(h); return el('span.pill', { style: { cursor: 'pointer' }, onclick: () => openMatch(h), 'data-tip': `${o.label} · ${MODES[h.mode]} · ${timeAgo(h.at)}` }, el('b.' + o.cls, o.short)); })) : el('p.small.muted', 'Play Quick Play or Competitive to build your career record. Custom Games and Practice are recorded separately.'),
+    el('div.three-col',
+      el('div.panel', el('div.panel-title', '⭐ Featured Identity'),
+        featured ? el('div.row', cardEl(featured, { size: 'mini', onClick: () => inspectCard(featured.id, { mode: 'codex' }) }), el('div.col', { style: { gap: '4px' } }, el('b', featured.name), el('span.tiny.muted', `${featured.faction} · ${featured.cls}`), el('button.btn.tiny.ghost', { onclick: () => go('codex', { tab: 'cards', highlight: [featured.id] }) }, 'Open in Codex')))
+          : el('p.small.muted', 'Feature an Identity you own. It is personal preference, not a deck restriction.'),
+        el('button.btn.small', { onclick: () => pickIdentity(ctx) }, featured ? 'Change' : 'Choose an Identity')),
+      el('div.panel', el('div.panel-title', '🛡 Faction'),
+        aff.faction ? el('div.col', { style: { gap: '4px' } }, el('div', { style: { fontSize: '28px' } }, C.FACTION_INFO[aff.faction].icon), el('b', aff.faction), el('span.tiny.muted', C.FACTION_INFO[aff.faction].blurb), el('button.btn.tiny.ghost', { onclick: () => go('codex', { tab: 'cards' }) }, 'Browse in Codex'))
+          : el('p.small.muted', 'Pick a faction you feel at home with. Decks may still mix every faction.'),
+        el('div.chipset', { style: { marginTop: '6px' } }, C.FACTIONS.map((x) => el('button.chip' + (aff.faction === x ? '.on' : ''), { 'data-tip': x, onclick: () => { store.mutate((a) => { a.affiliation.faction = a.affiliation.faction === x ? null : x; }); } }, C.FACTION_INFO[x].icon)))),
+      el('div.panel', el('div.panel-title', '🗺 Region'), el('div', { style: { fontSize: '28px' } }, '🌳'), el('b', aff.region || 'Knotwood Forest'), el('p.tiny.muted', 'The first of the planned regions. More regions are ideas in development, not confirmed content.'))),
+    el('div.panel', el('div.panel-title', '🏅 Award showcase', el('span.grow'), el('button.btn.tiny', { onclick: () => { state.tab = 'awards'; state.af = { ...(state.af || {}), show: 'earned' }; refresh(); } }, 'Manage')),
+      showcase.length ? el('div.award-grid', showcase.map((a) => awardTile(a, A, ctx, meter, true))) : el('p.small.muted', `Choose up to ${MAX_SHOWCASE} earned Awards to show here (Awards tab → Showcase).`)),
+    A.tracked.length ? el('div.panel', el('div.panel-title', '🎯 Tracked Awards'), el('div.award-grid', A.tracked.map(PG.awardById).filter(Boolean).map((a) => awardTile(a, A, ctx, meter)))) : null,
+    el('div.row', el('button.btn', { onclick: () => { state.tab = 'customize'; refresh(); } }, '🎨 Customize'), el('button.btn.ghost', { onclick: () => go('friends') }, '👥 Friends'),
+      el('button.btn.ghost', { onclick: async () => { await copyText(A.friendCode); toast('Friend code copied'); } }, `📋 Copy friend code ${A.friendCode}`)));
+}
+async function pickIdentity(ctx) {
+  const A = store.acct();
+  const ids = allCards().filter((c) => c.type === 'Identity' && PG.owned(A, c.id) > 0).sort((a, b) => a.name.localeCompare(b.name));
+  if (!ids.length) { toast('Own an Identity first — open packs or claim your starter deck.'); return; }
+  let pick = null;
+  const grid = el('div.res-disc', { style: { maxHeight: '56vh', overflow: 'auto' } }, ids.map((c) => cardEl(c, { size: 'mini', onClick: () => { pick = c.id; for (const n of grid.querySelectorAll('.card')) n.classList.toggle('selected', n.dataset.id === pick); } })));
+  const v = await modal({ title: 'Featured Identity', cls: 'wide', body: el('div', el('p.small.muted', 'Only Identities you own can be featured.'), grid), actions: [{ label: 'Clear', value: 'clear', cls: 'ghost' }, { label: 'Feature', value: 'ok', cls: 'gold' }] });
+  if (v === 'clear') store.mutate((a) => { a.affiliation.identity = null; });
+  else if (v === 'ok' && pick) store.mutate((a) => { a.affiliation.identity = pick; });
+}
+
+// ---------------------------------------------------------------------------
+// Customize (2.2): category nav, inventory grid, live preview and Equip
+// ---------------------------------------------------------------------------
+const CUST_KINDS = ['portrait', 'banner', 'frame', 'title', 'cardBack', 'board', 'menuBg', 'emote'];
+function requirement(u, A) {
+  const s = u.source;
+  if (s.type === 'default') return 'Available from the start';
+  if (s.type === 'level') return `Reach player level ${s.level} (you are level ${PG.playerLevel(A.xp).level})`;
+  if (s.type === 'shop') return `Shop: ${Object.entries(s.price).map(([k, v]) => `${PG.CURRENCY[k].icon} ${fmt(v)}`).join(' + ')}`;
+  if (s.type === 'award') { const a = PG.awardById(s.award); if (!a) return 'Award reward'; if (a.hidden && !(A.awards[a.id] && A.awards[a.id].tier)) return 'Earn a Secret Award'; return `Award: ${a.name}${a.tiers.length > 1 ? ' ' + PG.roman(s.tier || 1) : ''} — ${a.desc.replace('{n}', fmt(a.tiers[(s.tier || 1) - 1]))}`; }
+  if (s.type === 'quest') return 'A quest reward, delivered by Mailbox';
+  if (s.type === 'collection') return `Own every ${s.faction} Identity`;
+  return s.type;
+}
+function boardPreview(theme, big = false) {
+  const th = BOARD_THEMES[theme] || BOARD_THEMES.forest;
+  const n = 13, cell = big ? 14 : 5;
+  const cv = el('canvas', { width: n * cell, height: n * cell, style: { borderRadius: '8px', background: th.bg, maxWidth: '100%' } });
+  const g = cv.getContext('2d');
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const arm = (x >= 4 && x <= 8) || (y >= 4 && y <= 8);
+    if (!arm) continue;
+    const isVoid = x >= 4 && x <= 8 && y >= 4 && y <= 8;
+    g.fillStyle = (isVoid ? th.void : th.arm)[(x + y) & 1];
+    g.fillRect(x * cell, y * cell, cell, cell);
+  }
+  return cv;
+}
+function cosPreview(u, A, big = false) {
+  const h = big ? '150px' : '70px';
+  if (u.kind === 'cardBack') return el('div.cos-prev', { style: { height: h } }, el('div.cardback', { style: { '--w': big ? '100px' : '46px' }, html: cardBack(u.id) }));
+  if (u.kind === 'banner') return el('div.cos-prev', { style: { height: h, background: u.css } });
+  if (u.kind === 'board') return el('div.cos-prev', { style: { height: h } }, boardPreview(u.theme, big));
+  if (u.kind === 'menuBg') return el('div.cos-prev', { style: { height: h, background: { canopy: 'linear-gradient(180deg,#0f2418,#1d1530)', fireflies: 'radial-gradient(circle at 30% 40%,#f6d98b55,transparent 20%),radial-gradient(circle at 70% 60%,#f6d98b44,transparent 18%),#0b1a14', tear: 'radial-gradient(circle at 60% 30%,#c86bff,#2a0d45 45%,#05020a)', snow: 'linear-gradient(180deg,#1e2a36,#c9d6df)' }[u.theme] || '#111' } }, big ? el('span.tiny', { style: { fontSize: '12px' } }, u.name) : null);
+  if (u.kind === 'frame') return el('div.cos-prev', { style: { height: h } }, el('div.avatar' + (big ? '.lg' : ''), { style: { borderColor: u.css, borderWidth: big ? '5px' : '3px' } }, portraitIcon(A.equipped.portrait)));
+  if (u.kind === 'title') return el('div.cos-prev', { style: { height: h, fontFamily: 'var(--font-title)', color: 'var(--gold)', fontSize: big ? '22px' : '14px', textAlign: 'center', padding: '4px' } }, u.name);
+  return el('div.cos-prev', { style: { height: h, fontSize: big ? '64px' : '34px' } }, u.icon || '✨');
+}
+const isEquipped = (A, u) => (u.kind === 'emote' ? (A.equipped.emotes || []).includes(u.id) : A.equipped[u.kind] === u.id);
+function equip(u) {
+  store.mutate((a) => {
+    if (u.kind === 'emote') {
+      const list = a.equipped.emotes || (a.equipped.emotes = []);
+      const i = list.indexOf(u.id);
+      if (i >= 0) list.splice(i, 1);
+      else { if (list.length >= MAX_EMOTES) list.shift(); list.push(u.id); }
+    } else a.equipped[u.kind] = u.id;
+  });
+  sfx('select');
+  renderTopbar();
+}
+function customize(ctx) {
+  const { state, refresh, go } = ctx;
+  const A = store.acct();
+  A.cosmeticFavs = A.cosmeticFavs || [];
+  state.kind = CUST_KINDS.includes(state.kind) ? state.kind : 'portrait';
+  state.cf = state.cf || 'all';
+  const all = PG.UNLOCKABLES.filter((u) => u.kind === state.kind);
+  let list = all;
+  if (state.cf === 'owned') list = list.filter((u) => A.unlocks.includes(u.id));
+  if (state.cf === 'locked') list = list.filter((u) => !A.unlocks.includes(u.id));
+  if (state.cf === 'fav') list = list.filter((u) => A.cosmeticFavs.includes(u.id));
+  const sel = PG.unlockable(state.sel) && PG.unlockable(state.sel).kind === state.kind ? PG.unlockable(state.sel) : all.find((u) => isEquipped(A, u)) || all[0];
+  const owned = A.unlocks.includes(sel.id);
+  const fav = A.cosmeticFavs.includes(sel.id);
+  const previewEq = ['portrait', 'banner', 'frame', 'title'].includes(sel.kind) ? { [sel.kind]: sel.id } : null;
+  const aw = sel.source.type === 'award' ? PG.awardById(sel.source.award) : null;
+  const nav = el('div.set-nav', CUST_KINDS.map((k) => { const n = PG.UNLOCKABLES.filter((u) => u.kind === k); return el('button' + (k === state.kind ? '.on' : ''), { onclick: () => { state.kind = k; state.sel = null; refresh(); } }, `${PG.UNLOCK_KINDS[k]} `, el('span.tiny.muted', `${n.filter((u) => A.unlocks.includes(u.id)).length}/${n.length}`)); }),
+    el('p.tiny.muted', { style: { marginTop: '10px' } }, 'Card sleeves are not a category, rarity borders never change, and music lives in the Radio.'));
+  const grid = el('div.col',
+    el('div.chipset', [['all', 'All'], ['owned', 'Owned'], ['locked', 'Locked'], ['fav', '★ Favorites']].map(([v, l]) => el('button.chip' + (state.cf === v ? '.on' : ''), { onclick: () => { state.cf = v; refresh(); } }, l))),
+    list.length ? el('div.cos-grid', list.map((u) => {
+      const own = A.unlocks.includes(u.id);
+      return el('div.cos-tile' + (u.id === sel.id ? '.on' : '') + (own ? '' : '.locked'), { role: 'button', tabindex: 0, style: { position: 'relative', cursor: 'pointer' }, onclick: () => { state.sel = u.id; sfx('tap'); refresh(); }, ondblclick: () => { if (own && !isEquipped(A, u)) equip(u); } },
+        cosPreview(u, A), !own ? el('span.lock', '🔒') : null, A.cosmeticFavs.includes(u.id) ? el('span.lock', { style: { left: '8px', right: 'auto' } }, '★') : null,
+        el('b.small', u.name), isEquipped(A, u) ? el('span.pill.good.small', 'Equipped') : el('span.tiny.muted', own ? 'Owned' : u.source.type === 'shop' ? 'In the Shop' : 'Locked'));
+    })) : el('div.empty', 'Nothing here yet.'));
+  const pane = el('div.panel', { style: { position: 'sticky', top: '8px' } },
+    el('div.panel-title', 'Preview'),
+    previewEq ? el('div', { style: { transform: 'scale(.82)', transformOrigin: 'top left', width: '122%', marginBottom: '-30px' } }, playerCard(A, ctx, previewEq)) : cosPreview(sel, A, true),
+    el('h3', { style: { margin: '6px 0 2px' } }, sel.name, sel.animated ? el('span.pill.tear.small', { style: { marginLeft: '6px' } }, 'Animated') : null),
+    el('div.tiny.muted', PG.UNLOCK_KINDS[sel.kind]),
+    el('p.small', requirement(sel, A)),
+    sel.kind === 'emote' ? el('p.tiny.muted', `Equipped emotes: ${(A.equipped.emotes || []).length}/${MAX_EMOTES}. Emotes are available in Quick Play and friendly matches.`) : null,
+    sel.kind === 'cardBack' || sel.kind === 'board' ? el('p.tiny.muted', sel.kind === 'cardBack' ? 'Opponents see your card back on face-down cards.' : 'Board themes are client-side: lane geometry and targeting never change.') : null,
+    el('div.row',
+      owned ? (isEquipped(A, sel) ? (sel.kind === 'emote' ? el('button.btn', { onclick: () => { equip(sel); refresh(); } }, 'Unequip') : el('span.pill.good', '✓ Equipped')) : el('button.btn.gold', { onclick: () => { equip(sel); toast(`Equipped ${sel.name}`); refresh(); } }, 'Equip'))
+        : sel.source.type === 'shop' ? el('button.btn.gold', { onclick: () => go('shop', { tab: 'cosmetics' }) }, '🛒 View in Shop')
+          : aw ? el('button.btn', { onclick: () => { state.tab = 'awards'; state.af = { cat: aw.cat, show: 'all', q: '' }; refresh(); } }, 'View Award') : null,
+      el('button.btn.ghost', { onclick: () => { store.mutate((a) => { a.cosmeticFavs = a.cosmeticFavs || []; const i = a.cosmeticFavs.indexOf(sel.id); if (i >= 0) a.cosmeticFavs.splice(i, 1); else a.cosmeticFavs.push(sel.id); }); } }, fav ? '★ Favorite' : '☆ Favorite')));
+  return el('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(150px, 190px) minmax(0, 1fr) minmax(260px, 330px)', gap: '14px', alignItems: 'start' }, class: 'cust-layout' }, nav, grid, pane);
+}
+
+// ---------------------------------------------------------------------------
+// Statistics (2.3): Summary, Competitive, Gameplay, Decks, Cards
+// ---------------------------------------------------------------------------
+function stats(ctx) {
+  const { state, refresh } = ctx;
+  const A = store.acct();
+  const f = state.sf = state.sf || { mode: 'public', format: 'all', period: 'all' };
+  state.sv = state.sv || 'summary';
+  const sel = (label, key, opts) => el('select.field', { 'aria-label': label, onchange: (e) => { f[key] = e.target.value; refresh(); } }, opts.map(([v, l]) => el('option', { value: v, selected: f[key] === v }, l)));
+  const filters = el('div.filters',
+    sel('Mode', 'mode', [['public', 'Quick Play + Competitive'], ['quick', 'Quick Play'], ['competitive', 'Competitive'], ['custom', 'Custom Games'], ['practice', 'Practice']]),
+    sel('Format', 'format', [['all', 'All formats'], ...C.FORMAT_IDS.map((x) => [x, C.FORMATS[x].name])]),
+    sel('Period', 'period', [['all', 'Lifetime'], ['30', 'Last 30 days'], ['7', 'Last 7 days']]));
+  const sub = tabs([{ id: 'summary', label: 'Summary' }, { id: 'competitive', label: 'Competitive' }, { id: 'gameplay', label: 'Gameplay' }, { id: 'decks', label: 'Decks' }, { id: 'cards', label: 'Cards' }], state.sv, (id) => { state.sv = id; refresh(); }, 'small');
+  const list = filtered(A, f);
+  const body = { summary: statSummary, competitive: statCompetitive, gameplay: statGameplay, decks: statDecks, cards: statCards }[state.sv](ctx, A, list, f);
+  return el('div.col', el('div.row', sub.node, el('span.grow'), state.sv === 'competitive' || state.sv === 'cards' || state.sv === 'decks' ? null : filters), body);
+}
+function statSummary(ctx, A, list, f) {
+  // Lifetime, all-format totals come from the authoritative per-mode ledger; filtered views from match records.
+  let T = totals(list);
+  if (f.period === 'all' && f.format === 'all') {
+    const ms = f.mode === 'public' ? PUBLIC : [f.mode];
+    const b = ms.map((m) => A.stats.byMode[m]).filter(Boolean);
+    if (b.length) T = { ...T, matches: b.reduce((n, x) => n + x.matches, 0), wins: b.reduce((n, x) => n + x.wins, 0), losses: b.reduce((n, x) => n + x.losses, 0), draws: b.reduce((n, x) => n + x.draws, 0), time: b.reduce((n, x) => n + x.time, 0), best: Math.max(...b.map((x) => x.best)) };
+  }
+  const longest = [...list].sort((a, b) => (b.duration || 0) - (a.duration || 0))[0];
+  const deckCount = {};
+  for (const h of list) deckCount[h.deckName] = (deckCount[h.deckName] || 0) + 1;
+  const topDeck = Object.entries(deckCount).sort((a, b) => b[1] - a[1])[0];
+  const idUse = {}, facUse = {};
+  for (const h of list) for (const id of new Set(h.deckList || [])) { const c = getCard(id); if (c && c.type === 'Identity') { idUse[id] = (idUse[id] || 0) + 1; facUse[c.faction] = (facUse[c.faction] || 0) + 1; } }
+  const topId = Object.entries(idUse).sort((a, b) => b[1] - a[1])[0];
+  const topFac = Object.entries(facUse).sort((a, b) => b[1] - a[1])[0];
+  const perFormat = C.FORMAT_IDS.map((fm) => ({ fm, t: totals(list.filter((h) => h.format === fm)) })).filter((x) => x.t.matches);
+  const ffa = list.filter((h) => h.format === 'ffa4' && h.placement);
+  return el('div.col',
+    el('div.stat-grid', tileStat(fmt(T.matches), 'Matches'), tileStat(fmt(T.wins), 'Victories'), tileStat(fmt(T.losses), 'Defeats'), tileStat(wr(T.wins, T.matches), 'Win rate'), tileStat(fmtDuration(T.time), 'Match time'), tileStat(fmt(T.best), 'Best win streak')),
+    list.length ? el('div.row.small', el('span.muted', 'Latest ten'), list.slice(0, 10).map((h) => { const o = outcomeOf(h); return el('span.pill', { style: { cursor: 'pointer' }, onclick: () => openMatch(h), 'data-tip': `${o.label} · ${timeAgo(h.at)}` }, el('b.' + o.cls, o.short)); }), el('span.grow'), el('span.tiny.muted', `Current streak: ${T.streak}`)) : el('p.small.muted', 'No matches recorded for these filters yet.'),
+    el('div.three-col',
+      el('div.panel', el('div.panel-title', 'Highlights'),
+        el('div.small', '⭐ Most played Identity: ', topId ? el('a', { href: '#', onclick: (e) => { e.preventDefault(); inspectCard(topId[0], { mode: 'codex' }); } }, `${getCard(topId[0]).name} (${topId[1]})`) : '—'),
+        el('div.small', '🛡 Most played faction: ', topFac ? `${C.FACTION_INFO[topFac[0]].icon} ${topFac[0]} (${topFac[1]})` : '—'),
+        el('div.small', '🗂 Most played deck: ', topDeck ? `${topDeck[0]} (${topDeck[1]})` : '—'),
+        el('div.small', '⏱ Longest match: ', longest ? el('a', { href: '#', onclick: (e) => { e.preventDefault(); openMatch(longest); } }, `${fmtDuration(longest.duration || 0)} · ${longest.rounds} rounds`) : '—'),
+        el('div.small', '⌛ Average match: ', T.matches ? fmtDuration(Math.round(T.time / T.matches)) : '—')),
+      el('div.panel', el('div.panel-title', 'By format'), perFormat.length ? el('table.list-table', el('tr', el('th', 'Format'), el('th', 'Matches'), el('th', 'W–L–D'), el('th', 'Win rate')), perFormat.map(({ fm, t }) => el('tr', el('td', C.FORMATS[fm].name), el('td', fmt(t.matches)), el('td', `${t.wins}–${t.losses}–${t.draws}`), el('td', wr(t.wins, t.matches))))) : el('p.small.muted', 'No matches yet.'),
+        el('p.tiny.muted', 'Team results follow the authoritative team outcome; formats are never combined without a label.')),
+      el('div.panel', el('div.panel-title', 'Free-for-All placements'), ffa.length ? [1, 2, 3, 4].map((pl) => { const n = ffa.filter((h) => h.placement === pl).length; return el('div', el('div.row.small', el('span', ORD(pl)), el('span.grow'), `${n}`), el('div.bar', el('i', { style: { width: (n / ffa.length) * 100 + '%' } }))); }) : el('p.small.muted', 'No Free-for-All matches in this view.'))),
+    f.mode === 'custom' || f.mode === 'practice' ? el('p.tiny.muted', 'Custom Game and Practice records are kept separately and never inflate public career totals.') : null);
+}
+function statCompetitive(ctx, A) {
+  const comp = A.history.filter((h) => h.mode === 'competitive');
+  return el('div.col',
+    el('div.three-col', C.FORMAT_IDS.map((fm) => {
+      const R = A.rating[fm];
+      const rk = PG.rankOf(R.r), pk = PG.rankOf(R.peak);
+      const t = totals(comp.filter((h) => h.format === fm));
+      return el('div.panel', el('div.panel-title', C.FORMATS[fm].name, el('span.grow'), R.games ? el('span.pill.gold', `${rk.rank} ${rk.div}`.trim()) : el('span.pill', 'Unranked')),
+        el('div.stat-grid', tileStat(fmt(R.r), 'Rating'), tileStat(fmt(R.peak), `Peak · ${pk.rank} ${pk.div}`.trim()), tileStat(fmt(R.games), 'Ranked matches'), tileStat(wr(t.wins, t.matches), 'Win rate'), tileStat(`${t.wins}–${t.losses}`, 'Wins–defeats'), tileStat(`${t.streak} / ${t.best}`, 'Current / best streak')),
+        el('div.tiny.muted', `Season ${R.season}. Placement uses a provisional rating model.`));
+    })),
+    el('p.tiny.muted', 'Competitive shows ranked data only. Ranking and seasonal rules remain subject to the Competitive design.'));
+}
+function statGameplay(ctx, A, list) {
+  const sum = {};
+  for (const h of list) for (const [k, v] of Object.entries(h.stats || {})) if (typeof v === 'number') sum[k] = (sum[k] || 0) + v;
+  const g = (label, rows) => el('div.panel', el('div.panel-title', label), el('table.list-table', rows.map(([l, k]) => el('tr', { style: { cursor: 'default' } }, el('td', l), el('td', { style: { textAlign: 'right' } }, el('b', fmt(sum[k] || 0)))))));
+  return el('div.col',
+    el('div.small.muted', `${list.length} recorded matches in this view.`),
+    el('div.three-col',
+      g('⚔️ Combat', [['Identities deployed', 'summons'], ['Opposing Identities defeated', 'kills'], ['Identities lost', 'losses'], ['Damage dealt (actual)', 'dmgDealt'], ['Damage received (actual)', 'dmgTaken'], ['Healing (actual)', 'healed'], ['Attacks resolved', 'attacks'], ['Retaliations', 'retaliations'], ['Ability activations', 'abilities']]),
+      g('🗺 Territory & Structures', [['Zones placed', 'zones'], ['Lanes captured', 'captures'], ['Structures built', 'builds'], ['Opposing Structures destroyed', 'structKills'], ['Tiles moved', 'tiles']]),
+      g('🃏 Card activity', [['Equipment attached', 'equips'], ['Consumables used', 'consumables'], ['Actions played', 'actions'], ['Events played', 'events'], ['Responses', 'responses']])),
+    el('p.tiny.muted', 'Damage and healing count actual changes, not overkill or excess restoration. Specialized metrics are deferred until the event model is stable.'));
+}
+function statDecks(ctx, A) {
+  const { state, refresh, go } = ctx;
+  state.ds = state.ds || 'matches';
+  const rows = A.decks.map((d) => ({ d, m: d.stats.matches, w: d.stats.wins })).sort((a, b) => (state.ds === 'name' ? a.d.name.localeCompare(b.d.name) : state.ds === 'wr' ? (b.m ? b.w / b.m : -1) - (a.m ? a.w / a.m : -1) : b.m - a.m));
+  const th = (k, l) => el('th', { style: { cursor: 'pointer' }, onclick: () => { state.ds = k; refresh(); } }, l, state.ds === k ? ' ▾' : '');
+  return el('div.col',
+    rows.length ? el('table.list-table', el('tr', th('name', 'Deck'), th('matches', 'Matches'), el('th', 'Victories'), el('th', 'Defeats'), th('wr', 'Win rate'), el('th', 'Revisions')),
+      rows.map(({ d, m, w }) => el('tr', { onclick: () => go('decks', { deck: d.id }) }, el('td', d.favorite ? '★ ' : '', d.name), el('td', fmt(m)), el('td', fmt(w)), el('td', fmt(m - w)), el('td', wr(w, m)), el('td', fmt((d.versions || []).length)))))
+      : el('div.empty', 'No saved decks yet.'),
+    el('p.tiny.muted', 'A revision is stored when a saved deck’s cards change. Renaming does not create one.'));
+}
+function statCards(ctx, A) {
+  const { state, refresh } = ctx;
+  const f = state.cf2 = state.cf2 || { q: '', type: '' };
+  let rows = Object.entries(A.stats.cards).map(([id, s]) => ({ c: getCard(id), s })).filter((r) => r.c && (!f.type || r.c.type === f.type) && (!f.q || r.c.name.toLowerCase().includes(f.q.toLowerCase())));
+  rows.sort((a, b) => b.s.used - a.s.used);
+  const q = el('input.field', { type: 'search', placeholder: 'Search cards…', value: f.q, onchange: (e) => { f.q = e.target.value; refresh(); } });
+  return el('div.col',
+    el('div.filters', q, el('select.field', { onchange: (e) => { f.type = e.target.value; refresh(); } }, el('option', { value: '' }, 'All card types'), C.CARD_TYPES.map((t) => el('option', { value: t, selected: f.type === t }, t)))),
+    rows.length ? el('table.list-table', el('tr', el('th', 'Card'), el('th', 'Type'), el('th', 'Times played'), el('th', 'Matches'), el('th', 'Played win rate'), el('th', 'Level')),
+      rows.slice(0, 150).map(({ c, s }) => el('tr', { onclick: () => inspectCard(c.id, { mode: 'codex' }) }, el('td', emoji(c.emoji), ' ', c.name), el('td.small', c.type), el('td', fmt(s.used)), el('td', fmt(s.matches)), el('td', wr(s.wins, s.matches)), el('td', `Lv ${PG.cardLevel(A.cardXp[c.id] || 0).level}`))))
+      : el('div.empty', 'Cards you play in any mode appear here.'),
+    el('p.tiny.muted', 'Statistics report data; they do not judge card quality.'));
+}
+
+// ---------------------------------------------------------------------------
+// History (2.4)
+// ---------------------------------------------------------------------------
+function history(ctx) {
+  const { state, refresh } = ctx;
+  const A = store.acct();
+  state.hm = state.hm || 'all';
+  let list = A.history;
+  if (state.hm === 'saved') list = list.filter((h) => h.saved);
+  else if (state.hm !== 'all') list = list.filter((h) => h.mode === state.hm);
+  return el('div.col',
+    el('div.chipset', [['all', 'All'], ...Object.entries(MODES), ['saved', '★ Saved']].map(([v, l]) => el('button.chip' + (state.hm === v ? '.on' : ''), { onclick: () => { state.hm = v; refresh(); } }, l))),
+    list.length ? el('div', list.slice(0, 120).map((h) => {
+      const o = outcomeOf(h);
+      return el('div.hist-row', { role: 'button', tabindex: 0, onclick: () => openMatch(h), onkeydown: (e) => { if (e.key === 'Enter') openMatch(h); } },
+        el('b.' + o.cls, o.label),
+        el('div', { style: { minWidth: 0 } }, el('div', `${MODES[h.mode] || h.mode} · ${C.FORMATS[h.format] ? C.FORMATS[h.format].name : h.format} · ${h.deckName}`), el('div.tiny.muted', `vs ${(h.opponents || []).map((p) => p.name + (p.ai ? ' 🤖' : '')).join(', ') || '—'} · ${h.rounds || '?'} rounds · ${fmtDuration(h.duration || 0)}`)),
+        el('span.tiny.muted', timeAgo(h.at)),
+        el('button.icon-btn', { style: { width: '32px', height: '32px', fontSize: '15px' }, 'aria-label': h.saved ? 'Unsave match' : 'Keep this match', 'data-tip': h.saved ? 'Saved: kept beyond the history limit' : 'Keep this match', onclick: (e) => { e.stopPropagation(); store.mutate((a) => { const x = a.history.find((y) => y.id === h.id && y.at === h.at); if (x) x.saved = !x.saved; }); } }, h.saved ? '★' : '☆'));
+    })) : el('div.empty', el('span.big', '🗂️'), 'No matches here yet.'),
+    el('p.tiny.muted', 'The newest 150 matches are kept, plus any you save. Replays are not available in this prototype.'));
+}
+
+// ---------------------------------------------------------------------------
+// Awards (2.5)
+// ---------------------------------------------------------------------------
+function awardTile(a, A, ctx, meter, compact = false) {
+  const st = A.awards[a.id] || { tier: 0, at: [] };
+  const secret = a.hidden && !st.tier;
+  const maxed = st.tier >= a.tiers.length;
+  const next = a.tiers[Math.min(st.tier, a.tiers.length - 1)];
+  const v = meter(a);
+  const reward = Object.entries(a.reward || {}).map(([k, n]) => `${PG.CURRENCY[k] ? PG.CURRENCY[k].icon : ''} ${fmt(n)}`).join(' ');
+  const unlocks = PG.UNLOCKABLES.filter((u) => u.source.type === 'award' && u.source.award === a.id);
+  const tracked = A.tracked.includes(a.id);
+  const shown = (A.equipped.showcase || []).includes(a.id);
+  return el('div.award' + (st.tier ? '.done' : ''),
+    el('div.aw-icon', secret ? '❔' : CAT_ICON[a.cat] || '🏅'),
+    el('div.aw-body',
+      el('div.row.nowrap', el('b', secret ? 'Secret Award' : a.name + (a.tiers.length > 1 && st.tier ? ' ' + PG.roman(st.tier) : '')), el('span.grow'), a.tiers.length > 1 ? el('div.tier-dots', a.tiers.map((_, i) => el('i' + (i < st.tier ? '.on' : '')))) : null),
+      el('div.tiny.muted', secret ? 'Keep playing to discover this one.' : a.desc.replace('{n}', fmt(next))),
+      !secret && !maxed ? [el('div.bar', el('i', { style: { width: Math.min(100, (v / next) * 100) + '%' } })), el('div.tiny.muted', `${fmt(Math.min(v, next))}/${fmt(next)}`)] : null,
+      st.tier ? el('div.tiny.good', `Earned ${new Date(st.at[st.at.length - 1]).toLocaleDateString()}${maxed && a.tiers.length > 1 ? ' · all tiers complete' : ''}`) : null,
+      !compact && !secret ? el('div.tiny', 'Reward per tier: ', reward || '—', unlocks.length ? ` · unlocks ${unlocks.map((u) => u.name).join(', ')}` : '') : null,
+      !compact ? el('div.row', { style: { gap: '4px', marginTop: '3px' } },
+        !maxed && !secret ? el('button.btn.tiny' + (tracked ? '.gold' : '.ghost'), { onclick: () => { if (!tracked && A.tracked.length >= MAX_TRACKED) { toast(`You can track up to ${MAX_TRACKED} Awards`); return; } store.mutate((x) => { x.tracked = tracked ? x.tracked.filter((y) => y !== a.id) : [...x.tracked, a.id]; }); } }, tracked ? '🎯 Tracking' : 'Track') : null,
+        st.tier ? el('button.btn.tiny' + (shown ? '.gold' : '.ghost'), { onclick: () => { const cur = A.equipped.showcase || []; if (!shown && cur.length >= MAX_SHOWCASE) { toast(`The showcase holds ${MAX_SHOWCASE} Awards`); return; } store.mutate((x) => { x.equipped.showcase = shown ? cur.filter((y) => y !== a.id) : [...cur, a.id]; }); } }, shown ? '⭐ Showcased' : 'Showcase') : null) : null));
+}
+function awards(ctx) {
+  const { state, refresh } = ctx;
+  const A = store.acct();
+  const f = state.af = { cat: 'all', show: 'all', q: '', ...(state.af || {}) };
+  const meter = PG.awardMeter(A);
+  const cats = [...new Set(PG.AWARDS.map((a) => a.cat))];
+  let list = PG.AWARDS.filter((a) => f.cat === 'all' || a.cat === f.cat);
+  const st = (a) => A.awards[a.id] || { tier: 0 };
+  if (f.show === 'earned') list = list.filter((a) => st(a).tier > 0);
+  if (f.show === 'progress') list = list.filter((a) => st(a).tier < a.tiers.length && meter(a) > 0 && !a.hidden);
+  if (f.show === 'locked') list = list.filter((a) => st(a).tier === 0);
+  if (f.q) list = list.filter((a) => !(a.hidden && !st(a).tier) && (a.name + ' ' + a.desc).toLowerCase().includes(f.q.toLowerCase()));
+  const tiersEarned = PG.AWARDS.reduce((n, a) => n + st(a).tier, 0), tiersAll = PG.AWARDS.reduce((n, a) => n + a.tiers.length, 0);
+  return el('div.col',
+    el('div.row', el('span.pill.gold', `${PG.AWARDS.filter((a) => st(a).tier > 0).length}/${PG.AWARDS.length} Awards earned`), el('span.pill', `${tiersEarned}/${tiersAll} tiers`), el('span.grow'),
+      el('input.field', { type: 'search', placeholder: 'Search Awards…', value: f.q, onchange: (e) => { f.q = e.target.value; refresh(); } })),
+    el('div.chipset', el('button.chip' + (f.cat === 'all' ? '.on' : ''), { onclick: () => { f.cat = 'all'; refresh(); } }, 'All categories'), cats.map((c) => el('button.chip' + (f.cat === c ? '.on' : ''), { onclick: () => { f.cat = c; refresh(); } }, `${CAT_ICON[c] || ''} ${c}`))),
+    el('div.chipset', [['all', 'All'], ['earned', 'Earned'], ['progress', 'In progress'], ['locked', 'Not yet earned']].map(([v, l]) => el('button.chip' + (f.show === v ? '.on' : ''), { onclick: () => { f.show = v; refresh(); } }, l))),
+    list.length ? el('div.award-grid', list.map((a) => awardTile(a, A, ctx, meter))) : el('div.empty', 'No Awards match these filters.'),
+    el('p.tiny.muted', 'Awards count eligible Quick Play and Competitive matches. Practice, Custom Games and the introduction never count toward them.'));
+}

@@ -1,0 +1,114 @@
+// Results (GDD 6.9 / 13 / 19.6): outcome and placements, the progression the match
+// earned, card XP, rating change and new Codex discoveries. Everything shown here was
+// already granted when the match ended; this screen only reports it, so revisiting it
+// can never grant twice.
+import { el, emoji, fmt, fmtDuration } from '../ui.js';
+import * as store from '../store.js';
+import * as C from '../../../shared/constants.js';
+import * as PG from '../../../shared/progression.js';
+import { getCard } from '../../../shared/cards/index.js';
+import { cardEl, inspectCard } from '../cardView.js';
+import { portraitIcon } from '../art.js';
+import { applyGuide, renderTopbar } from '../shell.js';
+
+const ORD = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
+
+function outcome(R) {
+  if (R.tutorial) {
+    if (R.conclusion === 'skipped') return { icon: '🚪', title: 'Introduction skipped', cls: 'muted', sub: 'You can learn the rest at your own pace: Custom Game → Practice has repeatable lessons and computer opponents of every difficulty.' };
+    return { icon: '🎓', title: 'Introduction complete', cls: 'gold-text', sub: R.conclusion === 'match' ? (R.won ? 'You won the guided match.' : 'The guided match is over. Completing the introduction never depends on winning.') : 'Learning objective reached. The guided match ended here without a winner.' };
+  }
+  const names = (ids) => (ids || []).map((i) => (R.players.find((P) => P.idx === i) || {}).name).filter(Boolean).join(' & ');
+  if (R.spectate) return { icon: '👁', title: 'Match over', cls: 'gold-text', sub: R.result && R.result.winners && R.result.winners.length ? `${names(R.result.winners)} won.` : R.result && R.result.draw ? 'The match ended in a draw.' : '' };
+  if (R.noContest) return { icon: '⚠️', title: 'No contest', cls: 'warn', sub: (R.result && R.result.reason) || 'The match could not be completed. Nothing was recorded against you.' };
+  if (R.draw) return { icon: '🤝', title: 'Draw', cls: 'gold-text', sub: 'Every remaining participant was eliminated at the same time.' };
+  if (R.format === 'ffa4' && R.placement) return { icon: R.placement === 1 ? '🏆' : R.placement === 2 ? '🥈' : R.placement === 3 ? '🥉' : '🍂', title: `${ORD(R.placement)} place`, cls: R.placement === 1 ? 'gold-text' : '', sub: R.placement === 1 ? 'Last one standing in the Free-for-All.' : R.result && R.result.partial ? 'You were out, so your placement was already decided. The others played on without you.' : 'Placements follow the order of elimination.' };
+  if (R.won) return { icon: '🏆', title: 'Victory', cls: 'gold-text', sub: R.format === '2v2' ? 'Your team holds the Trinity.' : 'Your opponent has no Identities and no Structures left.' };
+  return { icon: '🍂', title: 'Defeat', cls: 'bad', sub: R.format === '2v2' ? 'Your team was eliminated.' : 'Every Identity and Structure you controlled was lost.' };
+}
+
+export default {
+  render(ctx) {
+    const { go } = ctx;
+    const R = ctx.params || {};
+    if (!R.players) {
+      return el('div', el('div.empty', el('span.big', '📜'), 'There are no match results to show.', el('div', el('button.btn.gold', { onclick: () => go('home', {}, { replace: true }) }, 'Main Menu'))));
+    }
+    // Mandatory onboarding ends here (GDD 19.1): clear guide highlights, restore menus.
+    if (R.tutorial) { applyGuide(); renderTopbar(); }
+    const A = store.acct();
+    const o = outcome(R);
+    const mode = { quick: 'Quick Play', competitive: 'Competitive', custom: 'Custom Game', practice: 'Practice', spectate: 'Spectating', tutorial: 'Introduction' }[R.mode] || 'Match';
+
+    const players = el('div.res-players', [...R.players].sort((a, b) => (a.place || 99) - (b.place || 99)).map((P) => {
+      const won = R.result && R.result.winners && R.result.winners.includes(P.idx);
+      return el('div.res-player' + (P.idx === R.me ? '.me' : '') + (won ? '.won' : ''),
+        el('div.avatar.sm', portraitIcon(P.avatar) || '🙂'),
+        el('div.grow', el('b', P.name + (P.idx === R.me ? ' (you)' : '')), el('div.tiny.muted', [P.ai ? 'Computer-controlled' : 'Player', R.format === '2v2' ? `Team ${P.team + 1}` : null].filter(Boolean).join(' · '))),
+        won ? el('span.pill.gold', '🏆 Winner') : P.place ? el('span.pill', ORD(P.place)) : P.playing ? el('span.pill', 'Still playing') : R.tutorial && !R.result ? el('span.pill', '🎓') : null);
+    }));
+
+    const facts = el('div.row.small.muted', { style: { justifyContent: 'center' } },
+      el('span.pill', `${C.FORMATS[R.format] ? C.FORMATS[R.format].name : R.format}`), el('span.pill', mode),
+      R.rounds ? el('span.pill', `Round ${R.rounds}`) : null, R.duration ? el('span.pill', `⏱ ${fmtDuration(R.duration)}`) : null);
+
+    // progression ----------------------------------------------------------------
+    const prog = el('div.panel', el('div.panel-title', '📈 Progression'));
+    if (R.tutorial) {
+      prog.append(el('p.small', 'The introduction grants no ordinary match XP, rating or quest progress. Your starter deck and the cards you discovered are yours to keep.'));
+    } else if (R.spectate) {
+      prog.append(el('p.small.muted', 'Spectating earns no progression.'));
+    } else if (!R.eligible) {
+      prog.append(el('p.small.muted', R.mode === 'practice' ? 'Practice grants no XP, card mastery or rating: it is for trying things out.' : 'Custom Games grant no XP, card mastery or rating. Statistics are still recorded under Custom.'));
+    } else {
+      const lv = PG.playerLevel(A.xp);
+      prog.append(
+        el('div.row', el('b', `+${fmt(R.xp || 0)} player XP`), el('span.grow'), el('span.small.muted', `Level ${lv.level} · ${lv.into}/${lv.need}`)),
+        el('div.bar', el('i', { style: { width: `${Math.round((lv.into / lv.need) * 100)}%` } })));
+      if (R.ratingDelta != null) {
+        const rk = PG.rankOf(R.rating);
+        prog.append(el('div.row', { style: { marginTop: '8px' } }, el('b', 'Rating '), el('span' + (R.ratingDelta >= 0 ? '.good' : '.bad'), `${R.ratingDelta >= 0 ? '+' : ''}${R.ratingDelta}`), el('span.muted', ` → ${fmt(R.rating)}`), el('span.pill.gold', `${rk.rank} ${rk.div}`.trim())));
+      }
+    }
+    if (R.lines && R.lines.length) prog.append(el('div.res-lines', R.lines.map((l) => el('div', l))));
+
+    // card XP ----------------------------------------------------------------------
+    let cards = null;
+    if (R.cardLines && R.cardLines.length) {
+      const lines = [...R.cardLines].sort((a, b) => b.gain - a.gain);
+      cards = el('div.panel', el('div.panel-title', '🃏 Card mastery', el('span.grow'), el('span.small.muted', `${lines.length} cards gained XP`)),
+        el('div.res-cardxp', lines.slice(0, 24).map((l) => {
+          const c = getCard(l.id);
+          const lvl = PG.cardLevel(A.cardXp[l.id] || 0);
+          return el('div.res-cx', { onclick: () => inspectCard(l.id, { mode: 'codex' }), role: 'button', tabindex: 0, 'data-tip': `${c.name}: +${l.gain} XP${l.after > l.before ? ` · level ${l.before} → ${l.after}` : ''}` },
+            emoji(c.emoji), el('span.grow.small', c.name), el('span.tiny' + (l.after > l.before ? '.gold-text' : '.muted'), l.after > l.before ? `Lv ${l.after} ▲` : `Lv ${lvl.level}`), el('span.tiny.good', `+${l.gain}`));
+        })),
+        lines.length > 24 ? el('div.tiny.muted', `…and ${lines.length - 24} more.`) : null);
+    }
+
+    // discoveries (GDD 9.13 / 19.6) ---------------------------------------------------
+    const found = (R.discoveries || []).filter((id) => getCard(id));
+    const disc = el('div.panel', el('div.panel-title', '📖 Codex discoveries', el('span.grow'), found.length ? el('span.pill.tear', `${found.length} new`) : null));
+    if (found.length) {
+      disc.append(el('p.small.muted', 'Their mechanics are now open in your Codex. Lore unlocks when you own a copy.'),
+        el('div.res-disc', found.map((id) => { const n = cardEl(id, { size: 'mini', onClick: () => inspectCard(id, { mode: 'codex', list: found }) }); n.classList.add('disc-new'); return n; })));
+    } else {
+      disc.append(el('p.small.muted', R.tutorial && R.witnesses && !R.witnesses.length ? 'Every card your guide could reveal was already in your Codex.' : 'No new cards were revealed this match.'));
+    }
+
+    // actions ---------------------------------------------------------------------------
+    const again = !R.tutorial && !R.spectate && R.mode !== 'custom'
+      ? el('button.btn', { onclick: () => go('play', R.mode === 'practice' ? { tab: 'custom', sub: 'practice' } : { tab: R.mode === 'competitive' ? 'competitive' : 'quick' }, { replace: true }) }, R.mode === 'practice' ? '↻ Practice again' : '↻ Play again')
+      : null;
+    const actions = el('div.row', { style: { justifyContent: 'center', marginTop: '6px' } },
+      found.length ? el('button.btn.tear', { onclick: () => go('codex', { tab: 'cards', highlight: found }) }, '📖 View in Codex') : null,
+      again,
+      !R.tutorial && !R.spectate ? el('button.btn.ghost', { onclick: () => go('profile', { tab: 'history' }) }, '🗂 Match history') : null,
+      el('button.btn.gold', { 'data-act': 'main-menu', onclick: () => go('home', {}, { replace: true }) }, R.tutorial ? 'Continue to the Main Menu' : 'Main Menu'));
+
+    return el('div.results',
+      el('div.res-hero', el('div.res-icon', o.icon), el('h1.' + (o.cls || 'gold-text'), o.title), o.sub ? el('p.muted', o.sub) : null, facts),
+      el('div.res-grid', el('div.col', players, prog, cards), el('div.col', disc)),
+      actions);
+  },
+};

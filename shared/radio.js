@@ -1,7 +1,10 @@
 // Radio catalog (GDD 10): Music, Audiobooks and the Dev Team Podcast.
 // Music is procedural: each track is a compact spec the client's synth engine performs
 // (key, mode, tempo, chord progression, instruments, seed), so the whole soundtrack ships
-// as data and can be swapped for recorded audio later (add `src` to a track).
+// as data. To use a recording instead, give the track `src` (a path relative to index.html,
+// e.g. 'client/audio/t-canopy.mp3', or a URL on a host that allows cross-origin audio) and
+// `duration` in seconds; the synth fields can then be left out. Recordings play through
+// the same Music volume and Radio controls.
 // Spoken content is read aloud with the platform's speech synthesis and always has a full
 // transcript (accessible completion path, GDD 13.5.2). All of this is placeholder content
 // written for the prototype; replace freely.
@@ -60,8 +63,14 @@ export const ALBUMS = [
   { id: 'al-hearth', title: 'Hearthside Lullabies', artist: 'The Knotwood Ensemble', cover: { icon: '🕯️', css: 'linear-gradient(135deg,#2a160b,#7a4a24 60%,#f0c27a)' }, desc: 'Quiet songs for long nights at Granny Burdock\'s cabin.', source: { type: 'shop', price: { primary: 100 } }, tracks: [] },
 ];
 for (const t of TRACKS) if (t.album) ALBUMS.find((a) => a.id === t.album).tracks.push(t.id);
-// Duration of a procedural track in seconds.
-export function trackDuration(t) { return Math.round((t.bars * (t.meter || 4) * 60) / t.bpm); }
+// Duration in seconds: a recording states its own; a procedural track's follows from
+// its length in bars, meter and tempo.
+export function trackDuration(t) {
+  if (!t) return 0;
+  if (t.duration) return Math.round(t.duration);
+  if (!t.bars || !t.bpm) return 0;
+  return Math.round((t.bars * (t.meter || 4) * 60) / t.bpm);
+}
 
 // ---------------------------------------------------------------------------
 // Audiobooks

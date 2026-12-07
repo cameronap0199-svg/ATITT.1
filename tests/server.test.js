@@ -1,0 +1,235 @@
+// Game server (server/server.js): static files, identity, friends, lobbies, matchmaking
+// and authoritative matches, driven over real WebSockets on a random local port.
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { WebSocket } from 'ws';
+import { startServer, CFG } from '../server/server.js';
+import { starterDeck, deckToList } from '../shared/decks.js';
+
+CFG.quiet = true;
+CFG.aiDelay = 5;
+CFG.aiFillAfter = 0;
+
+const DECK = deckToList(starterDeck(12345));
+let srv;
+before(async () => { srv = await startServer({ port: 0, host: '127.0.0.1' }); });
+after(async () => { await srv.close(); });
+
+// A scripted client: send() and wait() for the first unread message that matches.
+async function player(name, code, accountId = 'acct-' + name) {
+  const ws = new WebSocket(`ws://127.0.0.1:${srv.port}`);
+  const inbox = [];
+  const waiters = [];
+  ws.on('message', (d) => {
+    const m = JSON.parse(d);
+    const w = waiters.find((x) => x.pred(m));
+    if (w) { waiters.splice(waiters.indexOf(w), 1); clearTimeout(w.timer); w.res(m); } else inbox.push(m);
+  });
+  await new Promise((r) => ws.on('open', r));
+  const P = {
+    ws, inbox,
+    send: (m) => ws.send(JSON.stringify(m)),
+    wait(pred, ms = 8000) {
+      const f = typeof pred === 'string' ? (m) => m.t === pred : pred;
+      const i = inbox.findIndex(f);
+      if (i >= 0) return Promise.resolve(inbox.splice(i, 1)[0]);
+      return new Promise((res, rej) => {
+        const w = { pred: f, res, timer: setTimeout(() => { waiters.splice(waiters.indexOf(w), 1); rej(new Error(`${name}: timed out waiting (${typeof pred === 'string' ? pred : 'predicate'})`)); }, ms) };
+        waiters.push(w);
+      });
+    },
+    close: () => ws.close(),
+  };
+  P.send({ t: 'hello', name, code, accountId, avatar: 'p-acorn' });
+  P.welcome = await P.wait('welcome');
+  return P;
+}
+const get = (p) => fetch(`http://127.0.0.1:${srv.port}${p}`);
+
+test('serves the client and refuses everything outside the public folders', async () => {
+  const page = await get('/');
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /<script type="module" src="client\/js\/main.js">/);
+  assert.equal((await get('/shared/constants.js')).status, 200);
+  assert.equal((await get('/server/server.js')).status, 404);
+  assert.equal((await get('/client/../server/server.js')).status, 404);
+  assert.equal((await get('/client/%2e%2e/package.json')).status, 404);
+  assert.equal((await get('/tests/server.test.js')).status, 404);
+  assert.equal((await get('/client/')).status, 404);
+  // Byte ranges (recorded Radio audio seeks with these).
+  const whole = await (await get('/favicon.svg')).text();
+  const part = await fetch(`http://127.0.0.1:${srv.port}/favicon.svg`, { headers: { range: 'bytes=5-14' } });
+  assert.equal(part.status, 206);
+  assert.equal(part.headers.get('content-range'), `bytes 5-14/${Buffer.byteLength(whole)}`);
+  assert.equal(await part.text(), whole.slice(5, 15));
+  const tail = await fetch(`http://127.0.0.1:${srv.port}/favicon.svg`, { headers: { range: 'bytes=-4' } });
+  assert.equal(await tail.text(), whole.slice(-4));
+  assert.equal((await fetch(`http://127.0.0.1:${srv.port}/favicon.svg`, { headers: { range: 'bytes=999999-' } })).status, 416);
+  const h = await (await get('/health')).json();
+  assert.equal(h.ok, true);
+});
+
+test('friend requests, presence between mutual friends, messages and code ownership', async () => {
+  const a = await player('Ash', 'KW-100001');
+  const b = await player('Bryn', 'KW-100002');
+  assert.ok(a.welcome.id && a.welcome.token && a.welcome.social);
+  a.send({ t: 'friend.request', code: 'KW-100002' });
+  assert.equal((await a.wait('friend.request.ok')).profile.name, 'Bryn');
+  const req = await b.wait('friend.requested');
+  assert.equal(req.from.code, 'KW-100001');
+  assert.equal(req.from.accountId, undefined, 'account ids never reach other players');
+  b.send({ t: 'friend.respond', code: 'KW-100001', accept: true });
+  assert.equal((await a.wait('friend.accepted')).by.code, 'KW-100002');
+  // Presence flows once both list each other.
+  a.send({ t: 'friends.watch', codes: ['KW-100002'], blocked: [] });
+  const list = await a.wait('presence.list');
+  assert.equal(list.players[0].online, false, 'not yet mutual');
+  b.send({ t: 'friends.watch', codes: ['KW-100001'], blocked: [] });
+  assert.equal((await a.wait((m) => m.t === 'presence' && m.code === 'KW-100002')).online, true);
+  b.send({ t: 'presence', status: 'away', activity: 'Building a Deck' });
+  const pr = await a.wait((m) => m.t === 'presence' && m.status === 'away');
+  assert.equal(pr.activity, 'Building a Deck');
+  // Direct messages between friends.
+  a.send({ t: 'dm', to: 'KW-100002', text: 'Good game!' });
+  await a.wait('dm.ok');
+  const dm = await b.wait('dm');
+  assert.deepEqual([dm.from, dm.text], ['KW-100001', 'Good game!']);
+  // Someone else cannot claim a code that is already in use.
+  const c = await player('Copycat', 'KW-100001', 'acct-other');
+  assert.equal(c.welcome.social, false);
+  c.send({ t: 'dm', to: 'KW-100002', text: 'hi' });
+  assert.match((await c.wait('error')).msg, /friend code/i);
+  // Unknown codes are reported; requests to blocked players are silently dropped.
+  a.send({ t: 'friend.request', code: 'KW-999999' });
+  assert.match((await a.wait((m) => m.t === 'error' && m.re === 'friend.request')).msg, /No player/);
+  // Ending the friendship reaches the other player.
+  a.send({ t: 'friend.remove', code: 'KW-100002' });
+  assert.equal((await b.wait('friend.removed')).from, 'KW-100001');
+  for (const p of [a, b, c]) p.close();
+});
+
+test('a Custom Game lobby with a computer seat runs an authoritative match', async () => {
+  const a = await player('Host', 'KW-200001');
+  a.send({ t: 'lobby.create', name: 'Test lobby', format: '1v1', visibility: 'invite', rules: { first: 'host', timers: 'standard' }, slots: [{ kind: 'me' }, { kind: 'ai', skill: 0.5 }] });
+  let L = (await a.wait('lobby')).lobby;
+  assert.equal(L.slots[0].id, a.welcome.id);
+  assert.equal(L.slots[1].kind, 'ai');
+  assert.equal(L.canStart, false);
+  a.send({ t: 'lobby.ready', ready: true, deck: ['KF-001'] });
+  assert.match((await a.wait('error')).msg, /at least 60/);
+  a.send({ t: 'lobby.ready', ready: true, deck: DECK, deckName: 'Starter' });
+  L = (await a.wait('lobby')).lobby;
+  assert.equal(L.canStart, true);
+  // Joining needs the code; a second player fills nothing here (no open seat).
+  const b = await player('Guest', 'KW-200002');
+  b.send({ t: 'lobby.join', code: L.code });
+  assert.match((await b.wait('error')).msg, /full/);
+  a.send({ t: 'lobby.start' });
+  const st = await a.wait('match.start');
+  assert.equal(st.seat, 0);
+  assert.equal(st.mode, 'custom');
+  a.send({ t: 'match.resume', matchId: st.matchId });
+  const s0 = await a.wait('match.state');
+  assert.ok(s0.view.players[1].hand.length > 0 && s0.view.players[1].hand.every((h) => h === null), 'the opponent hand stays hidden');
+  assert.ok(s0.view.players[0].hand.every((iid) => s0.view.inst[iid]), 'my own hand is visible to me');
+  assert.equal(s0.deadline && s0.deadline.kind, 'turn', 'the host goes first and has a turn timer');
+  // Illegal and out-of-turn commands are refused by the engine; surrender ends it.
+  a.send({ t: 'act', matchId: st.matchId, cmd: { t: 'play', card: 'nope', id: 'c1' } });
+  assert.equal((await a.wait('act.result')).res.ok, false);
+  a.send({ t: 'act', matchId: st.matchId, cmd: { t: 'timeout', id: 'c2' } });
+  assert.equal((await a.wait('act.result')).res.ok, false, 'clients cannot force timeouts');
+  a.send({ t: 'act', matchId: st.matchId, cmd: { t: 'surrender', id: 'c3' } });
+  assert.equal((await a.wait('act.result')).res.ok, true);
+  const end = await a.wait((m) => m.t === 'match.events' && m.view.over);
+  assert.equal(end.summary.won, false);
+  assert.equal(end.summary.mode, 'custom');
+  assert.equal(end.summary.eligible, false);
+  a.close(); b.close();
+});
+
+test('Quick Play fills with a disclosed computer opponent after the wait, and computer turns run', async () => {
+  const a = await player('Solo', 'KW-300001');
+  a.send({ t: 'queue', mode: 'quick', formats: ['1v1'], deck: DECK, deckName: 'Starter', aiFill: true });
+  await a.wait('queued');
+  const f = await a.wait('match.found');
+  assert.deepEqual([f.humans, f.ai, f.format], [1, 1, '1v1']);
+  a.send({ t: 'match.accept', id: f.id, accept: true });
+  const st = await a.wait('match.start');
+  assert.equal(st.eligible, true);
+  a.send({ t: 'match.resume', matchId: st.matchId });
+  const s0 = await a.wait('match.state');
+  assert.equal(s0.view.players[1].ai != null, true, 'the computer seat is disclosed');
+  // End turns and pass response windows until the computer seat has acted.
+  const decide = (v) => (v.pending ? { p: v.pending.p, cmd: { t: 'retaliate', yes: false } } : v.prio ? { p: v.prio.p, cmd: { t: 'pass' } } : { p: v.active, cmd: { t: 'endTurn' } });
+  let view = s0.view;
+  let sawAi = false;
+  for (let i = 0; i < 80 && !sawAi; i++) {
+    const d = decide(view);
+    if (d.p === 0) a.send({ t: 'act', matchId: st.matchId, cmd: { ...d.cmd, id: 'e' + i } });
+    const m = await a.wait('match.events', 15000);
+    view = m.view;
+    if (m.events.some((e) => e.p === 1)) sawAi = true;
+  }
+  assert.ok(sawAi, 'the computer seat took actions');
+  a.send({ t: 'act', matchId: st.matchId, cmd: { t: 'surrender', id: 'end' } });
+  const end = await a.wait((m) => m.t === 'match.events' && m.view.over, 15000);
+  assert.equal(end.summary.won, false);
+  a.close();
+});
+
+test('two players are matched with each other; a decline sends the other back to the queue', async () => {
+  const a = await player('Avery', 'KW-400001');
+  const b = await player('Blake', 'KW-400002');
+  a.send({ t: 'queue', mode: 'competitive', formats: ['1v1'], deck: DECK, aiFill: false, ratings: { '1v1': 1000 } });
+  b.send({ t: 'queue', mode: 'competitive', formats: ['1v1', '2v2'], deck: DECK, aiFill: false, ratings: { '1v1': 1040 } });
+  let fa = await a.wait('match.found');
+  let fb = await b.wait('match.found');
+  assert.equal(fa.id, fb.id);
+  assert.equal(fa.ai, 0);
+  a.send({ t: 'match.accept', id: fa.id, accept: true });
+  b.send({ t: 'match.accept', id: fb.id, accept: false });
+  assert.match((await a.wait('match.requeued')).reason, /keep your place/);
+  await b.wait('queue.left');
+  // Blake queues again; this time both accept and the match starts on the server.
+  b.send({ t: 'queue', mode: 'competitive', formats: ['1v1'], deck: DECK, aiFill: false, ratings: { '1v1': 1040 } });
+  fa = await a.wait('match.found');
+  fb = await b.wait('match.found');
+  a.send({ t: 'match.accept', id: fa.id, accept: true });
+  b.send({ t: 'match.accept', id: fb.id, accept: true });
+  const sa = await a.wait('match.start');
+  const sb = await b.wait('match.start');
+  assert.equal(sa.matchId, sb.matchId);
+  assert.notEqual(sa.seat, sb.seat);
+  b.send({ t: 'act', matchId: sb.matchId, cmd: { t: 'surrender', id: 's' } });
+  const ea = await a.wait((m) => m.t === 'match.events' && m.view.over);
+  assert.equal(ea.summary.won, true);
+  assert.equal(ea.summary.rated.format, '1v1');
+  assert.equal(ea.summary.rated.outcome, 1);
+  assert.equal(ea.summary.rated.opp, 1040);
+  const eb = await b.wait((m) => m.t === 'match.events' && m.view.over);
+  assert.equal(eb.summary.won, false);
+  a.close(); b.close();
+});
+
+test('invitations reach online friends and let them into a friends-only lobby', async () => {
+  const a = await player('Inviter', 'KW-500001');
+  const b = await player('Friend', 'KW-500002');
+  a.send({ t: 'friends.watch', codes: ['KW-500002'], blocked: [] });
+  b.send({ t: 'friends.watch', codes: ['KW-500001'], blocked: [] });
+  await a.wait('presence.list'); await b.wait('presence.list');
+  a.send({ t: 'lobby.create', name: 'Duel', format: '1v1', visibility: 'friends', rules: {}, slots: [{ kind: 'me' }, { kind: 'open' }] });
+  const L = (await a.wait('lobby')).lobby;
+  const outsider = await player('Outsider', 'KW-500003');
+  outsider.send({ t: 'lobby.join', code: L.code });
+  assert.match((await outsider.wait('error')).msg, /friends/);
+  a.send({ t: 'invite', to: 'KW-500002', lobby: L.code, format: '1v1' });
+  const inv = await b.wait('invite');
+  assert.equal(inv.from.code, 'KW-500001');
+  b.send({ t: 'lobby.join', code: inv.lobby });
+  const L2 = (await b.wait('lobby')).lobby;
+  assert.equal(L2.slots[1].id, b.welcome.id);
+  // The host leaving closes the lobby for everyone.
+  a.send({ t: 'lobby.leave' });
+  assert.match((await b.wait('lobby.closed')).reason, /closed/);
+  for (const p of [a, b, outsider]) p.close();
+});

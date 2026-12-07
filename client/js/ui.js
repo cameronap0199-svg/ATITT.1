@@ -1,5 +1,5 @@
-// Small DOM toolkit: element builder, toasts, modals, tooltips, screen switching.
-import { sfx } from './audio.js';
+// Small DOM toolkit: element builder, toasts, modals, tooltips, tabs and formatting.
+import { sfx } from './sfx.js';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -7,10 +7,9 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // el('div.a.b#id', {attrs/on*}, children...)
 export function el(spec, attrs, ...children) {
-  const m = /^([a-z0-9]+)?((?:[.#][\w-]+)*)$/i.exec(spec) || [];
+  const m = /^([a-z0-9-]+)?((?:[.#][\w-]+)*)$/i.exec(spec) || [];
   const node = document.createElement(m[1] || 'div');
-  const rest = m[2] || '';
-  for (const part of rest.match(/[.#][\w-]+/g) || []) {
+  for (const part of (m[2] || '').match(/[.#][\w-]+/g) || []) {
     if (part[0] === '.') node.classList.add(part.slice(1));
     else node.id = part.slice(1);
   }
@@ -24,24 +23,29 @@ export function el(spec, attrs, ...children) {
       else if (k === 'text') node.textContent = v;
       else if (k === 'dataset') Object.assign(node.dataset, v);
       else if (k === 'cls') node.className += ' ' + v;
+      else if (k === 'value' && 'value' in node) node.value = v;
+      else if (k === 'checked' && 'checked' in node) node.checked = !!v;
       else node.setAttribute(k, v === true ? '' : v);
     }
   }
   append(node, children);
   return node;
 }
-function append(node, children) {
-  for (const c of children.flat(Infinity)) {
+export function append(node, children) {
+  for (const c of [children].flat(Infinity)) {
     if (c === null || c === undefined || c === false) continue;
     node.appendChild(c instanceof Node ? c : document.createTextNode(String(c)));
   }
+  return node;
 }
 export function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); return node; }
 export function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+export const emoji = (e, cls = '') => el('span.emoji' + (cls ? '.' + cls : ''), { 'aria-hidden': 'true' }, e);
 
 // ---------------------------------------------------------------------------
-export function toast(text, kind = '', life = 2.4) {
+export function toast(text, kind = '', life = 2.6) {
   const root = $('#toast-root');
+  if (!root) return;
   const t = el('div.toast' + (kind ? '.' + kind : ''), { style: { '--life': life + 's' } }, text);
   root.appendChild(t);
   while (root.children.length > 4) root.firstChild.remove();
@@ -50,12 +54,17 @@ export function toast(text, kind = '', life = 2.4) {
 
 // ---------------------------------------------------------------------------
 let modalStack = [];
-export function modal({ title, body, actions = [{ label: 'OK', value: true, cls: 'gold' }], closable = true, width, cls = '', onOpen } = {}) {
-  return new Promise((resolve) => {
-    const box = el('div.modal.win' + (cls ? '.' + cls : ''), { style: width ? { width } : null, role: 'dialog', 'aria-modal': 'true' });
-    if (title) box.appendChild(el('div.win-title', title));
-    const bodyEl = el('div.modal-body.scroll');
-    if (typeof body === 'string') bodyEl.innerHTML = body; else if (body) bodyEl.appendChild(body);
+export function modal({ title, body, actions = [{ label: 'OK', value: true, cls: 'gold' }], closable = true, cls = '', onOpen, onClose, closeX = true } = {}) {
+  let api;
+  const p = new Promise((resolve) => {
+    const box = el('div.modal' + (cls ? '.' + cls.split(' ').join('.') : ''), { role: 'dialog', 'aria-modal': 'true' });
+    if (title) {
+      const t = el('div.modal-title', typeof title === 'string' ? el('span', title) : title);
+      if (closable && closeX) t.appendChild(el('button.icon-btn.x', { 'aria-label': 'Close', onclick: () => close(null) }, '✕'));
+      box.appendChild(t);
+    }
+    const bodyEl = el('div.modal-body');
+    if (typeof body === 'string') bodyEl.innerHTML = body; else if (body) append(bodyEl, body);
     box.appendChild(bodyEl);
     const back = el('div.modal-back', box);
     const close = (v) => {
@@ -63,39 +72,57 @@ export function modal({ title, body, actions = [{ label: 'OK', value: true, cls:
       back.dataset.closing = '1';
       back.classList.add('closing');
       modalStack = modalStack.filter((m) => m !== entry);
-      setTimeout(() => back.remove(), 170);
+      setTimeout(() => back.remove(), 160);
+      if (onClose) try { onClose(v); } catch (e) { console.error(e); }
       resolve(v);
     };
-    const entry = { close, closable };
+    const entry = { close, closable, back };
     if (actions && actions.length) {
       const row = el('div.modal-actions');
       for (const a of actions) {
-        const b = el('button.btn' + (a.cls ? '.' + a.cls.split(' ').join('.') : ''), { onclick: () => { sfx(a.value === false || a.value === null ? 'cancel' : 'confirm'); if (a.onClick) { const r = a.onClick(close); if (r === false) return; } close(a.value); } }, a.label);
+        const b = el('button.btn' + (a.cls ? '.' + a.cls.split(' ').join('.') : ''), {
+          disabled: a.disabled,
+          onclick: () => {
+            sfx(a.value === false || a.value === null ? 'back' : 'confirm');
+            if (a.onClick) { const r = a.onClick(close); if (r === false) return; }
+            close(a.value);
+          },
+        }, a.label);
         row.appendChild(b);
       }
       box.appendChild(row);
     }
-    if (closable) back.addEventListener('pointerdown', (e) => { if (e.target === back) { sfx('cancel'); close(null); } });
+    if (closable) back.addEventListener('pointerdown', (e) => { if (e.target === back) { sfx('back'); close(null); } });
     modalStack.push(entry);
     $('#overlay-root').appendChild(back);
     sfx('open');
-    if (onOpen) onOpen(box, close);
-    setTimeout(() => { const f = box.querySelector('input, .btn.gold'); if (f) f.focus(); }, 60);
+    api = { box, body: bodyEl, close };
+    if (onOpen) onOpen(box, close, bodyEl);
+    setTimeout(() => { const f = box.querySelector('[autofocus], input, .modal-actions .btn.gold, .modal-actions .btn'); if (f) f.focus(); }, 40);
   });
+  p.api = api;
+  return p;
 }
 export function closeTopModal() {
   const top = modalStack[modalStack.length - 1];
   if (top && top.closable) { top.close(null); return true; }
-  return false;
+  return !!top;
 }
+export function closeAllModals() { for (const m of [...modalStack]) m.close(null); }
 export function hasModal() { return modalStack.length > 0; }
-export function confirmBox(text, { yes = 'Yes', no = 'Cancel', title = 'Confirm', danger = false } = {}) {
-  return modal({ title, body: el('p', { style: { margin: '6px 0 0', maxWidth: '420px', lineHeight: 1.5 } }, text), actions: [{ label: no, value: false, cls: 'ghost' }, { label: yes, value: true, cls: danger ? 'red' : 'gold' }] });
+export function confirmBox(text, { yes = 'Confirm', no = 'Cancel', title = 'Are you sure?', danger = false } = {}) {
+  return modal({ title, body: el('p', { style: { margin: '4px 0 0', lineHeight: 1.55 } }, text), actions: [{ label: no, value: false, cls: 'ghost' }, { label: yes, value: true, cls: danger ? 'red' : 'gold' }] });
 }
-export function promptBox(text, { value = '', placeholder = '', title = 'Enter', max = 24 } = {}) {
-  const input = el('input.field', { value, placeholder, maxlength: max, style: { width: '100%', marginTop: '10px' } });
+export function alertBox(text, { title = 'Notice', ok = 'OK' } = {}) {
+  return modal({ title, body: typeof text === 'string' ? el('p', { style: { margin: '4px 0 0', lineHeight: 1.55 } }, text) : text, actions: [{ label: ok, value: true, cls: 'gold' }] });
+}
+export function promptBox(text, { value = '', placeholder = '', title = 'Enter a value', max = 40, multiline = false } = {}) {
+  const input = multiline
+    ? el('textarea.field', { placeholder, rows: 5, style: { width: '100%', marginTop: '10px', resize: 'vertical' } })
+    : el('input.field', { value, placeholder, maxlength: max, style: { width: '100%', marginTop: '10px' } });
+  if (multiline) input.value = value;
   const body = el('div', el('p', { style: { margin: 0 } }, text), input);
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); body.closest('.modal').querySelector('.btn.gold').click(); } });
+  if (!multiline) input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); body.closest('.modal').querySelector('.modal-actions .btn.gold').click(); } });
   return modal({ title, body, actions: [{ label: 'Cancel', value: null, cls: 'ghost' }, { label: 'OK', cls: 'gold', onClick: (close) => { close(input.value.trim()); return false; } }] });
 }
 
@@ -108,7 +135,7 @@ export function initTooltips() {
     const t = e.target.closest && e.target.closest('[data-tip]');
     if (t === tipTarget) return;
     hideTip();
-    if (!t || e.pointerType === 'touch') return;
+    if (!t || e.pointerType === 'touch' || !t.dataset.tip) return;
     tipTarget = t;
     tipEl = el('div.tooltip', { html: t.dataset.tip });
     document.body.appendChild(tipEl);
@@ -116,39 +143,48 @@ export function initTooltips() {
   });
   document.addEventListener('pointermove', (e) => { if (tipEl) placeTip(e); });
   document.addEventListener('pointerdown', hideTip);
+  document.addEventListener('focusin', (e) => {
+    const t = e.target.closest && e.target.closest('[data-tip]');
+    if (!t || !t.dataset.tip) return;
+    hideTip();
+    tipTarget = t;
+    tipEl = el('div.tooltip', { html: t.dataset.tip });
+    document.body.appendChild(tipEl);
+    const r = t.getBoundingClientRect();
+    placeTip({ clientX: r.left, clientY: r.bottom });
+  });
+  document.addEventListener('focusout', hideTip);
 }
 function placeTip(e) {
   const r = tipEl.getBoundingClientRect();
   let x = e.clientX + 16;
   let y = e.clientY + 18;
-  if (x + r.width > innerWidth - 8) x = e.clientX - r.width - 12;
-  if (y + r.height > innerHeight - 8) y = e.clientY - r.height - 12;
+  if (x + r.width > innerWidth - 8) x = Math.max(8, e.clientX - r.width - 12);
+  if (y + r.height > innerHeight - 8) y = Math.max(8, e.clientY - r.height - 12);
   tipEl.style.left = x + 'px';
   tipEl.style.top = y + 'px';
 }
 export function hideTip() { if (tipEl) tipEl.remove(); tipEl = null; tipTarget = null; }
 
 // ---------------------------------------------------------------------------
-let current = null;
-export function setScreen(node, { wipe = true } = {}) {
-  hideTip();
-  const app = $('#app');
-  if (current && current.cleanup) try { current.cleanup(); } catch (e) { console.error(e); }
-  if (wipe) {
-    const w = el('div.wipe');
-    document.body.appendChild(w);
-    setTimeout(() => w.remove(), 800);
+// Tabs: returns { node, set(id) }. Calls onChange(id) on selection.
+export function tabs(list, current, onChange, cls = '') {
+  const node = el('div.tabs' + (cls ? '.' + cls : ''), { role: 'tablist' });
+  const btns = {};
+  for (const t of list) {
+    const b = el('button.tab', { role: 'tab', 'aria-selected': String(t.id === current), onclick: () => { if (t.disabled) return; sfx('tab'); set(t.id); onChange(t.id); }, 'data-tip': t.tip || null, disabled: t.disabled }, t.icon ? emoji(t.icon) : null, ' ', t.label, t.badge ? el('span.pill.gold', { style: { marginLeft: '6px' } }, t.badge) : null);
+    if (t.id === current) b.classList.add('on');
+    btns[t.id] = b;
+    node.appendChild(b);
   }
-  clear(app);
-  node.classList.add('screen');
-  app.appendChild(node);
-  current = node;
-  return node;
+  function set(id) { for (const [k, b] of Object.entries(btns)) { b.classList.toggle('on', k === id); b.setAttribute('aria-selected', String(k === id)); } }
+  return { node, set };
 }
 
-// Floating combat text at a screen position
+// Floating text at a screen position
 export function floatText(x, y, text, cls = '') {
   const layer = $('#float-layer');
+  if (!layer) return null;
   const parts = cls.split(' ').filter(Boolean);
   const isNum = parts[0] === 'num';
   const n = document.createElement('div');
@@ -157,8 +193,36 @@ export function floatText(x, y, text, cls = '') {
   n.style.top = y + 'px';
   n.textContent = text;
   layer.appendChild(n);
-  setTimeout(() => n.remove(), 2200);
+  setTimeout(() => n.remove(), 2000);
   return n;
 }
 
-export function fmt(n) { return Number(n).toLocaleString(); }
+export function fmt(n) { return Number(n || 0).toLocaleString('en'); }
+export function pct(x, digits = 0) { return (x * 100).toFixed(digits) + '%'; }
+export function fmtDuration(sec) {
+  sec = Math.max(0, Math.round(sec || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+}
+export function timeAgo(t) {
+  const d = (Date.now() - t) / 1000;
+  if (d < 60) return 'just now';
+  if (d < 3600) return Math.floor(d / 60) + ' min ago';
+  if (d < 86400) return Math.floor(d / 3600) + ' h ago';
+  if (d < 86400 * 30) return Math.floor(d / 86400) + ' d ago';
+  return new Date(t).toLocaleDateString();
+}
+export function untilText(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
+}
+export function plural(n, word, pl = word + 's') { return `${fmt(n)} ${n === 1 ? word : pl}`; }
+export function debounce(fn, ms = 150) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+export function download(name, text, type = 'application/json') {
+  const a = el('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name });
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+}
+export async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); toast('Copied to the clipboard.'); return true; } catch { await promptBox('Copy this text:', { value: text, title: 'Copy', max: 100000 }); return false; }
+}

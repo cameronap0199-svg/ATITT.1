@@ -1,0 +1,178 @@
+// Match hosts. The screen talks to one interface whether the authoritative simulation
+// runs here (LocalHost: offline matches, the engine in the page, computer opponents in
+// a Web Worker) or on the server (RemoteHost: the server simulates, this client only
+// sends commands and receives its authorised view and events, GDD 18.1 / 18.17).
+import { createMatch, Game, viewFor, redactEvents } from '../../../shared/engine.js';
+import { aiCommand } from '../../../shared/ai.js';
+import * as C from '../../../shared/constants.js';
+import * as net from '../net.js';
+
+const SAVE_KEY = 'atitt.match.v1';
+const TIMER_SCALE = { standard: 1, relaxed: 2, off: 0 };
+
+class Emitter {
+  constructor() { this.subs = new Map(); }
+  on(t, f) { if (!this.subs.has(t)) this.subs.set(t, new Set()); this.subs.get(t).add(f); return () => this.subs.get(t).delete(f); }
+  emit(t, ...a) { for (const f of [...(this.subs.get(t) || [])]) try { f(...a); } catch (e) { console.error(e); } }
+}
+
+export class LocalHost extends Emitter {
+  constructor(setup) {
+    super();
+    this.setup = setup;
+    this.me = setup.mySlot == null ? null : setup.mySlot;
+    this.spectator = this.me == null;
+    this.timerScale = setup.tutorial ? 0 : TIMER_SCALE[setup.timers || 'standard'] ?? 1;
+    this.pace = async () => {};
+    this.reqId = 0;
+    this.waiting = new Map();
+    this.deadline = null;
+    this.paused = false;
+    this.local = true;
+  }
+  start(savedState = null) {
+    const S = this.setup;
+    const state = savedState || createMatch({
+      seed: S.seed, format: S.format, rules: S.rules || { fixedSeats: true },
+      players: S.players.map((p) => ({ name: p.name, deck: p.deck, ai: p.ai || null, avatar: p.avatar, title: p.title, banner: p.banner, frame: p.frame, accountId: p.accountId || null })),
+    });
+    this.G = new Game(state);
+    this.startedAt = savedState && S.startedAt ? S.startedAt : Date.now();
+    S.startedAt = this.startedAt;
+    try { this.worker = new Worker(new URL('./aiWorker.js', import.meta.url), { type: 'module' }); this.worker.onmessage = (e) => { const w = this.waiting.get(e.data.id); if (w) { this.waiting.delete(e.data.id); w(e.data.cmd); } }; this.worker.onerror = () => { this.worker = null; }; } catch { this.worker = null; }
+    // Hand the screen the opening state, then let computer seats act.
+    this.G.takeEvents();
+    if (!savedState && !S.tutorial) this.save();
+    queueMicrotask(() => { this.emit('view', this.view()); this.armTimer(); this.pump(); });
+  }
+  destroy() { this.dead = true; clearTimeout(this.timer); if (this.worker) this.worker.terminate(); for (const w of this.waiting.values()) w(null); }
+  view() { return viewFor(this.G.s, this.me == null ? 0 : this.me, this.spectator); }
+  full() { return this.G; }
+  isOver() { return this.G.s.over; }
+  myDecision() { const d = this.G.decision(); return d && !this.spectator && d.p === this.me ? d : null; }
+  decision() { return this.G.decision(); }
+  async act(cmd) {
+    if (this.spectator) return { ok: false, msg: 'Spectators cannot act.' };
+    const d = this.G.decision();
+    if (!d) return { ok: false, msg: 'The match is over.' };
+    if (d.p !== this.me && cmd.t !== 'surrender') return { ok: false, msg: `Waiting for ${this.G.pname(d.p)}.` };
+    const r = this.G.act(this.me, cmd);
+    if (r.ok) { this.flush(); this.armTimer(); this.pump(); }
+    return r;
+  }
+  surrender() { if (this.spectator) return; this.G.act(this.me, { t: 'surrender' }); this.flush(); this.pump(); }
+  flush() {
+    const evs = this.G.takeEvents();
+    if (!evs.length) return;
+    this.emit('events', redactEvents(evs, this.me, this.spectator), this.view());
+    if (evs.some((e) => e.t === 'turn')) this.save();
+    if (this.G.s.over) { this.clearSave(); clearTimeout(this.timer); this.deadline = null; this.emit('over', this.G.s.result); }
+  }
+  async pump() {
+    if (this.pumping || this.dead) return;
+    this.pumping = true;
+    try {
+      while (!this.G.s.over && !this.dead) {
+        const d = this.G.decision();
+        if (!d) break;
+        const P = this.G.s.players[d.p];
+        if (!P.ai) break;
+        while (this.paused && !this.dead) await new Promise((r) => setTimeout(r, 200));
+        await this.pace(d);
+        if (this.dead) return;
+        const cmd = (await this.think(d.p, P.ai)) || { t: d.kind === 'response' ? 'pass' : d.kind === 'retaliate' ? 'retaliate' : 'endTurn', yes: false };
+        const now = this.G.decision();
+        if (!now || now.p !== d.p) continue;
+        let r = this.G.act(d.p, cmd);
+        if (!r.ok) {
+          const fb = d.kind === 'retaliate' ? { t: 'retaliate', yes: false } : d.kind === 'response' ? { t: 'pass' } : cmd.unit && cmd.t !== 'finish' ? { t: 'finish', unit: cmd.unit } : { t: 'endTurn' };
+          r = this.G.act(d.p, fb);
+          if (!r.ok) this.G.act(d.p, d.kind === 'turn' ? { t: 'endTurn' } : { t: 'pass' });
+        }
+        this.flush();
+        this.armTimer();
+      }
+    } finally { this.pumping = false; }
+  }
+  think(p, cfg) {
+    const state = this.G.s;
+    if (!this.worker) return new Promise((r) => setTimeout(() => { let c = null; try { c = aiCommand(state, p, cfg); } catch { c = null; } r(c); }, 0));
+    const id = ++this.reqId;
+    return new Promise((resolve) => {
+      this.waiting.set(id, resolve);
+      this.worker.postMessage({ id, state: JSON.parse(JSON.stringify(state)), p, cfg });
+      setTimeout(() => { if (this.waiting.has(id)) { this.waiting.delete(id); resolve(null); } }, 12000);
+    });
+  }
+  // Response windows: 30 s; turns: 120 s of inactivity (GDD 18.27). Human seat only.
+  armTimer() {
+    clearTimeout(this.timer);
+    this.deadline = null;
+    if (!this.timerScale || this.spectator || this.G.s.over) return;
+    const d = this.G.decision();
+    if (!d || d.p !== this.me) return;
+    const secs = (d.kind === 'turn' ? C.INACTIVITY_SECONDS : C.RESPONSE_SECONDS) * this.timerScale;
+    this.deadline = { kind: d.kind, at: Date.now() + secs * 1000, total: secs };
+    this.timer = setTimeout(() => {
+      const now = this.G.decision();
+      if (!now || now.p !== this.me) return;
+      const cmd = now.kind === 'turn' ? { t: 'timeout' } : now.kind === 'retaliate' ? { t: 'retaliate', yes: false } : { t: 'pass' };
+      this.emit('timeout', now.kind);
+      this.G.act(this.me, cmd);
+      this.flush();
+      this.armTimer();
+      this.pump();
+    }, secs * 1000);
+  }
+  // Save at each turn so an interrupted offline match can be resumed from the Main Menu.
+  save() { if (this.saver) { this.saver(JSON.parse(JSON.stringify({ setup: this.setup, state: this.G.s }))); return; } if (this.setup.noSave || this.spectator || this.setup.tutorial) return; try { localStorage.setItem(SAVE_KEY, JSON.stringify({ setup: this.setup, state: this.G.s, at: Date.now() })); } catch { /* storage full */ } }
+  clearSave() { try { localStorage.removeItem(SAVE_KEY); } catch { /* ignore */ } }
+}
+export function savedMatch() { try { const m = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); return m && m.state && !m.state.over ? m : null; } catch { return null; } }
+export function dropSavedMatch() { try { localStorage.removeItem(SAVE_KEY); } catch { /* ignore */ } }
+
+// ---------------------------------------------------------------------------
+// Server-simulated match. The server sends this seat's authorised view with each batch.
+// ---------------------------------------------------------------------------
+export class RemoteHost extends Emitter {
+  constructor({ matchId, seat, mode, eligible }) {
+    super();
+    this.matchId = matchId;
+    this.me = seat;
+    this.spectator = seat == null;
+    this.setup = { mode: mode || 'quick', eligible: !!eligible, remote: true };
+    this.local = false;
+    this.deadline = null;
+    this.pace = async () => {};
+    this.V = null;
+  }
+  start() {
+    this.offs = [
+      net.on('match.state', (m) => { if (m.matchId !== this.matchId) return; this.apply(m); this.emit('view', m.view); }),
+      net.on('match.events', (m) => { if (m.matchId !== this.matchId) return; this.apply(m); this.emit('events', m.events, m.view); if (m.view.over) this.emit('over', m.view.result, m.summary); }),
+      net.on('match.summary', (m) => { if (m.matchId === this.matchId) this.emit('summary', m.summary); }),
+      net.on('match.out', (m) => { if (m.matchId === this.matchId) this.emit('out', m.summary); }),
+      net.on('reconnected', () => net.send({ t: 'match.resume', matchId: this.matchId })),
+      net.on('disconnected', () => this.emit('connection', false)),
+    ];
+    net.send({ t: 'match.resume', matchId: this.matchId });
+  }
+  apply(m) {
+    this.V = m.view;
+    this.G = new Game(m.view);
+    this.deadline = m.deadline ? { kind: m.deadline.kind, at: Date.now() + m.deadline.ms, total: m.deadline.total } : null;
+  }
+  destroy() { for (const f of this.offs || []) f(); net.send({ t: 'match.leave', matchId: this.matchId }); }
+  view() { return this.V; }
+  full() { return null; }
+  isOver() { return !!(this.V && this.V.over); }
+  decision() { return this.G ? this.G.decision() : null; }
+  myDecision() { const d = this.decision(); return d && d.p === this.me ? d : null; }
+  async act(cmd) {
+    const id = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    try { const r = await net.request({ t: 'act', matchId: this.matchId, cmd: { ...cmd, id } }, 'act.result', 8000); return r.res; } catch (e) { return { ok: false, msg: e.message }; }
+  }
+  surrender() { net.send({ t: 'act', matchId: this.matchId, cmd: { t: 'surrender' } }); }
+  save() {}
+  clearSave() {}
+}

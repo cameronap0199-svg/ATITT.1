@@ -1,85 +1,261 @@
-# 🌳 KNOTWOOD — Tactical Card Battle
+# A Tear in the Trinity
 
-An anime-flavoured, early-2000s-JRPG-styled **tactical trading card game** built from the *Phase 1 – Core Game Rules* and *Phase 2 – Card Framework* design documents (Set 1: **Knotwood Forest**).
+A tactical trading card game set in Knotwood Forest. Two to four players claim Lanes on a plus-shaped battlefield by playing Zones, build Structures on those Zones, and summon Identities through the Structures. Identities then move and fight on a tile grid. The last side with anything left on the battlefield wins.
 
-* **Battle AI bots** — a 10-stage Adventure ladder of rivals with scaling difficulty, plus Free Battle at any difficulty (1–10) in **1v1, 2v2 (with a bot ally) or Free-for-All for 3–4 players**.
-* **Play online** — Quick Match duels, or private 4-letter rooms for any format (1v1 / 2v2 / FFA up to 4) where bots fill empty seats; turn timers, reconnection and emotes.
-* **Collect** — earn Acorns every match, buy booster packs in the shop and open them in a pack-opening ceremony with rarity reveals.
-* **Build decks** — a Deck Workshop with filters, mana curve, validation and Auto-Fill. You start with a 60-card beginner deck.
-* **The full Set 1** — all **280 cards** in the exact type / class / rarity distribution of the design doc, all **75 Class + Archetype shared abilities**, 8 Factions, 15 Archetypes and 7 rarity frames (Base leather → Infinite holo).
+This build follows the Master Game Design Document v0.30. It includes:
 
-No build step and no art assets: everything, including card art, frames, particles, music and sound effects, is generated procedurally in the browser.
+- the complete rules engine and all 280 cards of the first set, Knotwood Forest
+- computer opponents, matchmaking, packs, decks and progression
+- the Radio, with music, audiobooks and a podcast
+- an optional server for playing online
 
----
+The art, music, stories and numbers are placeholders, made to be replaced; see [Replacing placeholder content](#replacing-placeholder-content). The rules as built are written up in [docs/RULES.md](docs/RULES.md).
 
 ## Quick start
 
+You need Node.js 18 or later.
+
 ```bash
 npm install
-npm start
-# open http://localhost:8080
 ```
-
-* Single-player modes (Adventure, Free Battle, Shop, Collection, Decks) run entirely in the browser. You can also host the repo root on any static host, such as GitHub Pages.
-* **Online play** needs the Node server (`npm start`). Open two browser tabs to try online play against yourself. To point a static-hosted client at a remote server, set *Settings → Online server* (e.g. `wss://your-host/ws`).
-* Environment variables: `PORT` (default `8080`), `TURN_SECONDS` (default `100`).
-
-### Tests & simulations
 
 ```bash
-npm test                    # engine, card set, booster odds and AI tests
-npm run sim -- 10 5 5       # 10 headless AI-vs-AI duels at difficulty 5 vs 5
-npm run sim -- 4 6 6 ffa4   # ...or any format: 1v1, 2v2, ffa3, ffa4
-node tests/stress.js 30     # 30 games across difficulties and formats
+npm start
 ```
 
----
+Then open http://localhost:8080. The game server serves the page and handles online play.
 
-## How the game plays
+The game itself runs entirely in the browser, so you can play offline without the game server. Serve the folder from any static web server; browsers don't load the game's modules from a `file://` address. For example:
 
-The core rules follow *Phase 1 – Core Game Rules*; the cards follow *Phase 2 – Card Framework*. The full reference is in [`docs/RULES.md`](docs/RULES.md) and in-game under **How to Play**.
+```bash
+python3 -m http.server 8000
+```
 
-* **Board:** a square 39×39 battlefield. Each player owns one side with **three adjacent Home Lanes** (5×12 tiles); the centre (and any empty side) is **the Void**. Your side is always drawn at the bottom.
-* **Win:** eliminate everyone else. You stay in while you control at least one Structure **or** one Identity. Teams win together in 2v2.
-* **Turn:** Draw up to 7 → Zone → Build → Summon → Equipment → Movement & Combat → End (discard any cards you don't want). There is no mana: phases, housing and your hand are the limits.
-* **Territory:** Zones claim Lanes, Structures (one per Lane) house and summon Identities into their Lane. Destroy an enemy Structure; if its owner doesn't rebuild on their next turn, an Identity of yours in that Lane lets you **capture** it with your own Zone.
-* **Combat:** each Identity moves once (up to AP), then attacks for SP within RP at **2 MP per attack** and uses abilities while MP lasts. Defenders **retaliate** by paying the same MP. MP refills at the start of your turn, but **BP damage stays** until healed.
-* **Responses:** ⚡ Response cards and Consumables can interrupt; every player gets a chance in turn order and the newest item resolves first.
+Then open http://localhost:8000.
 
-### Controls
+Progress is saved in the browser (local storage). To move it to another browser, use Settings → Account & Social → Export account, then Import account.
 
-| Action | Input |
-| --- | --- |
-| Select / move / attack | Left-click Identity → blue tile / red-ringed enemy |
-| Play a card | Click it then a glowing target, or drag it onto the board |
-| Inspect | Right-click anything |
-| End turn / pass | `Space` |
-| Next ready Identity | `Tab` |
-| Undo move | `Z` |
-| Whole battlefield / home view | `V` / `C` |
-| Camera | Drag / right-drag pan · wheel zoom · middle-drag or `Q`/`E` rotate · `R`/`F` tilt |
+## What's in the game
 
----
+### Matches
+
+- **Three formats:** 1v1, 2v2 (teammates sit on opposite arms) and four-player Free-for-All.
+- **The rules:** the full GDD Section 18 rules on a 39 × 39 plus-shaped battlefield. That covers the eight-phase turn, Zone capture with rebuilding protection, automatic housing, simultaneous retaliation, a response stack, elimination and draws, opening protection, and the 30-second response and 120-second inactivity timers.
+- **On the battlefield:** a 2D view with zoom and pan, previews of moves, ranges and expected damage, floating damage numbers, a match log, and prompts for responses and retaliation.
+- **Saving and leaving:** a match in progress is saved; resume or abandon it from Home. If you're knocked out of a 2v2 or Free-for-All, you can keep watching or skip to the result.
+
+### Ways to play
+
+- **Guided introduction:** a real 1v1 with your own starter deck. A coach explains each step at the moment it becomes legal, and you take every action yourself.
+- **Quick Play and Competitive:** Competitive has a ranked ladder from Bronze to Champion. Offline, computer opponents fill the match after a short search, and the game tells you before that happens. With a game server connected, it looks for human opponents first.
+- **Custom Games:**
+  - Create a lobby: pick the format, who goes first and the timer, and fill seats with friends or computer opponents.
+  - Browse public lobbies, or join one by code.
+- **Practice:** play computer opponents at five difficulties with five practice decks. Practice gives no rewards.
+- **Spectate:** watch computer opponents play a whole match with every hand hidden.
+
+### Cards
+
+There are 280 cards in Knotwood Forest, plus 7 tokens:
+
+| Type | Count |
+|------|------:|
+| Identity | 85 |
+| Zone | 35 |
+| Structure | 35 |
+| Equipment | 35 |
+| Consumable | 25 |
+| Action | 40 |
+| Event | 25 |
+
+- **Rarities:** seven, Base, Bronze, Silver, Gold, Crystal, Void and Infinite.
+- **Factions:** eight.
+- **Archetypes:** fifteen.
+- **Classes:** five per card type.
+
+Each card has stats, abilities written in a shared effect language, flavour text, and lore for Identities.
+
+### Collection and progression
+
+- **Booster packs:** each holds 9 core cards, 2 flex and 1 wildcard, with foil and colour variants. There are Standard, Themed and Collector packs, plus a starter deck bundle.
+- **Deck builder:**
+  - Decks hold 60 to 120 cards, with at most 3 copies of a card.
+  - It checks legality and warns about opening risk.
+  - It shows sample opening hands and can fill a deck for you.
+- **Codex:** every card, with its stats, lore, level and mastery.
+- **Progression:** player levels, daily, weekly and seasonal quests, 56 Awards, Faction mastery tracks and a Mailbox for rewards.
+- **74 unlockables:** 20 portraits, 10 banners, 7 card backs, 8 frames, 14 titles, 5 battlefields, 4 menu backgrounds and 6 emotes.
+- **Currency:** Glimmer is earned by playing; Tearstones are the scarce premium currency. Nothing here costs real money.
+- **Recycling:** extra copies can be recycled for Glimmer. Copies of Gold rarity or higher are protected (favorited) when you get them.
+
+### The Radio
+
+The Radio plays on every screen, including during matches.
+
+- **Music:** 5 albums (30 tracks) and 3 singles, performed live in the browser by a small synthesizer.
+- **Spoken content:** 5 audiobooks and 6 podcast episodes, read aloud by the browser's speech voice. Each has a full transcript and read-along.
+- **Unlocking:** some content is free. The rest unlocks through levels, quests or the shop, and you can preview it first.
+
+### Online play (optional)
+
+With the game server running and connected (Settings → Account & Social):
+
+- **Friends:**
+  - Add friends by friend code.
+  - See who's online and what they're doing.
+  - Send direct messages, block players, and challenge or invite friends.
+- **Matchmaking:**
+  - Quick Play and Competitive use rating windows.
+  - A Match Found prompt lets you accept or decline.
+  - Computer fill only happens when you allow it.
+- **Server matches:** lobbies run on the server, and so does every online match. The server keeps the authoritative copy of the engine, so each player only receives what they are allowed to see.
+- **Reconnecting:** after a dropped connection you rejoin your match.
+
+### Settings
+
+There are eight groups: General, Gameplay, Interface, Graphics, Audio, Controls, Accessibility, and Account & Social.
+
+- **Audio:** eight volume channels.
+- **Accessibility:** reduced motion, reduced flashing, high contrast, patterns as well as colours, and a speed setting for spoken Radio.
+
+Settings has a search box, and you can reset one group or all of them.
+
+## Controls
+
+| Key | Action |
+|-----|--------|
+| Esc | Close the top window, cancel a selection or go back |
+| E | End turn |
+| Space | Pass a response window |
+| F | Fit the battlefield to the screen |
+| L | Show or hide the match log |
+| + / − | Zoom |
+| Arrow keys | Move the camera |
+| Alt+M | Play or pause the Radio |
+
+The mouse does everything else:
+- Select a card or Identity to see what it can do.
+- Click a highlighted tile or target to act.
+- Use the wheel to zoom and drag to pan.
+
+## Running the server
+
+```bash
+npm start
+```
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `PORT` | 8080 | HTTP and WebSocket port |
+| `HOST` | 0.0.0.0 | Interface to listen on |
+| `AI_FILL_SECONDS` | 20 | Seconds in the queue before computer opponents may complete a match (only for players who allowed it) |
+| `ACCEPT_SECONDS` | 15 | Time to accept a found match |
+| `AI_DELAY_MS` | 650 | Pause between computer actions, so people can follow them |
+| `QUIET` | unset | Set it to silence the server log |
+
+`npm run dev` restarts the server whenever its files change. `GET /health` reports how many players are online and how many matches, lobbies and queued players there are.
+
+The server only serves `index.html`, `favicon.svg`, `client/` and `shared/`. It supports byte ranges, so recorded audio can seek.
+
+## Tests and tools
+
+```bash
+npm test
+```
+
+This runs 41 tests:
+- the rules engine
+- cards
+- computer opponents
+- packs
+- progression
+- the server, over real WebSockets
+
+The engine tests take about a minute.
+
+```bash
+npm run sim -- 20 1v1 0.8 0.3
+```
+
+This plays computer-versus-computer matches with no screen and reports:
+- match length
+- seat bias
+- whether the stronger setting wins
+- decision time
+
+The arguments are: matches, format, skill A, skill B, and an optional `--mirror` flag.
+
+```bash
+npm run fuzz -- 30 1
+```
+
+This plays random legal commands in all three formats and checks the engine's invariants after every one. The arguments are matches and seed.
 
 ## Project layout
 
 ```
-index.html              entry page
-client/css/             base (JRPG windows), cards (rarity frames), screens, battle (3D board)
-client/js/main.js       boot, title, onboarding
-client/js/screens/      hub, ladder, shop + pack opening, collection, deck builder, online lobby, rules, settings
-client/js/battle/       battle view & animations, 3D board + camera, match controllers, AI web worker
-client/js/cardView.js   card rendering + procedural art
-client/js/audio.js      synthesized SFX + chiptune sequencer
-client/js/fx.js         particle effects
-shared/constants.js     all tuning numbers (board geometry, formats, phases, ISB, caps…)
-shared/cards.js         the 280-card set, 75 shared abilities, tokens
-shared/engine.js        rules engine (deterministic JSON state, N players & teams, phases, response sequence)
-shared/ai.js            AI planner with difficulty profiles
-shared/packs.js         booster generation (affinity, slot rarities, wildcard, duplicates)
-shared/decks.js         deck rules, beginner deck, rival ladder & deck generator
-server/server.js        static server + WebSocket matchmaking & rooms (authoritative engine, server-side bots)
-tests/                  node:test suites + simulations
+index.html              the page; loads client/js/main.js
+client/
+  css/                  styles (base, screens, cards, battle)
+  js/
+    main.js             start-up, routing, global keys
+    router.js shell.js  screens, top bar, navigation guards
+    store.js            account and settings (local storage)
+    ui.js cardView.js   interface helpers, card rendering and inspection
+    art.js              generated placeholder art for cards, backs and banners
+    sfx.js              audio mixer and synthesized sound effects
+    net.js              connection to the game server
+    social.js           friends, presence, messages, invitations
+    matchmaking.js      queues, Match Found, computer fill
+    deckPicker.js       deck selection
+    battle/             match screen, renderer, local/remote hosts, AI worker, tutorial
+    radio/              Radio playback engine and the dock
+    screens/            title, home, play, lobby, decks, builder, shop, codex,
+                        profile, mailbox, friends, radio, results, settings
+shared/                 used by both the browser and the server
+  constants.js          rules numbers, formats, card framework, currencies
+  engine.js             the authoritative rules engine
+  board.js              battlefield geometry, movement and pathfinding
+  effects.js            the effect language cards are written in
+  cards/                the 280 cards, tokens, shared Class/Archetype abilities, art map
+  ai.js                 computer opponent policy
+  opponents.js          difficulty director and opponent generator
+  decks.js              deck rules, starter and practice decks, opening risk
+  packs.js              booster generation
+  progression.js        XP, quests, Awards, unlockables, economy, ratings
+  radio.js              the Radio catalog (tracks, albums, audiobooks, podcast)
+  tutorial.js           data for the introduction scenario
+  rng.js                seeded randomness
+server/server.js        static files, identity, friends, lobbies, matchmaking, matches
+tests/                  node:test suites, simulate.js and fuzz.js
+docs/RULES.md           the rules reference
 ```
 
-The profile (collection, decks, Acorns) is saved in your browser's `localStorage`. You can export or import it from Settings.
+## Replacing placeholder content
+
+Everything below is data or a single file, so you can replace it without touching the engine. Run `npm test` after changing cards; it checks the whole set.
+
+| To replace | Edit |
+|------------|------|
+| Cards (names, stats, abilities, text) | `shared/cards/<type>.js`. Each file starts with a legend of its fields. Card IDs (KF-001 to KF-280) follow file order. |
+| Card stat formulas | The stat framework in `shared/constants.js`: stat budget, Class weights, scales and Housing |
+| Card art | `shared/cards/art.js`: map a card ID to an image path or URL. Unmapped cards keep their generated art. |
+| Music | `shared/radio.js`: give a track `src` (audio file path or URL) and `duration` (seconds) to use a recording instead of the synthesizer |
+| Audiobooks and podcast | Their text is in `shared/radio.js` |
+| Rules numbers (hand size, costs, timers, deck limits) | `shared/constants.js` |
+| Currency names, prices, rewards, XP, quests, Awards, unlockables | `shared/constants.js` (`CURRENCY`) and `shared/progression.js` |
+| Starter deck and practice decks | `shared/decks.js` |
+| Computer opponent names, portraits and difficulty | `shared/opponents.js` |
+| Introduction script | `client/js/battle/tutorial.js` and `shared/tutorial.js` |
+| Sound effects | `client/js/sfx.js` |
+| Battlefield look | `client/js/battle/render.js`. Identities are drawn as standees showing their card emoji. |
+
+Files you add under `client/` (for example `client/img/` or `client/audio/`) are served by the game server. Recorded audio from another site needs that site to allow cross-origin requests.
+
+## Known limitations
+
+- **The server keeps everything in memory.** Restarting it clears accounts, friendships, lobbies and matches in progress. Accounts and collections live in each player's browser. The server checks that a deck is legal, but it can't check that the player owns the cards. Matches themselves are always simulated on the server.
+- **Not built yet:** voice chat, parties, replays, the internal Card Editor, and real purchases. Settings marks where voice chat will go.
+- **Spoken Radio** depends on the voices the browser and operating system provide. When there is no voice, the transcript advances on a timer instead.
+- **Onboarding order:** GDD 19.1 step 2 says to highlight the Shop, but step 3 claims the starter deck from the Mailbox. The build follows Appendix A.1.2 (Mailbox → Decks → Play).
+- **The starter deck** follows the GDD's starter template, which fails to place both a Zone and a Structure by the end of your second turn in about 17% of openings. The deck builder shows this warning for it, as the rules allow; no deck ratios are enforced.

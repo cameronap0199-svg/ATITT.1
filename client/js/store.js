@@ -1,0 +1,373 @@
+// Local account and settings persistence. The shared progression module owns every
+// rule; this file only loads, migrates, saves and notifies. (In a production build the
+// server would hold the authoritative account; see docs/ARCHITECTURE.md.)
+import * as PG from '../../shared/progression.js';
+import * as C from '../../shared/constants.js';
+import { starterDeck, deckSize, deckTypeCounts, practiceDeck, PRACTICE_DECKS, validateDeck } from '../../shared/decks.js';
+import { openBooster } from '../../shared/packs.js';
+import { getCard, allCards } from '../../shared/cards/index.js';
+import { makeRng, hashString } from '../../shared/rng.js';
+import { setVolumes, setMuted } from './sfx.js';
+
+const AKEY = 'atitt.account.v1';
+const SKEY = 'atitt.settings.v1';
+const subs = new Set();
+let A = null;
+let S = null;
+let saveTimer = null;
+
+export const DEFAULT_SETTINGS = {
+  general: { name: '', confirmQuit: true, startScreen: 'home' },
+  gameplay: { autoPass: true, endTurnWarning: true, confirmMove: false, showHints: true, aiSpeed: 1, damagePreview: true, eventFollow: false, responseTimer: true, nextIdentity: true },
+  interface: { textScale: 1, uiScale: 1, showCoords: false, compactHand: false, showLogTimes: false, cardTilt: true },
+  graphics: { quality: 'high', particles: true, shake: true, ambientBg: true, fps: 60 },
+  audio: { master: 0.8, music: 0.55, audiobooks: 0.9, podcast: 0.9, effects: 0.7, interface: 0.55, ambience: 0.4, announcer: 0.7, muted: false, duck: true, pauseSpokenInMatch: false, radioAutoplay: true, crossfade: false },
+  accessibility: { reducedMotion: false, flashReduction: false, highContrast: false, colorPatterns: true, speechRate: 1, captions: true },
+  controls: { edgePan: false, invertZoom: false, panSpeed: 1 },
+  social: { aiFill: null, humanOnly: false, listeningStatus: true, friendRequests: 'everyone', server: '', autoConnect: false, activityVisible: true },
+};
+
+// ---------------------------------------------------------------------------
+export function loadAll() {
+  try { S = JSON.parse(localStorage.getItem(SKEY) || 'null'); } catch { S = null; }
+  S = mergeDeep(structuredClone(DEFAULT_SETTINGS), S || {});
+  try { A = JSON.parse(localStorage.getItem(AKEY) || 'null'); } catch { A = null; }
+  if (!A || !A.v) A = PG.newAccount({ name: 'Wanderer' });
+  migrate(A);
+  PG.refreshQuests(A);
+  applySettings();
+  saveNow();
+  return A;
+}
+function mergeDeep(base, over) {
+  for (const [k, v] of Object.entries(over || {})) {
+    if (v && typeof v === 'object' && !Array.isArray(v) && base[k] && typeof base[k] === 'object') mergeDeep(base[k], v);
+    else base[k] = v;
+  }
+  return base;
+}
+function migrate(a) {
+  a.inventory = a.inventory || { packs: {} };
+  a.inventory.packs = a.inventory.packs || {};
+  a.redeemed = a.redeemed || [];
+  a.purchases = a.purchases || [];
+  a.seenCards = a.seenCards || {};
+  a.newCards = a.newCards || {};
+  a.affiliation = a.affiliation || { identity: null, faction: null, region: 'Knotwood Forest' };
+  a.codexRecent = a.codexRecent || [];
+  a.cosmeticFavs = a.cosmeticFavs || [];
+  a.friends = a.friends || []; a.requests = a.requests || []; a.blocked = a.blocked || []; a.recentPlayers = a.recentPlayers || [];
+  a.messages = a.messages || {}; a.unreadDm = a.unreadDm || {}; a.presence = a.presence || 'online';
+  a.tracked = a.tracked || [];
+  a.equipped.showcase = a.equipped.showcase || [];
+  a.equipped.emotes = a.equipped.emotes || [];
+  a.favorites = a.favorites || [];
+  a.onboarding = a.onboarding || { stage: 'welcome', starterClaimed: false, tutorialDone: false };
+  a.lastFormat = a.lastFormat || '1v1';
+  a.preferredFormats = a.preferredFormats || ['1v1'];
+  a.tutorial = a.tutorial || null;
+  a.questSwaps = a.questSwaps || {};
+  a.radio = a.radio || { owned: [], progress: {}, favorites: [], playlists: [], listened: [], recent: [], follow: true };
+  a.radio.bookmarks = a.radio.bookmarks || {};
+  a.radio.queue = a.radio.queue || [];
+  a.deletedDecks = (a.deletedDecks || []).filter((d) => Date.now() - d.deleted < 7 * 864e5);
+  a.friendCode = a.friendCode || ('KW-' + (hashString(a.id) % 1e6).toString().padStart(6, '0'));
+  for (const d of a.decks) { d.favorite = !!d.favorite; d.stats = d.stats || { matches: 0, wins: 0 }; d.versions = d.versions || []; }
+}
+
+export const acct = () => A;
+export const settings = () => S;
+export function on(fn) { subs.add(fn); return () => subs.delete(fn); }
+function emit(what) { for (const f of [...subs]) try { f(what); } catch (e) { console.error(e); } }
+export function save(what = 'account') {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(saveNow, 120);
+  emit(what);
+}
+export function saveNow() {
+  clearTimeout(saveTimer);
+  try { localStorage.setItem(AKEY, JSON.stringify(A)); localStorage.setItem(SKEY, JSON.stringify(S)); } catch (e) { console.warn('Could not save', e); }
+}
+window.addEventListener('beforeunload', saveNow);
+// Mutate the account and persist. fn(acct) -> result
+export function mutate(fn, what = 'account') { const r = fn(A); save(what); return r; }
+
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+export function setSetting(group, key, value) {
+  S[group][key] = value;
+  applySettings();
+  save('settings');
+}
+export function applySettings() {
+  const b = document.body;
+  if (!b) return;
+  const a11y = S.accessibility;
+  b.classList.toggle('reduced-motion', !!a11y.reducedMotion);
+  b.classList.toggle('high-contrast', !!a11y.highContrast);
+  b.classList.toggle('flash-safe', !!a11y.flashReduction);
+  b.classList.toggle('patterns', !!a11y.colorPatterns);
+  document.documentElement.style.setProperty('--text-scale', S.interface.textScale);
+  document.documentElement.style.setProperty('--ui-scale', S.interface.uiScale);
+  const au = S.audio;
+  setVolumes({ master: au.master, music: au.music, audiobooks: au.audiobooks, podcast: au.podcast, effects: au.effects, interface: au.interface, ambience: au.ambience, announcer: au.announcer });
+  setMuted(au.muted);
+}
+export function resetSettings() { S = structuredClone(DEFAULT_SETTINGS); applySettings(); save('settings'); }
+
+// ---------------------------------------------------------------------------
+// Account-level helpers
+// ---------------------------------------------------------------------------
+export function rename(name) {
+  name = String(name || '').trim().slice(0, 20);
+  if (name.length < 2) return false;
+  mutate((a) => { a.name = name; });
+  return true;
+}
+export function exportAccount() { return JSON.stringify({ app: 'atitt', v: 1, account: A, settings: S }); }
+export function importAccount(json) {
+  const o = JSON.parse(json);
+  if (!o || !o.account || !o.account.v) throw new Error('That file is not an account export.');
+  A = o.account; migrate(A);
+  if (o.settings) S = mergeDeep(structuredClone(DEFAULT_SETTINGS), o.settings);
+  applySettings(); saveNow(); emit('account');
+}
+export function resetAccount() {
+  A = PG.newAccount({ name: 'Wanderer' });
+  migrate(A);
+  saveNow(); emit('account');
+}
+
+// Collection additions keep Gold+ copies protected on acquisition (GDD 13.6.1).
+export function grantCards(list, lines = []) {
+  for (const c of list) {
+    const before = PG.owned(A, c.id);
+    const everOwned = !!A.collection[c.id];
+    PG.addCard(A, c.id, c.n || 1, c.variant || 0, !!c.foil, null);
+    const e = A.collection[c.id];
+    const card = getCard(c.id);
+    if (C.RARITY_RANK[card.rarity] >= C.RARITY_RANK[C.PROTECTED_RARITY]) e.protect = Math.min(e.n, C.COPY_LIMIT);
+    if (!everOwned) A.newCards[c.id] = Date.now();
+    if (before === 0) lines.push(card.name);
+  }
+  PG.checkAwards(A);
+  return lines;
+}
+export function markSeen(id) { if (A.newCards[id]) { delete A.newCards[id]; save(); } }
+export function markAllSeen() { A.newCards = {}; save(); }
+export function discoveryState(id) { return A.collection[id] ? 'obtained' : A.discoveries[id] ? 'encountered' : 'undiscovered'; }
+// Record public encounters (GDD 9.13). Returns the ids that are genuinely new.
+export function recordEncounters(ids) {
+  const fresh = [];
+  for (const id of new Set(ids)) {
+    if (!getCard(id) || getCard(id).token || A.collection[id]) continue; // owned cards are already fully unlocked
+    if (!A.discoveries[id]) { A.discoveries[id] = Date.now(); fresh.push(id); }
+  }
+  if (fresh.length) save();
+  return fresh;
+}
+
+// ---------------------------------------------------------------------------
+// Starter deck (GDD 19.3): one permanent grant claimed through the Mailbox.
+// ---------------------------------------------------------------------------
+export function claimStarter(mailId) {
+  if (A.onboarding.starterClaimed) {
+    const m = A.mailbox.find((x) => x.id === mailId);
+    if (m) { m.claimed = true; m.read = true; }
+    save();
+    return null;
+  }
+  const seed = hashString(A.id + ':starter');
+  const cards = starterDeck(seed);
+  const lines = [];
+  grantCards(Object.entries(cards).map(([id, n]) => ({ id, n })), lines);
+  const deck = newDeckRecord('Starter Deck', cards, { cover: coverFor(cards), starter: true });
+  A.decks.unshift(deck);
+  A.activeDeck = deck.id;
+  A.onboarding.starterClaimed = true;
+  if (A.onboarding.stage === 'welcome') A.onboarding.stage = 'claimed';
+  const m = A.mailbox.find((x) => x.id === mailId) || A.mailbox.find((x) => x.rewards.some((r) => r.kind === 'starter'));
+  if (m) { m.claimed = true; m.read = true; }
+  PG.checkAwards(A);
+  save();
+  return deck;
+}
+
+// ---------------------------------------------------------------------------
+// Decks
+// ---------------------------------------------------------------------------
+export function newDeckRecord(name, cards = {}, extra = {}) {
+  return { id: 'deck-' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36), name, cards: { ...cards }, cover: extra.cover || null, favorite: false, created: Date.now(), updated: Date.now(), stats: { matches: 0, wins: 0 }, versions: [], notes: '', ...extra };
+}
+export function coverFor(cards) {
+  const ids = Object.keys(cards).map(getCard).filter((c) => c && c.type === 'Identity');
+  ids.sort((a, b) => C.RARITY_RANK[b.rarity] - C.RARITY_RANK[a.rarity] || (cards[b.id] - cards[a.id]));
+  return ids[0] ? ids[0].id : null;
+}
+export function getDeck(id) { return A.decks.find((d) => d.id === id) || null; }
+export const deckById = getDeck;
+export function saveDeck(deck) {
+  const i = A.decks.findIndex((d) => d.id === deck.id);
+  deck.updated = Date.now();
+  if (i >= 0) {
+    const prev = A.decks[i];
+    if (JSON.stringify(prev.cards) !== JSON.stringify(deck.cards)) {
+      deck.versions = [{ at: prev.updated, cards: prev.cards, name: prev.name }, ...(prev.versions || [])].slice(0, 8);
+    }
+    A.decks[i] = deck;
+  } else A.decks.unshift(deck);
+  if (!deck.cover) deck.cover = coverFor(deck.cards);
+  save();
+  return deck;
+}
+// Deletion keeps a 7-day recovery period (GDD 7.2).
+export function deleteDeck(id) {
+  const d = getDeck(id);
+  if (!d) return;
+  A.decks = A.decks.filter((x) => x.id !== id);
+  A.deletedDecks.unshift({ ...d, deleted: Date.now() });
+  if (A.activeDeck === id) A.activeDeck = A.decks[0] ? A.decks[0].id : null;
+  save();
+}
+export function restoreDeck(id) {
+  const d = A.deletedDecks.find((x) => x.id === id);
+  if (!d) return null;
+  A.deletedDecks = A.deletedDecks.filter((x) => x.id !== id);
+  delete d.deleted;
+  A.decks.unshift(d);
+  save();
+  return d;
+}
+export function deckLegal(deck) { return validateDeck(deck.cards, A.collection); }
+export function playableDecks() { return A.decks.filter((d) => deckLegal(d).ok); }
+export function setActiveDeck(id) { A.activeDeck = id; save(); }
+export function activeDeck() { return getDeck(A.activeDeck) || A.decks[0] || null; }
+export function encodeDeck(deck) {
+  const body = Object.entries(deck.cards).filter(([, n]) => n > 0).map(([id, n]) => `${id.replace('KF-', '')}x${n}`).join('.');
+  return `ATITT1:${encodeURIComponent(deck.name)}:${body}`;
+}
+export function decodeDeck(code) {
+  const m = /^ATITT1:([^:]*):([\d.x]+)$/.exec(String(code || '').trim());
+  if (!m) throw new Error('That is not a deck code.');
+  const cards = {};
+  for (const part of m[2].split('.')) {
+    const [num, n] = part.split('x');
+    const id = 'KF-' + num.padStart(3, '0');
+    if (!getCard(id)) throw new Error('Unknown card ' + id);
+    cards[id] = Math.min(C.COPY_LIMIT, (cards[id] || 0) + Number(n || 1));
+  }
+  return { name: decodeURIComponent(m[1] || 'Imported Deck').slice(0, 30), cards };
+}
+
+// ---------------------------------------------------------------------------
+// Shop (GDD 8). Every purchase is a single transaction applied once.
+// ---------------------------------------------------------------------------
+export const PACKS = {
+  standard: { id: 'standard', name: 'Knotwood Forest Booster', icon: '🌳', price: PG.PRICES.standardPack, desc: 'Twelve cards: three Identities, one of each other card type, two Flex slots and a final Gold-or-higher Wildcard.', css: 'linear-gradient(160deg,#1e4a30,#0f2418 60%,#d8b25a)' },
+  themed: { id: 'themed', name: 'Themed Booster', icon: '🪶', price: PG.PRICES.themedPack, desc: 'A standard booster whose Identity slots favour one Faction. Faction products never restrict deck construction.', css: 'linear-gradient(160deg,#3b2a5e,#1a1433 60%,#b48cff)', themed: true },
+  collector: { id: 'collector', name: 'Collector Booster', icon: '💎', price: PG.PRICES.collectorPack, desc: 'Every card arrives in a foil treatment with a collector palette. Mechanics and odds are those of a standard booster.', css: 'linear-gradient(160deg,#0f2d3d,#06131a 55%,#6fe3ff)' },
+};
+export function packKey(kind, faction) { return kind === 'themed' ? 'themed:' + (faction || C.FACTIONS[0]) : kind; }
+export function packLabel(key) { const [kind, f] = key.split(':'); return f ? `${PACKS[kind].name} · ${f}` : PACKS[kind].name; }
+export function buyPack(kind, faction, n = 1) {
+  const p = PACKS[kind];
+  const price = { lesser: (p.price.lesser || 0) * n, primary: (p.price.primary || 0) * n };
+  if (!PG.pay(A, price)) return false;
+  const key = packKey(kind, faction);
+  A.inventory.packs[key] = (A.inventory.packs[key] || 0) + n;
+  A.purchases.unshift({ at: Date.now(), what: `${n} × ${packLabel(key)}`, price });
+  save();
+  return true;
+}
+export function openPack(key) {
+  if (!A.inventory.packs[key]) return null;
+  const [kind, faction] = key.split(':');
+  A.seq = (A.seq || 0) + 1;
+  const rand = makeRng(hashString(`${A.id}:pack:${A.seq}:${Date.now()}`));
+  const opts = {};
+  if (faction) opts.profile = { classes: [0, 1, 2, 3, 4].sort(() => rand() - 0.5).slice(0, 3), factions: [faction, faction, faction] };
+  let { cards } = openBooster(rand, opts);
+  if (faction) {
+    // Themed: Identity slots are re-drawn from the Faction when one exists at that rarity.
+    cards = cards.map((c) => {
+      if (c.type !== 'Identity' || getCard(c.id).faction === faction) return c;
+      const pool = allCards().filter((x) => x.type === 'Identity' && x.faction === faction && x.rarity === c.rarity);
+      if (!pool.length) return c;
+      const pick = pool[Math.floor(rand() * pool.length)];
+      return { ...c, id: pick.id };
+    });
+  }
+  if (kind === 'collector') cards = cards.map((c) => ({ ...c, foil: true, collector: true }));
+  A.inventory.packs[key]--;
+  if (!A.inventory.packs[key]) delete A.inventory.packs[key];
+  const before = new Set(Object.keys(A.collection));
+  grantCards(cards.map((c) => ({ id: c.id, n: 1, variant: c.variant, foil: c.foil })));
+  const pulls = cards.map((c) => ({ ...c, isNew: !before.has(c.id) }));
+  PG.bump(A, 'packsOpened', 1);
+  PG.checkAwards(A);
+  save();
+  return pulls;
+}
+export function buyStarterProduct(id) {
+  const d = PRACTICE_DECKS.find((x) => x.id === id);
+  if (!d || A.purchases.some((p) => p.product === 'starter:' + id)) return null;
+  if (!PG.pay(A, PG.PRICES.starterDeck)) return null;
+  const cards = practiceDeck(id);
+  grantCards(Object.entries(cards).map(([cid, n]) => ({ id: cid, n })));
+  const deck = newDeckRecord(d.name, cards, { cover: coverFor(cards) });
+  A.decks.unshift(deck);
+  A.purchases.unshift({ at: Date.now(), what: `Starter deck: ${d.name}`, price: PG.PRICES.starterDeck, product: 'starter:' + id });
+  save();
+  return deck;
+}
+export function buyMedia(item) {
+  const price = item.source && item.source.price;
+  if (!price || A.radio.owned.includes(item.id)) return false;
+  if (!PG.pay(A, price)) return false;
+  A.radio.owned.push(item.id);
+  if (item.tracks) for (const t of item.tracks) if (!A.radio.owned.includes(t)) A.radio.owned.push(t);
+  A.purchases.unshift({ at: Date.now(), what: item.title, price });
+  save();
+  return true;
+}
+export function buyCosmetic(id) { const ok = PG.buyUnlockable(A, id); if (ok) { const u = PG.unlockable(id); A.purchases.unshift({ at: Date.now(), what: u.name, price: u.source.price }); save(); } return ok; }
+
+// Redeem Code (GDD 8.11). Placeholder codes for the prototype.
+export const CODES = {
+  KNOTWOOD: { label: 'One Knotwood Forest Booster', apply: (a) => { a.inventory.packs.standard = (a.inventory.packs.standard || 0) + 1; } },
+  LANTERNROAD: { label: '100 Tearstones', apply: (a) => { a.currency.primary += 100; } },
+  ACORNFALL: { label: '1,000 Acorns', apply: (a) => { a.currency.lesser += 1000; } },
+  TEARSUITE: { label: 'The Tear Suite album', apply: (a) => { for (const id of ['al-tear', 't-tear1', 't-tear2', 't-tear3', 't-tear4', 't-tear5']) if (!a.radio.owned.includes(id)) a.radio.owned.push(id); } },
+};
+export function redeem(code) {
+  const k = String(code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const c = CODES[k];
+  if (!c) return { ok: false, msg: 'That code is not valid.' };
+  if (A.redeemed.includes(k)) return { ok: false, msg: 'This account has already redeemed that code.' };
+  c.apply(A);
+  A.redeemed.push(k);
+  PG.mail(A, { from: 'Redeem Code', subject: `Code redeemed: ${k}`, body: `${c.label} has been added to your account.` });
+  save();
+  return { ok: true, msg: `${c.label} added.` };
+}
+
+// One free daily quest replacement (GDD 13.5).
+export function replaceQuest(uid) {
+  const today = PG.dayKey();
+  if (A.questSwaps.day === today) return false;
+  const q = A.quests.daily.find((x) => x.uid === uid);
+  if (!q || q.done) return false;
+  const active = new Set(A.quests.daily.map((x) => x.id));
+  const pool = PG.QUEST_POOL.daily.filter((x) => !active.has(x.id));
+  if (!pool.length) return false;
+  const pick = pool[hashString(uid + today) % pool.length];
+  Object.assign(q, { uid: `daily:${today}:${pick.id}`, id: pick.id, text: pick.text.replace('{n}', pick.n.toLocaleString('en')), counter: pick.counter, n: pick.n, absolute: !!pick.absolute, progress: 0, done: false });
+  A.questSwaps.day = today;
+  save();
+  return true;
+}
+
+export function unreadMail() { return A.mailbox.filter((m) => !m.read || (!m.claimed && m.rewards.length)).length; }
+export function levelInfo() { return PG.playerLevel(A.xp); }
+export { deckSize, deckTypeCounts };

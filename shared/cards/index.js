@@ -16,6 +16,7 @@ import { ACTIONS } from './actions.js';
 import { EVENTS } from './events.js';
 import { TOKENS as TOKEN_DATA } from './tokens.js';
 import { sharedFor, allShared } from './shared.js';
+import { CARD_ART } from './art.js';
 
 export { sharedFor, allShared };
 
@@ -91,6 +92,7 @@ function normalize(type, raw, num) {
     locomotion: raw.loc || null,
     temperament: raw.tmp || (type === 'Identity' ? 'Unknown' : null),
     attack: raw.atk || null,
+    src: raw.img || CARD_ART[id] || null, // final illustration, when one exists (see art.js)
   };
   return card;
 }
@@ -110,7 +112,7 @@ export const TOKENS = TOKEN_DATA.map((t) => {
     id: t.id, num: 0, set: 'TK', name: t.n, type: 'Identity', cls: 'Understory', classIndex: 2, rarity: 'Base', tier: 0,
     emoji: t.e, faction: t.f, archetype: null, abilities: t.ab || [], flavor: t.fl || '', text: '', token: true,
     stats: { ...t.stats }, shared: null, lore: { habitat: '', anatomy: '', behavior: '' },
-    art: { emoji: t.e, palette: palette('Identity', t.f, 'Base'), locomotion: t.loc || 'Amorphous', temperament: 'Unknown', attack: t.atk || 'Strike' },
+    art: { emoji: t.e, palette: palette('Identity', t.f, 'Base'), locomotion: t.loc || 'Amorphous', temperament: 'Unknown', attack: t.atk || 'Strike', src: t.img || CARD_ART[t.id] || null },
   };
   BY_ID.set(card.id, card);
   return card;

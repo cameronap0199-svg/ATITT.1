@@ -1,14 +1,15 @@
 {
-  "name": "knotwood-tcg",
-  "version": "1.0.0",
-  "description": "Knotwood — an anime-styled tactical trading card game with online play, AI rivals, booster packs and deck building.",
+  "name": "a-tear-in-the-trinity",
+  "version": "0.30.0",
+  "description": "A Tear in the Trinity: a tactical trading card game set in Knotwood Forest, with 280 cards, computer opponents, booster packs, a deck builder, the Radio and optional online play.",
   "type": "module",
   "main": "server/server.js",
   "scripts": {
     "start": "node server/server.js",
     "dev": "node --watch server/server.js",
     "test": "node --test tests/*.test.js",
-    "sim": "node tests/simulate.js"
+    "sim": "node tests/simulate.js",
+    "fuzz": "node tests/fuzz.js"
   },
   "engines": {
     "node": ">=18"

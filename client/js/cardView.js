@@ -1,263 +1,183 @@
-// Card rendering: frames, type layouts, procedural anime-style art, tilt/holo, detail modal.
-import { getCard, sharedAbilityFor } from '../../shared/cards.js';
-import { CLASS_ICONS, FACTION_ICONS, ARCHETYPE_ICONS, TYPE_ICONS } from '../../shared/constants.js';
-import { variantParts } from '../../shared/packs.js';
-import { hashString } from '../../shared/rng.js';
-import { el, esc, modal } from './ui.js';
-import { sfx } from './audio.js';
-
-export const PRIMARY = ['#2f7d6a', '#8e3b52', '#46489e'];
-export const SECONDARY = ['#f3c35f', '#68c3ff', '#c99bf0'];
-export const ACCENT = ['#ff8fab', '#ffd166', '#8ff7ff'];
-export const PATTERN_NAMES = ['Stripes', 'Dots', 'Waves'];
-export const PRIMARY_NAMES = ['Jade', 'Crimson', 'Indigo'];
-export const SECONDARY_NAMES = ['Sunrise', 'Skyfall', 'Twilight'];
-export const ACCENT_NAMES = ['Blossom', 'Amber', 'Frost'];
-export const RARITY_COLORS = { Base: '#4a8bff', Bronze: '#d4874a', Silver: '#cfd8e3', Gold: '#ffd24d', Crystal: '#7fd8ff', Void: '#b25cff', Infinite: '#ffffff' };
+// Card faces and the shared permission-aware card inspector (GDD 9.12 / 9.14 / 17.7).
+// One component everywhere: Codex, Decks, Shop, pack opening and the battlefield.
+import * as C from '../../shared/constants.js';
+import { getCard, cardText, allCards } from '../../shared/cards/index.js';
+import { cardLevel, cardStamp, CARD_XP_TOTAL, bump } from '../../shared/progression.js';
+import { el, emoji, modal, fmt, esc, toast } from './ui.js';
+import { cardArt } from './art.js';
+import * as store from './store.js';
+import { sfx } from './sfx.js';
 
 export const GLOSSARY = {
-  BP: 'Body Points — health. Damage stays between turns until healed. At 0 the Identity is defeated (Structures crumble).',
-  SP: 'Soul Points — damage dealt by attacks.',
-  MP: 'Mind Points — spent on attacks (2 each), abilities and retaliation. Fully restored at the start of your turn.',
-  AP: 'Agility Points — tiles an Identity can move during its activation (diagonals allowed).',
-  RP: 'Range Points — how far (in tiles) an Identity can attack or use targeted abilities.',
-  Housing: 'How many living Identities can have been summoned through this Structure.',
-  Tier: 'Power tier (1–6). An Identity\'s Stat Budget is 16 + 4 × tier, plus a rarity bonus.',
-  Barrier: 'Prevents that much damage, then fades.',
-  Guard: 'Reduces damage from each source.',
-  Marked: 'Attacks against a Marked Identity deal extra damage.',
-  Stasis: 'Cannot move or attack.',
-  Response: 'Can be played while a response sequence is open — even on another player’s turn.',
-  'Free Step': 'Move 1 tile without spending AP — usable even after an Identity’s activation ends.',
-  Retaliation: 'When attacked and still standing, an Identity with the attacker in range spends 2 MP to strike back for its full SP.',
-  Collision: 'Forced movement that is blocked deals 1 damage.',
+  BP: '<b>Body (BP)</b> — health. Damage persists until healed. At 0 the Identity is defeated.',
+  SP: '<b>Soul (SP)</b> — damage dealt by a basic attack.',
+  MP: '<b>Mind (MP)</b> — spent on attacks (2 MP), retaliation (2 MP) and abilities. Refreshes at the start of your turn.',
+  AP: '<b>Agility (AP)</b> — tiles of movement per turn. Diagonals cost 1, like any step.',
+  RP: '<b>Range (RP)</b> — attack distance in tiles (Chebyshev: diagonals count as 1).',
+  Housing: '<b>Housing</b> — how many of your Identities a Structure supports at once.',
 };
+const STAT_TIPS = { bp: GLOSSARY.BP, sp: GLOSSARY.SP, mp: GLOSSARY.MP, ap: GLOSSARY.AP, rp: GLOSSARY.RP };
 
-const TYPE_LABEL = { Identity: 'Identity', Zone: 'Zone', Structure: 'Structure', Equipment: 'Equipment', Consumable: 'Consumable', Action: 'Action', Event: 'Event' };
+export function rarityGem(r) { return el('span.gem.r-' + r, { 'data-tip': `<b>${r}</b> rarity` }); }
 
-// ---------------------------------------------------------------------------
-// Procedural art
-// ---------------------------------------------------------------------------
-const artCache = new Map();
-export function artSVG(card, variant = 0) {
-  const k = card.id + ':' + variant;
-  if (artCache.has(k)) return artCache.get(k);
-  const vp = variantParts(variant);
-  const c1 = PRIMARY[vp.primary], c2 = SECONDARY[vp.secondary], c3 = ACCENT[vp.accent];
-  let seed = hashString(card.id);
-  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
-  const id = ('a' + card.id + '-' + variant).replace(/[^\w-]/g, '');
-  const parts = [];
-  parts.push(`<defs>
-    <linearGradient id="${id}s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c2}"/><stop offset=".65" stop-color="${mix(c2, '#ffffff', 0.45)}"/><stop offset="1" stop-color="${mix(c1, '#ffffff', 0.3)}"/></linearGradient>
-    <radialGradient id="${id}r" cx=".5" cy=".55" r=".6"><stop offset="0" stop-color="#ffffff" stop-opacity=".9"/><stop offset=".35" stop-color="${c3}" stop-opacity=".35"/><stop offset="1" stop-color="${c3}" stop-opacity="0"/></radialGradient>
-  </defs>`);
-  parts.push(`<rect width="100" height="100" fill="url(#${id}s)"/>`);
-  const t = card.type;
-  if (t === 'Action' || t === 'Event') {
-    // anime speed lines / impact burst
-    const n = 26;
-    for (let i = 0; i < n; i++) {
-      const a = (i / n) * Math.PI * 2 + rnd() * 0.1;
-      const w = 0.03 + rnd() * 0.05;
-      const x1 = 50 + Math.cos(a - w) * 90, y1 = 55 + Math.sin(a - w) * 90;
-      const x2 = 50 + Math.cos(a + w) * 90, y2 = 55 + Math.sin(a + w) * 90;
-      parts.push(`<polygon points="50,55 ${x1.toFixed(1)},${y1.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}" fill="${i % 2 ? '#ffffff' : c3}" opacity="${(0.18 + rnd() * 0.25).toFixed(2)}"/>`);
-    }
-    if (t === 'Event') parts.push(`<circle cx="50" cy="55" r="${30 + rnd() * 8}" fill="none" stroke="#fff" stroke-width="1.2" opacity=".5" stroke-dasharray="3 4"/>`);
-  } else {
-    // sunburst rays
-    const n = 14;
-    for (let i = 0; i < n; i += 2) {
-      const a1 = (i / n) * Math.PI * 2, a2 = ((i + 1) / n) * Math.PI * 2;
-      parts.push(`<polygon points="50,52 ${(50 + Math.cos(a1) * 90).toFixed(1)},${(52 + Math.sin(a1) * 90).toFixed(1)} ${(50 + Math.cos(a2) * 90).toFixed(1)},${(52 + Math.sin(a2) * 90).toFixed(1)}" fill="#ffffff" opacity=".13"/>`);
-    }
+// opts: { size, count, variant, foil, collector, state, onClick, selected, dim, badge, newBadge, level, owned, tilt }
+export function cardEl(cardOrId, opts = {}) {
+  const c = typeof cardOrId === 'string' ? getCard(cardOrId) : cardOrId;
+  if (!c) return el('div.card.missing', '?');
+  const size = opts.size || 'normal';
+  const state = opts.state || 'full';
+  const locked = state === 'undiscovered';
+  const node = el(`div.card.sz-${size}.r-${c.rarity}.t-${c.type}`, { tabindex: opts.onClick ? 0 : null, role: opts.onClick ? 'button' : null, 'aria-label': `${c.name}, ${c.rarity} ${c.type}`, dataset: { id: c.id } });
+  if (opts.selected) node.classList.add('selected');
+  if (opts.dim) node.classList.add('dim');
+  if (opts.foil || opts.collector) node.classList.add('foil');
+  const face = el('div.c-face');
+  face.appendChild(el('div.c-head', el('span.c-name', c.name), rarityGem(c.rarity)));
+  face.appendChild(el('div.c-art', { html: cardArt(c, opts.variant || 0, { foil: opts.foil, collector: opts.collector }) }));
+  const typeLine = [c.type, c.cls, c.faction].filter(Boolean).join(' · ');
+  face.appendChild(el('div.c-type', el('span.emoji', C.TYPE_ICONS[c.type]), ' ', typeLine));
+  if (c.type === 'Identity') {
+    face.appendChild(el('div.c-stats', C.STAT_KEYS.map((k) => el('span.st.st-' + k, { 'data-tip': STAT_TIPS[k] }, el('i', C.STAT_SHORT[k]), el('b', locked ? '?' : statShort(k, c.stats[k]))))));
+  } else if (c.type === 'Structure') {
+    face.appendChild(el('div.c-stats', el('span.st.st-bp', { 'data-tip': GLOSSARY.BP }, el('i', 'BP'), el('b', locked ? '?' : fmt(c.stats.bp))), el('span.st.st-house', { 'data-tip': GLOSSARY.Housing }, el('i', '🏠'), el('b', locked ? '?' : c.housing))));
   }
-  parts.push(`<circle cx="50" cy="54" r="40" fill="url(#${id}r)"/>`);
-  // background forest silhouettes
-  const dark = mix(c1, '#000000', 0.35);
-  if (t !== 'Action') {
-    let ridge = 'M0,100 L0,' + (74 + rnd() * 6).toFixed(0);
-    for (let x = 0; x <= 100; x += 8) ridge += ` L${x},${(66 + rnd() * 14).toFixed(0)}`;
-    parts.push(`<path d="${ridge} L100,100 Z" fill="${mix(c1, '#ffffff', 0.15)}" opacity=".55"/>`);
-    for (let i = 0; i < 7; i++) {
-      const x = rnd() * 100, h = 14 + rnd() * 20, w = 5 + rnd() * 5, base = 92 + rnd() * 6;
-      parts.push(`<polygon points="${x},${base - h} ${x - w},${base} ${x + w},${base}" fill="${dark}" opacity=".75"/>`);
-    }
-    parts.push(`<rect y="90" width="100" height="10" fill="${dark}"/>`);
+  if (size !== 'mini') {
+    const tx = el('div.c-text');
+    if (locked) tx.appendChild(el('p.locked', '🔒 Encounter or obtain this card to reveal its rules.'));
+    else for (const line of cardText(c)) tx.appendChild(el('p', line.head ? el('b', line.head + ' — ') : null, line.text));
+    face.appendChild(tx);
   }
-  // sparkles
-  for (let i = 0; i < 6; i++) {
-    const x = 6 + rnd() * 88, y = 6 + rnd() * 50, s = 1 + rnd() * 2.2;
-    parts.push(`<path d="M${x},${y - s * 2} L${x + s * 0.5},${y - s * 0.5} L${x + s * 2},${y} L${x + s * 0.5},${y + s * 0.5} L${x},${y + s * 2} L${x - s * 0.5},${y + s * 0.5} L${x - s * 2},${y} L${x - s * 0.5},${y - s * 0.5} Z" fill="#fff" opacity="${(0.5 + rnd() * 0.5).toFixed(2)}"/>`);
+  face.appendChild(el('div.c-foot', el('span', c.id), opts.level ? el('span.c-lvl', { 'data-tip': 'Card level' }, 'Lv ' + opts.level) : null));
+  node.appendChild(face);
+  if (opts.count != null) node.appendChild(el('div.c-count' + (opts.count === 0 ? '.zero' : ''), '×' + opts.count));
+  if (opts.badge) node.appendChild(el('div.c-badge', opts.badge));
+  if (opts.newBadge) node.appendChild(el('div.c-new', 'NEW'));
+  if (state === 'undiscovered' && opts.showState !== false) node.appendChild(el('div.c-state', { 'data-tip': 'Undiscovered: name and art only' }, '🔒'));
+  if (state === 'encountered' && opts.showState !== false) node.appendChild(el('div.c-state.enc', { 'data-tip': 'Encountered: rules known, lore locked until you obtain it' }, '👁'));
+  if (opts.onClick) {
+    node.addEventListener('click', (e) => { sfx('tap'); opts.onClick(c, e); });
+    node.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); opts.onClick(c, e); } });
   }
-  const svg = `<svg viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${parts.join('')}</svg>`;
-  artCache.set(k, svg);
-  return svg;
+  if (opts.onContext) node.addEventListener('contextmenu', (e) => { e.preventDefault(); opts.onContext(c, e); });
+  if (opts.tilt !== false && store.settings().interface.cardTilt && size !== 'mini') attachTilt(node);
+  return node;
 }
-function mix(a, b, t) {
-  const pa = hex(a), pb = hex(b);
-  const r = pa.map((v, i) => Math.round(v + (pb[i] - v) * t));
-  return '#' + r.map((v) => v.toString(16).padStart(2, '0')).join('');
-}
-function hex(h) { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+function statShort(k, v) { return k === 'bp' || k === 'sp' ? (v >= 10000 ? Math.round(v / 1000) + 'k' : fmt(v)) : v; }
 
-// ---------------------------------------------------------------------------
-// Card element
-// ---------------------------------------------------------------------------
-export function cardEl(cardId, opts = {}) {
-  const card = typeof cardId === 'string' ? getCard(cardId) : cardId;
-  const { width = 200, variant = 0, foil = false, mini = false, count = null, unowned = false, tilt = false, isNew = false, back = false, cls = '' } = opts;
-  const root = el('div.card');
-  root.style.setProperty('--w', width + 'px');
-  if (back || !card) {
-    root.classList.add('back');
-    root.appendChild(el('div.c-frame'));
-    return root;
-  }
-  const vp = variantParts(variant);
-  root.style.setProperty('--c1', PRIMARY[vp.primary]);
-  root.style.setProperty('--c2', SECONDARY[vp.secondary]);
-  root.style.setProperty('--c3', ACCENT[vp.accent]);
-  root.dataset.pattern = vp.pattern;
-  root.dataset.id = card.id;
-  root.classList.add('r-' + card.rarity.toLowerCase(), 't-' + card.type.toLowerCase());
-  if (card.play && card.play.timing === 'response') root.classList.add('resp');
-  if (mini) root.classList.add('mini');
-  if (foil) root.classList.add('foil');
-  if (unowned) root.classList.add('unowned');
-  if (tilt) { root.classList.add('tilt'); attachTilt(root); }
-  if (cls) root.className += ' ' + cls;
-
-  const inner = el('div.c-inner');
-  const head = el('div.c-head',
-    el('div.c-cost', { 'data-tip': card.type === 'Identity' ? `<b>Tier ${card.cost}</b> — Identity Stat Budget ${card.isb || '?'}` : `<b>Tier ${card.cost}</b> — power level` }, String(card.cost)),
-    el('div.c-name', card.name),
-    el('div.c-type', { 'data-tip': `<b>${TYPE_LABEL[card.type]}</b>` }, TYPE_ICONS[card.type] || '❔'));
-  inner.appendChild(head);
-
-  const art = el('div.c-art', { html: artSVG(card, variant) });
-  art.appendChild(el('div.c-subject', card.emoji || '❔'));
-  if (card.type === 'Zone') art.appendChild(el('div.c-lane', 'LANE ZONE'));
-  if (card.type === 'Structure') {
-    art.appendChild(el('div.c-badge.c-bp', { 'data-tip': '<b>Body Points</b>' }, String(card.bp)));
-    art.appendChild(el('div.c-badge.c-hs', { 'data-tip': `<b>Housing</b> — ${GLOSSARY.Housing}` }, String(card.housing)));
-  }
-  if (card.type === 'Equipment') art.appendChild(el('div.c-ribbon', 'EQUIP'));
-  if (card.type === 'Consumable') art.appendChild(el('div.c-ribbon', 'ONE USE'));
-  if (card.type === 'Action') art.appendChild(el('div.c-timing', card.play && card.play.timing === 'response' ? '⚡ RESPONSE' : 'MAIN'));
-  if (card.type === 'Event') {
-    art.appendChild(el('div.c-timing', card.play && card.play.timing === 'response' ? '⚡ RESPONSE' : 'MAIN'));
-    if (card.duration) art.appendChild(el('div.c-duration', '⏳ ' + card.duration));
-  }
-  inner.appendChild(art);
-
-  inner.appendChild(el('div.c-tags',
-    el('span', { 'data-tip': `<b>Class:</b> ${card.cls}` }, (CLASS_ICONS[card.cls] || '') + ' ' + card.cls),
-    el('span', { 'data-tip': `<b>Faction:</b> ${card.faction}` }, (FACTION_ICONS[card.faction] || '') + ' ' + card.faction),
-    card.archetype ? el('span', { 'data-tip': `<b>Archetype:</b> ${card.archetype}` }, (ARCHETYPE_ICONS[card.archetype] || '') + ' ' + card.archetype) : null));
-
-  if (card.type === 'Identity' && card.stats) inner.appendChild(statRow(card.stats));
-
-  if (!mini) {
-    const text = el('div.c-text');
-    if (card.type === 'Identity') {
-      text.appendChild(el('div.ab.unique', { html: abilityHtml(card) }));
-      if (card.shared) text.appendChild(el('div.ab.shared', { html: `<b>${esc(card.shared.name)}</b> <em>${esc(card.cls)} + ${esc(card.archetype)}</em> — ${esc(card.shared.text)}` }));
-    } else {
-      text.appendChild(el('div.ab', { html: keywordize(esc(card.text)) }));
-      if (card.type === 'Consumable') text.appendChild(el('div.flavor', 'Discard after use.'));
-    }
-    if (card.flavor && width >= 260) text.appendChild(el('div.flavor', '“' + card.flavor + '”'));
-    inner.appendChild(text);
-    inner.appendChild(el('div.c-foot',
-      el('span.slots', card.type === 'Identity' ? '⚔️🧪' : ''),
-      el('span', card.id || ''),
-      el('span', { style: { color: RARITY_COLORS[card.rarity] } }, card.rarity.toUpperCase())));
-  }
-  const frame = el('div.c-frame', inner);
-  root.appendChild(frame);
-  root.appendChild(el('div.c-shine'));
-  if (foil) root.appendChild(el('div.foil-tag', 'FOIL'));
-  if (count !== null && count !== undefined) root.appendChild(el('div.count-badge', '×' + count));
-  if (isNew) root.appendChild(el('div.new-badge', 'NEW!'));
-  return root;
-}
-
-export function statRow(stats, cur = null) {
-  const row = el('div.c-stats');
-  for (const k of ['bp', 'sp', 'mp', 'ap', 'rp']) {
-    const v = cur ? cur[k] : stats[k];
-    row.appendChild(el('div.st.' + k, { 'data-tip': `<b>${k.toUpperCase()}</b> — ${GLOSSARY[k.toUpperCase()]}` }, el('i', k.toUpperCase()), el('b', String(v))));
-  }
-  return row;
-}
-
-function abilityHtml(card) {
-  const u = card.unique;
-  if (!u) return '';
-  if (u.combo) return `<b>${esc(u.name)}</b> — ${keywordize(esc(u.text))}`;
-  if (u.active) return `<b>${esc(u.active.name)}</b> <span class="mpc">${u.active.cost} MP</span> ${keywordize(esc(u.text))}`;
-  return `<b>${esc(u.name)}</b> — ${keywordize(esc(u.text))}`;
-}
-function keywordize(s) {
-  return s.replace(/\b(Response)\b/g, '<b>$1</b>');
-}
-
-// Mouse-follow tilt + shine
-export function attachTilt(node, strength = 14) {
+export function attachTilt(node, strength = 10) {
   node.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch' || document.body.classList.contains('reduced-motion')) return;
     const r = node.getBoundingClientRect();
-    const x = (e.clientX - r.left) / r.width;
-    const y = (e.clientY - r.top) / r.height;
-    node.style.setProperty('--mx', x * 100 + '%');
-    node.style.setProperty('--my', y * 100 + '%');
-    node.style.transform = `perspective(700px) rotateY(${(x - 0.5) * strength}deg) rotateX(${(0.5 - y) * strength}deg) scale(1.03)`;
+    const x = (e.clientX - r.left) / r.width - 0.5, y = (e.clientY - r.top) / r.height - 0.5;
+    node.style.setProperty('--rx', (-y * strength).toFixed(2) + 'deg');
+    node.style.setProperty('--ry', (x * strength).toFixed(2) + 'deg');
+    node.style.setProperty('--mx', ((x + 0.5) * 100).toFixed(1) + '%');
   });
-  node.addEventListener('pointerleave', () => { node.style.transform = ''; });
+  node.addEventListener('pointerleave', () => { node.style.setProperty('--rx', '0deg'); node.style.setProperty('--ry', '0deg'); });
+}
+
+export function statRow(stats, cur = null, mods = null) {
+  return el('div.statrow', C.STAT_KEYS.map((k) => {
+    const v = cur && cur[k] != null ? cur[k] : stats[k];
+    const diff = cur && cur[k] != null && k !== 'bp' ? cur[k] - stats[k] : 0;
+    return el('div.statbox.st-' + k, { 'data-tip': STAT_TIPS[k] + (mods && mods[k] ? '<br>' + mods[k] : '') }, el('i', C.STAT_SHORT[k]), el('b' + (diff > 0 ? '.up' : diff < 0 ? '.down' : ''), k === 'bp' && cur && cur.maxBp ? `${fmt(cur.bp)}/${fmt(cur.maxBp)}` : fmt(v)), el('small', C.STAT_NAMES[k]));
+  }));
 }
 
 // ---------------------------------------------------------------------------
-// Detail view
+// Inspector. mode: 'codex' (discovery gated), 'battle' (full mechanics, lore gated),
+// 'owned' (full). list: optional array of ids for previous/next navigation.
 // ---------------------------------------------------------------------------
-export function showCardModal(cardId, { variant = 0, foil = false, owned = null, variants = null, extra = null } = {}) {
-  const card = getCard(cardId);
-  if (!card) return;
-  sfx('flip');
-  const big = cardEl(card, { width: Math.min(340, innerWidth * 0.8), variant, foil, tilt: true });
-  const info = el('div.card-info.col');
-  info.appendChild(el('h2', card.name));
-  info.appendChild(el('div.row', { style: { flexWrap: 'wrap', gap: '6px' } },
-    el('span.pill', { style: { borderColor: RARITY_COLORS[card.rarity], color: RARITY_COLORS[card.rarity] } }, '◆ ' + card.rarity),
-    el('span.pill', TYPE_ICONS[card.type] + ' ' + card.type),
-    el('span.pill', (CLASS_ICONS[card.cls] || '') + ' ' + card.cls),
-    el('span.pill', (FACTION_ICONS[card.faction] || '') + ' ' + card.faction),
-    card.archetype ? el('span.pill', (ARCHETYPE_ICONS[card.archetype] || '') + ' ' + card.archetype) : null));
-  if (card.type === 'Identity') {
-    info.appendChild(el('p.muted.tiny', `Tier ${card.cost} · Identity Stat Budget ${card.isb} · ${card.cls} weights. Summon it into the Lane of one of your Structures with free Housing.`));
-    info.appendChild(el('div', { html: `<h3>Unique Ability</h3><p>${abilityHtml(card)}</p>` }));
-    if (card.shared) info.appendChild(el('div', { html: `<h3>Shared Ability · ${esc(card.cls)} + ${esc(card.archetype)}</h3><p><b>${esc(card.shared.name)}</b> — ${esc(card.shared.text)}</p>` }));
-  } else {
-    const how = {
-      Zone: 'Zone Phase: claim an unclaimed Lane (your Home Lanes any time, others with one of your Identities in them). Capture an enemy Lane whose Structure fell and wasn’t rebuilt on its owner’s next turn.',
-      Structure: 'Build Phase: build on a tile in a Lane you control that has no Structure. Structures house Identities summoned into their Lane.',
-      Equipment: 'Equipment Phase: attach to one of your Identities (one Equipment each). Stays until the Identity leaves play.',
-      Consumable: `Equipment Phase: attach to one of your Identities (one Consumable each), then use it later${card.use && card.use.timing === 'response' ? ' — even as a ⚡Response' : ''}. Discarded after use.`,
-      Action: card.play && card.play.timing === 'response' ? 'Response: play it whenever you may respond — including in reply to an attack or card on another player’s turn.' : 'Play any time during your turn. Other players may respond before it resolves.',
-      Event: 'Play any time during your turn. Events create broad or lasting effects.',
-    }[card.type];
-    info.appendChild(el('div', { html: `<h3>Effect</h3><p>${esc(card.text)}</p><p class="muted tiny">${esc(how || '')}</p>` }));
-  }
-  if (card.flavor) info.appendChild(el('p.muted', { style: { fontStyle: 'italic' } }, '“' + card.flavor + '”'));
-  if (owned !== null) info.appendChild(el('p', el('b', 'Owned: '), String(owned) + (owned ? '' : ' — find it in booster packs!')));
-  if (variants && variants.length) {
-    const names = variants.slice(0, 6).map((v) => { const p = variantParts(v); return `${PRIMARY_NAMES[p.primary]} · ${SECONDARY_NAMES[p.secondary]} · ${ACCENT_NAMES[p.accent]} · ${PATTERN_NAMES[p.pattern]}`; });
-    info.appendChild(el('div', { html: `<h3>Your Versions</h3><p class="tiny muted">${names.map(esc).join('<br>')}</p>` }));
-  }
-  if (extra) info.appendChild(extra);
-  const body = el('div.card-modal', el('div.center', big), info);
-  return modal({ title: card.type, body, actions: [{ label: 'Close', cls: 'gold', value: true }] });
+export function inspectCard(id, { mode = 'codex', list = null, extra = null, actions = [], variant = 0, foil = false } = {}) {
+  const A = store.acct();
+  let idx = list ? list.indexOf(id) : -1;
+  const body = el('div.inspector');
+  const render = () => {
+    const c = getCard(id);
+    if (!c) return;
+    const state = store.discoveryState(id);
+    const showMech = mode !== 'codex' || state !== 'undiscovered';
+    const showLore = state === 'obtained';
+    const own = A.collection[id];
+    body.replaceChildren();
+    const left = el('div.insp-left', cardEl(c, { size: 'large', state: showMech ? 'full' : 'undiscovered', variant, foil, showState: false }));
+    const right = el('div.insp-right');
+    right.appendChild(el('div.row', el('h2', c.name), el('span.pill.r-' + c.rarity, c.rarity), el('span.pill', C.TYPE_ICONS[c.type] + ' ' + c.type), state !== 'obtained' && mode === 'codex' ? el('span.pill' + (state === 'encountered' ? '.tear' : ''), state === 'encountered' ? '👁 Encountered' : '🔒 Undiscovered') : null));
+    const meta = [['Set', `${C.SET.name} · ${c.id}`], ['Class', `${C.CLASS_ICONS[c.cls] || ''} ${c.cls}`]];
+    if (c.faction) meta.push(['Faction', `${C.FACTION_INFO[c.faction].icon} ${c.faction}`]);
+    if (c.archetype) meta.push(['Archetype', `${C.ARCHETYPE_ICONS[c.archetype] || ''} ${c.archetype}`]);
+    meta.push(['Region', C.SET.region]);
+    right.appendChild(el('div.meta-grid', meta.map(([k, v]) => [el('span.muted', k), el('span', v)])));
+    if (c.cls && C.CLASS_BLURB[c.cls] && c.type === 'Identity') right.appendChild(el('p.small.muted', C.CLASS_BLURB[c.cls]));
+    if (showMech) {
+      if (c.type === 'Identity') right.appendChild(statRow(c.stats));
+      if (c.type === 'Structure') right.appendChild(el('div.row', el('span.pill', `BP ${fmt(c.stats.bp)}`), el('span.pill', `🏠 Housing ${c.housing}`)));
+      const rules = el('div.rules');
+      for (const line of cardText(c)) rules.appendChild(el('div.rule', el('b', line.head || line.name), el('p', line.text)));
+      if (c.type === 'Action' || c.type === 'Event') {
+        const timing = (c.play && c.play.timing) || 'main';
+        rules.appendChild(el('div.rule.small', el('b', 'Timing'), el('p', timing === 'main' ? 'Your turn, outside a response window.' : timing === 'response' ? 'Only as a response, while a response window is open.' : 'Your turn, or as a response.')));
+        if (c.play && c.play.reqText) rules.appendChild(el('div.rule.small', el('b', 'Requirement'), el('p', c.play.reqText)));
+      }
+      if (c.type === 'Consumable' && c.response) rules.appendChild(el('div.rule.small', el('b', 'Timing'), el('p', 'Can also be used as a response.')));
+      right.appendChild(rules);
+    } else {
+      right.appendChild(el('div.locked-box', '🔒 Statistics and abilities unlock when you encounter this card in a match or obtain it.'));
+    }
+    if (c.flavor) right.appendChild(el('p.flavor', '“' + c.flavor + '”'));
+    if (showLore && c.lore) {
+      const lore = el('div.lore', el('h4', '📖 Bestiary'));
+      for (const [k, v] of Object.entries(c.lore)) lore.appendChild(el('p', el('b', k[0].toUpperCase() + k.slice(1) + ': '), v));
+      right.appendChild(lore);
+    } else if (c.type === 'Identity' && mode !== 'owned') right.appendChild(el('div.locked-box.small', '📖 Bestiary entry unlocks when you obtain this card.'));
+    if (own) {
+      const xp = A.cardXp[id] || 0;
+      const L = cardLevel(xp);
+      const stamp = cardStamp(L.level);
+      const u = (A.stats.cards[id] || {});
+      right.appendChild(el('div.mastery', el('div.row', el('b', `Mastery · Level ${L.level}`), stamp ? el('span.pill.gold', `🏵 Stamp ${stamp}`) : null, el('span.grow'), el('span.small.muted', `${fmt(xp)} / ${fmt(CARD_XP_TOTAL)} XP`)),
+        el('div.bar', el('i', { style: { width: (L.max ? 100 : (L.into / L.need) * 100) + '%' } })),
+        el('div.small.muted', `Owned ×${own.n}${own.foil ? ` (${own.foil} foil)` : ''}${own.protect ? ` · ${own.protect} protected` : ''} · used in ${u.matches || 0} matches${u.wins ? `, ${u.wins} wins` : ''} · acquired ${new Date(own.acquired).toLocaleDateString()}`)));
+    }
+    if (extra) right.appendChild(extra(c));
+    const row = el('div.row.insp-actions');
+    if (own || state !== 'undiscovered') row.appendChild(el('button.btn.small.ghost', { onclick: () => { toggleFav(id); render(); } }, A.favorites.includes(id) ? '★ Favorite' : '☆ Favorite'));
+    if (!own || own.n === 0) row.appendChild(el('button.btn.small.ghost', { onclick: () => { toggleWish(id); render(); } }, A.wishlist.includes(id) ? '💜 On wishlist' : '🤍 Wishlist'));
+    for (const a of actions) row.appendChild(el('button.btn.small' + (a.cls ? '.' + a.cls : ''), { onclick: () => a.onClick(c, close) }, a.label));
+    right.appendChild(row);
+    if (list && list.length > 1) {
+      right.appendChild(el('div.row', { style: { marginTop: '8px' } },
+        el('button.btn.small.ghost', { disabled: idx <= 0, onclick: () => { idx--; id = list[idx]; sfx('tap'); render(); } }, '← Previous'),
+        el('span.small.muted', `${idx + 1} / ${list.length}`),
+        el('button.btn.small.ghost', { disabled: idx >= list.length - 1, onclick: () => { idx++; id = list[idx]; sfx('tap'); render(); } }, 'Next →')));
+    }
+    body.append(left, right);
+    if (mode === 'codex' && state !== 'undiscovered') noteCodexRead(id);
+    store.markSeen(id);
+  };
+  let close = () => {};
+  const p = modal({ title: null, body, actions: [{ label: 'Close', value: null, cls: 'ghost' }], cls: 'wide insp-modal', onOpen: (box, cl) => { close = cl; } });
+  render();
+  const keys = (e) => { if (!list) return; if (e.key === 'ArrowLeft' && idx > 0) { idx--; id = list[idx]; render(); } if (e.key === 'ArrowRight' && idx < list.length - 1) { idx++; id = list[idx]; render(); } };
+  document.addEventListener('keydown', keys);
+  p.then(() => document.removeEventListener('keydown', keys));
+  return p;
+}
+function toggleFav(id) { store.mutate((a) => { const i = a.favorites.indexOf(id); if (i >= 0) a.favorites.splice(i, 1); else a.favorites.push(id); }); }
+function toggleWish(id) { store.mutate((a) => { const i = a.wishlist.indexOf(id); if (i >= 0) a.wishlist.splice(i, 1); else { a.wishlist.push(id); toast('Added to your wishlist.'); } }); }
+// Reading Codex entries progresses the Codex quest once per card per day.
+const readToday = new Set();
+function noteCodexRead(id) {
+  if (readToday.has(id)) return;
+  readToday.add(id);
+  store.mutate((a) => { a.codexRead[id] = Date.now(); a.codexRecent = [id, ...a.codexRecent.filter((x) => x !== id)].slice(0, 20); bump(a, 'codexReads', 1); });
 }
 
 export function cardName(id) { const c = getCard(id); return c ? c.name : id; }
-export { sharedAbilityFor };
+export function miniLine(id, n, { onClick, owned, state } = {}) {
+  const c = getCard(id);
+  const lacking = owned != null && owned < n;
+  return el('div.cardline.r-' + c.rarity + '.t-' + c.type + (lacking ? '.lacking' : ''), { onclick: onClick ? () => onClick(c) : null, 'data-id': id },
+    el('span.cl-n', n), el('span.emoji.cl-e', c.emoji), el('span.cl-name', c.name), lacking ? el('span.pill.bad', { 'data-tip': 'You do not own enough copies' }, `own ${owned}`) : null, el('span.gem.r-' + c.rarity));
+}
+export { allCards, esc };

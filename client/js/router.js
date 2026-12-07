@@ -1,0 +1,100 @@
+// Screen router with a history stack (GDD 03): Back returns to the actual previous
+// screen with its tab, filters, selection and scroll restored; Home returns to the
+// Main Menu; Escape closes the topmost overlay first. Screens may guard departure
+// (for example unsaved deck changes).
+import { $, clear, el, closeTopModal, hasModal, hideTip } from './ui.js';
+
+const routes = {};
+let stack = [];
+let live = null; // { entry, node, cleanup, guard }
+const listeners = new Set();
+
+export function register(name, def) { routes[name] = def; }
+export function onRoute(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+export function current() { return stack[stack.length - 1] || null; }
+export function currentName() { const c = current(); return c ? c.name : null; }
+export function routeDef(name) { return routes[name]; }
+
+async function leaveOk() {
+  if (live && live.guard) {
+    try { if (!(await live.guard())) return false; } catch { return false; }
+  }
+  return true;
+}
+function snapshot() {
+  if (!live) return;
+  const scroller = live.node && (live.node.querySelector('[data-scroll-keep]') || live.node);
+  if (scroller) live.entry.state.__scroll = scroller.scrollTop;
+}
+
+export async function go(name, params = {}, { replace = false, force = false } = {}) {
+  if (!routes[name]) throw new Error('No route ' + name);
+  if (!force && !(await leaveOk())) return false;
+  snapshot();
+  const entry = { name, params, state: {} };
+  if (replace && stack.length) stack[stack.length - 1] = entry; else stack.push(entry);
+  if (stack.length > 40) stack.splice(1, stack.length - 40);
+  show(entry);
+  return true;
+}
+export async function back({ force = false } = {}) {
+  if (hasModal()) { closeTopModal(); return; }
+  if (stack.length <= 1) { if (currentName() !== 'home') return go('home', {}, { replace: true, force }); return; }
+  if (!force && !(await leaveOk())) return;
+  const top = current();
+  const def = routes[top.name];
+  if (def && def.backTo) { stack.pop(); const t = def.backTo(top); if (t) return go(t.name, t.params || {}, { replace: false, force: true }); }
+  stack.pop();
+  show(current());
+}
+export async function home({ force = false } = {}) {
+  if (!force && !(await leaveOk())) return;
+  snapshot();
+  stack = [];
+  return go('home', {}, { force: true });
+}
+// Re-render the live screen in place, keeping its state (after account changes).
+export function refresh() {
+  const c = current();
+  if (!c) return;
+  snapshot();
+  show(c, { soft: true });
+}
+export function setGuard(fn) { if (live) live.guard = fn; }
+
+function show(entry, { soft = false } = {}) {
+  hideTip();
+  const def = routes[entry.name];
+  if (live && live.cleanup) { try { live.cleanup(); } catch (e) { console.error(e); } }
+  const app = $('#app');
+  clear(app);
+  const ctx = {
+    params: entry.params, state: entry.state, entry,
+    refresh, go, back, home,
+    guard: (fn) => { live.guard = fn; },
+    cleanup: (fn) => { live.cleanups.push(fn); },
+  };
+  live = { entry, node: null, cleanup: null, guard: null, cleanups: [] };
+  let out;
+  try { out = def.render(ctx); } catch (e) { console.error(e); out = errorScreen(e); }
+  const node = out && out.node ? out.node : out;
+  live.node = node;
+  live.cleanup = () => { for (const f of live.cleanups) try { f(); } catch (e) { console.error(e); } if (out && out.cleanup) out.cleanup(); };
+  if (!soft) node.classList.add('screen');
+  else { node.classList.add('screen'); node.style.animation = 'none'; }
+  app.appendChild(node);
+  document.body.classList.toggle('has-top', def.chrome !== false);
+  document.body.dataset.route = entry.name;
+  const scroller = node.querySelector('[data-scroll-keep]') || node;
+  if (entry.state.__scroll) requestAnimationFrame(() => { scroller.scrollTop = entry.state.__scroll; });
+  if (!soft) { const f = node.querySelector('[autofocus]'); if (f) f.focus(); }
+  for (const f of [...listeners]) try { f(entry, def); } catch (e) { console.error(e); }
+}
+
+function errorScreen(e) {
+  return el('div.screen', el('div.panel', { style: { maxWidth: '560px', margin: '40px auto' } },
+    el('h2', 'Something went wrong'),
+    el('p.muted', 'This screen could not be shown. Your progress is safe.'),
+    el('pre.small', { style: { whiteSpace: 'pre-wrap' } }, String(e && e.message || e)),
+    el('div.row', el('button.btn', { onclick: () => back({ force: true }) }, '← Back'), el('button.btn.gold', { onclick: () => home({ force: true }) }, 'Main Menu'))));
+}

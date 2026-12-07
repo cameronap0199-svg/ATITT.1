@@ -1,0 +1,131 @@
+// Shared WebAudio context, mixer buses (GDD 4.6 independent volumes) and a tiny
+// synthesized sound-effect palette for interface and battlefield feedback.
+
+let ctx = null;
+const bus = {};
+const vol = { master: 0.8, music: 0.55, audiobooks: 0.9, podcast: 0.9, effects: 0.7, interface: 0.55, ambience: 0.4, announcer: 0.7 };
+let muted = false;
+let noiseBuf = null;
+
+export function audioCtx() {
+  if (ctx) return ctx;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  try { ctx = new AC(); } catch { return null; }
+  bus.master = ctx.createGain();
+  bus.master.connect(ctx.destination);
+  for (const k of ['music', 'effects', 'interface', 'ambience']) { bus[k] = ctx.createGain(); bus[k].connect(bus.master); }
+  applyVolumes();
+  return ctx;
+}
+export function busFor(name) { audioCtx(); return bus[name] || bus.master; }
+export function unlockAudio() { const c = audioCtx(); if (c && c.state === 'suspended') c.resume().catch(() => {}); }
+export function setVolumes(v) { Object.assign(vol, v || {}); applyVolumes(); }
+export function getVolumes() { return { ...vol }; }
+export function setMuted(m) { muted = !!m; applyVolumes(); }
+export function isMuted() { return muted; }
+function applyVolumes() {
+  if (!ctx) return;
+  const t = ctx.currentTime;
+  bus.master.gain.setTargetAtTime(muted ? 0 : vol.master, t, 0.03);
+  for (const k of ['music', 'effects', 'interface', 'ambience']) bus[k].gain.setTargetAtTime(vol[k], t, 0.03);
+}
+// Ducking for spoken content and critical alerts (GDD 10.5).
+let duckLevel = 1;
+export function duckMusic(on, amount = 0.35) {
+  if (!audioCtx()) return;
+  duckLevel = on ? amount : 1;
+  bus.music.gain.setTargetAtTime(vol.music * duckLevel, ctx.currentTime, 0.25);
+}
+
+function noise() {
+  if (noiseBuf) return noiseBuf;
+  const n = ctx.sampleRate * 1.2;
+  noiseBuf = ctx.createBuffer(1, n, ctx.sampleRate);
+  const d = noiseBuf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+  return noiseBuf;
+}
+function tone(out, { f = 440, f2 = null, type = 'sine', t0 = 0, dur = 0.15, gain = 0.3, attack = 0.005, q = null, filter = null }) {
+  const t = ctx.currentTime + t0;
+  const o = ctx.createOscillator();
+  o.type = type;
+  o.frequency.setValueAtTime(f, t);
+  if (f2) o.frequency.exponentialRampToValueAtTime(Math.max(20, f2), t + dur);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(gain, t + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  let node = o;
+  if (filter) { const fl = ctx.createBiquadFilter(); fl.type = filter; fl.frequency.value = q || 1200; o.connect(fl); node = fl; }
+  node.connect(g); g.connect(out);
+  o.start(t); o.stop(t + dur + 0.05);
+}
+function hiss(out, { t0 = 0, dur = 0.2, gain = 0.2, freq = 2000, type = 'bandpass', sweep = null }) {
+  const t = ctx.currentTime + t0;
+  const s = ctx.createBufferSource();
+  s.buffer = noise();
+  const f = ctx.createBiquadFilter();
+  f.type = type; f.frequency.setValueAtTime(freq, t);
+  if (sweep) f.frequency.exponentialRampToValueAtTime(sweep, t + dur);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(gain, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.connect(f); f.connect(g); g.connect(out);
+  s.start(t); s.stop(t + dur + 0.05);
+}
+
+const UI = new Set(['tap', 'tab', 'open', 'back', 'confirm', 'error', 'coin', 'reward', 'levelup', 'tear', 'flip', 'rare', 'epic', 'legend', 'toggle', 'mail', 'match']);
+const lastPlay = {};
+export function sfx(name, opts = {}) {
+  if (!audioCtx() || ctx.state !== 'running') return;
+  const now = performance.now();
+  if (lastPlay[name] && now - lastPlay[name] < 40) return; // de-duplicate bursts
+  lastPlay[name] = now;
+  const out = UI.has(name) ? bus.interface : bus.effects;
+  const g = opts.gain || 1;
+  switch (name) {
+    case 'tap': tone(out, { f: 660, f2: 880, type: 'triangle', dur: 0.06, gain: 0.12 * g }); break;
+    case 'tab': tone(out, { f: 520, f2: 700, type: 'sine', dur: 0.08, gain: 0.14 * g }); break;
+    case 'toggle': tone(out, { f: 760, type: 'square', dur: 0.04, gain: 0.05 * g, filter: 'lowpass', q: 1800 }); break;
+    case 'open': tone(out, { f: 392, f2: 784, type: 'sine', dur: 0.16, gain: 0.12 * g }); break;
+    case 'back': tone(out, { f: 600, f2: 360, type: 'sine', dur: 0.12, gain: 0.12 * g }); break;
+    case 'confirm': tone(out, { f: 523, type: 'triangle', dur: 0.1, gain: 0.16 * g }); tone(out, { f: 784, type: 'triangle', t0: 0.07, dur: 0.14, gain: 0.14 * g }); break;
+    case 'error': tone(out, { f: 220, f2: 160, type: 'square', dur: 0.16, gain: 0.08 * g, filter: 'lowpass', q: 900 }); break;
+    case 'coin': tone(out, { f: 988, type: 'square', dur: 0.06, gain: 0.07 * g, filter: 'lowpass', q: 3000 }); tone(out, { f: 1319, type: 'square', t0: 0.06, dur: 0.16, gain: 0.07 * g, filter: 'lowpass', q: 3000 }); break;
+    case 'mail': tone(out, { f: 880, type: 'sine', dur: 0.12, gain: 0.12 * g }); tone(out, { f: 1175, type: 'sine', t0: 0.1, dur: 0.2, gain: 0.1 * g }); break;
+    case 'reward': [523, 659, 784, 1047].forEach((f, i) => tone(out, { f, type: 'triangle', t0: i * 0.07, dur: 0.22, gain: 0.13 * g })); break;
+    case 'levelup': [392, 523, 659, 784, 1047].forEach((f, i) => tone(out, { f, type: 'triangle', t0: i * 0.08, dur: 0.3, gain: 0.14 * g })); hiss(out, { t0: 0.3, dur: 0.6, gain: 0.05, freq: 6000, type: 'highpass' }); break;
+    case 'match': [440, 554, 659].forEach((f, i) => tone(out, { f, type: 'sine', t0: i * 0.12, dur: 0.4, gain: 0.16 * g })); break;
+    case 'tear': hiss(out, { dur: 0.42, gain: 0.28 * g, freq: 1200, sweep: 5200 }); tone(out, { f: 180, f2: 90, type: 'sawtooth', dur: 0.2, gain: 0.05, filter: 'lowpass', q: 600 }); break;
+    case 'flip': hiss(out, { dur: 0.09, gain: 0.12 * g, freq: 3000 }); tone(out, { f: 700, f2: 900, type: 'sine', dur: 0.06, gain: 0.05 * g }); break;
+    case 'rare': [659, 988].forEach((f, i) => tone(out, { f, type: 'triangle', t0: i * 0.08, dur: 0.28, gain: 0.14 * g })); break;
+    case 'epic': [523, 784, 1047, 1568].forEach((f, i) => tone(out, { f, type: 'sine', t0: i * 0.07, dur: 0.45, gain: 0.14 * g })); hiss(out, { dur: 0.8, gain: 0.05, freq: 7000, type: 'highpass' }); break;
+    case 'legend': [392, 494, 587, 784, 988, 1175].forEach((f, i) => tone(out, { f, type: 'triangle', t0: i * 0.09, dur: 0.6, gain: 0.15 * g })); tone(out, { f: 98, type: 'sine', dur: 1.2, gain: 0.25 }); hiss(out, { t0: 0.2, dur: 1.4, gain: 0.07, freq: 8000, type: 'highpass' }); break;
+    // ---- battlefield ----
+    case 'select': tone(out, { f: 880, type: 'sine', dur: 0.05, gain: 0.08 * g }); break;
+    case 'step': hiss(out, { dur: 0.05, gain: 0.06 * g, freq: 900 }); break;
+    case 'move': hiss(out, { dur: 0.18, gain: 0.07 * g, freq: 700, sweep: 1400 }); break;
+    case 'card': hiss(out, { dur: 0.14, gain: 0.12 * g, freq: 2500, sweep: 1200 }); tone(out, { f: 600, f2: 900, type: 'triangle', dur: 0.12, gain: 0.07 * g }); break;
+    case 'zone': tone(out, { f: 196, f2: 392, type: 'sine', dur: 0.6, gain: 0.18 * g }); hiss(out, { dur: 0.7, gain: 0.06, freq: 500, sweep: 2500 }); break;
+    case 'build': [0, 0.12, 0.24].forEach((t0) => tone(out, { f: 140, f2: 90, type: 'square', t0, dur: 0.1, gain: 0.08 * g, filter: 'lowpass', q: 700 })); break;
+    case 'summon': tone(out, { f: 330, f2: 990, type: 'sine', dur: 0.4, gain: 0.14 * g }); hiss(out, { dur: 0.4, gain: 0.05, freq: 3000, sweep: 8000, type: 'highpass' }); break;
+    case 'attach': tone(out, { f: 1200, type: 'triangle', dur: 0.08, gain: 0.09 * g }); tone(out, { f: 1600, type: 'triangle', t0: 0.05, dur: 0.1, gain: 0.07 * g }); break;
+    case 'attack': hiss(out, { dur: 0.16, gain: 0.16 * g, freq: 1500, sweep: 400 }); break;
+    case 'hit': tone(out, { f: 160, f2: 60, type: 'sine', dur: 0.2, gain: 0.32 * g }); hiss(out, { dur: 0.12, gain: 0.14 * g, freq: 1800 }); break;
+    case 'bigHit': tone(out, { f: 120, f2: 40, type: 'sine', dur: 0.35, gain: 0.4 * g }); hiss(out, { dur: 0.3, gain: 0.2 * g, freq: 900, sweep: 300 }); break;
+    case 'block': tone(out, { f: 900, f2: 700, type: 'square', dur: 0.08, gain: 0.06 * g, filter: 'bandpass', q: 1500 }); break;
+    case 'heal': [784, 988, 1175].forEach((f, i) => tone(out, { f, type: 'sine', t0: i * 0.06, dur: 0.25, gain: 0.08 * g })); break;
+    case 'mp': tone(out, { f: 660, f2: 1320, type: 'sine', dur: 0.2, gain: 0.07 * g }); break;
+    case 'ability': tone(out, { f: 440, f2: 880, type: 'sawtooth', dur: 0.25, gain: 0.05 * g, filter: 'lowpass', q: 2000 }); hiss(out, { dur: 0.3, gain: 0.05, freq: 4000 }); break;
+    case 'defeat': tone(out, { f: 300, f2: 80, type: 'triangle', dur: 0.5, gain: 0.16 * g }); hiss(out, { dur: 0.4, gain: 0.08, freq: 600, sweep: 200 }); break;
+    case 'destroy': tone(out, { f: 90, f2: 30, type: 'sawtooth', dur: 0.7, gain: 0.14 * g, filter: 'lowpass', q: 500 }); hiss(out, { dur: 0.9, gain: 0.22 * g, freq: 600, sweep: 120, type: 'lowpass' }); break;
+    case 'capture': [392, 523, 392, 659].forEach((f, i) => tone(out, { f, type: 'square', t0: i * 0.1, dur: 0.16, gain: 0.06 * g, filter: 'lowpass', q: 2400 })); break;
+    case 'turn': tone(out, { f: 587, type: 'sine', dur: 0.18, gain: 0.12 * g }); tone(out, { f: 880, type: 'sine', t0: 0.12, dur: 0.25, gain: 0.1 * g }); break;
+    case 'alert': [880, 880].forEach((f, i) => tone(out, { f, type: 'square', t0: i * 0.16, dur: 0.1, gain: 0.07 * g, filter: 'lowpass', q: 2500 })); break;
+    case 'victory': [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(out, { f, type: 'triangle', t0: i * 0.12, dur: 0.4, gain: 0.15 })); break;
+    case 'loss': [392, 349, 311, 262].forEach((f, i) => tone(out, { f, type: 'sine', t0: i * 0.2, dur: 0.5, gain: 0.13 })); break;
+    case 'emote': tone(out, { f: 1046, type: 'sine', dur: 0.1, gain: 0.08 }); break;
+    default: tone(out, { f: 600, dur: 0.06, gain: 0.08 });
+  }
+}

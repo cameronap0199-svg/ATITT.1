@@ -1,148 +1,348 @@
-# Knotwood — Complete Rules Reference
+# A Tear in the Trinity: Rules Reference
 
-This document combines two design documents, both implemented as written:
+Rules version 0.30.0. This document describes the rules as the engine (`shared/engine.js`) enforces them. They follow Section 18 of the Master Game Design Document v0.30. Numbers marked as provisional in the design document live in `shared/constants.js`, so they can be tuned in one place.
 
-* **Phase 1 – Core Game Rules** (objective, formats, battlefield, territory, turn structure, hand, combat, response sequence);
-* **Phase 2 – Card Framework** (card types, classes, factions, archetypes, rarity, boosters and visual language).
+The same engine runs every match:
+- offline matches
+- the tutorial
+- practice
+- computer opponents' planning
+- the game server
 
-Where the documents leave a number or a detail open, the game's choice is marked **[Impl]**.
+## 1. The goal
 
-All numbers live in [`shared/constants.js`](../shared/constants.js) and can be tuned in one place.
+Players fight for territory on a plus-shaped battlefield. You claim Lanes with **Zones**, build **Structures** on your Zones, and summon **Identities** through your Structures. Identities move and fight to destroy enemy Structures and Identities so you can take their Lanes.
 
----
+You stay in the match while you control at least one Structure or Identity. When every opponent is out, you win.
 
-## 1. Components
+## 2. Formats and the battlefield
 
-### 1.1 Cards (framework)
-* **Seven Card Types:** Identity, Zone, Structure, Equipment, Consumable, Action, Event.
-* **Classes** are type-specific. Each type has 5 classes, and the *n*-th class of every type forms a "Class slot" used by booster affinity:
+| Format | Players | Arms in play | Home Lanes | Claimable tiles | Playable tiles |
+|--------|--------:|--------------|-----------:|----------------:|---------------:|
+| 1v1 | 2 | South and North (opposite) | 6 | 360 | 585 |
+| 2v2 | 4 | all four | 12 | 720 | 945 |
+| Free-for-All | 4 | all four | 12 | 720 | 945 |
 
-  | Slot | Identity | Zone | Structure | Equipment | Consumable | Action | Event |
-  |---|---|---|---|---|---|---|---|
-  | 1 | Silviculturist | Environmental | Shelter | Tool | Trinket | Interaction | Object |
-  | 2 | Hydrologist | Terrain | Bastion | Accessory | Enchantment | Command | Weather |
-  | 3 | Understory | Property | Den | Armor | Recovery | Maneuver | Space-Time |
-  | 4 | Poacher | Domain | Landmark | Weapon | Provision | Technique | Customs |
-  | 5 | Forager | Territory | Facility | Trap | Catalyst | Reaction | Ecology |
+- **Shape:** the battlefield is a plus sign inside a 39 × 39 square. The four 12 × 12 outer corners don't exist, and neither do the unused arms in 1v1.
+- **Arms and Lanes:** each player's arm is made of three adjacent **Home Lanes**. Each Lane is 5 tiles wide and 12 long.
+- **The Void:** the 15 × 15 square in the centre, 225 neutral tiles. Identities may enter it. Zones and Structures can never be placed there.
+- **Moving between Lanes:** Identities cross directly from one Lane to the next wherever tiles touch.
+- **Seats and turns:** players are seated at random. Turns go clockwise: South, West, North, East.
+- **2v2 teams:** teammates sit on opposite arms (South with North, West with East). Teammates can't attack each other, can't capture each other's Lanes and can't damage each other's Structures.
+- **No three-player start:** no format starts with three players. A four-player match keeps its format when someone is knocked out.
 
-* **8 Factions:** Feathered, Pelted, Scales, Arthropod, Knot-Bots, Ghoul, Magically-Mutated, Character.
-* **15 Archetypes:** Ancestry, Succulence, Stagnation, Hardpan, Friction, Scarcity, Obscurity, Seclusion, Venom, Monopoly, Labor, Infrastructure, Persistence, Erosion, Predation.
-* **Set 1 — Knotwood Forest** has 280 cards: 85 Identities, 35 Zones, 35 Structures, 35 Equipment, 25 Consumables, 40 Actions and 25 Events. That is 56 per Class slot: 14 Base, 12 Bronze, 10 Silver, 9 Gold, 6 Crystal, 4 Void and 1 Infinite (Infinite is Identity-only).
+Distances use Chebyshev distance, the larger of the horizontal and vertical difference, so diagonals count as one. Scenery is decoration only: it never blocks movement, Range or targeting.
 
-### 1.2 Identity stats (framework)
-`Stat = Identity Stat Budget × Class Weight × Individual Modifier`
+## 3. Cards
 
-| Class | BP | SP | MP | AP | RP |
-|---|---|---|---|---|---|
-| Silviculturist | 30% | 20% | 18% | 12% | 20% |
-| Hydrologist | 16% | 16% | 28% | 24% | 16% |
-| Understory | 16% | 18% | 18% | 30% | 18% |
-| Poacher | 15% | 32% | 15% | 23% | 15% |
-| Forager | 21% | 18% | 25% | 18% | 18% |
+| Type | What it does |
+|------|--------------|
+| **Identity** | A combatant. Summoned through a Structure. Moves, attacks, uses abilities and retaliates. |
+| **Zone** | Claims a Lane, and often changes it for everyone inside. |
+| **Structure** | Built on your Zone, one per Lane. Provides **Housing**, which is how many Identities it supports. |
+| **Equipment** | Attached to an Identity. Changes its numbers or abilities for as long as it stays in play. |
+| **Consumable** | Attached to an Identity, then used once, or triggered automatically. |
+| **Action** | A tactical effect played from your hand. Reactions are Actions played only as responses. |
+| **Event** | A special condition that bends the rules, often for a set number of turns. |
 
-**[Impl]** Each Identity has a power **tier** 1–6 (the number in the card's corner). Its budget is `ISB = 16 + 4 × tier` (+2 for Silver/Gold, +4 for Crystal/Void, +6 for Infinite). Results are rounded. For the board's scale, AP is capped at 8 and RP at 5, AP is at least 3 and MP at least 2 (so every Identity can attack). Body is multiplied by 2 so fights last more than one hit.
+### Stats
 
-Every Identity has a **Unique Ability** and a **Shared Ability** set by its Class + Archetype. All 75 Shared Abilities from the framework are implemented word for word.
+| Stat | Name | Meaning |
+|------|------|---------|
+| BP | Body | Health. Damage stays until healed. At 0 the card is defeated or destroyed. |
+| SP | Soul | Damage dealt by a basic attack or a retaliation. |
+| MP | Mind | Spent on attacks (2), retaliation (2) and abilities (their printed cost). Refills at the start of the controller's turn. |
+| AP | Agility | Tiles of movement per turn. Each step, straight or diagonal, costs 1. |
+| RP | Range | How far the Identity can attack or use abilities. |
 
----
+Structures have BP and Housing. Rarity never changes how a card plays. Factions, Classes and Archetypes matter only where a card's text refers to them.
 
-## 2. Objective & formats
+### Tokens
 
-* Dominate the battlefield by expanding territory and **eliminating** opponents. The last player (or team) remaining wins.
-* A player stays active while they control **at least one Structure or at least one Identity**. With **no Structures and no Identities** they are eliminated and everything they control is removed. Losing the final Structure doesn't eliminate a player who still has Identities.
-* **Formats:** **1v1**; **2v2** (two teams; a team wins when both opposing players are eliminated; one teammate may be knocked out while the other plays on); **Free-for-All** with 3 or 4 players.
-* **[Impl]** A player is only checked for elimination after they have had 3 turns or once they have put a Structure or Identity into play, so nobody is knocked out before they can build. A safety limit of **60 rounds** awards the win to the team with the most Structure BP + Identities.
+Some effects create **tokens**: Identities that come from no deck.
+- **Cap:** a player can control at most 6 tokens.
+- **Housing:** tokens never use Housing.
+- **Equipment:** tokens can't carry Equipment.
 
-## 3. The battlefield
+## 4. Decks
 
-* A **square, tile-based** board. Each player sits on one side with **three adjacent Home Lanes**, each **5 tiles wide and 12 tiles long**.
-* **[Impl]** The board is 39 × 39: four 15-tile-wide arms of Lanes around a central 15 × 15 **Void**. The four 12 × 12 corners are off the board, so it is plus-shaped. Arms without a player are Void as well. The client always rotates the board so your side is at the bottom.
-* **The Void** is neutral and can't be claimed or hold Zones or Structures. Identities may enter it, cross it and stand in it, using normal movement. Adjacent Lanes can be crossed directly.
-* Each Lane holds **one Zone** and **one Structure**. **Distance** counts diagonals (Chebyshev); "adjacent" means distance 1.
-* **Setup:** starting with a random first player, each player may place Zones into their own Home Lanes. No Identity is required there, and this exception only applies to starting Home Lanes. Play then proceeds clockwise.
+- **Size:** a deck has 60 to 120 cards.
+- **Copies:** at most 3 copies of any one card.
+- **No other requirements:** there are no required ratios of Factions, Classes or card types.
+- **Opening-risk warning:** the deck builder warns when more than 10% of openings would fail to place both a Zone and a Structure by the end of your second turn. The warning never makes a deck illegal.
+- **The starter deck** follows the design document's starter template: 18 Identities, 8 Zones, 10 Structures, 6 Equipment, 5 Consumables, 8 Actions and 5 Events. About 17% of its openings fail that check, so the warning shows for it. The build keeps the template as written, because the rules allow the warning but add no mulligan and no forced ratios. Practice decks come in at about 7.5%.
 
-## 4. Territory
+## 5. Starting a match
 
-* **Zones:** a Lane without a Zone is **unclaimed**. Playing a Zone there takes control. To claim or replace a Lane **outside your Home Lanes** you need at least one of your Identities in it. A Zone stays until replaced.
-* **Structures:** built on a tile inside a Lane whose Zone you control, one per Lane. There is no battlefield-wide limit. Each has BP, one ability and a **Housing Capacity** set by its Class: **Shelter 3, Bastion 2, Den 5, Landmark 3, Facility 3**. Housing is an **active-unit cap**: Identities summoned through it count while they live. It is not a per-turn limit. **[Impl]** Structure BP is the card's base value × 2.5.
-* **Capturing an enemy Lane:**
-  1. at least one of your Identities enters the Lane;
-  2. its enemy Structure is destroyed;
-  3. the Zone can't be replaced during the turn the Structure fell;
-  4. the defender receives **their next turn to rebuild**;
-  5. after that turn, if it hasn't been rebuilt, the Zone becomes eligible;
-  6. with an Identity in the Lane, you play your own Zone to replace it and control transfers immediately.
+1. Decks are checked and locked.
+2. Players are seated at random, and a starting player is chosen at random. A Custom Game host may choose to go first instead.
+3. Each deck is shuffled separately, and every player draws 7 cards.
+4. The first player begins with their Draw Phase.
 
-  Enemy Identities do not have to be removed first.
-* Destroying a Structure does **not** destroy the Identities it summoned.
+Nobody gets free Structures, extra resources or a mulligan. The guided introduction is the one exception: it uses a curated opening hand, in its own scenario only.
 
-## 5. Hand & deck
+**Opening protection:** until the end of your second turn, you can't be knocked out just for having no Structure and no Identity. This lasts until you build your first Structure or put your first Identity on the battlefield; from then on the normal rules apply.
 
-* Decks have **60–120 cards**, at most **3 copies** of any card, with no Class/Faction/Type restrictions.
-* **Hand size is 7.** In the **Draw Phase** you draw until you hold 7. **[Impl]** Effects that would draw beyond 7 discard the extra card. Your opening hand is 7 cards, including a Zone, a Structure and an Identity if the deck has them.
-* In the **End Phase** you may discard any number of cards (none, some or all).
-* When you need to draw and your deck is empty, shuffle your discard pile into a new deck and keep drawing.
+**Home Lane exception:** until the end of your second turn, you may play a Zone on any of your unclaimed Home Lanes without having an Identity there.
 
-## 6. Turn structure
+## 6. The turn
 
-1. **Draw** up to 7.
-2. **Zone** — claim Lanes / capture eligible Lanes.
-3. **Build** — build Structures.
-4. **Summon** — summon Identities through Structures with free Housing. Each one is deployed onto any empty tile of that Structure's Lane.
-5. **Equipment** — attach Equipment and Consumables (one slot each per Identity).
-6. **Movement & Combat** — activate Identities one at a time.
-7. **End** — effects that end "this turn" expire, you may discard cards, then play passes clockwise.
+| Phase | What happens |
+|-------|--------------|
+| **Draw** | Draw until you hold 7 cards. If your deck is empty, shuffle your discard pile to form a new deck and keep drawing. If both are empty, draw what you can. Running out of cards never makes you lose. |
+| **Zone** | Claim or capture Lanes (§7). |
+| **Build** | Build Structures on Lanes where you control the Zone (§8). |
+| **Summon** | Summon Identities through Structures with free Housing (§9). |
+| **Equipment** | Attach Equipment and Consumables to your Identities (§11). |
+| **Movement & Combat** | Activate your Identities one at a time: move, then attack or use abilities (§9 and §10). |
+| **End** | End-of-turn effects resolve. You may discard any cards you choose from your hand and keep the rest. Play passes to the next player still in the match. |
 
-**[Impl]** Playing a card moves you forward to its phase, and you can't go back. You can also skip ahead from the phase tracker. Actions and Events may be played at any point in your turn. At the **start of each of your turns**, your Identities refresh their **MP**. **[Impl]** Lost **BP does not regenerate** — damage stays until an effect heals it, so fights wear units down across turns.
+The design document counts eight phases, with Movement and Combat counted separately. The game shows them together, because each Identity moves and then fights during its own activation.
 
-## 7. Movement & combat
+- **Order of phases:** phases only go forward. You may skip any phase; playing a card that belongs to a later phase moves you to that phase.
+- **Actions and Events** may be played in any phase of your own turn except Draw, unless the card says otherwise.
+- **Consumables** may be used in any phase of your own turn except Draw.
 
-* **Activation:** select an Identity, move it (optional), then immediately resolve any attacks or abilities, then finish and pick another. Each Identity **moves once per turn** (unless an effect allows more), up to its **AP** in tiles, orthogonally or diagonally. It can't pass through other Identities or share a tile. There are no opportunity attacks. Once it starts attacking or using abilities it can't keep moving unless an effect says so.
-* **Attacks** target any enemy Identity or Structure within **RP** tiles, dealing **SP** damage. Other units don't block attacks, and Structures can be attacked even with defenders nearby. **[Impl]** A basic attack costs **2 MP**.
-* **Abilities** cost MP. An Identity may keep attacking and using abilities while it can pay, so MP determines how much it does per turn.
-* **Retaliation:** when an Identity is attacked and survives, it may strike back at the attacker if the attacker is within its RP, paying the attack's MP cost. **[Impl]** This is automatic (toggle in Settings) and deals full SP.
-* **[Impl] Free Steps:** "may move 1 tile" effects grant a Free Step. It can be used during your turn even after the Identity has finished, and expires at end of turn.
-* **Forced movement** (push/pull) that is blocked deals **1 collision damage**.
-* An Identity reduced to 0 BP is defeated and discarded with its attachments. **[Impl]** Tokens are capped at 6 per player.
+## 7. Territory: Zones and capture
 
-## 8. Lanes & positions
+**Claiming.** You may claim a Lane by playing a Zone card on it during your Zone Phase.
+- Each Lane holds one Zone.
+- You need one of your Identities in that Lane. The Home Lane exception (§5) lets you skip this early on.
+- You can't replace your own Zone. A Zone with no Structure stays yours.
 
-* An Identity in a Lane its team controls is **defending**, and one in an enemy Lane is **invading**. A Lane with opposing Identities in it is **contested**. Many Shared Abilities key off these.
+**Capturing.** To take an enemy Lane, play your own Zone on it. All of these must be true:
+1. The Lane's Structure has been destroyed. While an enemy Structure stands, the Zone can't be replaced.
+2. It isn't the turn the Structure was destroyed.
+3. **Rebuilding protection** has ended. When a Structure is destroyed, its owner gets their next full turn to rebuild. Protection lasts until they finish that turn. If they rebuild, the Lane is protected again.
+4. If the Zone never had a Structure, its owner has already had a Build Phase since placing it.
+5. You have at least one Identity in the Lane. Enemy Identities in the Lane don't stop the capture.
 
-## 9. Response sequence
+- **Capture is never automatic:** it always takes a legal Zone card. The old Zone goes to its owner's discard pile.
+- **Competing captures:** when several opponents could capture the same Lane, the first one to play a legal Zone there takes it.
+- **Your own Structures:** you can never damage, destroy or sacrifice them, and no effect can make you. Opponents may destroy them by any legal means.
 
-* Declaring an attack, playing an Action/Event, or using a Consumable opens a **response sequence**. Every other player, in turn order, may add a **⚡ Response** (a Reaction card or a Consumable marked as a response). Each response gives everyone another chance.
-* When every player passes in a row, the sequence resolves **newest to oldest**. **[Impl]** The player who added the newest item isn't asked again about their own item, and players with no legal response are skipped automatically.
-* Targets are re-checked on resolution: an attack whose target moved out of range **misses**, and a card whose target is gone **fizzles**.
+## 8. Structures and Housing
 
-## 10. Boosters (framework)
+- **Building:** you may build a Structure on any vacant tile of a Lane where you control the Zone. Each Lane holds one Structure. There is no other limit on how many Structures you have.
+- **Tiles:** a Structure occupies one tile and blocks movement through it.
+- **Housing** is how many of your Identities a Structure supports at once. Default by Structure Class:
 
-* **12 cards:** 3 Identities, 1 of each other type, 2 **flex** slots, and 1 **Wildcard**.
-* **Flex weights:** Identity 21.43%, Zone 16.67%, Structure 16.67%, Equipment 16.67%, Consumable 2.38%, Action 23.81%, Event 2.38%.
-* The first 11 slots are shuffled, then assigned rarity profiles:
+  | Class | Housing |
+  |-------|--------:|
+  | Shelter | 3 |
+  | Bastion | 2 |
+  | Den | 5 |
+  | Landmark | 3 |
+  | Facility | 3 |
 
-  | Profile | Slots | Odds |
-  |---|---|---|
-  | Foundation | 6 | Base 50 / Bronze 35 / Silver 15 |
-  | Enhanced | 3 | Bronze 25 / Silver 45 / Gold 25 / Crystal 5 |
-  | Premium | 2 | Silver 40 / Gold 35 / Crystal 20 / Void 5 |
+  Cards may change these numbers.
 
-* **Wildcard:** Gold 50 / Crystal 30 / Void 17 / Infinite 3. An Infinite Wildcard is always an Identity.
-* **Hidden Affinity Profile:** 3 Classes (×1.30 weight) and 3 Factions (×1.35 weight).
-* **Duplicates within a pack:** the second copy has ×0.5 weight and the third ×0.1.
-* **Cosmetics:** 81 cosmetic variants (3 primary × 3 secondary × 3 accent colours × 3 patterns) and an 8% foil chance. These never affect gameplay.
-* **[Impl]** Copies beyond 3 in your collection are recycled into Acorns.
+**Assigning Identities.** Housing is assigned automatically; you never choose.
+- **When it happens:** each summoned Identity takes a slot in the Structure it came through, and keeps it while the Identity and the Structure both remain, wherever the Identity goes.
+- **When a Structure is destroyed:** its Identities become **unhoused**. They aren't destroyed. Unhoused Identities act normally and can stay unhoused for good.
+- **Rehousing:** whenever slots open up (a Structure is built, capacity grows or a housed Identity leaves) and before any new summon, unhoused Identities are reassigned automatically.
+  - Order: the Identity unhoused longest goes first, then the oldest Identity.
+  - Each one prefers a Structure in its current Lane, then the nearest, then the oldest.
+  - The Identity doesn't need to travel to its new Structure.
+- **When capacity shrinks:** the most recently assigned Identities become unhoused first.
 
-## 11. Economy & progression [Impl]
+Example: Structure A houses 4 of 4 and Structure B houses 2 of 4. A is destroyed: B fills to 4 of 4 and two Identities are left unhoused. You then build Structure C with Housing 3: C takes them, 2 of 3, with one slot free.
 
-* New players start with the 60-card **Beginner's Grove** deck, 300 Acorns and 1 free booster.
-* **Match rewards (Acorns):**
-  * Win vs AI: 40 + 15 × difficulty (Adventure rivals pay their listed reward). Loss: 15 + 3 × difficulty. Multiplayer formats pay ×1.25.
-  * Online: 150 for a win, 50 for a loss.
-  * Bonuses: destroyed Structures, captured Lanes, defeated foes, eliminated players, Flawless Defense, first win of the day (+100), and first victory over an Adventure rival (+100 and a free pack).
-  * Daily login gift: +100.
-* **Shop prices:**
-  * Booster: 100
-  * Bundle of 5: 450
-  * Box of 10: 850
-  * Class Focus Pack: 140 (your chosen Class slot is guaranteed to be featured in the pack's affinity).
+## 9. Identities: summoning, activation and movement
+
+**Summoning.** During your Summon Phase, play an Identity through one of your Structures that has free Housing. Place it on any vacant tile in that Structure's Lane. There is no other limit on summons per turn.
+
+**Activation.** During Movement & Combat, you activate your Identities one at a time.
+- **Moving:** an Identity may move once, up to its remaining AP, or not move at all.
+- **Fighting:** then it may attack and use abilities for as long as it has the MP. There is no limit on attacks per turn.
+- **Movement ends at the first attack:** attacking or using an ability ends that Identity's movement for the turn. It may attack without moving.
+- **Finishing:** you finish an activation yourself, or by starting another Identity's activation. Once finished, an Identity can't act again this turn, unless an effect allows it.
+- **No army moves:** the whole side never moves or fights at once.
+
+**Movement:**
+- **Steps:** each step goes to one of the eight neighbouring tiles and costs 1 AP.
+- **Blocking:** an Identity can't pass through or stop on a tile holding another Identity or a Structure.
+- **Diagonal corners:** a diagonal step is allowed past one blocked side, but not when both sides are blocked or off the battlefield.
+- **No free attacks:** moving next to enemies doesn't give them a free attack.
+- **Free movement:** some effects grant a free step of one tile. It's separate from normal movement.
+
+## 10. Combat
+
+**Attacking:**
+- **Cost:** a basic attack costs **2 MP**.
+- **Targets:** an enemy Identity or Structure within the attacker's Range.
+- **Line of sight:** nothing blocks it. Structures can be targeted even with defenders nearby.
+- **Paying:** the MP is paid when you declare the attack.
+- **Damage:** the attacker's SP, plus any bonuses from its cards and effects.
+
+**Retaliation.** When an enemy Identity attacks one of your Identities, you may choose to retaliate if your Identity:
+- has the attacker within its own Range,
+- has at least **2 MP**, and
+- isn't stunned.
+
+The MP is paid when you choose. Structures never retaliate.
+
+**The exchange.** The attack and the retaliation are one simultaneous exchange.
+1. After any responses (§13), both damage amounts are worked out.
+2. Both are applied together.
+3. Only then are defeats checked.
+
+So a defender can strike back even when the attack is lethal. For example: an attacker with 800 BP and 420 SP attacks a defender with 300 BP and 350 SP. Both pay 2 MP. The attacker survives on 450 BP, and the defender is defeated after dealing its blow.
+
+**When an attack resolves:**
+- If the attacker or the target is gone, the attack fails.
+- If the target has moved out of Range, the attack misses.
+- If the attack is cancelled, the MP stays spent. Paid costs are never refunded.
+
+**Damage and defeat:**
+- **Defeat:** an Identity at 0 BP is defeated and goes to its owner's discard pile, along with its attachments. A Structure at 0 BP is destroyed.
+- **Damage stays:** it isn't healed unless an effect heals it.
+- **MP:** spent MP stays spent until the controller's next turn starts.
+
+## 11. Equipment and Consumables
+
+Each Identity has **one Equipment slot** and **one Consumable slot**. A slot that's filled can't take another card.
+
+| | Equipment | Consumable |
+|---|---|---|
+| **Attaching** | In your Equipment Phase, to one of your Identities with a free Equipment slot. Some cards limit which Identities they fit. | In your Equipment Phase, the same way. |
+| **While attached** | Its effect lasts as long as both stay in play. | Waits until used. |
+| **Using** | Not used; it works continuously. | Used once on your turn, in any phase except Draw. Some can also be used as a response. A few trigger automatically, such as saving their bearer from a lethal hit. |
+| **Afterwards** | Removed with its bearer. | A used or cancelled Consumable is discarded. |
+| **Tokens** | Can't carry Equipment. | Can carry a Consumable. |
+
+## 12. Actions, Events and abilities
+
+**Actions and Events:**
+- **When to play:** from your hand, on your own turn, in any phase except Draw.
+- **Reactions** are the exception: they can only be played as responses (§13).
+- **Requirements:** some cards need a condition to be met first, such as controlling a number of Lanes.
+- **Lasting Events:** an Event that lasts stays on the battlefield until its stated end, then goes to the discard pile. Some Events can keep their player in the match (§15).
+
+**Identity abilities:**
+- **Active abilities** cost the MP printed on them and are used during the Identity's activation. Some can be used only once per activation or once per turn.
+- **Static abilities** apply all the time.
+- **Triggered abilities** happen when their condition occurs. Examples: on summon, on attack, on taking damage, on defeat, at the start or end of a turn.
+- **Shared abilities:** many Identities also have a shared ability that comes from their Class and Archetype.
+
+An effect does only what its card says. Broad wording never overrides the fundamental restrictions in §16.
+
+## 13. Responses and the stack
+
+Declaring something opens a **response window**. Declarations are:
+- an attack
+- an active ability
+- an Action or Event
+- a Consumable
+
+How a response window works:
+1. **Priority:** the declaration goes on the stack. Priority passes in turn order, starting with the next player after the one who declared.
+2. **Responding:** the player with priority may respond or pass. A response can be:
+   - a Reaction or another card allowed as a response,
+   - a Consumable that can be used as a response,
+   - an ability that can be used as a response.
+
+   You may respond to your own effects.
+3. **New responses:** a response goes on top of the stack and starts the passing over again.
+4. **Resolving:** when every player still in the match has passed in a row, the stack resolves from newest to oldest. Nobody gets a new response window between items.
+5. **Checks during resolution:** each item checks again whether it's still legal as it resolves, because earlier items may have changed the board.
+
+Example: A attacks, B responds with a Consumable, and A responds with an Action. The Action resolves first, then the Consumable, then the attack if it's still legal.
+
+- **Retaliation choice:** when an attack targets an Identity, its owner decides about retaliation before the response window opens.
+- **Triggers:** abilities that trigger while the stack resolves wait until it finishes, then run in turn order starting with the active player.
+- **Runaway stacks:** if the stack can't finish (200 resolutions), the match ends as a technical no-contest. No winner is made up.
+
+## 14. Statistics and modifiers
+
+A stat is calculated in this order:
+1. The printed value.
+2. Replacements ("becomes X"), using the latest one.
+3. Flat increases and decreases, added together.
+4. Percentage increases and decreases, combined.
+5. Any minimum or maximum limits.
+6. Rounding, once, to the nearest whole number, with halves rounded away from zero.
+
+Example: (420 + 100 − 50) × 1.20 = 564 SP. Stats never go below zero. Independent sources stack unless a card says otherwise.
+
+- **Changes to maximum BP** keep the damage already taken. For example, 1000 / 1500 BP with +300 max BP becomes 1300 / 1800. Removing the bonus returns it to 1000 / 1500, and if that leaves 0, the Identity is defeated.
+- **Changes to maximum MP** keep what was already spent.
+- **Changes to AP** keep movement already used.
+- **Taking damage:** damage reduction (Guard) applies first, then Shields absorb what's left.
+- **Status effects:** see the glossary.
+
+## 15. Elimination and winning
+
+**Staying in.** A player stays in the match while at least one of these is true:
+- they control at least one Structure or Identity,
+- an Event keeps them in, or
+- opening protection still applies (§5).
+
+Losing your last Structure doesn't knock you out while an Identity survives. A player kept in by an Event still takes full turns.
+
+**Checking.** Elimination is checked only after the whole stack and its triggers have finished.
+
+| Format | You win when |
+|--------|--------------|
+| 1v1 | Your opponent is out. |
+| 2v2 | Both opponents are out. Your teammate may be out too. |
+| Free-for-All | You're the last player left. |
+
+**Draws:**
+- 1v1: if both players go out at the same moment, it's a draw.
+- 2v2: if both teams go out at the same moment, it's a draw.
+- Free-for-All: if everyone left goes out at the same moment, it's a draw among them.
+
+In four-player matches, the players knocked out earlier are placed by the order they went out.
+
+**No time limit.** There is no turn limit and no draw for running long. A match ends without a winner only as the technical no-contest in §13. The game server can also declare one if a computer seat repeatedly fails to act.
+
+## 16. Precedence
+
+When rules conflict, the higher row wins:
+
+| Priority | Rule |
+|---------:|------|
+| 1 | **Fundamental restrictions.** A player can never damage, destroy or sacrifice their own Structures, or their teammate's. |
+| 2 | Exceptions a card states explicitly. These never override row 1. |
+| 3 | Prohibitions and immunities. |
+| 4 | Permissions a card grants. |
+| 5 | The standard rules. |
+
+## 17. Timers, inactivity, disconnects and surrender
+
+| Situation | Rule |
+|-----------|------|
+| **Your turn** | You have 120 seconds of inactivity, not a fixed turn length. The countdown restarts after every action the game accepts. Illegal attempts, looking at cards, moving the camera and using the Radio don't count. Time spent waiting for other players' responses doesn't count either. |
+| **Turn timer runs out** | Your current activation finishes and your turn ends. You keep your hand. |
+| **Response window or retaliation choice** | 30 seconds. When time runs out, you pass, or decline to retaliate. |
+| **Two turns without acting** | Two full turns in a row with no action at all count as a forfeit. A turn where you acted is never counted, even if it later timed out. |
+| **Custom Games** | Timers can be Standard, Relaxed (doubled) or Off. The guided introduction has none. |
+| **Disconnects** | On the server, the clocks keep running while you're away, and you rejoin with everything as it was. In a match with timers off, a player gone for 120 seconds concedes. |
+
+**Surrender and forfeit** remove you from the match. This isn't combat destruction, so nothing triggers:
+- Your Zones become unclaimed.
+- Your Identities, Structures and their attachments are removed.
+- Your hand and deck leave play.
+
+If it was your turn, play passes to the next player. Battlefield-wide Events that don't depend on you keep running until their stated end.
+
+## 18. Glossary of statuses
+
+| Status | Effect |
+|--------|--------|
+| Stunned | Can't move, attack, use abilities (even as responses) or retaliate. |
+| Rooted | Can't move. |
+| Untargetable | Can't be attacked or targeted by enemy effects. |
+| Unanswerable | Its attacks can't be retaliated against. |
+| Guard | Reduces each hit by a set amount. |
+| Shield | Absorbs damage until used up. |
+| Marked | Attacks against it deal extra damage. |
+| No healing / Healing cut | Healing is prevented or reduced. |
+| Empowered | Its next attack deals extra damage, sometimes to adjacent enemies too. |
+
+## 19. Notes on this build
+
+- **Onboarding order:** GDD 19.1 step 2 says to highlight the Shop, while step 3 claims the starter deck from the Mailbox. The build follows Appendix A.1.2: Mailbox → Decks → Play.
+- **Provisional numbers:** all card stats, the stat framework, prices and rewards are the design document's provisional values. Change them in `shared/constants.js`, `shared/cards/` and `shared/progression.js`.
+- **Not built yet:** the competitive rating and reward policy for draws and no-contests, the Card Editor, and replays. The design document leaves them for later.

@@ -1,0 +1,69 @@
+// Main Menu (GDD 01 / A.1.1): five prominent primary destinations, compact identity,
+// currencies, Mailbox indicator (top bar), Radio controls (dock) and a featured regional area.
+import { el, emoji, fmt, untilText, timeAgo, confirmBox } from '../ui.js';
+import { savedMatch } from '../battle/host.js';
+import * as store from '../store.js';
+import { PRIMARY } from '../shell.js';
+import { allQuests, playerLevel, PLAYER_XP_PER_LEVEL } from '../../../shared/progression.js';
+import { ALBUMS, AUDIOBOOKS, PODCAST, mediaById } from '../../../shared/radio.js';
+import * as radio from '../radio/engine.js';
+import { portraitIcon, bannerCss, frameColor, titleName } from '../art.js';
+import { SET } from '../../../shared/constants.js';
+
+const BLURB = {
+  play: 'Quick Play, Competitive and Custom Game',
+  decks: 'Saved Decks, Deck Builder and Online Decks',
+  shop: 'Packs, Cosmetics and Audio',
+  codex: 'Cards, Progress and Unlockables',
+  radio: 'Audiobooks, Music and the Dev Team Podcast',
+};
+
+export default {
+  render({ go }) {
+    const A = store.acct();
+    const L = playerLevel(A.xp);
+    const quests = allQuests(A).filter((q) => !q.done).slice(0, 4);
+    const tut = A.tutorial && !A.onboarding.tutorialDone;
+    const owned = Object.values(A.collection).filter((e) => e.n > 0).length;
+    const left = el('div.home-left',
+      el('div.home-banner', { style: { background: bannerCss(A.equipped.banner) } },
+        el('div.avatar.lg', { style: { borderColor: frameColor(A.equipped.frame) } }, portraitIcon(A.equipped.portrait)),
+        el('div', el('h2', A.name), el('div.small', titleName(A.equipped.title)), el('div.row.small', `Level ${L.level}`, el('div.bar', { style: { width: '120px' } }, el('i', { style: { width: (L.into / PLAYER_XP_PER_LEVEL) * 100 + '%' } }))))),
+      el('div.home-primary', PRIMARY.map((p) => el('button.home-btn', { 'data-home': p.id, onclick: () => go(p.id) },
+        el('span.hb-icon.emoji', p.icon), el('span.hb-text', el('b', p.label), el('small', BLURB[p.id])), el('span.hb-arrow', '›')))),
+    );
+    const featured = el('div.home-feature.panel',
+      el('div.feat-art', el('div.feat-tree.emoji', '🌳'), el('div.feat-tear')),
+      el('div.feat-body',
+        el('div.small.gold-text', 'FEATURED REGION'),
+        el('h2', SET.region),
+        el('p.dim', 'The night the sky tore, Knotwood woke up strange. Eight factions, 280 cards and three Lanes to hold. Claim territory, raise Structures and lead your Identities across the Void.'),
+        el('div.row',
+          el('span.pill.gold', `📖 ${owned} / ${SET.size} cards owned`),
+          el('span.pill.tear', '🌀 Season of the Tear'),
+          el('button.btn.small', { onclick: () => go('codex') }, 'Explore the Codex'))));
+    const saved = !tut && savedMatch();
+    const MODE = { quick: 'Quick Play', competitive: 'Competitive', practice: 'Practice', custom: 'Custom Game' };
+    const FMT = { '1v1': '1v1', '2v2': '2v2', ffa4: 'Free-for-All' };
+    const cont = tut ? el('div.panel.home-resume', el('b', '⏸ Your introduction match is waiting.'), el('p.small.muted', 'Resume from the saved checkpoint.'), el('button.btn.gold', { onclick: () => go('play', { tab: 'quick' }) }, 'Resume'))
+      : saved ? el('div.panel.home-resume',
+        el('b', `⏸ Unfinished match: ${MODE[saved.setup.mode] || 'Match'} · ${FMT[saved.setup.format] || saved.setup.format}`),
+        el('p.small.muted', `Against ${saved.setup.players.filter((_, i) => i !== saved.setup.mySlot).map((P) => P.name).join(', ')} · round ${saved.state.round || 1}${saved.at ? ' · saved ' + timeAgo(saved.at) : ''}. Pick up where you left off.`),
+        el('div.row',
+          el('button.btn.gold', { onclick: () => go('battle', { resume: true }) }, '▶ Resume'),
+          el('button.btn.small.ghost', { onclick: async () => { if (await confirmBox(saved.setup.eligible ? 'Abandon this match? It is resumed and surrendered, so it counts as a defeat.' : 'Abandon this match? It is resumed and surrendered.', { yes: 'Abandon', danger: true, title: 'Abandon match' })) go('battle', { resume: true, abandon: true }); } }, 'Abandon')))
+        : null;
+    const qp = el('div.panel', el('div.panel-title', '📜 Quests', el('span.grow'), el('button.btn.tiny.ghost', { onclick: () => go('mailbox', { tab: 'quests' }) }, 'All quests')),
+      quests.length ? quests.map((q) => el('div.quest-mini', el('div.row.nowrap', el('span.small', q.text), el('span.grow'), el('span.tiny.muted', `${fmt(q.progress)}/${fmt(q.n)}`)), el('div.bar', el('i', { style: { width: Math.min(100, (q.progress / q.n) * 100) + '%' } })))) : el('p.small.muted', 'All current quests are complete. New daily quests arrive at 00:00 UTC.'));
+    const book = AUDIOBOOKS.find((b) => A.radio.progress[b.id]) || AUDIOBOOKS[0];
+    const ep = PODCAST[PODCAST.length - 1];
+    const rp = el('div.panel', el('div.panel-title', '📻 Radio'),
+      el('div.media-row', { onclick: () => go('radio', { tab: 'audiobooks', open: book.id }) }, el('div.media-cover', { style: { background: book.cover.css } }, emoji(book.cover.icon)), el('div', el('b', A.radio.progress[book.id] ? 'Continue: ' + book.title : book.title), el('div.small.muted', book.author))),
+      el('div.media-row', { onclick: () => go('radio', { tab: 'podcast', open: ep.id }) }, el('div.media-cover', { style: { background: 'linear-gradient(135deg,#2a2040,#6b4fa8)' } }, emoji('🎙️')), el('div', el('b', ep.title), el('div.small.muted', 'Dev Team Podcast · latest episode'))),
+      el('button.btn.small.ghost', { onclick: () => radio.playAlbum('al-canopy') }, '▶ Play the default soundtrack'));
+    const node = el('div.home',
+      left,
+      el('div.home-right', featured, cont, el('div.home-cols', qp, rp)));
+    return node;
+  },
+};

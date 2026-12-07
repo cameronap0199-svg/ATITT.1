@@ -1,9 +1,9 @@
-// Runs the AI planner off the main thread so animations stay smooth.
-import { aiPlan } from '../../../shared/ai.js';
+// Computer opponents think off the main thread so the battlefield stays smooth.
+import { aiCommand } from '../../../shared/ai.js';
 
 self.onmessage = (e) => {
-  const { id, state, p, difficulty, seed } = e.data;
-  let plan;
-  try { plan = aiPlan(state, p, difficulty, seed); } catch (err) { plan = null; self.postMessage({ id, error: String(err && err.stack || err) }); return; }
-  self.postMessage({ id, plan });
+  const { id, state, p, cfg } = e.data;
+  let cmd = null;
+  try { cmd = aiCommand(state, p, cfg); } catch (err) { self.postMessage({ id, cmd: null, error: String((err && err.message) || err) }); return; }
+  self.postMessage({ id, cmd });
 };

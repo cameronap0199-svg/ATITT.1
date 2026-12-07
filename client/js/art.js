@@ -1,0 +1,137 @@
+// Procedural placeholder art (GDD 12 / 17.19): every card illustration, card back and
+// banner is generated from card data so the whole set is presentable before final art.
+// Final art: list a card in shared/cards/art.js and its image replaces the generated one.
+import { variantParts } from '../../shared/packs.js';
+import { unlockable } from '../../shared/progression.js';
+
+const cache = new Map();
+const EMOJI_FONT = "Apple Color Emoji,Segoe UI Emoji,Noto Color Emoji,Twemoji Mozilla,sans-serif";
+const hash = (s) => { let h = 2166136261; for (const ch of String(s)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+export const FACTION_STYLE = {
+  Feathered: { tint: '#8fc7ff', motif: 'feather' },
+  Pelted: { tint: '#e0a46a', motif: 'paw' },
+  Scaled: { tint: '#7fd1a0', motif: 'scale' },
+  Artho: { tint: '#d6c35a', motif: 'hex' },
+  Ghoul: { tint: '#b7a6d9', motif: 'wisp' },
+  'Knot-Bot': { tint: '#e6b357', motif: 'gear' },
+  Unnatural: { tint: '#c86bff', motif: 'swirl' },
+  Character: { tint: '#ffd98a', motif: 'ray' },
+};
+const TYPE_BG = {
+  Zone: ['#2f6b46', '#13301f'], Structure: ['#6b5137', '#2a1f14'], Equipment: ['#5b6a86', '#1c2333'],
+  Consumable: ['#7a4f8a', '#26172d'], Action: ['#a0473f', '#2d1310'], Event: ['#3d5ea8', '#0f1a33'],
+};
+const HUES = [0, 38, -42];
+
+function motif(kind, r, color) {
+  let s = '';
+  for (let i = 0; i < 9; i++) {
+    const x = Math.round(r() * 200), y = Math.round(r() * 140), sc = 0.6 + r() * 0.9, rot = Math.round(r() * 360);
+    const t = `transform="translate(${x} ${y}) rotate(${rot}) scale(${sc.toFixed(2)})"`;
+    switch (kind) {
+      case 'feather': s += `<path ${t} d="M0 -14 C8 -6 8 6 0 14 C-8 6 -8 -6 0 -14 Z M0 -14 L0 16" fill="none" stroke="${color}" stroke-width="1.4"/>`; break;
+      case 'paw': s += `<g ${t} fill="${color}"><circle r="4"/><circle cx="-6" cy="-6" r="2"/><circle cx="0" cy="-8" r="2"/><circle cx="6" cy="-6" r="2"/></g>`; break;
+      case 'scale': s += `<path ${t} d="M-10 0 A10 10 0 0 1 10 0 M-20 0 A10 10 0 0 1 0 0" fill="none" stroke="${color}" stroke-width="1.5"/>`; break;
+      case 'hex': s += `<path ${t} d="M0 -10 L9 -5 L9 5 L0 10 L-9 5 L-9 -5 Z" fill="none" stroke="${color}" stroke-width="1.3"/>`; break;
+      case 'wisp': s += `<path ${t} d="M0 10 C-8 0 8 -4 0 -14 C10 -6 6 6 0 10 Z" fill="${color}"/>`; break;
+      case 'gear': s += `<g ${t} fill="none" stroke="${color}" stroke-width="2"><circle r="7"/><path d="M0 -11V-7M0 7V11M-11 0H-7M7 0H11M-8 -8L-5 -5M5 5L8 8M-8 8L-5 5M5 -5L8 -8"/></g>`; break;
+      case 'swirl': s += `<path ${t} d="M0 0 C6 -6 12 0 6 6 C0 12 -10 6 -8 -2 C-6 -12 8 -14 14 -6" fill="none" stroke="${color}" stroke-width="1.5"/>`; break;
+      default: s += `<path ${t} d="M0 -12 L3 -3 L12 0 L3 3 L0 12 L-3 3 L-12 0 L-3 -3 Z" fill="${color}"/>`;
+    }
+  }
+  return `<g opacity=".18">${s}</g>`;
+}
+
+// SVG markup for a card's illustration window (200x140).
+export function cardArt(card, variant = 0, { foil = false, collector = false } = {}) {
+  const key = card.id + ':' + variant + ':' + (foil ? 1 : 0) + (collector ? 'c' : '');
+  if (cache.has(key)) return cache.get(key);
+  const r = rng(hash(card.id));
+  const a = card.art || {};
+  const pal = a.palette || TYPE_BG[card.type] || ['#3c5a48', '#a0b090', '#1a2a20'];
+  const vp = variantParts(variant || 0);
+  const hue = HUES[vp.primary];
+  const em = card.emoji || a.emoji || '❔';
+  const id = 'g' + hash(key).toString(36);
+  let body = '';
+  if (a.src) return finishArt(key, card, final(a.src, id, hue, foil || collector));
+  const bg0 = card.type === 'Identity' ? pal[0] : (TYPE_BG[card.type] || pal)[0];
+  const bg1 = card.type === 'Identity' ? pal[2] || '#1a1a1a' : (TYPE_BG[card.type] || pal)[1];
+  body += `<defs><linearGradient id="${id}a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${bg0}"/><stop offset="1" stop-color="${bg1}"/></linearGradient>`;
+  body += `<radialGradient id="${id}b" cx=".5" cy=".45" r=".6"><stop offset="0" stop-color="${pal[1]}" stop-opacity=".75"/><stop offset="1" stop-color="${pal[1]}" stop-opacity="0"/></radialGradient>`;
+  if (foil || collector) body += `<linearGradient id="${id}f" x1="0" y1="0" x2="1" y2="1">${FOIL_STOPS}</linearGradient>`;
+  body += `</defs><g style="filter:hue-rotate(${hue}deg)"><rect width="200" height="140" fill="url(#${id}a)"/>`;
+  if (card.type === 'Identity') {
+    const fs = FACTION_STYLE[card.faction] || FACTION_STYLE.Character;
+    body += motif(fs.motif, r, fs.tint);
+    body += `<rect width="200" height="140" fill="url(#${id}b)"/>`;
+    body += `<ellipse cx="100" cy="118" rx="52" ry="10" fill="#000" opacity=".35"/>`;
+  } else if (card.type === 'Zone') {
+    const ground = { meadow: '#5d8a4a', marsh: '#3f6b5a', glow: '#4f8a6a', stone: '#6b6b6b', bog: '#4a5a3a', ash: '#5a4a44', snow: '#c9d6df', water: '#3a6b8a' }[card.biome && card.biome.ground] || pal[0];
+    body += `<rect width="200" height="140" fill="url(#${id}b)"/>`;
+    body += `<path d="M0 90 Q40 70 80 86 T160 80 T200 84 V140 H0Z" fill="${ground}" opacity=".9"/><path d="M0 108 Q50 92 100 104 T200 100 V140 H0Z" fill="${pal[2] || '#1d2a1d'}" opacity=".85"/>`;
+    const props = (card.biome && card.biome.props) || [];
+    props.forEach((p, i) => { body += `<text x="${30 + i * 62 + r() * 20}" y="${110 + r() * 14}" font-size="${16 + r() * 8}" text-anchor="middle" font-family="${EMOJI_FONT}">${p}</text>`; });
+  } else if (card.type === 'Structure') {
+    body += `<rect width="200" height="140" fill="url(#${id}b)"/><rect y="104" width="200" height="36" fill="#000" opacity=".25"/><path d="M0 104 H200" stroke="${pal[1]}" stroke-opacity=".5"/>`;
+  } else if (card.type === 'Action') {
+    for (let i = 0; i < 9; i++) { const y = 15 + i * 14; body += `<path d="M${10 + r() * 40} ${y} H${70 + r() * 120}" stroke="#fff" stroke-opacity=".12" stroke-width="${1 + r() * 3}" stroke-linecap="round"/>`; }
+    body += `<rect width="200" height="140" fill="url(#${id}b)"/>`;
+  } else if (card.type === 'Event') {
+    for (let i = 0; i < 16; i++) { const ang = (i / 16) * Math.PI * 2; body += `<path d="M100 70 L${100 + Math.cos(ang) * 160} ${70 + Math.sin(ang) * 160} L${100 + Math.cos(ang + 0.12) * 160} ${70 + Math.sin(ang + 0.12) * 160}Z" fill="${pal[1]}" opacity=".13"/>`; }
+    body += `<rect width="200" height="140" fill="url(#${id}b)"/>`;
+  } else {
+    body += `<rect width="200" height="140" fill="url(#${id}b)"/><circle cx="100" cy="70" r="46" fill="none" stroke="${pal[1]}" stroke-opacity=".35" stroke-dasharray="3 5"/>`;
+  }
+  body += '</g>';
+  const size = card.type === 'Zone' ? 56 : card.type === 'Identity' ? 74 : 66;
+  const y = card.type === 'Zone' ? 74 : card.type === 'Identity' ? 98 : 92;
+  body += `<text x="100" y="${y}" font-size="${size}" text-anchor="middle" font-family="${EMOJI_FONT}" style="filter:drop-shadow(0 4px 3px rgba(0,0,0,.45))">${em}</text>`;
+  if (vp.pattern && card.type === 'Identity') body += `<g opacity=".12">${motif(['ray', 'swirl', 'hex'][vp.pattern], rng(hash(card.id) + vp.pattern), '#fff')}</g>`;
+  if (foil || collector) body += `<rect width="200" height="140" fill="url(#${id}f)" class="foil-sheen"/>`;
+  return finishArt(key, card, body);
+}
+const FOIL_STOPS = '<stop offset="0" stop-color="#ff8fd8" stop-opacity=".0"/><stop offset=".35" stop-color="#8ff7ff" stop-opacity=".35"/><stop offset=".55" stop-color="#fff6a8" stop-opacity=".3"/><stop offset=".75" stop-color="#c49bff" stop-opacity=".35"/><stop offset="1" stop-color="#ff8fd8" stop-opacity="0"/>';
+// A finished illustration (shared/cards/art.js): the image covers the window; colour
+// variants hue-shift it and foil finishes draw the same sheen as the placeholder art.
+function final(src, id, hue, sheen) {
+  let body = sheen ? `<defs><linearGradient id="${id}f" x1="0" y1="0" x2="1" y2="1">${FOIL_STOPS}</linearGradient></defs>` : '';
+  body += `<rect width="200" height="140" fill="#1a2a20"/><image href="${escAttr(src)}" width="200" height="140" preserveAspectRatio="xMidYMid slice"${hue ? ` style="filter:hue-rotate(${hue}deg)"` : ''}/>`;
+  if (sheen) body += `<rect width="200" height="140" fill="url(#${id}f)" class="foil-sheen"/>`;
+  return body;
+}
+function finishArt(key, card, body) {
+  const svg = `<svg viewBox="0 0 200 140" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid slice" role="img" aria-label="${escAttr(card.name)} artwork">${body}</svg>`;
+  cache.set(key, svg);
+  if (cache.size > 900) cache.delete(cache.keys().next().value);
+  return svg;
+}
+function escAttr(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+// Card back SVG for an unlockable id.
+export function cardBack(id = 'back-knotwood') {
+  const key = 'back:' + id;
+  if (cache.has(key)) return cache.get(key);
+  const u = unlockable(id) || unlockable('back-knotwood');
+  const [c0, c1] = u.colors || ['#2c1d12', '#8c5a2b'];
+  let p = '';
+  switch (u.pattern) {
+    case 'ember': for (let i = 0; i < 7; i++) p += `<path d="M${20 + i * 12} 150 C${10 + i * 12} 120 ${34 + i * 12} 110 ${22 + i * 12} 80 C${40 + i * 12} 100 ${44 + i * 12} 125 ${30 + i * 12} 150Z" fill="${c1}" opacity="${0.25 + (i % 3) * 0.15}"/>`; break;
+    case 'moon': p += `<circle cx="60" cy="70" r="30" fill="${c1}" opacity=".85"/><circle cx="72" cy="62" r="28" fill="${c0}"/>`; for (let i = 0; i < 18; i++) p += `<circle cx="${(i * 37) % 120}" cy="${(i * 53) % 160}" r="${i % 3 ? 0.8 : 1.6}" fill="#fff" opacity=".8"/>`; break;
+    case 'gear': p += `<g fill="none" stroke="${c1}" stroke-width="4" opacity=".8"><circle cx="60" cy="80" r="26"/><circle cx="60" cy="80" r="9"/>${Array.from({ length: 12 }, (_, i) => { const a = (i / 12) * Math.PI * 2; return `<path d="M${60 + Math.cos(a) * 26} ${80 + Math.sin(a) * 26} L${60 + Math.cos(a) * 34} ${80 + Math.sin(a) * 34}"/>`; }).join('')}</g>`; break;
+    case 'mire': for (let i = 0; i < 9; i++) p += `<path d="M${10 + i * 12} 160 Q${6 + i * 12} 110 ${16 + i * 12} ${60 + (i % 3) * 15}" stroke="${c1}" stroke-width="2" fill="none" opacity=".7"/>`; p += `<circle cx="60" cy="50" r="10" fill="#ffd98a" opacity=".6"/>`; break;
+    case 'thorn': for (let i = 0; i < 4; i++) p += `<path d="M0 ${30 + i * 35} Q60 ${10 + i * 35} 120 ${30 + i * 35}" stroke="${c1}" stroke-width="3" fill="none"/><path d="M30 ${22 + i * 35} l4 -8 l4 8 M80 ${22 + i * 35} l4 -8 l4 8" stroke="${c1}" stroke-width="2" fill="none"/>`; break;
+    case 'tear': p += `<path d="M58 10 C70 40 48 60 62 90 C74 118 52 136 60 152" stroke="url(#tg)" stroke-width="7" fill="none" stroke-linecap="round"/><defs><linearGradient id="tg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c86bff"/><stop offset="1" stop-color="#6fe3ff"/></linearGradient></defs>`; for (let i = 0; i < 14; i++) p += `<circle cx="${(i * 41) % 120}" cy="${(i * 29) % 160}" r="1.2" fill="#e8d8ff"/>`; break;
+    default: p += `<g fill="none" stroke="${c1}" stroke-width="3" opacity=".85"><circle cx="60" cy="80" r="34"/><circle cx="60" cy="80" r="20"/><path d="M26 80 C40 50 80 50 94 80 C80 110 40 110 26 80Z"/><path d="M60 46 C30 60 30 100 60 114 C90 100 90 60 60 46Z"/></g>`;
+  }
+  const svg = `<svg viewBox="0 0 120 160" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid slice"><rect width="120" height="160" fill="${c0}"/>${p}<rect x="5" y="5" width="110" height="150" rx="8" fill="none" stroke="${c1}" stroke-width="2" opacity=".8"/></svg>`;
+  cache.set(key, svg);
+  return svg;
+}
+
+export function bannerCss(id) { const u = unlockable(id); return (u && u.css) || 'linear-gradient(120deg,#1d1530,#3a2350 55%,#7b3f5e)'; }
+export function frameColor(id) { const u = unlockable(id); return (u && u.css) || '#6b4a2b'; }
+export function portraitIcon(id) { const u = unlockable(id); if (u && u.icon) return u.icon; return id && !/^[\w-]+$/.test(id) ? id : '🌰'; } // computer profiles carry an emoji portrait
+export function titleName(id) { const u = unlockable(id); return (u && u.name) || 'Wanderer'; }

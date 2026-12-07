@@ -1,202 +1,291 @@
-// Booster shop + the pack-opening ceremony.
-import { el, setScreen, toast, sleep, confirmBox, fmt } from '../ui.js';
-import { sfx, playMusic } from '../audio.js';
-import * as FX from '../fx.js';
-import { getProfile, saveProfile, spendPoints, addCards } from '../profile.js';
-import { openBooster } from '../../../shared/packs.js';
-import { makeRng, randomSeed } from '../../../shared/rng.js';
-import { getCard } from '../../../shared/cards.js';
-import { CLASSES, RARITIES } from '../../../shared/constants.js';
-import { cardEl, showCardModal, RARITY_COLORS } from '../cardView.js';
-import { showHub } from './hub.js';
-import { topButtons } from './settings.js';
+// Shop (GDD 8): boosters and the four-stage pack opening, fixed starter products,
+// cosmetics, Radio audio, code redemption, published odds and purchase history.
+// Every purchase and every opening is one store transaction applied before anything
+// is animated, so closing an opening early never loses a card.
+import { el, emoji, fmt, toast, modal, confirmBox, promptBox, tabs, clear, timeAgo } from '../ui.js';
+import * as store from '../store.js';
+import * as C from '../../../shared/constants.js';
+import * as PG from '../../../shared/progression.js';
+import { FOUNDATION, ENHANCED, PREMIUM, WILDCARD, FLEX_WEIGHTS, FOIL_CHANCE, VARIANTS } from '../../../shared/packs.js';
+import { PRACTICE_DECKS, practiceDeck, deckTypeCounts, deckFactions } from '../../../shared/decks.js';
+import { ALBUMS, AUDIOBOOKS, TRACKS, trackDuration } from '../../../shared/radio.js';
+import { getCard } from '../../../shared/cards/index.js';
+import { cardEl, inspectCard } from '../cardView.js';
+import { cardBack, bannerCss, portraitIcon } from '../art.js';
+import { sfx } from '../sfx.js';
+import * as radio from '../radio/engine.js';
 
-const LINES = [
-  'Welcome, welcome! Fresh boosters, straight from the forest floor!',
-  'Every pack has a Gold-or-better Wildcard. That’s a Rummage guarantee!',
-  'Psst… about one pack in thirty holds an Infinite card. Feeling lucky?',
-  'Twelve cards a pack! Three Identities, every card type, two flex slots!',
-  'Duplicates beyond three copies get recycled into Acorns. Nothing wasted!',
-];
+const priceEl = (p) => el('span.price', p.lesser ? [emoji(PG.CURRENCY.lesser.icon), fmt(p.lesser)] : null, p.primary ? [emoji(PG.CURRENCY.primary.icon), fmt(p.primary)] : null);
+const priceText = (p) => [p.lesser ? `${fmt(p.lesser)} ${PG.CURRENCY.lesser.name}` : null, p.primary ? `${fmt(p.primary)} ${PG.CURRENCY.primary.name}` : null].filter(Boolean).join(' + ');
 
-const PRODUCTS = [
-  { id: 'pack', name: 'Booster Pack', desc: '12 cards · 1 guaranteed Gold+ Wildcard', price: 100, count: 1, cls: '' },
-  { id: 'bundle', name: 'Booster Bundle', desc: '5 packs — save 50 Acorns', price: 450, count: 5, cls: '.bundle' },
-  { id: 'box', name: 'Booster Box', desc: '10 packs — save 150 Acorns', price: 850, count: 10, cls: '.bundle' },
-  { id: 'focus', name: 'Class Focus Pack', desc: 'Guarantees your chosen Class slot is featured in the pack’s hidden affinity', price: 140, count: 1, cls: '.focus', focus: true },
-];
-
-export function showShop() {
-  playMusic('shop');
-  const p = getProfile();
-  const speech = el('div.speech', LINES[Math.floor(Math.random() * LINES.length)]);
-  const pts = el('span.pill.acorns', fmt(p.points));
-  const packsPill = el('span.pill', '🎁 ' + p.packs + ' unopened');
-  const refresh = () => { pts.textContent = fmt(p.points); packsPill.textContent = '🎁 ' + p.packs + ' unopened'; openBtn.disabled = !p.packs; openBtn.textContent = p.packs ? `Open ${p.packs > 1 ? 'a Pack' : 'Pack'} (${p.packs})` : 'No packs'; };
-  const openBtn = el('button.btn.gold.big', { onclick: () => { if (p.packs) runOpening(1, refresh); } });
-  const openAll = el('button.btn.ghost', { onclick: () => { if (p.packs) runOpening(p.packs, refresh); } }, 'Open All');
-  const focusSel = el('select.field', { style: { width: '100%', fontSize: '12px' } }, ...CLASSES.Identity.map((c, i) => el('option', { value: i }, `${c} · ${CLASSES.Zone[i]} · ${CLASSES.Structure[i]}…`)));
-  const items = el('div.shop-items');
-  for (const prod of PRODUCTS) {
-    const art = el('div.pack-art' + prod.cls, el('div.pk-name', 'KNOTWOOD'), el('div.pk-tree', prod.focus ? '🔮' : '🌳'), el('div.pk-sub', 'BOOSTER · SET 1'), prod.count > 1 ? el('div.pk-count', '×' + prod.count) : null);
-    const buy = el('button.btn.gold', { onclick: async () => {
-      if (p.points < prod.price) { sfx('error'); speech.textContent = 'Ah… you’re a few Acorns short, friend. Win some battles and come back!'; return; }
-      if (prod.price >= 450 && !(await confirmBox(`Buy ${prod.name} for ${prod.price} Acorns?`, { yes: 'Buy!' }))) return;
-      spendPoints(prod.price);
-      sfx('coin');
-      FX.burst(innerWidth / 2, innerHeight / 2, { colors: ['#ffd76a', '#fff3b0'], count: 30, shape: 'circle', speed: 6 });
-      if (prod.focus) {
-        p.focusPacks = p.focusPacks || [];
-        p.focusPacks.push(+focusSel.value);
-      }
-      p.packs += prod.count;
-      saveProfile();
-      speech.textContent = prod.count > 1 ? 'A fine haul! Go on, rip ’em open!' : 'Thank you kindly! Open it right here if you like~';
-      refresh();
-    } }, el('span.acorns', String(prod.price)));
-    items.appendChild(el('div.win.shop-item', el('h3', prod.name), art, el('p.muted.tiny', { style: { margin: 0 } }, prod.desc), prod.focus ? focusSel : null, buy));
-    art.addEventListener('click', () => buy.click());
-  }
-  items.appendChild(el('div.win.shop-item',
-    el('h3', 'Booster Odds'),
-    el('div.tiny', { style: { lineHeight: 1.5, textAlign: 'left' } },
-      el('div', '• 6 Foundation slots: Base 50% · Bronze 35% · Silver 15%'),
-      el('div', '• 3 Enhanced: Bronze 25% · Silver 45% · Gold 25% · Crystal 5%'),
-      el('div', '• 2 Premium: Silver 40% · Gold 35% · Crystal 20% · Void 5%'),
-      el('div', '• Wildcard: Gold 50% · Crystal 30% · Void 17% · Infinite 3%'),
-      el('div.muted', 'Each pack secretly favours 3 Classes and 3 Factions. 8% of cards are Foil.'))));
-  refresh();
-  const node = el('div.page',
-    el('div.page-head', el('button.btn.ghost', { onclick: showHub }, '← Back'), el('h1', 'Rummage’s Booster Shop'), el('div.grow'), pts, packsPill),
-    el('div.page-body.shop',
-      el('div.win.shopkeeper', el('div.keeper', '🦝'), speech, el('div', el('b', 'Rummage'), el('div.tiny.muted', 'Travelling Merchant')), openBtn, openAll),
-      items));
-  setScreen(el('div', node, topButtons()));
-}
+export default {
+  autoRefresh: true,
+  render(ctx) {
+    const { state, params, refresh } = ctx;
+    state.tab = state.tab || params.tab || 'packs';
+    const A = store.acct();
+    const packsOwned = Object.values(A.inventory.packs).reduce((a, b) => a + b, 0);
+    const t = tabs([
+      { id: 'packs', label: 'Packs', icon: '🎴', badge: packsOwned || null },
+      { id: 'starter', label: 'Starter Decks', icon: '🗃️' },
+      { id: 'cosmetics', label: 'Cosmetics', icon: '🎨' },
+      { id: 'audio', label: 'Audio', icon: '🎧' },
+      { id: 'redeem', label: 'Redeem Code', icon: '🎟️' },
+      { id: 'history', label: 'Purchases', icon: '🧾' },
+    ], state.tab, (id) => { state.tab = id; refresh(); });
+    const body = { packs, starter, cosmetics, audio, redeem, history }[state.tab](ctx);
+    return el('div',
+      el('div.screen-head', el('h1', 'Shop'), el('span.crumb', 'Packs, starter decks, cosmetics and audio'), el('span.grow'),
+        el('span.pill', { 'data-tip': PG.CURRENCY.lesser.desc }, emoji(PG.CURRENCY.lesser.icon), ' ', fmt(A.currency.lesser), ' ', PG.CURRENCY.lesser.name),
+        el('span.pill.tear', { 'data-tip': PG.CURRENCY.primary.desc }, emoji(PG.CURRENCY.primary.icon), ' ', fmt(A.currency.primary), ' ', PG.CURRENCY.primary.name)),
+      t.node, el('div', { style: { marginTop: '14px' } }, body));
+  },
+};
 
 // ---------------------------------------------------------------------------
-// Pack opening
+// Packs
 // ---------------------------------------------------------------------------
-async function runOpening(n, onDone) {
-  const p = getProfile();
-  const stage = el('div.pack-stage');
-  document.body.appendChild(stage);
-  let remaining = n;
-  const rng = makeRng(randomSeed());
-  const close = () => { stage.remove(); onDone && onDone(); };
-  while (remaining > 0 && p.packs > 0) {
-    const focus = p.focusPacks && p.focusPacks.length ? p.focusPacks.shift() : undefined;
-    p.packs--;
-    p.stats.packsOpened++;
-    const pack = openBooster(rng, { focusClass: focus });
-    const { newIds } = addCards(pack.cards);
-    saveProfile();
-    remaining--;
-    const cont = await revealPack(stage, pack, newIds, remaining);
-    if (cont === 'stop') break;
-  }
-  close();
+function packArt(kind, faction, size = 1) {
+  const P = store.PACKS[kind];
+  const icon = faction ? C.FACTION_INFO[faction].icon : P.icon;
+  return el('div.pack-art', { style: { background: P.css, transform: size !== 1 ? `scale(${size})` : null } },
+    el('div', { style: { fontSize: '56px', fontFamily: 'var(--emoji)', display: 'grid', placeItems: 'center', height: '72%' } }, icon),
+    el('div.pa-label', faction ? `${faction}` : P.name.replace(' Booster', '')));
 }
 
-function revealPack(stage, pack, newIds, remaining) {
-  return new Promise((resolve) => {
-    stage.innerHTML = '';
-    const big = el('div.pack-art.big-pack', el('div.pk-name', 'KNOTWOOD'), el('div.pk-tree', '🌳'), el('div.pk-sub', 'BOOSTER · 12 CARDS'));
-    const hint = el('div.pack-hint', 'CLICK TO OPEN');
-    stage.append(big, hint);
-    sfx('open');
-    let opened = false;
-    const open = async () => {
-      if (opened) return;
-      opened = true;
-      hint.remove();
-      big.classList.add('shake');
-      sfx('card');
-      await sleep(500);
-      big.classList.remove('shake');
-      big.classList.add('tear');
-      sfx('tear');
-      const r = big.getBoundingClientRect();
-      FX.burst(r.left + r.width / 2, r.top + 20, { colors: ['#ffe9a8', '#fff', '#2e8b57'], count: 40, speed: 9, shape: 'rect', size: 5, gravity: 0.25 });
-      FX.lightRays(r.left + r.width / 2, r.top + r.height / 2, { colors: ['#fff6c0', '#ffe28a'], life: 1.2 });
-      await sleep(520);
-      big.remove();
-      showCards();
-    };
-    big.addEventListener('click', open);
-    const keyOpen = (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); if (!opened) open(); } };
-    addEventListener('keydown', keyOpen);
+function packs(ctx) {
+  const { state, refresh } = ctx;
+  const A = store.acct();
+  state.faction = state.faction || C.FACTIONS[0];
+  state.qty = state.qty || 1;
+  const inv = Object.entries(A.inventory.packs).filter(([, n]) => n > 0);
+  const invPanel = el('div.panel', el('div.panel-title', '📦 Your unopened packs', el('span.grow'), inv.length ? el('span.small.muted', 'Opening is permanent and adds every card to your collection.') : null),
+    inv.length ? el('div.inv-row', inv.map(([key, n]) => {
+      const [kind, f] = key.split(':');
+      return el('div.inv-pack', packArt(kind, f, 0.8), el('b.small', `${store.packLabel(key)} ×${n}`), el('button.btn.gold.small', { 'data-open': key, onclick: () => openFlow(key, refresh) }, 'Open'));
+    })) : el('p.small.muted', 'No unopened packs. Buy one below, or earn them from quests and Awards.'));
 
-    const showCards = () => {
-      const grid = el('div.reveal-grid');
-      const cw = Math.max(96, Math.min(170, (innerWidth - 120) / 6.6, (innerHeight - 230) / 2 / 1.4));
-      const flips = [];
-      pack.cards.forEach((pull, i) => {
-        const card = getCard(pull.id);
-        const rIdx = RARITIES.indexOf(card.rarity);
-        const f = el('div.flip', { style: { width: cw + 'px', height: cw * 1.397 + 'px', animationDelay: i * 0.06 + 's' } });
-        if (rIdx >= 3) f.appendChild(el('div.aura.r-' + card.rarity.toLowerCase()));
-        f.appendChild(cardEl(null, { width: cw, back: true }));
-        const front = cardEl(card, { width: cw, variant: pull.variant, foil: pull.foil, isNew: newIds.includes(pull.id), tilt: false });
-        front.classList.add('front');
-        f.appendChild(front);
-        const wrap = el('div.flip-wrap', f);
-        if (pull.slot === 'Wildcard') wrap.appendChild(el('div.slot-tag', '★ WILDCARD'));
-        if (pull.refund) wrap.appendChild(el('div.refund-tag', `♻ +${pull.refund} Acorns`));
-        f.addEventListener('click', () => flip(i));
-        front.addEventListener('contextmenu', (e) => { e.preventDefault(); showCardModal(pull.id, { variant: pull.variant, foil: pull.foil }); });
-        front.addEventListener('click', (e) => { if (f.classList.contains('flipped')) { e.stopPropagation(); showCardModal(pull.id, { variant: pull.variant, foil: pull.foil }); } });
-        grid.appendChild(wrap);
-        flips.push({ f, pull, card, rIdx, done: false });
-      });
-      const summary = el('div.pack-summary');
-      const revealAll = el('button.btn.gold', { onclick: async () => { for (let i = 0; i < flips.length; i++) if (!flips[i].done) { flip(i, true); await sleep(110); } } }, '✨ Reveal All');
-      const nextBtn = el('button.btn.green.hidden', { onclick: () => finish('next') }, remaining ? `Open Next (${remaining} left)` : 'Done');
-      const stopBtn = el('button.btn.ghost.hidden', { onclick: () => finish('stop') }, 'Stop Here');
-      stage.append(el('div.pack-hint', { style: { animation: 'none' } }, 'Click the cards to reveal them!'), grid, el('div.row', revealAll, nextBtn, remaining ? stopBtn : null), summary);
-      let revealedCount = 0;
-      async function flip(i, quick = false) {
-        const fl = flips[i];
-        if (fl.done) return;
-        fl.done = true;
-        const high = fl.rIdx >= 4;
-        if (high && !quick) {
-          const r = fl.f.getBoundingClientRect();
-          const spot = el('div.spotlight', { style: { '--sx': r.left + r.width / 2 + 'px', '--sy': r.top + r.height / 2 + 'px' } });
-          document.body.appendChild(spot);
-          fl.f.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.1) rotate(-3deg)' }, { transform: 'scale(1.1) rotate(3deg)' }, { transform: 'scale(1)' }], { duration: 600 });
-          sfx('whoosh');
-          await sleep(650);
-          setTimeout(() => spot.remove(), 900);
-        }
-        fl.f.classList.add('flipped');
-        sfx('flip');
-        const r = fl.f.getBoundingClientRect();
-        const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-        const col = RARITY_COLORS[fl.card.rarity];
-        setTimeout(() => {
-          sfx('reveal' + Math.min(6, fl.rIdx));
-          if (fl.rIdx >= 2) FX.burst(cx, cy, { colors: [col, '#ffffff'], count: 10 + fl.rIdx * 8, speed: 3 + fl.rIdx, shape: 'star', size: 3 + fl.rIdx * 0.6, gravity: 0.04 });
-          if (fl.rIdx >= 3) FX.ring(cx, cy, { color: col, radius: 90 + fl.rIdx * 20, life: 0.7, width: 6 });
-          if (fl.rIdx >= 4) FX.lightRays(cx, cy, { colors: fl.rIdx === 6 ? ['#ff9a9e', '#fad0c4', '#a1ffce', '#faffd1', '#a1c4fd', '#fbc2eb'] : fl.rIdx === 5 ? ['#b25cff', '#ff2244', '#330044'] : ['#bfe9ff', '#ffffff'], len: 360 + fl.rIdx * 40, life: 1.6 });
-          if (fl.rIdx === 6) { FX.confetti(); toast('✨ INFINITE PULL! ✨', 'gold', 3.5); }
-          if (fl.rIdx === 5) { FX.shake(stage, 1.2); toast('A VOID card crackles into existence!', '', 3); }
-        }, 260);
-        revealedCount++;
-        if (revealedCount === flips.length) done();
-      }
-      function done() {
-        revealAll.classList.add('hidden');
-        nextBtn.classList.remove('hidden');
-        stopBtn.classList.remove('hidden');
-        const counts = {};
-        for (const fl of flips) counts[fl.card.rarity] = (counts[fl.card.rarity] || 0) + 1;
-        summary.appendChild(el('span.pill', `✨ ${newIds.length} new`));
-        for (const r of RARITIES) if (counts[r]) summary.appendChild(el('span.pill', { style: { borderColor: RARITY_COLORS[r], color: RARITY_COLORS[r] } }, `${counts[r]} ${r}`));
-        const refunds = pack.cards.reduce((n, c) => n + (c.refund || 0), 0);
-        if (refunds) summary.appendChild(el('span.pill.acorns', `+${refunds} recycled`));
-      }
-    };
-    function finish(v) { removeEventListener('keydown', keyOpen); resolve(v); }
+  const products = Object.values(store.PACKS).map((P) => {
+    const faction = P.themed ? state.faction : null;
+    const price = { lesser: (P.price.lesser || 0) * state.qty, primary: (P.price.primary || 0) * state.qty };
+    const afford = PG.canAfford(A, price);
+    return el('div.product',
+      el('div.p-art', { style: { height: '214px', background: 'radial-gradient(circle at 50% 30%, rgba(255,255,255,.08), transparent 60%)' } }, packArt(P.id, faction)),
+      el('div.p-body',
+        el('h3', P.name), el('p.small.dim', P.desc),
+        P.themed ? el('div.chipset', C.FACTIONS.map((f) => el('button.chip' + (f === state.faction ? '.on' : ''), { onclick: () => { state.faction = f; refresh(); }, 'data-tip': C.FACTION_INFO[f].blurb }, C.FACTION_INFO[f].icon, ' ', f))) : null,
+        el('span.grow'),
+        el('div.row', priceEl(price), el('span.grow'),
+          el('button.btn.gold' + (afford ? '' : '.disabled'), { disabled: !afford, 'data-buy': P.id, 'data-tip': afford ? null : 'Not enough currency', onclick: async () => {
+            if (!(await confirmBox(`Buy ${state.qty} × ${P.name}${faction ? ' (' + faction + ')' : ''} for ${priceText(price)}?`, { yes: 'Buy', title: 'Confirm purchase' }))) return;
+            if (store.buyPack(P.id, faction, state.qty)) { sfx('coin'); toast(`${state.qty} × ${P.name} added to your packs.`, 'good'); const key = store.packKey(P.id, faction); if (state.qty === 1 && await confirmBox('Open it now?', { yes: 'Open', no: 'Later', title: 'Pack purchased' })) openFlow(key, refresh); else refresh(); }
+            else toast('Not enough currency.', 'bad');
+          } }, 'Buy'))));
   });
+  return el('div.col',
+    invPanel,
+    el('div.row', el('b', 'Quantity'), [1, 3, 5, 10].map((n) => el('button.chip' + (state.qty === n ? '.on' : ''), { onclick: () => { state.qty = n; refresh(); } }, `×${n}`)), el('span.grow'),
+      el('button.btn.small.ghost', { onclick: showOdds }, '📊 Odds & contents')),
+    el('div.shop-grid', products));
+}
+
+function showOdds() {
+  const pct = (table) => { const tot = Object.values(table).reduce((a, b) => a + b, 0); return Object.entries(table).map(([r, w]) => `${r} ${(w / tot * 100).toFixed(w / tot < 0.1 ? 1 : 0)}%`).join(' · '); };
+  const flexTot = Object.values(FLEX_WEIGHTS).reduce((a, b) => a + b, 0);
+  modal({ title: '📊 Booster odds and contents', cls: 'wide', body: el('div',
+    el('p.small', 'Every Knotwood Forest booster holds 12 cards. Odds are published per slot and are the same for every player.'),
+    el('table.odds-table',
+      el('tr', el('th', 'Slots'), el('th', 'Contents'), el('th', 'Rarity odds')),
+      el('tr', el('td', '6 Foundation'), el('td', 'Part of 3 Identities + one Zone, Structure, Equipment, Consumable, Action, Event + 2 Flex (slots shuffled)'), el('td', pct(FOUNDATION))),
+      el('tr', el('td', '3 Enhanced'), el('td', 'As above'), el('td', pct(ENHANCED))),
+      el('tr', el('td', '2 Premium'), el('td', 'As above'), el('td', pct(PREMIUM))),
+      el('tr', el('td', '1 Wildcard'), el('td', 'Any card type; Infinite rarity is always an Identity'), el('td', pct(WILDCARD)))),
+    el('p.small', `Flex slots draw a card type with weights: ${Object.entries(FLEX_WEIGHTS).map(([t, w]) => `${t} ${(w / flexTot * 100).toFixed(0)}%`).join(' · ')}.`),
+    el('p.small', `Each card independently has a ${(FOIL_CHANCE * 100).toFixed(0)}% chance to be foil and rolls one of ${VARIANTS} cosmetic variants. Collector Boosters make every card foil. Themed Boosters re-draw Identity slots from the chosen Faction when a card of that rarity exists. Variants and foils never change mechanics.`),
+    el('p.small.muted', 'Duplicates beyond three copies can be recycled for Acorns in Decks → Manage Collection.')) });
+}
+
+// The four-stage opening (GDD 8.2.1): presentation → tear → face-down reveal → summary.
+async function openFlow(key, refresh) {
+  const pulls = store.openPack(key);
+  if (!pulls) { toast('That pack is no longer in your inventory.', 'bad'); return; }
+  const [kind, faction] = key.split(':');
+  const A = store.acct();
+  const order = { Base: 0, Bronze: 1, Silver: 2, Gold: 3, Crystal: 4, Void: 5, Infinite: 6 };
+  const stage = el('div.pack-stage', { role: 'dialog', 'aria-label': 'Pack opening' });
+  const close = () => { stage.remove(); document.removeEventListener('keydown', key2); refresh(); };
+  const key2 = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  document.addEventListener('keydown', key2, true);
+  document.body.appendChild(stage);
+  const top = el('div.ps-top', el('b', store.packLabel(key)), el('span.grow'), el('button.btn.small.ghost', { onclick: () => summary() }, 'Skip to summary'), el('button.icon-btn', { onclick: close, 'aria-label': 'Close' }, '✕'));
+
+  // Stage 1–2: drag across the seal (or click) to tear the pack open.
+  const P = store.PACKS[kind];
+  const line = el('div.tp-line');
+  const pack = el('div.tear-pack', { style: { background: P.css }, tabindex: 0, 'aria-label': 'Drag across the seal to open, or press Enter' },
+    el('div.tp-top'), line, el('div', { style: { fontSize: '74px', fontFamily: 'var(--emoji)', display: 'grid', placeItems: 'center', height: '100%' } }, faction ? C.FACTION_INFO[faction].icon : P.icon));
+  clear(stage).append(top, el('div.col', { style: { alignItems: 'center', gap: '18px' } }, pack, el('div.tear-hint', 'Drag across the top seal to tear it open — or click.')));
+  let startX = null, torn = false;
+  const tear = () => { if (torn) return; torn = true; pack.classList.add('torn'); sfx('tear'); setTimeout(reveal, 520); };
+  pack.addEventListener('pointerdown', (e) => { startX = e.clientX; pack.setPointerCapture(e.pointerId); });
+  pack.addEventListener('pointermove', (e) => { if (startX == null) return; const f = Math.max(0, Math.min(1, (e.clientX - startX) / 170)); line.style.setProperty('--tear', f * 100 + '%'); if (f >= 1) tear(); });
+  pack.addEventListener('pointerup', (e) => { if (startX != null && Math.abs(e.clientX - startX) < 8) tear(); startX = null; });
+  pack.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tear(); } });
+  pack.focus();
+
+  // Stage 3: face-down cards with rarity glows; click each, or reveal all.
+  function reveal() {
+    const shown = new Set();
+    const back = cardBack(A.equipped.cardBack);
+    const tiles = pulls.map((c, i) => {
+      const d = getCard(c.id);
+      const front = cardEl(d, { size: 'small', variant: c.variant, foil: c.foil, onClick: () => inspectCard(c.id, { variant: c.variant, foil: c.foil }) });
+      const t = el('div.reveal' + (c.slot === 'Wildcard' ? '.wild' : '') + (order[c.rarity] >= 3 ? '.glow-' + c.rarity : ''), { tabindex: 0, role: 'button', 'aria-label': `Card ${i + 1} of ${pulls.length}, face down` },
+        el('div.rv-in', el('div.rv-back', el('div.cardback', { html: back })), el('div.rv-front', front)),
+        c.isNew ? el('span.pill.gold.small.rv-tag', { hidden: true }, 'NEW') : c.foil ? el('span.pill.tear.small.rv-tag', { hidden: true }, 'FOIL') : null);
+      const flip = () => {
+        if (shown.has(i)) return;
+        shown.add(i);
+        t.classList.add('open');
+        t.setAttribute('aria-label', `${d.name}, ${c.rarity} ${d.type}${c.isNew ? ', new' : ''}`);
+        const tag = t.querySelector('.rv-tag'); if (tag) tag.hidden = false;
+        sfx(order[c.rarity] >= 5 ? 'legend' : order[c.rarity] === 4 ? 'epic' : order[c.rarity] === 3 ? 'rare' : 'flip');
+        if (shown.size === pulls.length) doneBtn.textContent = 'Continue';
+      };
+      t.addEventListener('click', (e) => { if (!shown.has(i)) { e.stopPropagation(); flip(); } });
+      t.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } });
+      t.flip = flip;
+      return t;
+    });
+    const doneBtn = el('button.btn.gold', { onclick: () => { if (shown.size < pulls.length) { tiles.forEach((t, i) => setTimeout(() => t.flip(), i * 90)); setTimeout(summary, pulls.length * 90 + 600); } else summary(); } }, 'Reveal all');
+    clear(stage).append(top, el('div.col', { style: { alignItems: 'center', gap: '16px', marginTop: '40px' } },
+      el('div.reveal-row', tiles), el('div.row', { style: { justifyContent: 'center' } }, doneBtn)));
+  }
+
+  // Stage 4: summary.
+  function summary() {
+    const fresh = pulls.filter((c) => c.isNew).length;
+    const best = [...pulls].sort((a, b) => order[b.rarity] - order[a.rarity])[0];
+    const left = store.acct().inventory.packs[key] || 0;
+    const list = el('div.col', { style: { gap: '4px', maxHeight: '52vh', overflow: 'auto', width: 'min(560px, 92vw)' } },
+      [...pulls].sort((a, b) => order[b.rarity] - order[a.rarity]).map((c) => {
+        const d = getCard(c.id);
+        return el('div.row.nowrap', { style: { padding: '5px 9px', borderRadius: '9px', background: 'rgba(0,0,0,.25)', cursor: 'pointer' }, onclick: () => inspectCard(c.id, { variant: c.variant, foil: c.foil }) },
+          emoji(d.emoji), el('b.grow', d.name), el('span.small.muted', `${c.rarity} ${d.type}`), c.foil ? el('span.pill.tear.small', 'Foil') : null, c.isNew ? el('span.pill.gold.small', 'New') : el('span.pill.small', `×${PG.owned(store.acct(), c.id)}`));
+      }));
+    clear(stage).append(top, el('div.col', { style: { alignItems: 'center', gap: '12px', marginTop: '46px' } },
+      el('h2.gold-text', 'Pack opened'),
+      el('p.small.dim', `${pulls.length} cards · ${fresh} new to your collection · best pull: ${getCard(best.id).name} (${best.rarity})`),
+      list,
+      el('div.row', { style: { justifyContent: 'center' } },
+        left ? el('button.btn', { onclick: () => { stage.remove(); document.removeEventListener('keydown', key2, true); openFlow(key, refresh); } }, `Open another (${left} left)`) : null,
+        el('button.btn.gold', { onclick: close }, 'Done'))));
+    sfx('reward');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Fixed starter products (GDD 19.3: paid fixed starters stay separate from the free one)
+// ---------------------------------------------------------------------------
+function starter(ctx) {
+  const A = store.acct();
+  return el('div.col',
+    el('p.small.muted', 'Fixed, ready-to-play 60-card decks. Each can be bought once; every card is added to your collection and the deck is saved for you.'),
+    el('div.shop-grid', PRACTICE_DECKS.map((d) => {
+      const cards = practiceDeck(d.id);
+      const t = deckTypeCounts(cards);
+      const bought = A.purchases.some((p) => p.product === 'starter:' + d.id);
+      const afford = PG.canAfford(A, PG.PRICES.starterDeck);
+      return el('div.product',
+        el('div.p-art', { style: { background: 'linear-gradient(160deg,#20372a,#0d1a13)' } }, d.cover),
+        el('div.p-body', el('h3', d.name),
+          el('div.small.dim', `${d.personality} style · ${d.factions.join(' & ')}`),
+          el('div.tiny.muted', C.CARD_TYPES.map((k) => `${k} ${t[k]}`).join(' · ')),
+          el('div.row', el('button.btn.small.ghost', { onclick: () => previewDeck(d.name, cards) }, 'Preview list'), el('span.grow'), priceEl(PG.PRICES.starterDeck)),
+          el('button.btn' + (bought ? '.ghost' : '.gold'), { disabled: bought || !afford, onclick: async () => {
+            if (!(await confirmBox(`Buy ${d.name} for ${priceText(PG.PRICES.starterDeck)}?`, { yes: 'Buy', title: 'Confirm purchase' }))) return;
+            const deck = store.buyStarterProduct(d.id);
+            if (deck) { sfx('coin'); toast(`${d.name} added to Saved Decks.`, 'good'); ctx.refresh(); } else toast('That purchase could not be completed.', 'bad');
+          } }, bought ? '✓ Owned' : afford ? 'Buy' : 'Not enough currency')));
+    })));
+}
+function previewDeck(name, cards) {
+  const rows = Object.entries(cards).map(([id, n]) => ({ c: getCard(id), n })).sort((a, b) => C.CARD_TYPES.indexOf(a.c.type) - C.CARD_TYPES.indexOf(b.c.type) || a.c.name.localeCompare(b.c.name));
+  modal({ title: name, body: el('div.deck-list', C.CARD_TYPES.map((t) => { const r = rows.filter((x) => x.c.type === t); return r.length ? [el('h5', `${t} (${r.reduce((a, x) => a + x.n, 0)})`), r.map((x) => el('div.row.nowrap.small', { style: { cursor: 'pointer' }, onclick: () => inspectCard(x.c.id) }, el('b', `${x.n}×`), emoji(x.c.emoji), x.c.name, el('span.grow'), el('span.tiny.muted', x.c.rarity)))] : null; })) });
+}
+
+// ---------------------------------------------------------------------------
+// Cosmetics (GDD 8 / 9.7): profile and battlefield cosmetics for sale.
+// ---------------------------------------------------------------------------
+function cosmeticPreview(u, A) {
+  if (u.kind === 'cardBack') return el('div.cos-prev', el('div.cardback', { style: { width: '48px', height: '64px' }, html: cardBack(u.id) }));
+  if (u.kind === 'banner' || u.kind === 'board' || u.kind === 'menuBg') return el('div.cos-prev', { style: { background: u.css || bannerCss(u.id) } }, u.icon || '');
+  if (u.kind === 'frame') return el('div.cos-prev', el('div.avatar', { style: { borderColor: u.css || '#6b4a2b' } }, portraitIcon(A.equipped.portrait)));
+  if (u.kind === 'title') return el('div.cos-prev', { style: { fontSize: '15px', fontFamily: 'var(--font-title)', color: 'var(--gold)' } }, u.name);
+  return el('div.cos-prev', u.icon || '✨');
+}
+function cosmetics(ctx) {
+  const { state, refresh } = ctx;
+  const A = store.acct();
+  const forSale = PG.UNLOCKABLES.filter((u) => u.source.type === 'shop');
+  const kinds = [...new Set(forSale.map((u) => u.kind))];
+  state.kind = state.kind && kinds.includes(state.kind) ? state.kind : kinds[0];
+  return el('div.col',
+    el('div.chipset', kinds.map((k) => el('button.chip' + (k === state.kind ? '.on' : ''), { onclick: () => { state.kind = k; refresh(); } }, PG.UNLOCK_KINDS[k] || k))),
+    el('p.small.muted', 'Cosmetics never change gameplay. Owned items can be equipped from Profile → Customise.'),
+    el('div.cos-grid', forSale.filter((u) => u.kind === state.kind).map((u) => {
+      const own = A.unlocks.includes(u.id);
+      const afford = PG.canAfford(A, u.source.price);
+      return el('div.cos-tile' + (own ? '.on' : ''), cosmeticPreview(u, A), el('b.small', u.name), el('div.row', priceEl(u.source.price)),
+        own ? el('span.pill.good.small', '✓ Owned') : el('button.btn.small' + (afford ? '.gold' : ''), { disabled: !afford, onclick: async () => {
+          if (!(await confirmBox(`Buy ${u.name} for ${priceText(u.source.price)}?`, { yes: 'Buy', title: 'Confirm purchase' }))) return;
+          if (store.buyCosmetic(u.id)) { sfx('coin'); toast(`${u.name} unlocked.`, 'good'); refresh(); } else toast('Not enough currency.', 'bad');
+        } }, afford ? 'Buy' : 'Not enough'));
+    })));
+}
+
+// ---------------------------------------------------------------------------
+// Audio (GDD 10.7): albums and audiobooks; previews play through the Radio.
+// ---------------------------------------------------------------------------
+function audio(ctx) {
+  const A = store.acct();
+  const items = [...ALBUMS, ...AUDIOBOOKS, ...TRACKS.filter((t) => t.single)].filter((m) => m.source && m.source.type === 'shop');
+  const other = [...ALBUMS, ...AUDIOBOOKS].filter((m) => m.source && ['quest', 'level', 'award'].includes(m.source.type));
+  const tile = (m) => {
+    const own = radio.owned(m.id);
+    const price = m.source.price || (m.chapters ? PG.PRICES.audiobook : PG.PRICES.album);
+    const kind = m.chapters ? `Audiobook · ${m.chapters.length} chapters` : m.tracks ? `Album · ${m.tracks.length} tracks` : `Single · ${Math.round(trackDuration(m) / 60)} min`;
+    const cover = m.cover || { icon: '🎵', css: 'linear-gradient(135deg,#2a2040,#6b4fa8)' };
+    return el('div.product',
+      el('div.p-art', { style: { background: cover.css } }, cover.icon),
+      el('div.p-body', el('h3', m.title), el('div.small.dim', `${m.author || m.artist || 'The Knotwood Ensemble'} · ${kind}`), m.desc ? el('p.small.muted', m.desc) : null, el('span.grow'),
+        el('div.row',
+          m.tracks && m.tracks.length ? el('button.btn.small.ghost', { onclick: () => { radio.playTrack(m.tracks[0]) || toast('Previews play once the album is yours; sample the free soundtrack in Radio.', 'warn'); } }, '▶ Sample') : null,
+          el('span.grow'), own ? el('span.pill.good', '✓ In your Radio') : priceEl(price)),
+        own ? null : el('button.btn.gold', { disabled: !PG.canAfford(A, price), onclick: async () => {
+          if (!(await confirmBox(`Buy ${m.title} for ${priceText(price)}? It is added to your Radio library.`, { yes: 'Buy', title: 'Confirm purchase' }))) return;
+          if (store.buyMedia({ ...m, source: { ...m.source, price } })) { sfx('coin'); toast(`${m.title} added to your Radio.`, 'good'); ctx.refresh(); } else toast('Not enough currency.', 'bad');
+        } }, PG.canAfford(A, price) ? 'Buy' : 'Not enough currency')));
+  };
+  return el('div.col',
+    el('div.shop-grid', items.map(tile)),
+    other.length ? el('div.panel', el('div.panel-title', '🔒 Earned, not sold'), el('p.small.muted', 'These are unlocked through play and cannot be bought:'),
+      el('div.row', other.map((m) => el('span.pill' + (radio.owned(m.id) ? '.good' : ''), `${radio.owned(m.id) ? '✓ ' : ''}${m.title} · ${m.source.type === 'level' ? 'Player level ' + m.source.level : m.source.type === 'quest' ? 'quest reward' : 'Award'}`)))) : null);
+}
+
+// ---------------------------------------------------------------------------
+function redeem(ctx) {
+  const input = el('input.field', { placeholder: 'XXXX-XXXX', maxlength: 24, 'aria-label': 'Code', style: { textTransform: 'uppercase', maxWidth: '260px' } });
+  const go = () => { const r = store.redeem(input.value); toast(r.msg, r.ok ? 'good' : 'bad'); if (r.ok) { sfx('reward'); input.value = ''; ctx.refresh(); } };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  return el('div.panel', { style: { maxWidth: '620px' } }, el('div.panel-title', '🎟️ Redeem a code'),
+    el('p.small.muted', 'Codes from events and promotions. Each code can be redeemed once per account; its rewards arrive immediately and a receipt is sent to your Mailbox.'),
+    el('div.row', input, el('button.btn.gold', { onclick: go }, 'Redeem')),
+    el('p.tiny.muted', 'Prototype codes: KNOTWOOD, LANTERNROAD, ACORNFALL, TEARSUITE.'));
+}
+function history() {
+  const A = store.acct();
+  if (!A.purchases.length) return el('div.empty', el('span.big', '🧾'), 'No purchases yet.');
+  return el('div.panel', el('table.list-table', el('tr', el('th', 'When'), el('th', 'Item'), el('th', 'Price')),
+    A.purchases.slice(0, 200).map((p) => el('tr', el('td.small.muted', timeAgo(p.at)), el('td', p.what), el('td', priceEl(p.price || {}))))));
 }

@@ -1,0 +1,567 @@
+// 2D battlefield renderer (GDD 11 / 18.22): the plus-shaped 39×39 board with Lanes,
+// Zones (biome ground from the Zone card), the Void, Structures and Identities, plus
+// selection highlights and event-driven animation. Game logic is instant; this layer
+// only shows what already happened, in order, at a readable pace.
+import * as C from '../../../shared/constants.js';
+import { getCard } from '../../../shared/cards/index.js';
+import { topology, ARM_RECT, tileKey, keyXY, cheb } from '../../../shared/board.js';
+
+const GROUND = {
+  grass: ['#2f5a34', '#356640'], fog: ['#4a5a5e', '#56676b'], mud: ['#4a3a28', '#56442f'], water: ['#1f4a66', '#245677'], sand: ['#8a7346', '#977f50'],
+  snow: ['#a9b7c4', '#b8c5d1'], stone: ['#4b4f56', '#575c64'], moss: ['#2d5a3c', '#346846'], bog: ['#34472f', '#3c5236'], ash: ['#4a4040', '#554949'],
+  flower: ['#4f6a3a', '#5a7843'], dark: ['#262a33', '#2d323c'], root: ['#3e3224', '#4a3c2b'], crystal: ['#3c4a6e', '#46557c'], ember: ['#5a2e22', '#683628'], leaf: ['#4a5a2a', '#566833'],
+};
+// Battlefield cosmetics (GDD 2.2): client-side colour themes around identical geometry.
+export const BOARD_THEMES = {
+  forest: { arm: ['#18261d', '#1b2b21'], void: ['#140f22', '#181229'], bg: '#050b08' },
+  mire: { arm: ['#13211e', '#172723'], void: ['#0b1417', '#0f191c'], bg: '#030908' },
+  ember: { arm: ['#28170f', '#2f1c13'], void: ['#1b0b0b', '#220f0f'], bg: '#0b0503' },
+  moon: { arm: ['#151c2b', '#192132'], void: ['#0d0b1e', '#110f26'], bg: '#03050b' },
+  legend: { arm: ['#28220f', '#2e2713'], void: ['#190e27', '#1f122e'], bg: '#080603' },
+};
+export const SEAT_COLORS = { me: '#5aa9ff', ally: '#5fe0a0', foe: ['#ff6b6b', '#ffb547', '#c07dff'] };
+
+const EMOJI_FONT = '"Noto Color Emoji","Apple Color Emoji","Segoe UI Emoji","Twemoji Mozilla",sans-serif';
+const lerp = (a, b, t) => a + (b - a) * t;
+const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+
+export class BoardView {
+  constructor(canvas, { format, me, spectator = false, onTile, onHover, onContext, theme = 'forest', prefs = null }) {
+    this.cv = canvas;
+    this.prefs = prefs || (() => ({}));
+    this.th = BOARD_THEMES[theme] || BOARD_THEMES.forest;
+    canvas.style.background = this.th.bg;
+    this.g = canvas.getContext('2d');
+    this.topo = topology(format);
+    this.format = format;
+    this.me = me;
+    this.spectator = spectator;
+    this.onTile = onTile; this.onHover = onHover; this.onContext = onContext;
+    this.V = null;
+    this.hl = {};
+    this.hover = null;
+    this.anims = [];      // active timed animations
+    this.disp = new Map(); // iid -> {x,y} display position overrides
+    this.ghosts = [];     // defeated units fading out
+    this.flashes = [];    // lane/tile flashes
+    this.queue = [];      // pending event animations (played in order)
+    this.idleWaiters = [];
+    this.cam = { x: 19.5, y: 19.5, s: 20 };
+    this.dirty = true;
+    this.patterns = false;
+    this.reduced = false;
+    this.speed = 1;
+    // Bounds of the active region (1v1 has no west/east arms).
+    const xs = [], ys = [];
+    for (let y = 0; y < C.SIZE; y++) for (let x = 0; x < C.SIZE; x++) if (this.topo.onBoard(x, y)) { xs.push(x); ys.push(y); }
+    this.bounds = { x0: Math.min(...xs), x1: Math.max(...xs) + 1, y0: Math.min(...ys), y1: Math.max(...ys) + 1 };
+    this.bindInput();
+    this.resize();
+    this.ro = new ResizeObserver(() => this.resize());
+    this.ro.observe(canvas);
+    const loop = (t) => { this.raf = requestAnimationFrame(loop); this.frame(t); };
+    this.raf = requestAnimationFrame(loop);
+  }
+  destroy() { cancelAnimationFrame(this.raf); this.ro.disconnect(); this.unbind && this.unbind(); }
+
+  // ---- state -------------------------------------------------------------------
+  setState(V) { this.V = V; this.dirty = true; }
+  setHighlights(h) { this.hl = h || {}; this.dirty = true; }
+  colorOf(p) {
+    if (p == null || !this.V) return '#999';
+    if (!this.spectator && p === this.me) return SEAT_COLORS.me;
+    if (!this.spectator && this.V.allied(p, this.me)) return SEAT_COLORS.ally;
+    const others = this.V.s.players.map((P) => P.idx).filter((i) => this.spectator || (i !== this.me && !this.V.allied(i, this.me)));
+    if (this.spectator) return ['#5aa9ff', '#ff6b6b', '#ffb547', '#c07dff'][p % 4];
+    return SEAT_COLORS.foe[Math.max(0, others.indexOf(p)) % 3];
+  }
+
+  // ---- camera ------------------------------------------------------------------
+  resize() {
+    const r = this.cv.getBoundingClientRect();
+    const dpr = Math.min(2, devicePixelRatio || 1);
+    this.dpr = dpr;
+    this.cw = r.width; this.ch = r.height;
+    this.cv.width = Math.max(1, Math.round(r.width * dpr));
+    this.cv.height = Math.max(1, Math.round(r.height * dpr));
+    if (!this.fitted && r.width > 0) { this.fit(); this.fitted = true; }
+    this.dirty = true;
+  }
+  fit(margin = { top: 70, bottom: 170, left: 10, right: 10 }) {
+    const b = this.bounds;
+    const w = this.cw - margin.left - margin.right, h = this.ch - margin.top - margin.bottom;
+    this.cam.s = Math.max(8, Math.min(w / (b.x1 - b.x0), h / (b.y1 - b.y0)));
+    this.cam.x = (b.x0 + b.x1) / 2 - (margin.left - margin.right) / 2 / this.cam.s;
+    this.cam.y = (b.y0 + b.y1) / 2 - (margin.top - margin.bottom) / 2 / this.cam.s;
+    this.dirty = true;
+  }
+  centerOn(x, y, s = null) { this.cam.x = x + 0.5; this.cam.y = y + 0.5; if (s) this.cam.s = s; this.clampCam(); this.dirty = true; }
+  zoomBy(f, px = this.cw / 2, py = this.ch / 2) {
+    const before = this.toWorld(px, py);
+    this.cam.s = Math.max(8, Math.min(90, this.cam.s * f));
+    const after = this.toWorld(px, py);
+    this.cam.x += before.x - after.x; this.cam.y += before.y - after.y;
+    this.clampCam();
+    this.dirty = true;
+  }
+  clampCam() { const b = this.bounds; this.cam.x = Math.max(b.x0, Math.min(b.x1, this.cam.x)); this.cam.y = Math.max(b.y0, Math.min(b.y1, this.cam.y)); }
+  toScreen(x, y) { return { x: (x - this.cam.x) * this.cam.s + this.cw / 2, y: (y - this.cam.y) * this.cam.s + this.ch / 2 }; }
+  toWorld(px, py) { return { x: (px - this.cw / 2) / this.cam.s + this.cam.x, y: (py - this.cam.y * 0 - this.ch / 2) / this.cam.s + this.cam.y }; }
+  tileAt(clientX, clientY) {
+    const r = this.cv.getBoundingClientRect();
+    const w = this.toWorld(clientX - r.left, clientY - r.top);
+    const x = Math.floor(w.x), y = Math.floor(w.y);
+    return this.topo.onBoard(x, y) ? { x, y } : null;
+  }
+  // Screen position (client coordinates) of a tile centre, for floating text.
+  clientPos(x, y) { const r = this.cv.getBoundingClientRect(); const p = this.toScreen(x + 0.5, y + 0.5); return { x: r.left + p.x, y: r.top + p.y }; }
+
+  bindInput() {
+    const cv = this.cv;
+    let drag = null;
+    const pointers = new Map();
+    const down = (e) => {
+      cv.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      drag = { x: e.clientX, y: e.clientY, cx: this.cam.x, cy: this.cam.y, moved: false, button: e.button };
+      if (pointers.size === 2) { const [a, b] = [...pointers.values()]; drag.pinch = Math.hypot(a.x - b.x, a.y - b.y); drag.s = this.cam.s; }
+    };
+    const move = (e) => {
+      const rr = cv.getBoundingClientRect();
+      this.ptr = e.pointerType === 'mouse' ? { x: e.clientX - rr.left, y: e.clientY - rr.top } : null;
+      if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (drag && pointers.size === 2 && drag.pinch) {
+        const [a, b] = [...pointers.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        this.cam.s = Math.max(8, Math.min(90, drag.s * (d / drag.pinch)));
+        drag.moved = true; this.dirty = true; return;
+      }
+      if (drag && (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 6 || drag.moved)) {
+        drag.moved = true;
+        this.cam.x = drag.cx - (e.clientX - drag.x) / this.cam.s;
+        this.cam.y = drag.cy - (e.clientY - drag.y) / this.cam.s;
+        this.clampCam();
+        this.dirty = true;
+        return;
+      }
+      const t = this.tileAt(e.clientX, e.clientY);
+      const k = t ? tileKey(t.x, t.y) : -1;
+      if (k !== (this.hover ? tileKey(this.hover.x, this.hover.y) : -1)) { this.hover = t; this.dirty = true; this.onHover && this.onHover(t, e); }
+    };
+    const up = (e) => {
+      pointers.delete(e.pointerId);
+      if (drag && !drag.moved && drag.button === 0) { const t = this.tileAt(e.clientX, e.clientY); if (t) this.onTile && this.onTile(t, e); }
+      if (!pointers.size) drag = null;
+    };
+    const wheel = (e) => { e.preventDefault(); const r = cv.getBoundingClientRect(); const zin = (e.deltaY < 0) !== !!this.prefs().invertZoom; this.zoomBy(zin ? 1.12 : 1 / 1.12, e.clientX - r.left, e.clientY - r.top); };
+    const ctx = (e) => { e.preventDefault(); const t = this.tileAt(e.clientX, e.clientY); if (t) this.onContext && this.onContext(t, e); };
+    const leave = () => { this.ptr = null; this.hover = null; this.dirty = true; this.onHover && this.onHover(null); };
+    cv.addEventListener('pointerdown', down);
+    cv.addEventListener('pointermove', move);
+    cv.addEventListener('pointerup', up);
+    cv.addEventListener('pointercancel', up);
+    cv.addEventListener('wheel', wheel, { passive: false });
+    cv.addEventListener('contextmenu', ctx);
+    cv.addEventListener('pointerleave', leave);
+    this.unbind = () => { cv.removeEventListener('pointerdown', down); cv.removeEventListener('pointermove', move); cv.removeEventListener('pointerup', up); cv.removeEventListener('wheel', wheel); cv.removeEventListener('contextmenu', ctx); cv.removeEventListener('pointerleave', leave); };
+  }
+
+  // ---- animation queue -----------------------------------------------------------
+  // Events are played one at a time; each returns its duration. The UI may await idle().
+  playEvents(evs, hooks = {}) {
+    for (const e of evs) {
+      // hold a moving unit at its starting tile until its animation plays
+      if ((e.t === 'move' || e.t === 'forced' || e.t === 'blink') && e.from && !this.disp.has(e.unit)) this.disp.set(e.unit, { ...e.from });
+      this.queue.push({ e, hooks });
+    }
+    this.dirty = true;
+  }
+  busy() { return this.queue.length > 0 || this.anims.some((a) => a.blocking); }
+  idle() { if (!this.busy()) return Promise.resolve(); return new Promise((r) => this.idleWaiters.push(r)); }
+  skipAnimations() { this.queue = []; this.anims = []; this.disp.clear(); this.ghosts = []; this.dirty = true; }
+  startNext(now) {
+    while (this.queue.length && !this.anims.some((a) => a.blocking)) {
+      const { e, hooks } = this.queue.shift();
+      const dur = this.animFor(e, now, hooks);
+      if (hooks.onEvent) hooks.onEvent(e);
+      if (dur > 0) break;
+    }
+  }
+  add(a) { this.anims.push(a); this.dirty = true; }
+  animFor(e, now, hooks) {
+    const V = this.V;
+    const sp = this.reduced ? 3 : this.speed;
+    const T = (ms) => ms / sp;
+    switch (e.t) {
+      case 'forced': case 'blink': {
+        const dur = T(e.t === 'blink' ? 260 : 320);
+        this.add({ kind: 'move', iid: e.unit, path: [e.from, e.to], t0: now, dur, blocking: true });
+        return dur;
+      }
+      case 'move': {
+        const path = [e.from, ...e.path];
+        const dur = T(Math.min(900, 110 * e.path.length + 80));
+        this.add({ kind: 'move', iid: e.unit, path, t0: now, dur, blocking: true });
+        return dur;
+      }
+      case 'declare': {
+        const att = this.posOf(e.unit), tgt = this.refPos(e.target);
+        if (att && tgt) this.add({ kind: 'aim', from: att, to: tgt, t0: now, dur: T(700), blocking: false });
+        return T(160);
+      }
+      case 'strike': {
+        const att = this.posOf(e.unit || e.attacker), tgt = this.refPos(e.target);
+        if (!att || !tgt) return 0;
+        const ranged = cheb(att, tgt) > 1;
+        const dur = T(ranged ? 420 : 320);
+        this.add({ kind: ranged ? 'shot' : 'lunge', iid: e.unit || e.attacker, from: att, to: tgt, t0: now, dur, blocking: true, color: this.colorOf(this.ownerOfRef({ u: e.unit || e.attacker })) });
+        return dur;
+      }
+      case 'damage': {
+        const p = this.refPos(e.target);
+        if (p && e.amount > 0) { this.add({ kind: 'hit', at: { ...p }, t0: now, dur: T(260), blocking: false }); hooks.onFloat && hooks.onFloat(p, `−${e.amount}`, e.amount >= 600 ? 'dmg big' : 'dmg'); }
+        return T(140);
+      }
+      case 'heal': {
+        const p = this.refPos(e.target);
+        if (p && e.amount > 0) hooks.onFloat && hooks.onFloat(p, `+${e.amount}`, 'heal');
+        return T(120);
+      }
+      case 'mp': { const p = this.refPos(e.target); if (p && e.amount) hooks.onFloat && hooks.onFloat(p, `${e.amount > 0 ? '+' : ''}${e.amount} MP`, 'mp'); return 0; }
+      case 'block': case 'resist': case 'endure': case 'miss': { const p = this.refPos(e.target || { u: e.unit }); if (p) hooks.onFloat && hooks.onFloat(p, e.t === 'miss' ? 'Miss' : e.t === 'endure' ? (e.name || 'Endure') : e.t === 'block' ? 'Blocked' : 'Resisted', 'mp'); return T(100); }
+      case 'defeat': {
+        const g = e.x != null ? { x: e.x, y: e.y } : this.lastPos(e.unit);
+        if (g) this.ghosts.push({ cardId: e.cardId, x: g.x, y: g.y, owner: e.p != null ? e.p : e.owner, t0: now, dur: T(700) });
+        return T(380);
+      }
+      case 'destroy': {
+        const g = e.x != null ? { x: e.x, y: e.y } : null;
+        if (g) this.add({ kind: 'burst', at: g, t0: now, dur: T(700), blocking: false, color: '#ffb547' });
+        return T(420);
+      }
+      case 'summon': case 'build': {
+        this.add({ kind: 'pop', iid: e.unit != null ? e.unit : e.struct, at: { x: e.x, y: e.y }, t0: now, dur: T(420), blocking: false });
+        return T(300);
+      }
+      case 'zone': case 'capture': {
+        this.flashes.push({ lane: e.lane, t0: now, dur: T(900), color: this.colorOf(e.p) });
+        return T(e.t === 'capture' ? 650 : 420);
+      }
+      case 'blink': case 'swap': case 'forced': case 'rehouse': return T(200);
+      case 'turn': return T(250);
+      default: return 0;
+    }
+  }
+  posOf(iid) { const V = this.V; if (!V) return null; const d = this.disp.get(iid); if (d) return d; const u = V.s.units[iid] || V.s.structs[iid]; return u ? { x: u.x, y: u.y } : this.lastSeen.get(iid) || null; }
+  lastPos(iid) { return this.lastSeen.get(iid) || null; }
+  refPos(r) { if (!r) return null; if (r.u != null) return this.posOf(r.u); if (r.s != null) return this.posOf(r.s); if (r.x != null) return { x: r.x, y: r.y }; return null; }
+  ownerOfRef(r) { const V = this.V; const e = r.u != null ? V.s.units[r.u] : r.s != null ? V.s.structs[r.s] : null; return e ? e.owner : null; }
+
+  // ---- drawing -----------------------------------------------------------------
+  frame(now) {
+    if (!this.lastSeen) this.lastSeen = new Map();
+    // Settings → Controls: edge scrolling at the configured camera speed.
+    const dt = Math.min(0.05, (now - (this.lastFrame || now)) / 1000);
+    this.lastFrame = now;
+    const P = this.prefs();
+    if (P.edgePan && this.ptr) {
+      const m = 22, v = 16 * (P.panSpeed || 1) * dt;
+      const dx = this.ptr.x < m ? -v : this.ptr.x > this.cw - m ? v : 0;
+      const dy = this.ptr.y < m ? -v : this.ptr.y > this.ch - m ? v : 0;
+      if (dx || dy) { this.cam.x += dx; this.cam.y += dy; this.clampCam(); this.dirty = true; }
+    }
+    this.startNext(now);
+    // advance animations
+    for (const a of this.anims) {
+      const t = Math.min(1, (now - a.t0) / a.dur);
+      a.t = t;
+      if (a.kind === 'move') {
+        const seg = (a.path.length - 1) * ease(t);
+        const i = Math.min(a.path.length - 2, Math.floor(seg));
+        const f = seg - i;
+        const p0 = a.path[Math.max(0, i)], p1 = a.path[Math.max(0, i) + 1] || p0;
+        this.disp.set(a.iid, { x: lerp(p0.x, p1.x, f), y: lerp(p0.y, p1.y, f) });
+        if (t >= 1) this.disp.delete(a.iid);
+      }
+    }
+    const was = this.anims.length;
+    this.anims = this.anims.filter((a) => a.t < 1);
+    this.ghosts = this.ghosts.filter((g) => now - g.t0 < g.dur);
+    this.flashes = this.flashes.filter((f) => now - f.t0 < f.dur);
+    const animating = this.anims.length || this.ghosts.length || this.flashes.length || this.queue.length;
+    if (!animating && was === 0 && !this.dirty && !(this.hl && this.hl.pulse)) {
+      if (this.idleWaiters.length) { const w = this.idleWaiters; this.idleWaiters = []; w.forEach((f) => f()); }
+      return;
+    }
+    this.dirty = false;
+    this.draw(now);
+    if (!this.busy() && this.idleWaiters.length) { const w = this.idleWaiters; this.idleWaiters = []; w.forEach((f) => f()); }
+  }
+
+  draw(now) {
+    const g = this.g, V = this.V, s = this.cam.s;
+    g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    g.clearRect(0, 0, this.cw, this.ch);
+    if (!V) return;
+    const vis = this.visibleRect();
+    // tiles
+    for (let y = vis.y0; y <= vis.y1; y++) {
+      for (let x = vis.x0; x <= vis.x1; x++) {
+        if (!this.topo.onBoard(x, y)) continue;
+        const p = this.toScreen(x, y);
+        const lane = this.topo.laneAt(x, y);
+        let col;
+        if (!lane) col = this.th.void[(x + y) & 1];
+        else {
+          const L = V.s.lanes[lane];
+          if (L && L.zone) { const d = getCard(L.zone.cardId); const gr = GROUND[(d && d.biome && d.biome.ground) || 'grass'] || GROUND.grass; col = gr[(x + y) & 1]; }
+          else col = this.th.arm[(x + y) & 1];
+        }
+        g.fillStyle = col;
+        g.fillRect(p.x, p.y, s + 0.5, s + 0.5);
+      }
+    }
+    // void shimmer
+    const vr = { x0: C.VOID_LO, y0: C.VOID_LO };
+    const vp = this.toScreen(vr.x0, vr.y0);
+    const vs = (C.VOID_HI - C.VOID_LO + 1) * s;
+    const grad = g.createRadialGradient(vp.x + vs / 2, vp.y + vs / 2, vs * 0.05, vp.x + vs / 2, vp.y + vs / 2, vs * 0.7);
+    const pulse = 0.12 + 0.05 * Math.sin(now / 900);
+    grad.addColorStop(0, `rgba(180,140,255,${pulse + 0.1})`); grad.addColorStop(1, 'rgba(111,227,255,0)');
+    g.fillStyle = grad; g.fillRect(vp.x, vp.y, vs, vs);
+    // lane outlines, zone owners, props
+    for (const l of this.topo.lanes) {
+      const r = l.rect;
+      const a = this.toScreen(r.x0, r.y0);
+      const w = (r.x1 - r.x0 + 1) * s, h = (r.y1 - r.y0 + 1) * s;
+      const L = V.s.lanes[l.id];
+      g.lineWidth = Math.max(1, s * 0.08);
+      g.strokeStyle = L && L.zone ? this.colorOf(L.zone.owner) : 'rgba(255,255,255,.12)';
+      g.globalAlpha = L && L.zone ? 0.85 : 1;
+      g.strokeRect(a.x + 1, a.y + 1, w - 2, h - 2);
+      g.globalAlpha = 1;
+      if (L && L.zone && s >= 12) {
+        const d = getCard(L.zone.cardId);
+        const props = (d.biome && d.biome.props) || [];
+        g.font = `${Math.round(s * 0.7)}px ${EMOJI_FONT}`;
+        g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.globalAlpha = 0.35;
+        for (let i = 0; i < props.length && i < 4; i++) {
+          const px = r.x0 + ((i * 2 + 1) % (r.x1 - r.x0 + 1)), py = r.y0 + ((i * 5 + 2) % (r.y1 - r.y0 + 1));
+          if (V.at(px, py)) continue;
+          const q = this.toScreen(px + 0.5, py + 0.5);
+          g.fillText(props[i], q.x, q.y);
+        }
+        g.globalAlpha = 1;
+      }
+      if (L && L.homeOf != null && s >= 10) {
+        // a small home marker on the back edge of each home lane
+        g.fillStyle = this.colorOf(L.homeOf);
+        g.globalAlpha = 0.35;
+        const back = this.backEdge(l);
+        g.fillRect(back.x, back.y, back.w, back.h);
+        g.globalAlpha = 1;
+      }
+    }
+    // grid
+    if (s >= 14) {
+      g.strokeStyle = 'rgba(0,0,0,.18)'; g.lineWidth = 1;
+      g.beginPath();
+      for (let x = vis.x0; x <= vis.x1 + 1; x++) { const a = this.toScreen(x, vis.y0), b = this.toScreen(x, vis.y1 + 1); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); }
+      for (let y = vis.y0; y <= vis.y1 + 1; y++) { const a = this.toScreen(vis.x0, y), b = this.toScreen(vis.x1 + 1, y); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); }
+      g.stroke();
+      // mask off-board grid (redraw outside as background)
+    }
+    this.drawOffMask(vis);
+    // flashes
+    for (const f of this.flashes) {
+      const l = this.topo.laneById[f.lane];
+      if (!l) continue;
+      const t = (now - f.t0) / f.dur;
+      const a = this.toScreen(l.rect.x0, l.rect.y0);
+      g.fillStyle = f.color; g.globalAlpha = 0.35 * (1 - t);
+      g.fillRect(a.x, a.y, (l.rect.x1 - l.rect.x0 + 1) * s, (l.rect.y1 - l.rect.y0 + 1) * s);
+      g.globalAlpha = 1;
+    }
+    this.drawHighlights(now);
+    // structures
+    for (const st of Object.values(V.s.structs)) this.drawStruct(st, now);
+    // units
+    for (const u of Object.values(V.s.units)) { this.lastSeen.set(u.iid, { x: u.x, y: u.y }); this.drawUnit(u, now); }
+    for (const st of Object.values(V.s.structs)) this.lastSeen.set(st.iid, { x: st.x, y: st.y });
+    // ghosts
+    for (const gh of this.ghosts) {
+      const t = (now - gh.t0) / gh.dur;
+      const p = this.toScreen(gh.x + 0.5, gh.y + 0.5);
+      g.globalAlpha = 1 - t;
+      g.font = `${Math.round(s * 0.72 * (1 + t * 0.4))}px ${EMOJI_FONT}`;
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      const d = getCard(gh.cardId);
+      g.fillText(d ? d.emoji : '💀', p.x, p.y - t * s * 0.6);
+      g.globalAlpha = 1;
+    }
+    // transient effects
+    for (const a of this.anims) {
+      if (a.kind === 'shot') {
+        const f = this.toScreen(a.from.x + 0.5, a.from.y + 0.5), to = this.toScreen(a.to.x + 0.5, a.to.y + 0.5);
+        const t = ease(a.t);
+        g.strokeStyle = a.color; g.lineWidth = Math.max(2, s * 0.12); g.globalAlpha = 0.9 * (1 - a.t * 0.5);
+        g.beginPath(); g.moveTo(f.x, f.y); g.lineTo(lerp(f.x, to.x, t), lerp(f.y, to.y, t)); g.stroke();
+        g.fillStyle = '#fff'; g.beginPath(); g.arc(lerp(f.x, to.x, t), lerp(f.y, to.y, t), Math.max(3, s * 0.15), 0, 7); g.fill();
+        g.globalAlpha = 1;
+      }
+      if (a.kind === 'aim') {
+        const f = this.toScreen(a.from.x + 0.5, a.from.y + 0.5), to = this.toScreen(a.to.x + 0.5, a.to.y + 0.5);
+        g.strokeStyle = 'rgba(255,107,107,.8)'; g.lineWidth = Math.max(1.5, s * 0.07); g.setLineDash([s * 0.25, s * 0.15]); g.globalAlpha = 1 - a.t;
+        g.beginPath(); g.moveTo(f.x, f.y); g.lineTo(to.x, to.y); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
+      }
+      if (a.kind === 'hit' || a.kind === 'burst') {
+        const p = this.toScreen(a.at.x + 0.5, a.at.y + 0.5);
+        g.strokeStyle = a.color || '#ffffff'; g.globalAlpha = 1 - a.t; g.lineWidth = Math.max(2, s * 0.1);
+        g.beginPath(); g.arc(p.x, p.y, s * (0.3 + a.t * (a.kind === 'burst' ? 1.4 : 0.6)), 0, 7); g.stroke();
+        g.globalAlpha = 1;
+      }
+    }
+    // hover outline
+    if (this.hover) {
+      const p = this.toScreen(this.hover.x, this.hover.y);
+      g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 2;
+      g.strokeRect(p.x + 1, p.y + 1, s - 2, s - 2);
+    }
+  }
+  backEdge(l) {
+    const r = l.rect, s = this.cam.s, th = Math.max(2, s * 0.18);
+    const side = l.side;
+    if (side === 'S') { const a = this.toScreen(r.x0, r.y1 + 1); return { x: a.x, y: a.y - th, w: (r.x1 - r.x0 + 1) * s, h: th }; }
+    if (side === 'N') { const a = this.toScreen(r.x0, r.y0); return { x: a.x, y: a.y, w: (r.x1 - r.x0 + 1) * s, h: th }; }
+    if (side === 'W') { const a = this.toScreen(r.x0, r.y0); return { x: a.x, y: a.y, w: th, h: (r.y1 - r.y0 + 1) * s }; }
+    const a = this.toScreen(r.x1 + 1, r.y0); return { x: a.x - th, y: a.y, w: th, h: (r.y1 - r.y0 + 1) * s };
+  }
+  drawOffMask() { /* tiles off the board are simply not painted */ }
+  visibleRect() {
+    const a = this.toWorld(0, 0), b = this.toWorld(this.cw, this.ch);
+    return { x0: Math.max(0, Math.floor(a.x)), y0: Math.max(0, Math.floor(a.y)), x1: Math.min(C.SIZE - 1, Math.ceil(b.x)), y1: Math.min(C.SIZE - 1, Math.ceil(b.y)) };
+  }
+  drawHighlights(now) {
+    const g = this.g, s = this.cam.s, h = this.hl;
+    const pulse = 0.55 + 0.25 * Math.sin(now / 220);
+    if (h.lanes) {
+      for (const id of h.lanes) {
+        const l = this.topo.laneById[id];
+        const a = this.toScreen(l.rect.x0, l.rect.y0);
+        g.fillStyle = `rgba(246,217,139,${0.16 * pulse + 0.06})`;
+        g.fillRect(a.x, a.y, (l.rect.x1 - l.rect.x0 + 1) * s, (l.rect.y1 - l.rect.y0 + 1) * s);
+        g.strokeStyle = '#f6d98b'; g.lineWidth = 2;
+        g.strokeRect(a.x + 2, a.y + 2, (l.rect.x1 - l.rect.x0 + 1) * s - 4, (l.rect.y1 - l.rect.y0 + 1) * s - 4);
+      }
+    }
+    const tileSet = (list, fill, stroke) => {
+      for (const t of list) {
+        const p = this.toScreen(t.x, t.y);
+        g.fillStyle = fill; g.fillRect(p.x + 1, p.y + 1, s - 2, s - 2);
+        if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1; g.strokeRect(p.x + 1.5, p.y + 1.5, s - 3, s - 3); }
+      }
+    };
+    if (h.reach) tileSet(h.reach, `rgba(95,224,160,${0.22 * pulse})`, 'rgba(95,224,160,.45)');
+    if (h.tiles) tileSet(h.tiles, `rgba(111,227,255,${0.22 * pulse})`, 'rgba(111,227,255,.5)');
+    if (h.danger) tileSet(h.danger, 'rgba(255,107,107,.10)', null);
+    if (h.path && h.path.length > 1) {
+      g.strokeStyle = 'rgba(255,255,255,.8)'; g.lineWidth = Math.max(2, s * 0.1); g.setLineDash([s * 0.2, s * 0.15]);
+      g.beginPath();
+      h.path.forEach((t, i) => { const p = this.toScreen(t.x + 0.5, t.y + 0.5); if (i) g.lineTo(p.x, p.y); else g.moveTo(p.x, p.y); });
+      g.stroke(); g.setLineDash([]);
+    }
+    const ring = (r, color, dash) => {
+      const p = this.refPos(r);
+      if (!p) return;
+      const q = this.toScreen(p.x + 0.5, p.y + 0.5);
+      g.strokeStyle = color; g.lineWidth = Math.max(2, s * 0.12);
+      if (dash) g.setLineDash([s * 0.18, s * 0.12]);
+      g.beginPath(); g.arc(q.x, q.y, s * 0.62 + pulse * 2, 0, 7); g.stroke();
+      g.setLineDash([]);
+    };
+    for (const r of h.attack || []) ring(r, '#ff6b6b', false);
+    for (const r of h.targets || []) ring(r, '#f6d98b', true);
+    for (const r of h.chosen || []) ring(r, '#ffffff', false);
+    if (h.selected != null) ring({ u: h.selected }, '#ffffff', false);
+    if (h.selectedStruct != null) ring({ s: h.selectedStruct }, '#ffffff', false);
+  }
+  drawStruct(st, now) {
+    const g = this.g, s = this.cam.s, V = this.V;
+    const p = this.toScreen(st.x, st.y);
+    const d = getCard(st.cardId);
+    const pop = this.anims.find((a) => a.kind === 'pop' && a.iid === st.iid);
+    const k = pop ? 0.4 + 0.6 * ease(pop.t) : 1;
+    const pad = s * (1 - 0.92 * k) / 2;
+    const col = this.colorOf(st.owner);
+    g.fillStyle = 'rgba(20,16,12,.85)';
+    roundRect(g, p.x + pad, p.y + pad, s - pad * 2, s - pad * 2, s * 0.18); g.fill();
+    g.strokeStyle = col; g.lineWidth = Math.max(2, s * 0.1);
+    roundRect(g, p.x + pad, p.y + pad, s - pad * 2, s - pad * 2, s * 0.18); g.stroke();
+    g.font = `${Math.round(s * 0.62 * k)}px ${EMOJI_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(d.emoji, p.x + s / 2, p.y + s / 2 + 1);
+    // BP bar + housing
+    const max = V.maxBp(st), cur = V.curBp(st);
+    this.bar(p.x + s * 0.1, p.y + s * 0.9, s * 0.8, Math.max(2, s * 0.08), cur / max, '#ffb547');
+    if (s >= 18) {
+      const cap = V.capacity(st), used = V.housed(st).length;
+      g.font = `bold ${Math.round(s * 0.28)}px system-ui,sans-serif`;
+      g.fillStyle = used >= cap ? '#ffb4b4' : '#e9f5ec';
+      g.fillText(`${used}/${cap}`, p.x + s * 0.82, p.y + s * 0.18);
+    }
+  }
+  drawUnit(u, now) {
+    const g = this.g, s = this.cam.s, V = this.V;
+    const pos = this.disp.get(u.iid) || { x: u.x, y: u.y };
+    let ox = 0, oy = 0;
+    const lunge = this.anims.find((a) => a.kind === 'lunge' && a.iid === u.iid);
+    if (lunge) { const t = Math.sin(lunge.t * Math.PI) * 0.35; ox = (lunge.to.x - lunge.from.x) * t; oy = (lunge.to.y - lunge.from.y) * t; }
+    const hit = this.anims.find((a) => a.kind === 'hit' && a.at && Math.abs(a.at.x - u.x) < 0.01 && Math.abs(a.at.y - u.y) < 0.01);
+    if (hit) { ox += Math.sin(hit.t * 40) * 0.06; }
+    const p = this.toScreen(pos.x + ox + 0.5, pos.y + oy + 0.5);
+    const d = getCard(u.cardId);
+    const pop = this.anims.find((a) => a.kind === 'pop' && a.iid === u.iid);
+    const k = pop ? 0.3 + 0.7 * ease(pop.t) : 1;
+    const r = s * 0.44 * k;
+    const col = this.colorOf(u.owner);
+    const done = u.actState === 'done' && V.s.active === u.owner;
+    g.globalAlpha = done ? 0.6 : 1;
+    g.fillStyle = 'rgba(12,16,14,.9)';
+    g.beginPath(); g.arc(p.x, p.y, r, 0, 7); g.fill();
+    g.strokeStyle = col; g.lineWidth = Math.max(2, s * 0.1);
+    if (this.patterns && !this.spectator && V.foes(u.owner, this.me)) g.setLineDash([s * 0.12, s * 0.08]);
+    g.beginPath(); g.arc(p.x, p.y, r, 0, 7); g.stroke();
+    g.setLineDash([]);
+    if (V.s.activeUnit === u.iid) { g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.beginPath(); g.arc(p.x, p.y, r + Math.max(3, s * 0.1), 0, 7); g.stroke(); }
+    g.font = `${Math.round(s * 0.56 * k)}px ${EMOJI_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(d ? d.emoji : '❔', p.x, p.y + 1);
+    g.globalAlpha = 1;
+    // BP bar
+    const max = V.maxBp(u), cur = V.curBp(u);
+    this.bar(p.x - s * 0.4, p.y + s * 0.44, s * 0.8, Math.max(2, s * 0.08), cur / max, cur / max > 0.5 ? '#5fe0a0' : cur / max > 0.25 ? '#ffd166' : '#ff6b6b');
+    if (s >= 20) {
+      // MP pips
+      const mpMax = V.stat(u, 'mp'), mp = V.curMp(u);
+      const n = Math.min(9, mpMax), pw = Math.max(2, s * 0.07);
+      for (let i = 0; i < n; i++) { g.fillStyle = i < mp ? '#6fe3ff' : 'rgba(255,255,255,.18)'; g.fillRect(p.x - (n * (pw + 1)) / 2 + i * (pw + 1), p.y - s * 0.52, pw, pw); }
+      // attachments and statuses
+      const icons = [];
+      if (u.eq) icons.push('🛡');
+      if (u.cons) icons.push('🧪');
+      if ((u.mods || []).some((m) => m.bad)) icons.push('⬇');
+      else if ((u.mods || []).some((m) => !m.bad && (m.k === 'stat' || m.k === 'shield'))) icons.push('⬆');
+      if (icons.length) { g.font = `${Math.round(s * 0.26)}px ${EMOJI_FONT}`; g.fillText(icons.join(''), p.x + s * 0.32, p.y - s * 0.36); }
+    }
+  }
+  bar(x, y, w, h, f, color) {
+    const g = this.g;
+    g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(x, y, w, h);
+    g.fillStyle = color; g.fillRect(x, y, w * Math.max(0, Math.min(1, f)), h);
+  }
+}
+function roundRect(g, x, y, w, h, r) {
+  g.beginPath();
+  g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r);
+  g.closePath();
+}
+export { keyXY, tileKey };

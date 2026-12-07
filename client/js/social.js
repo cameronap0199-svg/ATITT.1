@@ -1,0 +1,224 @@
+// Social layer (GDD 05): friends, requests, presence, direct messages, invitations,
+// recent players and blocking. Relationships live in the account; delivery between
+// players needs the optional game server (server/server.js). Computer-controlled
+// opponents are never friendable and never appear in Recent Players (5.8).
+import * as store from './store.js';
+import * as net from './net.js';
+import * as router from './router.js';
+import * as radio from './radio/engine.js';
+import { el, toast, modal } from './ui.js';
+import { portraitIcon } from './art.js';
+import { sfx } from './sfx.js';
+
+export const STATUSES = { online: 'Online', away: 'Away', dnd: 'Do Not Disturb', invisible: 'Appear Offline' };
+export const CODE_RE = /^KW-\d{6}$/;
+const presence = new Map();
+const subs = new Set();
+const invites = []; // pending lobby invitations: { from, lobby, format, at }
+export function onSocial(fn) { subs.add(fn); return () => subs.delete(fn); }
+function notify() { for (const f of [...subs]) try { f(); } catch (e) { console.error(e); } }
+export const presenceOf = (code) => presence.get(code) || { online: false };
+export const pendingInvites = () => invites;
+const A = () => store.acct();
+export const isBlocked = (code) => A().blocked.some((b) => b.code === code);
+export const isFriend = (code) => A().friends.some((f) => f.code === code);
+export const myStatus = () => A().presence || 'online';
+
+const MODE_ACTIVITY = { quick: 'In Quick Play', competitive: 'In Competitive', custom: 'In Custom Game', practice: 'In Practice', tutorial: 'In the introduction' };
+const ROUTE_ACTIVITY = { home: 'In Main Menu', play: 'Choosing a match', lobby: 'In Custom Game', decks: 'Building a Deck', builder: 'Building a Deck', codex: 'Browsing Codex', shop: 'Browsing Shop', radio: 'Listening to Radio', results: 'Reviewing a match' };
+export function activity() {
+  const name = router.currentName();
+  if (name === 'battle') { const p = (router.current() || {}).params || {}; const mode = (p.setup && p.setup.mode) || (p.remote && p.remote.mode); return (p.spectate ? 'Spectating' : MODE_ACTIVITY[mode]) || 'In a match'; }
+  if (store.settings().social.listeningStatus && radio.state().playing) { const m = radio.currentMeta(); return m ? `Listening to ${m.title}` : 'Listening to Radio'; }
+  return ROUTE_ACTIVITY[name] || 'In Main Menu';
+}
+export function statusLabel(p) {
+  if (!p || !p.online) return 'Offline';
+  return [p.status && p.status !== 'online' ? STATUSES[p.status] : 'Online', p.activity].filter(Boolean).join(' · ');
+}
+
+// ---------------------------------------------------------------------------
+// outbound
+// ---------------------------------------------------------------------------
+// Presence is sent only when it changes (screens refresh often, and every update is relayed
+// to friends, whose screens refresh in turn).
+let lastPush = '';
+let lastWatch = '';
+function push() {
+  if (!net.connected()) return;
+  const s = myStatus();
+  const m = { t: 'presence', status: s, activity: s === 'invisible' || !store.settings().social.activityVisible ? null : activity() };
+  const key = JSON.stringify(m);
+  if (key === lastPush) return;
+  lastPush = key;
+  net.send(m);
+}
+function watch() {
+  if (!net.connected()) return;
+  const m = { t: 'friends.watch', codes: A().friends.map((f) => f.code), blocked: A().blocked.map((b) => b.code) };
+  const key = JSON.stringify(m);
+  if (key === lastWatch) return;
+  lastWatch = key;
+  net.send(m);
+}
+export function setStatus(s) { store.mutate((a) => { a.presence = s; }, 'social'); push(); notify(); }
+const offline = () => { throw new Error('Friend features are delivered through a game server. Connect in Settings → Account & Social.'); };
+
+export async function sendRequest(code) {
+  code = String(code || '').trim().toUpperCase();
+  if (!CODE_RE.test(code)) throw new Error('Friend codes look like KW-123456.');
+  if (code === A().friendCode) throw new Error('That is your own friend code.');
+  if (isFriend(code)) throw new Error('You are already friends.');
+  if (isBlocked(code)) throw new Error('Unblock this player first.');
+  if (A().requests.some((r) => r.code === code && r.dir === 'out')) throw new Error('You already sent a request to this player.');
+  if (A().requests.filter((r) => r.dir === 'out').length >= 20) throw new Error('Too many pending requests. Cancel some first.');
+  const incoming = A().requests.find((r) => r.code === code && r.dir === 'in');
+  if (incoming) { respond(code, true); return 'accepted'; }
+  if (!net.connected()) offline();
+  const r = await net.request({ t: 'friend.request', code, profile: net.profile() }, 'friend.request.ok');
+  store.mutate((a) => { a.requests.unshift({ code, dir: 'out', at: Date.now(), ...(r.profile || { name: code }) }); }, 'social');
+  notify();
+  return 'sent';
+}
+export function respond(code, accept) {
+  const req = A().requests.find((r) => r.code === code && r.dir === 'in');
+  store.mutate((a) => {
+    a.requests = a.requests.filter((r) => r.code !== code);
+    if (accept && req && !a.friends.some((f) => f.code === code)) a.friends.push(friendFrom(req));
+  }, 'social');
+  if (net.connected()) net.send({ t: 'friend.respond', code, accept: !!accept, profile: net.profile() }); // declines are never announced
+  if (accept) { watch(); toast(`${req ? req.name : code} is now your friend`); sfx('confirm'); }
+  notify();
+}
+export function cancelRequest(code) {
+  store.mutate((a) => { a.requests = a.requests.filter((r) => !(r.code === code && r.dir === 'out')); }, 'social');
+  if (net.connected()) net.send({ t: 'friend.cancel', code });
+  notify();
+}
+export function removeFriend(code) {
+  store.mutate((a) => { a.friends = a.friends.filter((f) => f.code !== code); }, 'social');
+  if (net.connected()) net.send({ t: 'friend.remove', code });
+  watch(); notify();
+}
+export function block(code, name) {
+  store.mutate((a) => {
+    a.friends = a.friends.filter((f) => f.code !== code);
+    a.requests = a.requests.filter((r) => r.code !== code);
+    if (!a.blocked.some((b) => b.code === code)) a.blocked.push({ code, name: name || code, at: Date.now() });
+  }, 'social');
+  for (let i = invites.length - 1; i >= 0; i--) if (invites[i].from.code === code) invites.splice(i, 1);
+  watch(); notify();
+}
+export function unblock(code) { store.mutate((a) => { a.blocked = a.blocked.filter((b) => b.code !== code); }, 'social'); watch(); notify(); }
+export function updateFriend(code, patch) { store.mutate((a) => { const f = a.friends.find((x) => x.code === code); if (f) Object.assign(f, patch); }, 'social'); notify(); }
+export async function sendMessage(code, text) {
+  text = String(text || '').trim().slice(0, 400);
+  if (!text) return;
+  if (!net.connected()) offline();
+  if (!presenceOf(code).online) throw new Error('Your friend is offline. Direct messages are only delivered while both of you are online.');
+  await net.request({ t: 'dm', to: code, text }, 'dm.ok');
+  pushMsg(code, { me: true, text, at: Date.now() });
+}
+export function messages(code) { return (A().messages || {})[code] || []; }
+export function unread(code) { return ((A().unreadDm || {})[code]) || 0; }
+export function totalUnread() { const u = A().unreadDm || {}; return Object.values(u).reduce((n, x) => n + x, 0) + A().requests.filter((r) => r.dir === 'in').length + invites.length; }
+export function markRead(code) { if (unread(code)) { store.mutate((a) => { a.unreadDm[code] = 0; }, 'social'); notify(); } }
+function pushMsg(code, m) {
+  store.mutate((a) => { a.messages = a.messages || {}; const l = (a.messages[code] = a.messages[code] || []); l.push(m); if (l.length > 100) l.splice(0, l.length - 100); }, 'social');
+  notify();
+}
+export async function challenge(code, format = '1v1') {
+  if (!net.connected()) offline();
+  if (!presenceOf(code).online) throw new Error('Your friend is offline.');
+  router.go('lobby', { format, invite: code });
+}
+export function acceptInvite(inv) {
+  const i = invites.indexOf(inv);
+  if (i >= 0) invites.splice(i, 1);
+  notify();
+  router.go('lobby', { join: inv.lobby });
+}
+export function dismissInvite(inv) { const i = invites.indexOf(inv); if (i >= 0) invites.splice(i, 1); notify(); }
+
+// Recent Players: humans only, from multiplayer matches (5.8).
+export function recordRecent(players, mode, format) {
+  const humans = (players || []).filter((p) => p && !p.ai && p.code && p.code !== A().friendCode);
+  if (!humans.length) return;
+  store.mutate((a) => {
+    for (const p of humans) {
+      a.recentPlayers = [{ code: p.code, name: p.name, avatar: p.avatar, title: p.title, frame: p.frame, mode, format, at: Date.now() }, ...a.recentPlayers.filter((r) => r.code !== p.code)].slice(0, 40);
+    }
+  }, 'social');
+}
+function friendFrom(p) { return { code: p.code, name: p.name || p.code, avatar: p.avatar || null, title: p.title || null, frame: p.frame || null, since: Date.now(), fav: false, note: '', muted: false }; }
+
+// ---------------------------------------------------------------------------
+// inbound
+// ---------------------------------------------------------------------------
+let started = false;
+export function init() {
+  if (started) return;
+  started = true;
+  router.onRoute(() => push());
+  radio.onChange(() => { if (store.settings().social.listeningStatus) pushSoon(); });
+  net.onStatus((s) => { lastPush = ''; lastWatch = ''; if (s === 'online') { push(); watch(); } else { presence.clear(); } notify(); });
+  net.on('presence', (m) => { presence.set(m.code, { online: !!m.online, status: m.status, activity: m.activity }); notify(); });
+  net.on('presence.list', (m) => { for (const p of m.players || []) presence.set(p.code, { online: !!p.online, status: p.status, activity: p.activity }); notify(); });
+  net.on('friend.requested', (m) => {
+    const p = m.from || {};
+    if (!CODE_RE.test(p.code || '') || isBlocked(p.code) || isFriend(p.code)) return;
+    const pref = store.settings().social.friendRequests;
+    if (pref === 'nobody' || (pref === 'recent' && !A().recentPlayers.some((r) => r.code === p.code))) return;
+    const out = A().requests.find((r) => r.code === p.code && r.dir === 'out');
+    if (out) { respond(p.code, true); return; }
+    if (A().requests.some((r) => r.code === p.code && r.dir === 'in')) return;
+    store.mutate((a) => { a.requests.unshift({ code: p.code, dir: 'in', at: Date.now(), name: p.name, avatar: p.avatar, title: p.title, frame: p.frame }); }, 'social');
+    if (myStatus() !== 'dnd') { toast(`👥 Friend request from ${p.name}`); sfx('mail'); }
+    notify();
+  });
+  net.on('friend.accepted', (m) => {
+    const p = m.by || {};
+    const out = A().requests.find((r) => r.code === p.code && r.dir === 'out');
+    if (!out || isBlocked(p.code)) return;
+    store.mutate((a) => { a.requests = a.requests.filter((r) => r.code !== p.code); if (!a.friends.some((f) => f.code === p.code)) a.friends.push(friendFrom(p)); }, 'social');
+    watch();
+    if (myStatus() !== 'dnd') toast(`👥 ${p.name} accepted your friend request`);
+    notify();
+  });
+  // The other player withdrew a request, or ended the friendship (it is mutual).
+  net.on('friend.cancelled', (m) => {
+    if (!A().requests.some((r) => r.code === m.from && r.dir === 'in')) return;
+    store.mutate((a) => { a.requests = a.requests.filter((r) => !(r.code === m.from && r.dir === 'in')); }, 'social');
+    notify();
+  });
+  net.on('friend.removed', (m) => {
+    if (!isFriend(m.from)) return;
+    store.mutate((a) => { a.friends = a.friends.filter((f) => f.code !== m.from); }, 'social');
+    watch(); notify();
+  });
+  net.on('dm', (m) => {
+    const f = A().friends.find((x) => x.code === m.from);
+    if (!f || f.muted || isBlocked(m.from)) return;
+    pushMsg(m.from, { me: false, text: String(m.text || '').slice(0, 400), at: Date.now() });
+    const onThread = router.currentName() === 'friends' && (router.current().state || {}).sel === m.from;
+    if (!onThread) { store.mutate((a) => { a.unreadDm = a.unreadDm || {}; a.unreadDm[m.from] = (a.unreadDm[m.from] || 0) + 1; }, 'social'); if (myStatus() !== 'dnd') { toast(`💬 ${f.name}: ${String(m.text).slice(0, 60)}`); sfx('mail'); } }
+    notify();
+  });
+  net.on('invite', (m) => {
+    const p = m.from || {};
+    if (!isFriend(p.code) || isBlocked(p.code)) return;
+    const inv = { from: p, lobby: m.lobby, format: m.format || '1v1', at: Date.now() };
+    invites.unshift(inv);
+    if (invites.length > 10) invites.length = 10;
+    notify();
+    if (myStatus() === 'dnd' || router.currentName() === 'battle') return; // queued silently
+    sfx('alert');
+    modal({
+      title: 'Match invitation',
+      body: el('div.row', el('div.avatar.lg', portraitIcon(p.avatar)), el('div', el('b', p.name), el('p.small', `invites you to a ${m.format || '1v1'} Custom Game. Choose your deck in the lobby; nothing starts without your readiness.`))),
+      actions: [{ label: 'Later', value: false, cls: 'ghost' }, { label: 'Join lobby', value: true, cls: 'gold' }],
+    }).then((ok) => { if (ok) acceptInvite(inv); });
+  });
+}
+let pushT = 0;
+function pushSoon() { clearTimeout(pushT); pushT = setTimeout(push, 1500); }
