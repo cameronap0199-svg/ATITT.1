@@ -218,3 +218,7 @@ canvas.minimap[hidden] { display: none; }
 .slot.team1 { border-left: 4px solid var(--foe); }
 .slot.team2 { border-left: 4px solid #ffb547; }
 .slot.team3 { border-left: 4px solid #c07dff; }
+.b-coach.help-note { border-color: var(--gold); background: linear-gradient(180deg, rgba(40, 36, 22, .96), rgba(20, 26, 20, .96)); }
+.b-coach .help-points { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; }
+body.in-battle:has(#overlay-root .modal-back) #toast-root { top: 14px; bottom: auto; }
+.b-left > .b-coach.help-note { max-height: 70%; }

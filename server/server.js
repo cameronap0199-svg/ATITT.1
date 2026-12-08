@@ -33,6 +33,7 @@ export const CFG = {
   port: +(process.env.PORT ?? 8080),
   host: process.env.HOST || '0.0.0.0',
   aiFillAfter: +(process.env.AI_FILL_SECONDS ?? 20), // seconds in the queue before computer fill may complete a match
+  newcomerFor: +(process.env.NEWCOMER_SECONDS ?? 12), // seconds Quick Play keeps new players among themselves
   acceptSeconds: +(process.env.ACCEPT_SECONDS ?? 15), // Match Found response window
   aiDelay: +(process.env.AI_DELAY_MS ?? 650),         // pause between computer actions so people can follow
   dropForfeit: 120 * 1000,                           // untimed matches: a seat gone this long concedes
@@ -320,7 +321,7 @@ const HANDLERS = {
     leaveQueue(c);
     const ratings = {};
     for (const f of formats) { const r = m.ratings && +m.ratings[f]; ratings[f] = Number.isFinite(r) ? Math.max(0, Math.min(4000, r)) : 1000; }
-    c.entry = { cid: c.id, mode: m.mode, formats, deck: deck.list, deckName: str(m.deckName, 40) || 'Deck', aiFill: m.aiFill !== false, ratings, since: Date.now() };
+    c.entry = { cid: c.id, mode: m.mode, formats, deck: deck.list, deckName: str(m.deckName, 40) || 'Deck', aiFill: m.aiFill !== false, newcomer: m.mode === 'quick' && m.newcomer === true, ratings, since: Date.now() };
     queue.push(c.entry);
     send(c, { t: 'queued', mode: m.mode, formats, humansAhead: queue.filter((e) => e !== c.entry && e.mode === m.mode).length });
   },
@@ -547,7 +548,13 @@ function matchmake() {
         const anchor = pool[0];
         const wait = (now - anchor.since) / 1000;
         // Competitive keeps ratings close, widening the window the longer the search runs.
-        const fits = pool.filter((e) => mode !== 'competitive' || Math.abs(rating(e, format) - rating(anchor, format)) <= 150 + 15 * wait);
+        let fits = pool.filter((e) => mode !== 'competitive' || Math.abs(rating(e, format) - rating(anchor, format)) <= 150 + 15 * wait);
+        // Beginner matchmaking: for a short while, new players are matched among themselves
+        // and experienced players among themselves; after that, anyone (still humans first).
+        if (mode === 'quick') {
+          const own = fits.filter((e) => e.newcomer === anchor.newcomer);
+          if (own.length >= need || wait < CFG.newcomerFor) fits = own;
+        }
         let group = null, ai = 0;
         if (fits.length >= need) group = fits.slice(0, need);
         else if (anchor.aiFill && wait >= CFG.aiFillAfter) {

@@ -26,18 +26,24 @@ import friends from './screens/friends.js';
 import settings from './screens/settings.js';
 import battle from './battle/screen.js';
 import results from './screens/results.js';
+import rules from './screens/rules.js';
+import * as help from './help.js';
 
-const SCREENS = { title, home, play, lobby, decks, builder, shop, codex, radio: radioScreen, profile, mailbox, friends, settings, battle, results };
+const SCREENS = { title, home, play, lobby, decks, builder, shop, codex, radio: radioScreen, profile, mailbox, friends, settings, battle, results, rules };
 
 function boot() {
   store.loadAll();
+  let away = help.noteVisit(); // days since the last visit, if long enough for a refresher
   for (const [name, def] of Object.entries(SCREENS)) router.register(name, def);
   initTooltips();
   startBackground();
   radio.init();
   social.init();
   social.onSocial(() => renderTopbar());
-  router.onRoute(() => { renderTopbar(); renderDock(); });
+  router.onRoute(() => {
+    renderTopbar(); renderDock(); help.onRoute();
+    if (away && router.currentName() === 'home') { const d = away; away = 0; setTimeout(() => { if (router.currentName() === 'home') help.welcomeBack(d); }, 700); }
+  });
   const S = store.settings().social;
   if (S.autoConnect && S.server) net.connect(S.server).catch(() => toast('Could not reach the game server. Playing offline.', 'warn', 4));
   let queued = false;

@@ -279,3 +279,39 @@
 
 /* ---------- profile customize ---------- */
 @media (max-width: 1100px) { .cust-layout { grid-template-columns: minmax(0, 1fr) !important; } .cust-layout .set-nav { flex-direction: row; flex-wrap: wrap; } .cust-layout > .panel { position: static !important; } }
+
+/* ---------- Practice lessons (19.7) ---------- */
+.lesson-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.lesson-card { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--edge); background: linear-gradient(180deg, rgba(43, 32, 80, .55), rgba(20, 28, 24, .75)); }
+.lesson-card.done { border-color: rgba(127, 224, 160, .45); }
+.lesson-card p { margin: 0; flex: 1; color: var(--ink-dim, #d8d4c6); }
+.lesson-top { display: flex; align-items: center; gap: 10px; }
+.lesson-icon { font-size: 26px; width: 42px; height: 42px; border-radius: 12px; display: grid; place-items: center; background: rgba(255,255,255,.06); flex: none; }
+
+/* ---------- Rules (17.18 / 19.7) ---------- */
+.rules-layout { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); gap: 18px; align-items: start; }
+.rules-side { position: sticky; top: 0; display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - var(--top-h) - var(--dock-h) - 40px); }
+.rules-side .field { width: 100%; }
+.rules-toc { display: flex; flex-direction: column; gap: 2px; overflow: auto; min-height: 0; padding-right: 4px; }
+.rules-toc button { text-align: left; background: none; border: 0; color: var(--ink-dim, #d8d4c6); font: inherit; font-size: 13.5px; padding: 5px 8px; border-radius: 8px; cursor: pointer; display: flex; gap: 6px; align-items: center; }
+.rules-toc button:hover { background: rgba(255,255,255,.05); color: var(--ink); }
+.rules-toc button.on { background: rgba(246, 217, 139, .14); color: var(--gold); }
+.rules-toc button.dim { opacity: .4; }
+.rules-toc .toc-extra { margin-left: auto; font-size: 12px; }
+.rules-doc { max-width: 860px; font-size: 15px; line-height: 1.6; padding-bottom: 40vh; }
+.rules-doc .md { line-height: 1.6; }
+.rules-doc .md p, .rules-doc .md ul, .rules-doc .md ol { margin: 8px 0; }
+.rules-doc .md h3 { font-size: 15px; margin: 14px 0 4px; }
+.rules-doc .md table { font-size: 13px; }
+.rules-doc .md th, .rules-doc .md td { padding: 5px 8px; }
+.rules-doc .ref-quick p { margin: 6px 0; }
+.rules-sec { scroll-margin-top: 8px; padding: 6px 0 14px; border-bottom: 1px solid rgba(255,255,255,.06); }
+.rules-sec h2 { font-size: 21px; margin: 12px 0 6px; color: var(--gold); }
+.rules-pre { color: var(--ink-dim, #d8d4c6); }
+.rules-lessons { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0 6px; }
+.rules-doc mark { background: rgba(246, 217, 139, .35); color: inherit; border-radius: 3px; padding: 0 1px; }
+@media (max-width: 760px) {
+  .rules-layout { grid-template-columns: 1fr; }
+  .rules-side { position: static; max-height: none; }
+  .rules-toc { flex-direction: row; flex-wrap: wrap; }
+}

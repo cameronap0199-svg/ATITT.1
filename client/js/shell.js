@@ -9,6 +9,7 @@ import { unlockable } from '../../shared/progression.js';
 import { queueState, cancelQueue } from './matchmaking.js';
 import { sfx } from './sfx.js';
 import { totalUnread as socialUnread } from './social.js';
+import { toggleHelp, helpOpen } from './help.js';
 
 export const PRIMARY = [
   { id: 'play', label: 'Play', icon: '⚔️' },
@@ -41,6 +42,7 @@ export function renderTopbar() {
     el('span.cur', { 'data-tip': `<b>${CURRENCY.primary.name}</b> — ${CURRENCY.primary.desc}` }, emoji(CURRENCY.primary.icon), fmt(A.currency.primary)),
     el('button.icon-btn', { 'data-nav': 'mailbox', onclick: () => router.go('mailbox'), 'aria-label': 'Mailbox', 'data-tip': 'Mailbox: rewards and quests' }, emoji('📬'), unread ? el('span.badge', unread > 99 ? '99+' : unread) : null),
     el('button.icon-btn', { 'data-nav': 'friends', onclick: () => router.go('friends'), 'aria-label': 'Friends', 'data-tip': 'Friends' }, emoji('👥'), socialUnread() ? el('span.badge', socialUnread()) : null),
+    el('button.icon-btn.help-btn' + (helpOpen() ? '.on' : ''), { 'data-nav': 'help', onclick: () => toggleHelp(), 'aria-label': 'About this screen', 'data-tip': 'About this screen · Rules · Lessons' }, '?'),
     el('button.icon-btn', { 'data-nav': 'settings', onclick: () => router.go('settings'), 'aria-label': 'Settings', 'data-tip': 'Settings' }, emoji('⚙️')),
     el('div.me', { 'data-nav': 'profile', onclick: () => router.go('profile'), role: 'button', tabindex: 0, 'aria-label': 'Player Profile' },
       el('div.avatar.sm', { style: { borderColor: frameColor(A.equipped.frame) } }, portraitIcon(A.equipped.portrait)),

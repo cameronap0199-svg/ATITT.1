@@ -13,6 +13,7 @@ export function register(name, def) { routes[name] = def; }
 export function onRoute(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 export function current() { return stack[stack.length - 1] || null; }
 export function currentName() { const c = current(); return c ? c.name : null; }
+export function previousName() { const c = stack[stack.length - 2]; return c ? c.name : null; }
 export function routeDef(name) { return routes[name]; }
 
 async function leaveOk() {

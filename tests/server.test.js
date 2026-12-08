@@ -312,3 +312,30 @@ test('competitive matches allow team chat only and no emotes', async () => {
   none(b, (m) => m.t === 'match.emote' || m.t === 'match.ping' || m.t === 'match.chat');
   a.close(); b.close();
 });
+
+test('beginner matchmaking: new players meet each other first, then anyone after a short wait', async () => {
+  const keep = CFG.newcomerFor;
+  CFG.newcomerFor = 1.5;
+  try {
+    const a = await player('Newt', 'KW-500001');
+    const b = await player('Vesper', 'KW-500002');
+    const c = await player('Nova', 'KW-500003');
+    const q = (p, newcomer) => p.send({ t: 'queue', mode: 'quick', formats: ['1v1'], deck: DECK, aiFill: false, newcomer });
+    const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+    q(a, true); await pause(40);
+    const tb = Date.now(); q(b, false); await pause(40);
+    q(c, true);
+    const fa = await a.wait('match.found');
+    const fc = await c.wait('match.found');
+    assert.equal(fa.id, fc.id, 'the two new players are paired although an experienced player queued between them');
+    // Vesper is alone among experienced players; after the window anyone may be paired.
+    const d = await player('Fern', 'KW-500004');
+    q(d, true);
+    const fb = await b.wait('match.found', 6000);
+    const fd = await d.wait('match.found', 6000);
+    assert.equal(fb.id, fd.id);
+    assert.ok(Date.now() - tb >= 1400, 'mixing waits for the beginner window');
+    for (const [p, f] of [[a, fa], [c, fc], [b, fb], [d, fd]]) p.send({ t: 'match.accept', id: f.id, accept: false });
+    for (const p of [a, b, c, d]) p.close();
+  } finally { CFG.newcomerFor = keep; }
+});

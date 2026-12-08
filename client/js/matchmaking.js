@@ -16,19 +16,25 @@ const listeners = new Set();
 export function onQueue(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 function notify() { for (const f of [...listeners]) try { f(Q); } catch (e) { console.error(e); } }
 
+// Beginner matchmaking (GDD A.1.3 / 20.19): during a player's first online matches, Quick
+// Play looks for other new players first (human-priority, before any computer fill).
+export const NEWCOMER_MATCHES = 15;
+export function onlineMatches(A = store.acct()) { const b = A.stats.byMode; return ((b.quick && b.quick.matches) || 0) + ((b.competitive && b.competitive.matches) || 0); }
+export const isNewcomer = () => store.settings().social.beginnerMatch !== 'off' && onlineMatches() < NEWCOMER_MATCHES;
+
 export function queueState() { return Q ? { ...Q, elapsed: (Date.now() - Q.start) / 1000 } : null; }
 
 export function startQueue({ mode, formats, deckId, net = null, humanOnly = false }) {
   if (Q) cancelQueue(true);
   const fmtLabel = formats.length > 1 ? 'Any of ' + formats.map((f) => FORMATS[f].name).join(' / ') : FORMATS[formats[0]].name;
   const window = 3 + Math.random() * 5; // offline search window (seconds)
-  Q = { mode, formats, deckId, humanOnly, start: Date.now(), label: `${mode === 'competitive' ? 'Ranked' : 'Quick Play'} · ${fmtLabel}`, note: net ? 'Searching for human players first.' : humanOnly ? 'Human players only: no game server is connected, so no match can be found offline.' : 'Offline: computer-controlled opponents fill the match after a short search.', window, net };
+  Q = { mode, formats, deckId, humanOnly, start: Date.now(), label: `${mode === 'competitive' ? 'Ranked' : 'Quick Play'} · ${fmtLabel}`, note: net ? (mode === 'quick' && isNewcomer() ? 'Searching for other new players first, then everyone.' : 'Searching for human players first.') : humanOnly ? 'Human players only: no game server is connected, so no match can be found offline.' : 'Offline: computer-controlled opponents fill the match after a short search.', window, net };
   if (net) {
     wireNet(net);
     const A = store.acct();
     const deck = store.getDeck(deckId);
     const ratings = Object.fromEntries(formats.map((f) => [f, (A.rating && A.rating[f] && A.rating[f].r) || 1000]));
-    net.send({ t: 'queue', mode, formats, deck: deckToList(deck.cards), deckName: deck.name, aiFill: !humanOnly, ratings, profile: net.profile() });
+    net.send({ t: 'queue', mode, formats, deck: deckToList(deck.cards), deckName: deck.name, aiFill: !humanOnly, ratings, newcomer: mode === 'quick' && isNewcomer(), profile: net.profile() });
   }
   tick = setInterval(() => {
     notify();

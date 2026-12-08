@@ -19,12 +19,12 @@ let saveTimer = null;
 export const DEFAULT_SETTINGS = {
   general: { name: '', confirmQuit: true, startScreen: 'home' },
   gameplay: { autoPass: true, endTurnWarning: true, confirmMove: false, showHints: true, aiSpeed: 1, damagePreview: true, eventFollow: false, responseTimer: true, nextIdentity: true },
-  interface: { textScale: 1, uiScale: 1, showCoords: false, compactHand: false, showLogTimes: false, cardTilt: true, minimap: true, eventChips: true },
+  interface: { textScale: 1, uiScale: 1, showCoords: false, compactHand: false, showLogTimes: false, cardTilt: true, minimap: true, eventChips: true, firstVisitTips: true },
   graphics: { quality: 'high', particles: true, shake: true, ambientBg: true, fps: 60 },
   audio: { master: 0.8, music: 0.55, audiobooks: 0.9, podcast: 0.9, effects: 0.7, interface: 0.55, ambience: 0.4, announcer: 0.7, muted: false, duck: true, pauseSpokenInMatch: false, radioAutoplay: true, crossfade: false },
   accessibility: { reducedMotion: false, flashReduction: false, highContrast: false, colorPatterns: true, speechRate: 1, captions: true },
   controls: { edgePan: false, invertZoom: false, panSpeed: 1, keys: {} },
-  social: { aiFill: null, humanOnly: false, listeningStatus: true, friendRequests: 'everyone', server: '', autoConnect: false, activityVisible: true, matchChat: 'all', pings: true, emotes: 'all' },
+  social: { aiFill: null, humanOnly: false, listeningStatus: true, friendRequests: 'everyone', server: '', autoConnect: false, activityVisible: true, matchChat: 'all', pings: true, emotes: 'all', beginnerMatch: 'auto' },
 };
 
 // ---------------------------------------------------------------------------
@@ -66,6 +66,8 @@ function migrate(a) {
   a.lastFormat = a.lastFormat || '1v1';
   a.preferredFormats = a.preferredFormats || ['1v1'];
   a.tutorial = a.tutorial || null;
+  a.lessons = a.lessons || {};
+  a.helpSeen = a.helpSeen || {};
   a.questSwaps = a.questSwaps || {};
   a.radio = a.radio || { owned: [], progress: {}, favorites: [], playlists: [], listened: [], recent: [], follow: true };
   a.radio.bookmarks = a.radio.bookmarks || {};

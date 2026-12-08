@@ -9,6 +9,7 @@ import * as S from '../social.js';
 import { renderTopbar, applyGuide } from '../shell.js';
 import { sfx } from '../sfx.js';
 import * as K from '../keys.js';
+import { resetTips } from '../help.js';
 
 const pctOpts = { min: 0, max: 1, step: 0.05, fmt: (v) => Math.round(v * 100) + '%' };
 const GROUPS = [
@@ -33,7 +34,8 @@ const GROUPS = [
     { k: 'cardTilt', label: 'Card tilt on hover', desc: 'A gentle 3D tilt when the pointer moves over a card.', type: 'toggle' },
     { k: 'minimap', label: 'Minimap', desc: 'Lane ownership, Structures, Identities, recent combat and pings in a corner of the battlefield.', type: 'toggle' },
     { k: 'eventChips', label: 'Active Events in the top bar', desc: 'Lasting Events in play and the rounds they have left, under the phase track.', type: 'toggle' },
-  ] },
+    { k: 'firstVisitTips', label: 'First-visit notes', desc: 'After the introduction, a short note explains each screen the first time you open it. The ? button in the top bar shows it again at any time.', type: 'toggle' },
+  ], help: true },
   { id: 'graphics', title: 'Graphics', icon: '✨', rows: [
     { k: 'ambientBg', label: 'Animated menu background', desc: 'Falling leaves, fireflies or snow behind the menus (themes are Menu background cosmetics).', type: 'toggle' },
     { k: 'particles', label: 'Background particles', desc: 'Turn off to keep the background still while staying animated elsewhere.', type: 'toggle' },
@@ -70,6 +72,7 @@ const GROUPS = [
     { k: 'activityVisible', label: 'Share your activity', desc: 'Friends see what you are doing (for example “Building a Deck”).', type: 'toggle' },
     { k: 'listeningStatus', label: 'Share what you are listening to', desc: 'Your activity shows the Radio track or episode.', type: 'toggle' },
     { k: 'humanOnly', label: 'Quick Play: human opponents only', desc: 'Never fill Quick Play with computer opponents (needs a game server).', type: 'toggle' },
+    { k: 'beginnerMatch', label: 'Beginner matchmaking', desc: 'During your first 15 online matches, Quick Play looks for other new players first, then everyone (needs a game server).', type: 'select', opts: [['auto', 'While I am new'], ['off', 'Off']] },
     { k: 'matchChat', label: 'Incoming match chat', desc: 'Messages from other players during online matches. Mute individual players from their Player Card.', type: 'select', opts: [['all', 'Everyone'], ['team', 'Teammates only'], ['off', 'Off']] },
     { k: 'pings', label: 'Teammates’ pings', desc: 'Show tactical pings from your teammate in 2v2 matches.', type: 'toggle' },
     { k: 'emotes', label: 'Other players’ emotes', type: 'select', opts: [['all', 'Show'], ['off', 'Hide']] },
@@ -94,7 +97,7 @@ export default {
       el('button', { style: { marginTop: '10px', color: 'var(--bad)' }, onclick: async () => { if (await confirmBox('Restore every setting to its default? Your account, collection and progress are not affected.', { yes: 'Restore Defaults', danger: true })) { store.resetSettings(); toast('Settings restored'); refresh(); } } }, '↺ Restore Defaults'));
     const sections = GROUPS.map((g) => {
       const rows = g.rows.filter(visible);
-      const extra = (g.social || g.keys || g.preset) && !q;
+      const extra = (g.social || g.keys || g.preset || g.help) && !q;
       if (!rows.length && !extra) return null;
       const n = g.rows.filter((r) => modified(g, r)).length;
       return el('section.panel', { id: 'set-' + g.id, style: { scrollMarginTop: '12px' } },
@@ -106,6 +109,7 @@ export default {
           rows.map((r) => row(g, r, ctx, modified(g, r))),
           g.note ? el('p.tiny.muted', g.note) : null,
           g.keys && !q ? keys() : null,
+          g.help && !q ? helpRow() : null,
           g.social && !q ? social(ctx) : null,
         ] : null);
     });
@@ -128,6 +132,13 @@ function row(g, r, ctx, mod) {
   return el('div.row', { style: { padding: '9px 2px', borderBottom: '1px solid rgba(255,255,255,.05)', alignItems: 'center' } },
     el('div.grow', { style: { minWidth: '200px' } }, el('div', mod ? el('span', { style: { color: 'var(--gold)' }, 'data-tip': 'Changed from the default' }, '● ') : null, r.label), r.desc ? el('div.tiny.muted', r.desc) : null),
     input);
+}
+// First-visit notes can be shown again; the introduction itself is never reset (A.1.3).
+function helpRow() {
+  const n = Object.keys(store.acct().helpSeen || {}).length;
+  return el('div.row', { style: { padding: '9px 2px', alignItems: 'center' } },
+    el('div.grow', { style: { minWidth: '200px' } }, el('div', 'Show every first-visit note again'), el('div.tiny.muted', `${n} note${n === 1 ? '' : 's'} read so far. Your introduction, progress and lessons are not affected.`)),
+    el('button.btn.small', { disabled: !n, onclick: () => { resetTips(); toast('First-visit notes will appear again.'); } }, '↺ Show again'));
 }
 // Presentation presets (4.3): editable starting points that never change rules.
 function presets(ctx) {

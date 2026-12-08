@@ -17,6 +17,9 @@ import { BoardView } from './render.js';
 import { LocalHost, RemoteHost, savedMatch, dropSavedMatch } from './host.js';
 import { recordRecent } from '../social.js';
 import { Tutor } from './tutorial.js';
+import { LessonCoach, lessonStateFor } from './lessons.js';
+import { lessonById } from '../../../shared/lessons.js';
+import { shouldShow, markSeen, TIPS, pointsOf } from '../help.js';
 import { Minimap } from './minimap.js';
 import { TABS, PINGS, pingOf, makeRoster, makeEvents, makeLog, makeChat, makeActivity, makeReference, playerCard, eventChips, canStillAct, chatChannels } from './panels.js';
 import * as social from '../social.js';
@@ -158,6 +161,8 @@ class Battle {
     // AI pacing: wait for animations, then a readable pause (Settings → Gameplay → AI speed).
     H.pace = async () => { await this.view.idle(); const sp = this.spectator ? this.speed : (this.S.gameplay.aiSpeed || 1); await new Promise((r) => setTimeout(r, 420 / sp)); };
     if (this.setup.tutorial) { this.tutor = new Tutor(this); }
+    // A standalone lesson: its scenario replaces the opening and its partner follows a script.
+    if (this.setup.lesson) { this.lesson = new LessonCoach(this, this.setup.lesson); H.script = lessonById(this.setup.lesson).partner(); H.resumeState = lessonStateFor(this.setup); }
     if (this.setup.mode !== 'spectate' && this.S.audio.pauseSpokenInMatch) radio.matchStarted && radio.matchStarted();
     if (H.local) {
       // Introduction checkpoints (GDD 19.5): saved at each turn start, with lesson progress.
@@ -168,6 +173,20 @@ class Battle {
       if (this.ctx.params.abandon && H.resumeState) setTimeout(() => { if (!this.finished) H.surrender(); }, 400);
     } else H.start();
     sfx('match');
+    if (!this.tutor && !this.lesson && !this.spectator) setTimeout(() => this.helpNote(), 1500);
+  }
+  // First-visit note for the match screen (A.1.3): the utilities and their keys, once.
+  helpNote() {
+    if (this.dead || this.finished || !shouldShow('battle') || !this.coach.hidden) return;
+    const box = this.coach, t = TIPS.battle;
+    const close = () => { markSeen('battle'); box.hidden = true; clear(box); };
+    append(clear(box), [
+      el('div.coach-head', el('span.coach-icon', t.icon), el('b.grow', t.title), el('button.icon-btn', { onclick: close, 'aria-label': 'Close' }, '✕')),
+      el('ul.help-points', pointsOf('battle').map((p) => el('li', { html: p }))),
+      el('div.row.coach-actions', el('button.btn.small.gold', { onclick: close }, 'Got it')),
+    ]);
+    box.classList.add('help-note');
+    box.hidden = false;
   }
   destroy() {
     this.dead = true;
@@ -184,10 +203,11 @@ class Battle {
     document.body.style.removeProperty('--hud-top');
     this.host.destroy();
     if (this.tutor) this.tutor.destroy();
+    if (this.lesson) this.lesson.destroy();
     radio.matchEnded && radio.matchEnded();
   }
   async leaveGuard() {
-    if (this.finished || this.host.isOver() || this.spectator) return true;
+    if (this.finished || this.host.isOver() || this.spectator || this.setup.lesson) return true;
     if (this.setup.tutorial) {
       const v = await modal({ title: 'Leave the introduction?', body: el('p', 'Your progress is saved at the start of your current turn; you can resume from Play.'), actions: [{ label: 'Stay', value: false, cls: 'ghost' }, { label: 'Leave and resume later', value: true, cls: 'gold' }] });
       return !!v;
@@ -218,6 +238,7 @@ class Battle {
     this.validateSelection();
     this.render();
     if (this.tutor) this.tutor.update(evs);
+    if (this.lesson) this.lesson.update(evs);
     this.autoActions();
     this.checkOut();
   }
@@ -257,7 +278,9 @@ class Battle {
     if (e.t === 'over') duckMusic && duckMusic(false);
   }
   noteDiscoveries(evs) {
-    if (this.spectator && this.setup.mode === 'spectate') { /* spectating still reveals public cards */ }
+    // Codex discovery (GDD 9.12): public reveals in eligible play only. Practice (lessons
+    // included) and watching computer matches never count; the introduction does.
+    if (['practice', 'spectate'].includes(this.setup.mode)) return;
     const ids = [];
     for (const e of evs) {
       if (!REVEAL.has(e.t) || !e.cardId) continue;
@@ -293,7 +316,7 @@ class Battle {
     let r;
     try { r = await this.host.act(cmd); } finally { this.busyAct = false; }
     if (!r || !r.ok) { if (!quiet) { sfx('error'); toast((r && r.msg) || 'That is not possible right now.', 'bad', 3); } }
-    else { if (!['pass', 'advance'].includes(cmd.t)) this.sel = null; if (this.tutor) this.tutor.acted(cmd); }
+    else { if (!['pass', 'advance'].includes(cmd.t)) this.sel = null; if (this.tutor) this.tutor.acted(cmd); if (this.lesson) this.lesson.acted(cmd); }
     this.render();
     return r;
   }
@@ -438,10 +461,17 @@ class Battle {
   inspectCardId(id) { inspectCard(id, { mode: 'battle' }); }
 
   highlights() {
+    const h = this.selectionHighlights();
+    const goal = this.lesson && this.lesson.goalTiles();
+    if (goal) h.goal = goal;
+    return h;
+  }
+  selectionHighlights() {
     const s = this.sel, V = this.V;
     const h = {};
     if (!s) {
-      const hint = this.tutor && this.host.myDecision() ? this.tutor.boardHint() : null;
+      const coach = this.tutor || this.lesson;
+      const hint = coach && this.host.myDecision() ? coach.boardHint() : null;
       if (hint) Object.assign(h, hint);
       if (this.inspect && this.inspect.u != null) h.selected = this.inspect.u; if (this.inspect && this.inspect.s != null) h.selectedStruct = this.inspect.s; if (this.inspect && this.inspect.lane) h.lanes = [this.inspect.lane];
       return h;
@@ -484,6 +514,7 @@ class Battle {
     this.renderUtil();
     this.pingBtn.hidden = !this.canPing();
     this.emoteBtn.hidden = !this.canEmote();
+    if (this.lesson) this.lesson.check(); // steps about selecting, inspecting or opening a panel
   }
   renderTop() {
     const V = this.V, s = V.s;
@@ -503,7 +534,7 @@ class Battle {
     }));
     const who = s.over ? 'Match over' : `${s.active === this.me ? 'Your turn' : s.players[s.active].name + '’s turn'} · Round ${s.round} · Turn ${s.turn}`;
     this.timerEl = el('span.b-timer');
-    append(clear(this.top), [el('div.b-players', players), el('div.b-center', el('div.b-turn', who, this.setup.mode === 'practice' ? el('span.pill.small', '🧪 Practice') : null, this.setup.tutorial ? el('span.pill.tear.small', '🎓 Introduction') : null, this.spectator ? el('span.pill.small', '👁 Spectating') : null, this.timerEl), phases, eventChips(this)),
+    append(clear(this.top), [el('div.b-players', players), el('div.b-center', el('div.b-turn', who, this.setup.lesson ? el('span.pill.tear.small', '📘 Lesson') : this.setup.mode === 'practice' ? el('span.pill.small', '🧪 Practice') : null, this.setup.tutorial ? el('span.pill.tear.small', '🎓 Introduction') : null, this.spectator ? el('span.pill.small', '👁 Spectating') : null, this.timerEl), phases, eventChips(this)),
       this.spectator ? el('div.row.small', 'Speed', [0.5, 1, 2, 4].map((x) => el('button.btn.tiny' + (this.speed === x ? '.gold' : '.ghost'), { onclick: () => { this.speed = x; this.view.speed = x; this.renderTop(); } }, x + '×')), el('button.btn.tiny.ghost', { onclick: () => { this.host.paused = !this.host.paused; this.renderTop(); } }, this.host.paused ? '▶' : '⏸')) : null]);
     this.renderTimer();
   }
@@ -624,7 +655,8 @@ class Battle {
       if (selected) node.classList.add('selected');
       if (disc) node.classList.add('discarding');
       if (why && !(this.sel && this.sel.mode === 'discard')) { node.classList.add('unplayable'); node.dataset.tip = `<b>${d.name}</b><br>${why}`; }
-      if (this.tutor && this.tutor.glowType() === d.type && !why) node.classList.add('coach-glow');
+      const coach = this.tutor || this.lesson;
+      if (coach && coach.glowType() === d.type && !why) node.classList.add('coach-glow');
       node.style.setProperty('--i', i);
       node.style.setProperty('--n', P.hand.length);
       box.appendChild(node);
@@ -643,7 +675,7 @@ class Battle {
       el('div.small.muted', `Deck ${s.players[this.me].deck.length} · Discard ${s.players[this.me].discard.length}`),
       turn && ready ? el('button.btn.small.ghost', { 'data-act': 'next-identity', onclick: () => this.nextReady(1), 'data-tip': K.tip('Select the next Identity that can still act. Selecting never activates it.', 'next') }, `🧍 Next Identity (${ready})`) : null,
       turn && next && next !== 'end' ? el('button.btn.small', { 'data-act': 'advance', onclick: () => this.act({ t: 'advance' }), 'data-tip': 'Skip to the next phase. Earlier phases cannot be revisited this turn.' }, `▸ ${C.PHASE_NAMES[next].replace(' Phase', '')}`) : null,
-      el('button.btn.gold' + (turn ? '' : '.disabled') + (turn && this.tutor && this.tutor.glowEnd() ? '.coach-glow' : ''), { 'data-act': 'end-turn', disabled: !turn, onclick: () => this.endTurnFlow() }, '⏹ End Turn')]);
+      el('button.btn.gold' + (turn ? '' : '.disabled') + (turn && (this.tutor || this.lesson) && (this.tutor || this.lesson).glowEnd() ? '.coach-glow' : ''), { 'data-act': 'end-turn', disabled: !turn, onclick: () => this.endTurnFlow() }, '⏹ End Turn')]);
   }
   endTurnFlow() {
     const P = this.V.s.players[this.me];
@@ -766,14 +798,15 @@ class Battle {
     const v = await modal({ title: 'Match menu', body: el('div.col', { style: { gap: '6px' } },
       el('p.small.muted', `${C.FORMATS[this.V.s.format].long} · ${this.setup.mode === 'quick' ? 'Quick Play' : this.setup.mode === 'competitive' ? 'Competitive' : this.setup.mode === 'practice' ? 'Practice' : this.setup.mode === 'spectate' ? 'Spectating' : this.setup.tutorial ? 'Introduction' : 'Custom Game'} · rules ${C.RULES_VERSION}`),
       el('p.small', 'Participants: ', this.V.s.players.map((P) => `${P.name}${P.ai ? ' (computer-controlled)' : ''}`).join(', ')),
-      !this.spectator && !this.setup.tutorial ? el('p.tiny.muted', this.setup.mode === 'competitive' ? 'Surrendering counts as a defeat and changes your rating like any loss.' : this.setup.eligible ? 'Surrendering counts as a defeat; progress from the match is still recorded.' : 'Surrendering ends the match as a defeat. This match does not affect progression.') : null),
+      this.setup.lesson ? el('p.tiny.muted', 'A standalone lesson: it grants nothing and can be restarted or left at any time.') : null,
+      !this.spectator && !this.setup.tutorial && !this.setup.lesson ? el('p.tiny.muted', this.setup.mode === 'competitive' ? 'Surrendering counts as a defeat and changes your rating like any loss.' : this.setup.eligible ? 'Surrendering counts as a defeat; progress from the match is still recorded.' : 'Surrendering ends the match as a defeat. This match does not affect progression.') : null),
     actions: [
       { label: 'Resume', value: null, cls: 'ghost' },
       { label: '🎯 Activity', value: 'activity' },
       { label: '📘 Rules reference', value: 'rules' },
       { label: 'Settings', value: 'settings' },
       { label: 'Report a problem', value: 'problem', cls: 'ghost' },
-      ...(this.spectator ? [{ label: 'Stop watching', value: 'leave', cls: 'red' }] : this.setup.tutorial ? [{ label: 'Skip Introduction', value: 'skip', cls: 'ghost' }, { label: 'Leave (resume later)', value: 'leave' }] : [{ label: 'Leave', value: 'leave' }, { label: 'Surrender', value: 'surrender', cls: 'red' }]),
+      ...(this.spectator ? [{ label: 'Stop watching', value: 'leave', cls: 'red' }] : this.setup.lesson ? [{ label: '↺ Restart lesson', value: 'restart' }, { label: 'Leave lesson', value: 'leave-lesson', cls: 'red' }] : this.setup.tutorial ? [{ label: 'Skip Introduction', value: 'skip', cls: 'ghost' }, { label: 'Leave (resume later)', value: 'leave' }] : [{ label: 'Leave', value: 'leave' }, { label: 'Surrender', value: 'surrender', cls: 'red' }]),
     ] });
     if (v === 'surrender') { if (await confirmBox('Surrender this match? It counts as a defeat.', { yes: 'Surrender', danger: true, title: 'Surrender' })) { this.host.surrender(); } }
     if (v === 'leave') { if (this.spectator) { this.finished = true; router.back({ force: true }); } else router.back(); }
@@ -782,6 +815,8 @@ class Battle {
     if (v === 'problem') this.reportProblem();
     if (v === 'settings') router.go('settings', { group: 'gameplay' });
     if (v === 'skip' && this.tutor) this.tutor.skip();
+    if (v === 'restart' && this.lesson) this.lesson.restart(true);
+    if (v === 'leave-lesson' && this.lesson) this.lesson.leave();
   }
   rules(ctx = null) { this.openUtil('reference', ctx, true); }
   // Report a Problem (17.18 Menu): a description plus the match facts a developer needs.
@@ -813,6 +848,7 @@ class Battle {
     const p = this.panel(this.util.tab);
     if (this.util.tab === 'reference') p.show(ctx);
     if (this.util.tab === 'chat') requestAnimationFrame(() => p.focus && p.focus());
+    if (this.lesson) this.lesson.check(); // a lesson step may be about opening a utility
   }
   renderUtil(full = false) {
     for (const b of this.tabBtns) {
@@ -1028,6 +1064,7 @@ class Battle {
     await this.view.idle();
     await new Promise((r) => setTimeout(r, 900));
     const st = this.setup;
+    if (st.lesson) { if (this.lesson) this.lesson.over(result); return; }
     const A = store.acct();
     const H = this.host;
     const duration = Math.round((Date.now() - (st.startedAt || Date.now())) / 1000);

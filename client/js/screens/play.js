@@ -14,6 +14,8 @@ import { deckSelector, readiness, explain } from '../deckPicker.js';
 import { startQueue, cancelQueue, queueState, onQueue, buildAiSetup } from '../matchmaking.js';
 import { startTutorial, resumeTutorial } from '../battle/tutorial.js';
 import { skipIntro } from '../shell.js';
+import { LESSONS, lessonSetup, lessonDone } from '../battle/lessons.js';
+import { QUICK, CONTEXT } from '../rulesRef.js';
 import * as net from '../net.js';
 import { sfx } from '../sfx.js';
 
@@ -175,7 +177,7 @@ function custom(ctx) {
       tile('🏗️', 'Create Game', 'Choose a format and rules, fill seats with friends or computer opponents, then start.', () => go('lobby', { create: true }), { 'data-custom': 'create' }),
       tile('🔎', 'Browse Games', 'Find public lobbies by format, open slots and rules.', () => { state.sub = 'browse'; refresh(); }),
       tile('🔑', 'Join by Code', 'Enter an invitation code from a host.', () => joinByCode(go)),
-      tile('🧪', 'Practice', 'Train against computer opponents at a chosen difficulty and test decks. No rewards or ownership.', () => { state.sub = 'practice'; refresh(); }, { 'data-custom': 'practice' }),
+      tile('🧪', 'Practice', 'Train against computer opponents, test decks, take the standalone lessons and read the rules. No rewards or ownership.', () => { state.sub = 'practice'; refresh(); }, { 'data-custom': 'practice' }),
       tile('👁️', 'Spectate', 'Watch computer opponents play a full match with every hand hidden.', () => { state.sub = 'spectate'; refresh(); })),
     el('p.small.muted', 'Custom Games keep their own statistics and history. They grant no competitive rating and, by default, no ordinary mastery or gameplay Awards.'));
 }
@@ -200,7 +202,46 @@ function browse({ state, go, refresh }) {
   return el('div', el('div.row', back, el('h3', 'Browse Games')), list);
 }
 
-function practice({ state, go, refresh }) {
+// Practice (GDD 6 / 19.7): computer opponents, the standalone lessons and the rules.
+function practice(ctx) {
+  const { state, refresh } = ctx;
+  state.ptab = state.ptab || ctx.params.ptab || 'match';
+  const done = LESSONS.filter((L) => lessonDone(L.id)).length;
+  const t = tabs([
+    { id: 'match', label: 'Against the computer', icon: '🤖' },
+    { id: 'lessons', label: 'Lessons', icon: '🎓', badge: done < LESSONS.length ? `${done}/${LESSONS.length}` : '✔' },
+    { id: 'rules', label: 'Rules', icon: '📘' },
+  ], state.ptab, (id) => { state.ptab = id; refresh(); });
+  const body = state.ptab === 'lessons' ? lessons(ctx) : state.ptab === 'rules' ? rulesTab(ctx) : practiceMatch(ctx);
+  return el('div.col', { style: { gap: '10px' } },
+    el('div.row', el('button.btn.small.ghost', { onclick: () => { state.sub = 'home'; refresh(); } }, '← Custom Game'), el('h3', '🧪 Practice')),
+    t.node, body);
+}
+function lessons({ go }) {
+  const done = LESSONS.filter((L) => lessonDone(L.id)).length;
+  return el('div.col', { style: { gap: '12px' } },
+    el('div.row', el('p.small.muted.grow', { style: { margin: 0, minWidth: '260px' } }, 'Short scenarios against a practice partner, each about one part of the rules. Play them in any order, as often as you like. They grant no rewards and change nothing else.'),
+      el('span.small', el('b', `${done} / ${LESSONS.length}`), ' completed'), el('div.bar', { style: { width: '140px' } }, el('i', { style: { width: (done / LESSONS.length) * 100 + '%' } }))),
+    el('div.lesson-grid', LESSONS.map((L, i) => {
+      const d = lessonDone(L.id);
+      return el('div.lesson-card' + (d ? '.done' : ''), { 'data-lesson': L.id },
+        el('div.lesson-top', el('span.lesson-icon', emoji(L.icon)), el('div.grow', el('div.tiny.muted', `Lesson ${i + 1} · about ${L.minutes} min`), el('b', L.title)), d ? el('span.pill.good.small', '✔ Done') : null),
+        el('p.small', L.summary),
+        el('div.row', el('button.btn.tiny.ghost', { onclick: () => go('rules', { section: L.topic }), 'data-tip': `Rules section ${L.topic}` }, '📘 Rules'), el('span.grow'),
+          el('button.btn.small' + (d ? '' : '.gold'), { 'data-act': 'lesson-' + L.id, onclick: () => go('battle', { setup: lessonSetup(L.id) }) }, d ? '↺ Play again' : '▶ Start')));
+    })));
+}
+function rulesTab({ go }) {
+  const q = el('input.field', { type: 'search', placeholder: 'Search the rules…', 'aria-label': 'Search the rules', style: { flex: '1 1 220px' }, onkeydown: (e) => { if (e.key === 'Enter') open(); } });
+  const open = () => go('rules', q.value.trim() ? { q: q.value.trim() } : {});
+  return el('div.col', { style: { gap: '12px' } },
+    el('div.row', q, el('button.btn.small', { onclick: open }, 'Search'), el('span.grow'), el('button.btn.small.gold', { onclick: () => go('rules') }, '📘 Open the full rules')),
+    el('div.panel', el('div.panel-title', 'Go to a section'), el('div.chipset', Object.values(CONTEXT).map((c) => el('button.chip', { onclick: () => go('rules', { section: c.n }) }, emoji(c.icon), ` ${c.n}. ${c.label}`)))),
+    el('div.panel', el('div.panel-title', '✨ The essentials'), el('div.ref-quick', QUICK.map(([h, t]) => el('p.small', el('b', h + ': '), t)))),
+    el('p.tiny.muted', 'During any match, the Reference utility (📘) holds the same rules, with links from the battlefield to the rule that governs it.'));
+}
+
+function practiceMatch({ state, go, refresh }) {
   state.diff = state.diff || 'Normal';
   state.oppDeck = state.oppDeck || 'random';
   state.format = state.format || '1v1';
@@ -209,12 +250,11 @@ function practice({ state, go, refresh }) {
   // Practice may use unowned cards (theorycrafting); construction rules still apply.
   const legal = r && r.legal.ok;
   return el('div.col', { style: { gap: '14px' } },
-    el('div.row', el('button.btn.small.ghost', { onclick: () => { state.sub = 'home'; refresh(); } }, '← Custom Game'), el('h3', '🧪 Practice')),
     el('div.panel', el('div.panel-title', 'Format'), formatPicker(state, { multi: false, onChange: refresh })),
     el('div.panel', el('div.panel-title', 'Difficulty'), el('div.format-row', { style: { gridTemplateColumns: 'repeat(5,1fr)' } }, Object.keys(PRACTICE_DIFFICULTY).map((d) => el('button.choice' + (state.diff === d ? '.on' : ''), { onclick: () => { state.diff = d; refresh(); } }, el('b', d), el('small', { Beginner: 'Gentle, makes clear mistakes', Easy: 'Plays simply', Normal: 'Solid fundamentals', Hard: 'Punishes errors', Expert: 'Plays near its best' }[d]))))),
     el('div.panel', el('div.panel-title', 'Opponent deck'), el('div.chipset', el('span.chip' + (state.oppDeck === 'random' ? '.on' : ''), { onclick: () => { state.oppDeck = 'random'; refresh(); } }, '🎲 Generated'), PRACTICE_DECKS.map((p) => el('span.chip' + (state.oppDeck === p.id ? '.on' : ''), { onclick: () => { state.oppDeck = p.id; refresh(); } }, `${p.cover} ${p.name}`)))),
     el('div.panel', deckSelector({ selected: state.deckId, onSelect: (d) => { state.deckId = d.id; refresh(); }, go, title: 'Your deck (unowned cards allowed in Practice)' })),
-    el('div.row', el('span.small.muted', 'Practice grants no ownership, rewards or competitive progress.'), el('span.grow'),
+    el('div.row', el('span.small.muted', 'Practice grants no ownership, rewards, Codex discoveries or competitive progress.'), el('span.grow'),
       el('button.btn.gold.big', { 'data-act': 'practice', disabled: !legal, 'data-tip': !deck ? 'Select a deck' : !legal ? r.legal.errors.join('<br>') : null, onclick: () => {
         const setup = buildAiSetup({ mode: 'practice', format: state.format, deckId: deck.id, practice: { difficulty: state.diff, deckId: state.oppDeck === 'random' ? null : state.oppDeck } });
         setup.eligible = false;
@@ -230,7 +270,7 @@ function spectate({ state, go, refresh }) {
     el('div.row', el('button.btn.small.ghost', { onclick: () => { state.sub = 'home'; refresh(); } }, '← Custom Game'), el('h3', '👁️ Spectate')),
     el('div.panel', el('div.panel-title', 'Format'), formatPicker(state, { multi: false, onChange: refresh })),
     el('div.panel', el('div.panel-title', 'Skill of the computer players'), el('div.chipset', Object.keys(PRACTICE_DIFFICULTY).map((d) => el('span.chip' + (state.diff === d ? '.on' : ''), { onclick: () => { state.diff = d; refresh(); } }, d)))),
-    el('p.small.muted', 'Spectators never see hands or deck order. Control the pace with the speed buttons during the match.'),
+    el('p.small.muted', 'Spectators never see hands or deck order, and watching does not count as Codex discovery. Control the pace with the speed buttons during the match.'),
     el('button.btn.gold.big', { 'data-act': 'spectate', onclick: () => go('battle', { setup: spectateSetup(state.format, PRACTICE_DIFFICULTY[state.diff]) }) }, '▶ Watch a match'));
 }
 export function spectateSetup(format, skill) {

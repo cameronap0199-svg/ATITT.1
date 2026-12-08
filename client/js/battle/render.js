@@ -501,6 +501,15 @@ export class BoardView {
     if (h.reach) tileSet(h.reach, `rgba(95,224,160,${0.22 * pulse})`, 'rgba(95,224,160,.45)');
     if (h.tiles) tileSet(h.tiles, `rgba(111,227,255,${0.22 * pulse})`, 'rgba(111,227,255,.5)');
     if (h.danger) tileSet(h.danger, 'rgba(255,107,107,.10)', null);
+    // Lesson goals: a gold dashed tile with a flag.
+    for (const t of h.goal || []) {
+      const p = this.toScreen(t.x, t.y);
+      g.fillStyle = `rgba(246,217,139,${0.12 + 0.14 * pulse})`; g.fillRect(p.x + 1, p.y + 1, s - 2, s - 2);
+      g.strokeStyle = '#f6d98b'; g.lineWidth = Math.max(1.5, s * 0.08); g.setLineDash([s * 0.18, s * 0.12]);
+      g.strokeRect(p.x + 2, p.y + 2, s - 4, s - 4); g.setLineDash([]);
+      g.font = `${Math.round(s * 0.62)}px ${EMOJI_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText('🏁', p.x + s / 2, p.y + s / 2);
+    }
     if (h.path && h.path.length > 1) {
       g.strokeStyle = 'rgba(255,255,255,.8)'; g.lineWidth = Math.max(2, s * 0.1); g.setLineDash([s * 0.2, s * 0.15]);
       g.beginPath();

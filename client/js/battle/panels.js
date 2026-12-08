@@ -357,7 +357,7 @@ export function makeReference(B) {
     body.scrollTop = top;
     if (st.open != null && !q) requestAnimationFrame(() => { const d = body.querySelector('details[open]'); if (d && st.jump) { d.scrollIntoView({ block: 'start' }); st.jump = false; } });
   }
-  return { el: root, update() {}, draw, show(ctx) { if (ctx && CONTEXT[ctx]) { st.open = CONTEXT[ctx].n; st.jump = true; st.q = ''; search.value = ''; } draw(); }, focus: () => search.focus() };
+  return { el: root, update() {}, draw, show(ctx) { const n = typeof ctx === 'number' ? ctx : ctx && CONTEXT[ctx] ? CONTEXT[ctx].n : null; if (n) { st.open = n; st.jump = true; st.q = ''; search.value = ''; } draw(); }, focus: () => search.focus() };
 }
 function quickSummary() {
   return el('div.ref-quick', QUICK.map(([h, t]) => el('p.small', el('b', h + ': '), t)));

@@ -39,7 +39,7 @@ export class LocalHost extends Emitter {
     this.G = new Game(state);
     this.startedAt = savedState && S.startedAt ? S.startedAt : Date.now();
     S.startedAt = this.startedAt;
-    try { this.worker = new Worker(new URL('./aiWorker.js', import.meta.url), { type: 'module' }); this.worker.onmessage = (e) => { const w = this.waiting.get(e.data.id); if (w) { this.waiting.delete(e.data.id); w(e.data.cmd); } }; this.worker.onerror = () => { this.worker = null; }; } catch { this.worker = null; }
+    if (!this.script) try { this.worker = new Worker(new URL('./aiWorker.js', import.meta.url), { type: 'module' }); this.worker.onmessage = (e) => { const w = this.waiting.get(e.data.id); if (w) { this.waiting.delete(e.data.id); w(e.data.cmd); } }; this.worker.onerror = () => { this.worker = null; }; } catch { this.worker = null; }
     // Hand the screen the opening state, then let computer seats act.
     this.G.takeEvents();
     if (!savedState && !S.tutorial) this.save();
@@ -80,7 +80,8 @@ export class LocalHost extends Emitter {
         while (this.paused && !this.dead) await new Promise((r) => setTimeout(r, 200));
         await this.pace(d);
         if (this.dead) return;
-        const cmd = (await this.think(d.p, P.ai)) || { t: d.kind === 'response' ? 'pass' : d.kind === 'retaliate' ? 'retaliate' : 'endTurn', yes: false };
+        // A lesson's sparring partner follows its script; everyone else asks the AI.
+        const cmd = (this.script ? this.script(this.G, d, d.p) : await this.think(d.p, P.ai)) || { t: d.kind === 'response' ? 'pass' : d.kind === 'retaliate' ? 'retaliate' : 'endTurn', yes: false };
         const now = this.G.decision();
         if (!now || now.p !== d.p) continue;
         let r = this.G.act(d.p, cmd);

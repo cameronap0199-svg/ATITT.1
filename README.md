@@ -58,8 +58,15 @@ Progress is saved in the browser (local storage). To move it to another browser,
 - **Custom Games:**
   - Create a lobby: pick the format, who goes first and the timer, and fill seats with friends or computer opponents.
   - Browse public lobbies, or join one by code.
-- **Practice:** play computer opponents at five difficulties with five practice decks. Practice gives no rewards.
+- **Practice** (Custom Game → Practice) has three tabs:
+  - **Against the computer:** five difficulties and five practice decks.
+  - **Lessons:** nine short scenarios against a practice partner, each about one part of the rules: claiming and building, Housing, movement, combat and retaliation, responses, Equipment and Consumables, Events, capture, and elimination. A coach checks each step as you play it, and you can restart or replay any lesson. Lessons never replay the introduction.
+  - **Rules:** the essentials, links to each section and a search box.
+
+  Practice and lessons give no rewards and no Codex discoveries.
+- **Rules page:** the full rules with a section list, search that highlights matches, the essentials and the keyword glossary. Each section a lesson covers links to that lesson.
 - **Spectate:** watch computer opponents play a whole match with every hand hidden.
+- **Help along the way:** after the introduction, the first visit to each screen shows a short note at the top explaining what it is for, and your first ordinary match explains its tools. The **?** button in the top bar shows the current screen's note again. Settings → Interface turns the notes off or shows them all again; your introduction is never reset. After three weeks away, the Main Menu offers an optional refresher.
 
 ### Cards
 
@@ -115,6 +122,7 @@ With the game server running and connected (Settings → Account & Social):
   - Quick Play and Competitive use rating windows.
   - A Match Found prompt lets you accept or decline.
   - Computer fill only happens when you allow it.
+  - Beginner matchmaking: during your first 15 online matches, Quick Play looks for other new players first, then everyone (Settings → Account & Social).
 - **Server matches:** lobbies run on the server, and so does every online match. The server keeps the authoritative copy of the engine, so each player only receives what they are allowed to see.
 - **Talking in a match:**
   - Text chat to everyone or, in 2v2, to your team. Competitive matches allow team chat only.
@@ -184,9 +192,10 @@ The server only serves `index.html`, `favicon.svg`, `client/` and `shared/`. It 
 npm test
 ```
 
-This runs 41 tests:
+This runs 55 tests:
 - the rules engine
 - cards
+- the nine lessons, each played through step by step, and the scenario builder
 - computer opponents
 - packs
 - progression
@@ -222,6 +231,7 @@ client/
     main.js             start-up, routing, global keys
     keys.js             key bindings: semantic actions and the player's own choices
     markdown.js rulesRef.js  the rules reference (renders docs/RULES.md in the game)
+    help.js             first-visit notes, the ? button and the returning-player refresher
     router.js shell.js  screens, top bar, navigation guards
     store.js            account and settings (local storage)
     ui.js cardView.js   interface helpers, card rendering and inspection
@@ -232,10 +242,10 @@ client/
     matchmaking.js      queues, Match Found, computer fill
     deckPicker.js       deck selection
     battle/             match screen, renderer, minimap, utility panels, local/remote hosts,
-                        AI worker, tutorial
+                        AI worker, tutorial, lesson coach
     radio/              Radio playback engine and the dock
     screens/            title, home, play, lobby, decks, builder, shop, codex,
-                        profile, mailbox, friends, radio, results, settings
+                        profile, mailbox, friends, radio, results, settings, rules
 shared/                 used by both the browser and the server
   constants.js          rules numbers, formats, card framework, currencies
   engine.js             the authoritative rules engine
@@ -249,6 +259,8 @@ shared/                 used by both the browser and the server
   progression.js        XP, quests, Awards, unlockables, economy, ratings
   radio.js              the Radio catalog (tracks, albums, audiobooks, podcast)
   tutorial.js           data for the introduction scenario
+  scenario.js           builds a match state from a description (lessons, scenarios)
+  lessons.js            the Practice lessons: scenarios, steps, partners and the step tracker
   rng.js                seeded randomness
 server/server.js        static files, identity, friends, lobbies, matchmaking, matches
 tests/                  node:test suites, simulate.js and fuzz.js
