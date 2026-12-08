@@ -257,12 +257,20 @@ export function amount(E, n, ctx, target) {
 // ---------------------------------------------------------------------------
 // Operations
 // ---------------------------------------------------------------------------
+// Support operations (GDD 2.5, GP35 / GP40): resolved on another friendly Identity, they count
+// for the player whose effect it is (and as aid when the Identity belongs to a teammate).
+const SUPPORT = new Set(['heal', 'mp', 'stat', 'shield', 'guard', 'steps', 'refresh', 'untargetable', 'cleanse', 'discount', 'nextAttack', 'unanswerable']);
 function each(E, op, ctx, fn) {
   const list = select(E, op.to, ctx);
   for (const t of list) {
     if (!t || E.gone(t)) continue;
     if (isUnit(t) && E.doomed(t) && op.op !== 'damage') continue; // defeated targets are skipped by later operations
-    fn(t);
+    const r = fn(t);
+    if (SUPPORT.has(op.op) && isUnit(t) && r !== false && r !== 0 && ctx.p != null && E.feat && !(ctx.self && ctx.self.iid === t.iid) && E.allied(ctx.p, t.owner)
+      && (op.op !== 'stat' || amount(E, op.n, ctx, t) > 0 || (op.pct || 0) > 0)) {
+      E.feat(ctx.p, 'helps');
+      if (t.owner !== ctx.p) E.feat(ctx.p, 'aids');
+    }
   }
 }
 const info = (ctx, extra = {}) => ({ p: ctx.p, source: ctx.self && isUnit(ctx.self) ? ctx.self.iid : null, card: ctx.cardId, kind: ctx.kind || 'effect', ...extra });
@@ -272,10 +280,9 @@ export const OPS = {
     each(E, op, ctx, (t) => E.damage(t, amount(E, op.n, ctx, t), info(ctx, { ranged: ctx.self ? cheb(ctx.self, t) >= 2 : true, ability: ctx.kind === 'ability' })));
   },
   heal(E, op, ctx) {
-    each(E, op, ctx, (t) => {
-      if (isStruct(t)) E.repair(t, op.n === 'full' ? E.maxBp(t) : amount(E, op.n, ctx, t), info(ctx));
-      else E.heal(t, op.n === 'full' ? E.maxBp(t) : amount(E, op.n, ctx, t), info(ctx));
-    });
+    each(E, op, ctx, (t) => (isStruct(t)
+      ? E.repair(t, op.n === 'full' ? E.maxBp(t) : amount(E, op.n, ctx, t), info(ctx))
+      : E.heal(t, op.n === 'full' ? E.maxBp(t) : amount(E, op.n, ctx, t), info(ctx))));
   },
   repair(E, op, ctx) { each(E, { ...op, to: op.to || { kind: 'struct', side: 'own', pick: 'wounded' } }, ctx, (t) => isStruct(t) && E.repair(t, amount(E, op.n, ctx, t), info(ctx))); },
   mp(E, op, ctx) { each(E, op, ctx, (t) => isUnit(t) && E.restoreMp(t, op.n === 'full' ? 99 : amount(E, op.n, ctx, t), info(ctx))); },
