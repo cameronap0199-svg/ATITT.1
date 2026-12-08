@@ -19,12 +19,12 @@ let saveTimer = null;
 export const DEFAULT_SETTINGS = {
   general: { name: '', confirmQuit: true, startScreen: 'home' },
   gameplay: { autoPass: true, endTurnWarning: true, confirmMove: false, showHints: true, aiSpeed: 1, damagePreview: true, eventFollow: false, responseTimer: true, nextIdentity: true },
-  interface: { textScale: 1, uiScale: 1, showCoords: false, compactHand: false, showLogTimes: false, cardTilt: true },
+  interface: { textScale: 1, uiScale: 1, showCoords: false, compactHand: false, showLogTimes: false, cardTilt: true, minimap: true, eventChips: true },
   graphics: { quality: 'high', particles: true, shake: true, ambientBg: true, fps: 60 },
   audio: { master: 0.8, music: 0.55, audiobooks: 0.9, podcast: 0.9, effects: 0.7, interface: 0.55, ambience: 0.4, announcer: 0.7, muted: false, duck: true, pauseSpokenInMatch: false, radioAutoplay: true, crossfade: false },
   accessibility: { reducedMotion: false, flashReduction: false, highContrast: false, colorPatterns: true, speechRate: 1, captions: true },
-  controls: { edgePan: false, invertZoom: false, panSpeed: 1 },
-  social: { aiFill: null, humanOnly: false, listeningStatus: true, friendRequests: 'everyone', server: '', autoConnect: false, activityVisible: true },
+  controls: { edgePan: false, invertZoom: false, panSpeed: 1, keys: {} },
+  social: { aiFill: null, humanOnly: false, listeningStatus: true, friendRequests: 'everyone', server: '', autoConnect: false, activityVisible: true, matchChat: 'all', pings: true, emotes: 'all' },
 };
 
 // ---------------------------------------------------------------------------
@@ -77,6 +77,19 @@ function migrate(a) {
 
 export const acct = () => A;
 export const settings = () => S;
+// The public part of the Player Card (GDD 17.18): what other players may see in a match.
+// Never collection, decks, currencies or account identifiers.
+export function publicCard(a = A) {
+  const rk = {};
+  for (const [f, r] of Object.entries(a.rating || {})) if (r && r.games) rk[f] = Math.round(r.r);
+  return {
+    level: PG.playerLevel(a.xp || 0).level,
+    featured: (a.affiliation && a.affiliation.identity) || null,
+    faction: (a.affiliation && a.affiliation.faction) || null,
+    showcase: ((a.equipped && a.equipped.showcase) || []).slice(0, 4),
+    rating: rk,
+  };
+}
 export function on(fn) { subs.add(fn); return () => subs.delete(fn); }
 function emit(what) { for (const f of [...subs]) try { f(what); } catch (e) { console.error(e); } }
 export function save(what = 'account') {

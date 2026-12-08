@@ -45,6 +45,8 @@ export class BoardView {
     this.ghosts = [];     // defeated units fading out
     this.flashes = [];    // lane/tile flashes
     this.queue = [];      // pending event animations (played in order)
+    this.pings = [];      // team pings: { x, y, icon, color, t0, dur }
+    this.afterDraw = null; // called after each redraw (the minimap follows the board)
     this.idleWaiters = [];
     this.cam = { x: 19.5, y: 19.5, s: 20 };
     this.dirty = true;
@@ -96,6 +98,19 @@ export class BoardView {
     this.dirty = true;
   }
   centerOn(x, y, s = null) { this.cam.x = x + 0.5; this.cam.y = y + 0.5; if (s) this.cam.s = s; this.clampCam(); this.dirty = true; }
+  // Frame a rectangle of tiles (inclusive) inside the HUD margins.
+  fitRect(x0, y0, x1, y1, margin = { top: 90, bottom: 230, left: 20, right: 20 }) {
+    const w = this.cw - margin.left - margin.right, h = this.ch - margin.top - margin.bottom;
+    const tw = x1 - x0 + 1, th = y1 - y0 + 1;
+    this.cam.s = Math.max(8, Math.min(90, Math.min(w / tw, h / th)));
+    this.cam.x = (x0 + x1 + 1) / 2 - (margin.left - margin.right) / 2 / this.cam.s;
+    this.cam.y = (y0 + y1 + 1) / 2 - (margin.top - margin.bottom) / 2 / this.cam.s;
+    this.clampCam();
+    this.dirty = true;
+  }
+  // Is a tile inside the part of the screen the HUD leaves free?
+  onScreen(x, y, pad = 60) { const p = this.toScreen(x + 0.5, y + 0.5); return p.x > pad && p.x < this.cw - pad && p.y > pad + 40 && p.y < this.ch - 200; }
+  ping(p) { this.pings.push({ dur: 6000, ...p, t0: performance.now() }); if (this.pings.length > 12) this.pings.shift(); this.dirty = true; }
   zoomBy(f, px = this.cw / 2, py = this.ch / 2) {
     const before = this.toWorld(px, py);
     this.cam.s = Math.max(8, Math.min(90, this.cam.s * f));
@@ -288,7 +303,10 @@ export class BoardView {
     this.anims = this.anims.filter((a) => a.t < 1);
     this.ghosts = this.ghosts.filter((g) => now - g.t0 < g.dur);
     this.flashes = this.flashes.filter((f) => now - f.t0 < f.dur);
-    const animating = this.anims.length || this.ghosts.length || this.flashes.length || this.queue.length;
+    const pinged = this.pings.length;
+    this.pings = this.pings.filter((p) => now - p.t0 < p.dur);
+    if (pinged !== this.pings.length) this.dirty = true;
+    const animating = this.anims.length || this.ghosts.length || this.flashes.length || this.queue.length || this.pings.length;
     if (!animating && was === 0 && !this.dirty && !(this.hl && this.hl.pulse)) {
       if (this.idleWaiters.length) { const w = this.idleWaiters; this.idleWaiters = []; w.forEach((f) => f()); }
       return;
@@ -422,12 +440,30 @@ export class BoardView {
         g.globalAlpha = 1;
       }
     }
+    // team pings: a ring on the tile and the ping's symbol above it
+    for (const p of this.pings) {
+      const age = now - p.t0, t = age / p.dur;
+      const c = this.toScreen(p.x + 0.5, p.y + 0.5), a = this.toScreen(p.x, p.y);
+      const beat = this.reduced ? 0 : (age % 1000) / 1000;
+      const fade = Math.min(1, (1 - t) * 4);
+      g.globalAlpha = fade;
+      g.strokeStyle = p.color; g.lineWidth = Math.max(2, s * 0.09);
+      g.strokeRect(a.x + 1, a.y + 1, s - 2, s - 2);
+      g.globalAlpha = fade * (1 - beat * 0.7);
+      g.beginPath(); g.arc(c.x, c.y, s * (0.6 + beat * 0.9), 0, 7); g.stroke();
+      g.globalAlpha = fade;
+      g.font = `${Math.round(Math.max(15, s * 0.78))}px ${EMOJI_FONT}`;
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(p.icon, c.x, c.y - s * (0.95 + (this.reduced ? 0 : Math.sin(age / 180) * 0.06)));
+      g.globalAlpha = 1;
+    }
     // hover outline
     if (this.hover) {
       const p = this.toScreen(this.hover.x, this.hover.y);
       g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 2;
       g.strokeRect(p.x + 1, p.y + 1, s - 2, s - 2);
     }
+    if (this.afterDraw) this.afterDraw(now);
   }
   backEdge(l) {
     const r = l.rect, s = this.cam.s, th = Math.max(2, s * 0.18);

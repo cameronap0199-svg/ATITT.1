@@ -41,7 +41,14 @@ Progress is saved in the browser (local storage). To move it to another browser,
 
 - **Three formats:** 1v1, 2v2 (teammates sit on opposite arms) and four-player Free-for-All.
 - **The rules:** the full GDD Section 18 rules on a 39 × 39 plus-shaped battlefield. That covers the eight-phase turn, Zone capture with rebuilding protection, automatic housing, simultaneous retaliation, a response stack, elimination and draws, opening protection, and the 30-second response and 120-second inactivity timers.
-- **On the battlefield:** a 2D view with zoom and pan, previews of moves, ranges and expected damage, floating damage numbers, a match log, and prompts for responses and retaliation.
+- **On the battlefield:** a 2D view with zoom and pan, previews of moves, ranges and expected damage, floating damage numbers, and prompts for responses and retaliation.
+- **Match utilities** (left edge, each with a key):
+  - a minimap with lane control, Identities, Structures, the camera frame and markers where fights, captures and defeats happen;
+  - an Identity roster with filters, a Next Identity button and a Finish button, so turns with many Identities stay quick;
+  - the lasting Events in play and when each ends (also shown as chips under the phase track);
+  - a filterable match log, an Activity panel (quests and Awards this match can advance, with pins), and a searchable rules reference that opens at the topic you're looking at;
+  - Player Cards: select a portrait for level, featured Identity, faction, showcased Awards and ratings, with Add Friend, Mute, Block and Report.
+- **Keeping track:** hover a changed stat to see each modifier behind it. Combat, captures and defeats off-screen raise a notice with a Jump button, and the camera can follow them instead (Settings → Gameplay).
 - **Saving and leaving:** a match in progress is saved; resume or abandon it from Home. If you're knocked out of a 2v2 or Free-for-All, you can keep watching or skip to the result.
 
 ### Ways to play
@@ -109,6 +116,12 @@ With the game server running and connected (Settings → Account & Social):
   - A Match Found prompt lets you accept or decline.
   - Computer fill only happens when you allow it.
 - **Server matches:** lobbies run on the server, and so does every online match. The server keeps the authoritative copy of the engine, so each player only receives what they are allowed to see.
+- **Talking in a match:**
+  - Text chat to everyone or, in 2v2, to your team. Competitive matches allow team chat only.
+  - Team pings in 2v2 (attack, defend, capture, protect, move, support, danger, look, attention) mark a tile for your teammate only.
+  - Equipped emotes appear by your portrait; Competitive matches have none.
+  - Nothing is stored, every channel is rate-limited, and blocks and mutes are honoured. Settings → Account & Social decides what you receive.
+- **Report a problem** from the match menu: write what happened and send it to the server log, or save it as a file. Hands and decks are never included.
 - **Reconnecting:** after a dropped connection you rejoin your match.
 
 ### Settings
@@ -122,15 +135,23 @@ Settings has a search box, and you can reset one group or all of them.
 
 ## Controls
 
+Every match key below can be changed in Settings → Controls.
+
 | Key | Action |
 |-----|--------|
-| Esc | Close the top window, cancel a selection or go back |
+| Esc | Close the top window, cancel a selection or go back; in a match, open the match menu |
 | E | End turn |
 | Space | Pass a response window |
-| F | Fit the battlefield to the screen |
-| L | Show or hide the match log |
+| N / P | Next / previous Identity that can still act |
+| X | Finish the selected Identity's activation |
+| R / V / L | Identity roster / active Events / match log |
+| Q / K | Activity (quests and Awards) / rules reference |
+| M | Show or hide the minimap |
+| Enter | Open chat (online matches) |
+| G / T | Team ping (2v2) / emotes |
+| F / H / C | Fit the battlefield / go to your Home Lanes / go to the selection |
 | + / − | Zoom |
-| Arrow keys | Move the camera |
+| Arrow keys or W A S D | Move the camera |
 | Alt+M | Play or pause the Radio |
 
 The mouse does everything else:
@@ -199,6 +220,8 @@ client/
   css/                  styles (base, screens, cards, battle)
   js/
     main.js             start-up, routing, global keys
+    keys.js             key bindings: semantic actions and the player's own choices
+    markdown.js rulesRef.js  the rules reference (renders docs/RULES.md in the game)
     router.js shell.js  screens, top bar, navigation guards
     store.js            account and settings (local storage)
     ui.js cardView.js   interface helpers, card rendering and inspection
@@ -208,7 +231,8 @@ client/
     social.js           friends, presence, messages, invitations
     matchmaking.js      queues, Match Found, computer fill
     deckPicker.js       deck selection
-    battle/             match screen, renderer, local/remote hosts, AI worker, tutorial
+    battle/             match screen, renderer, minimap, utility panels, local/remote hosts,
+                        AI worker, tutorial
     radio/              Radio playback engine and the dock
     screens/            title, home, play, lobby, decks, builder, shop, codex,
                         profile, mailbox, friends, radio, results, settings
@@ -228,7 +252,7 @@ shared/                 used by both the browser and the server
   rng.js                seeded randomness
 server/server.js        static files, identity, friends, lobbies, matchmaking, matches
 tests/                  node:test suites, simulate.js and fuzz.js
-docs/RULES.md           the rules reference
+docs/RULES.md           the rules reference (the game shows it in matches and checks its version)
 ```
 
 ## Replacing placeholder content

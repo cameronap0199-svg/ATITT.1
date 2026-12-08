@@ -127,18 +127,11 @@ function detail(p, ctx) {
         friend ? act(friend.muted ? '🔇 Muted' : '🔈 Mute', () => { const was = friend.muted; S.updateFriend(p.code, { muted: !was }); toast(was ? 'Unmuted' : 'Muted: their messages are hidden'); }) : null,
         friend ? act('Remove Friend', async () => { if (await confirmBox(`Remove ${p.name} from your friends?`, { yes: 'Remove', danger: true })) { S.removeFriend(p.code); ctx.state.sel = null; ctx.refresh(); } }, { cls: '.ghost' }) : null,
         act('Block', async () => { if (await confirmBox(`Block ${p.name}? They cannot message, invite or send you requests. Public matchmaking is unaffected.`, { yes: 'Block', danger: true })) { S.block(p.code, p.name); ctx.state.sel = null; ctx.refresh(); } }, { cls: '.ghost' }),
-        act('Report', () => report(p), { cls: '.ghost' }))),
+        act('Report', () => S.report(p), { cls: '.ghost' }))),
     friend ? el('div.panel', el('div.panel-title', '📝 Private note', el('span.grow'), el('button.btn.tiny.ghost', { onclick: async () => { const n = await promptBox(`A note only you can see, to remember ${p.name}.`, { title: 'Private note', value: friend.note || '', max: 140, multiline: true }); if (n != null) S.updateFriend(p.code, { note: n.slice(0, 140) }); } }, friend.note ? 'Edit' : 'Add')),
       el('p.small', { style: { margin: 0 } }, friend.note || el('span.muted', 'No note.'))) : null,
     friend ? el('div.panel.dm-box', el('div.panel-title', '💬 Messages'), log, el('div.row', { style: { marginTop: '8px' } }, input, el('button.btn', { disabled: !online, onclick: send }, 'Send')),
       msgs.length ? el('button.btn.tiny.ghost', { style: { marginTop: '6px' }, onclick: async () => { if (await confirmBox('Delete this conversation from this device?', { yes: 'Delete' })) { store.mutate((a) => { delete a.messages[p.code]; }, 'social'); ctx.refresh(); } } }, 'Clear conversation') : null) : null);
-}
-async function report(p) {
-  const reasons = ['Offensive name or profile', 'Harassment in messages', 'Cheating or exploiting', 'Spam', 'Other'];
-  const v = await modal({ title: `Report ${p.name}`, body: el('p.small', 'Reports go to the server’s moderators when you are connected. Thank you for keeping Knotwood kind.'), actions: [...reasons.map((r) => ({ label: r, value: r })), { label: 'Cancel', value: null, cls: 'ghost' }] });
-  if (!v) return;
-  if (net.connected()) net.send({ t: 'report', code: p.code, reason: v });
-  toast(net.connected() ? 'Report sent' : 'Report noted. It will not be sent while you are offline.');
 }
 async function addPlayer(ctx) {
   ctx.state.tab = 'requests';

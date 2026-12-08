@@ -98,6 +98,7 @@ body.has-top #app { top: var(--top-h); }
 .bad { color: var(--bad); }
 .warn { color: var(--warn); }
 .gold-text { color: var(--gold); }
+.good-text { color: var(--good); }
 .tear-text { background: linear-gradient(90deg, var(--tear), var(--tear-2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
 hr.sep { border: 0; border-top: 1px solid rgba(255,255,255,.08); margin: 12px 0; }
 .pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; background: rgba(255,255,255,.08); font-size: 12px; white-space: nowrap; }

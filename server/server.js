@@ -6,7 +6,8 @@
 //   - Quick Play and Competitive matchmaking (GDD 6.7 / 20.19) with an accept step and
 //     disclosed computer-controlled fill for players who allow it;
 //   - Custom Game lobbies (GDD 6.4): public, friends-only or invite-only, joined by code;
-//   - presence, friend requests, direct messages, match invitations and reports (GDD 05).
+//   - presence, friend requests, direct messages, match invitations and reports (GDD 05);
+//   - in-match text chat, team pings and emotes, relayed but never stored (GDD 17.18).
 //
 // Everything is held in memory. Restarting the server ends running matches; friends lists
 // live on each player's device and simply reconnect. Offline play never needs this server.
@@ -42,16 +43,17 @@ export const CFG = {
 const log = (...a) => { if (!CFG.quiet) console.log(...a); };
 
 // ---------------------------------------------------------------------------
-// Static files: the page, the client and the shared rules modules. Nothing else.
+// Static files: the page, the client, the shared rules modules and the rules reference.
+// Nothing else.
 // ---------------------------------------------------------------------------
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif',
-  '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2',
+  '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.md': 'text/markdown; charset=utf-8',
   '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.wav': 'audio/wav', '.flac': 'audio/flac', '.webm': 'audio/webm',
 };
-const PUBLIC = ['index.html', 'favicon.svg', 'client/', 'shared/'];
+const PUBLIC = ['index.html', 'favicon.svg', 'client/', 'shared/', 'docs/RULES.md'];
 
 function serveStatic(req, res) {
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return; }
@@ -123,7 +125,19 @@ function allow(bucket, max, windowMs) {
 function publicProfile(c) { return { code: c.code, name: c.profile.name, avatar: c.profile.avatar, title: c.profile.title, banner: c.profile.banner, frame: c.profile.frame }; }
 function cleanProfile(m) {
   const name = str(m.name, 20);
-  return { name: name.length >= 2 ? name : 'Wanderer', avatar: str(m.avatar, 40) || null, title: str(m.title, 40) || null, banner: str(m.banner, 40) || null, frame: str(m.frame, 40) || null };
+  return { name: name.length >= 2 ? name : 'Wanderer', avatar: str(m.avatar, 40) || null, title: str(m.title, 40) || null, banner: str(m.banner, 40) || null, frame: str(m.frame, 40) || null, card: cleanCard(m.card) };
+}
+// The public Player Card shown in matches (GDD 17.18): level, featured Identity,
+// affiliation, showcased Awards and ratings. Only well-formed values pass.
+function cleanCard(c) {
+  if (!c || typeof c !== 'object') return null;
+  const level = Number.isInteger(c.level) && c.level >= 1 && c.level <= 100000 ? c.level : null;
+  const featured = typeof c.featured === 'string' && /^[A-Z]{2}-\d{3}$/.test(c.featured) ? c.featured : null;
+  const faction = typeof c.faction === 'string' && C.FACTIONS.includes(c.faction) ? c.faction : null;
+  const showcase = Array.isArray(c.showcase) ? c.showcase.filter((x) => typeof x === 'string' && /^[A-Za-z0-9-]{2,24}$/.test(x)).slice(0, 4) : [];
+  const rating = {};
+  if (c.rating && typeof c.rating === 'object') for (const f of C.FORMAT_IDS) if (Number.isInteger(c.rating[f]) && c.rating[f] >= 0 && c.rating[f] < 10000) rating[f] = c.rating[f];
+  return { level, featured, faction, showcase, rating };
 }
 const clientByCode = (code) => { const id = byCode.get(code); return id ? clients.get(id) : null; };
 
@@ -278,6 +292,15 @@ const HANDLERS = {
     send(c, { t: 'invite.ok', to: t.code });
   },
 
+  // Report a Problem (GDD 17.18 Menu): a player's description and the match facts, logged
+  // for the operator. No account data or hidden match information is included.
+  problem(c, m) {
+    if (!allow(c.problemRate || (c.problemRate = { t: 0, n: 0 }), 3, 10 * 60 * 1000)) return error(c, m.t, 'Please wait before sending another report.');
+    const r = m.report && typeof m.report === 'object' ? m.report : {};
+    const num = (v) => (Number.isInteger(v) && v >= 0 && v < 1e6 ? v : 0);
+    console.log(`[problem] ${new Date().toISOString()} ${c.code || c.id} · ${str(r.mode, 20)} ${str(r.format, 8)} · rules ${str(r.rules, 16)} · round ${num(r.round)} turn ${num(r.turn)} ${str(r.phase, 12)} · ${str(r.text, 1000) || 'no description'}`);
+    send(c, { t: 'problem.ok' });
+  },
   report(c, m) {
     const code = typeof m.code === 'string' && CODE_RE.test(m.code) ? m.code : null;
     if (!code) return;
@@ -431,7 +454,65 @@ const HANDLERS = {
     if (S) S.left = true;
     if (!M.over && nobodyNeedsTheRest(M)) closeMatch(M, 'Every player has a final result.');
   },
+  // --- in-match communication (GDD 17.18) ---------------------------------------
+  // Text chat: All reaches every player, Team only teammates (2v2). Competitive matches
+  // allow Team chat only. Nothing is stored; blocks are honoured silently.
+  'match.chat'(c, m) {
+    const at = seatIn(c, m);
+    if (!at) return;
+    const { M, seat } = at;
+    const fail = (msg) => send(c, { t: 'match.chat.fail', matchId: M.id, msg });
+    // Line breaks and runs of spaces collapse, as the client shows them.
+    const text = str(typeof m.text === 'string' ? m.text.replace(/\s+/g, ' ') : '', 200);
+    if (!text) return;
+    const channel = m.channel === 'team' ? 'team' : 'all';
+    if (channel === 'team' && M.format !== '2v2') return fail('Team chat is for 2v2 matches.');
+    if (channel === 'all' && M.mode === 'competitive') return fail('Competitive matches allow team chat only.');
+    if (!allow(c.chatRate || (c.chatRate = { t: 0, n: 0 }), 6, 10000)) return fail('You are sending messages too quickly.');
+    relay(M, seat, { t: 'match.chat', matchId: M.id, from: seat, channel, text, at: Date.now() }, channel === 'team');
+  },
+  // Tactical pings go to teammates only and carry no information beyond a tile and a kind.
+  'match.ping'(c, m) {
+    const at = seatIn(c, m);
+    if (!at) return;
+    const { M, seat } = at;
+    if (M.format !== '2v2' || !PING_KINDS.has(m.kind)) return;
+    const x = m.x, y = m.y;
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= C.SIZE || y >= C.SIZE) return;
+    if (!allow(c.pingRate || (c.pingRate = { t: 0, n: 0 }), 5, 10000)) return send(c, { t: 'match.chat.fail', matchId: M.id, msg: 'Pings are limited to five every ten seconds.' });
+    relay(M, seat, { t: 'match.ping', matchId: M.id, from: seat, kind: m.kind, x, y, at: Date.now() }, true);
+  },
+  // Emotes: equipped cosmetics, never in Competitive; a short cooldown keeps them friendly.
+  'match.emote'(c, m) {
+    const at = seatIn(c, m);
+    if (!at) return;
+    const { M, seat } = at;
+    if (M.mode === 'competitive' || typeof m.emote !== 'string' || !/^emote-[a-z0-9-]{1,24}$/.test(m.emote)) return;
+    const now = Date.now();
+    if (now - (c.emoteAt || 0) < 2500 || !allow(c.emoteRate || (c.emoteRate = { t: 0, n: 0 }), 4, 20000)) return;
+    c.emoteAt = now;
+    relay(M, seat, { t: 'match.emote', matchId: M.id, from: seat, emote: m.emote, at: now }, false);
+  },
 };
+const PING_KINDS = new Set(['attack', 'defend', 'capture', 'protect', 'move', 'support', 'danger', 'inspect', 'attention']);
+function seatIn(c, m) {
+  const M = typeof m.matchId === 'string' ? matches.get(m.matchId) : null;
+  if (!M) return null;
+  const seat = M.seats.findIndex((S) => S.kind === 'human' && S.cid === c.id);
+  return seat < 0 ? null : { M, seat };
+}
+// Deliver to the other human players (teammates only when asked), skipping anyone who
+// blocked the sender.
+function relay(M, from, msg, teamOnly) {
+  const sender = clients.get(M.seats[from].cid);
+  M.seats.forEach((S, i) => {
+    if (i === from || S.kind !== 'human') return;
+    if (teamOnly && M.G.s.players[i].team !== M.G.s.players[from].team) return;
+    const o = clients.get(S.cid);
+    if (!o || (sender && sender.code && o.blocked.has(sender.code))) return;
+    send(o, msg);
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Decks: legality is checked here (60-120 cards, at most three copies). Ownership lives on
@@ -590,7 +671,7 @@ function startLobby(L) {
 const matches = new Map();
 const TIMER_SCALE = { standard: 1, relaxed: 2, off: 0 };
 function humanSeat(c, deck, deckName, rating) {
-  return { kind: 'human', cid: c.id, name: c.profile.name, avatar: c.profile.avatar, title: c.profile.title, banner: c.profile.banner, frame: c.profile.frame, code: c.code, deck, deckName, rating };
+  return { kind: 'human', cid: c.id, name: c.profile.name, avatar: c.profile.avatar, title: c.profile.title, banner: c.profile.banner, frame: c.profile.frame, card: c.profile.card || null, code: c.code, deck, deckName, rating };
 }
 function aiSeat(rand, used, skill, persona, preset = null) {
   const p = preset || aiSlot(rand, used, skill, persona);
@@ -602,7 +683,7 @@ function startMatch({ mode, format, eligible, seats, rules, timers, lobby = null
   const id = 'm-' + rid(8);
   const state = createMatch({
     seed: randomSeed(), format, rules: { fixedSeats: true, ...rules },
-    players: seats.map((S) => ({ name: S.name, deck: S.deck, ai: S.ai || null, avatar: S.avatar, title: S.title, banner: S.banner || null, frame: S.frame || null, code: S.code || null })),
+    players: seats.map((S) => ({ name: S.name, deck: S.deck, ai: S.ai || null, avatar: S.avatar, title: S.title, banner: S.banner || null, frame: S.frame || null, code: S.code || null, card: S.card || null })),
   });
   const M = { id, mode, format, eligible, G: new Game(state), seats, startedAt: Date.now(), timerScale: TIMER_SCALE[timers] ?? 1, deadline: null, timer: null, aiTimer: null, aiFails: 0, outSent: new Set(), over: false };
   M.G.takeEvents();

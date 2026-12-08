@@ -2,7 +2,7 @@
 // rules engine's own queries, so every highlight and disabled reason comes from the
 // same authoritative rules. Selection → highlights → one click acts. Responses and
 // retaliation are prompted with timers; illegal attempts explain themselves.
-import { el, emoji, fmt, toast, modal, confirmBox, floatText, $, clear, append, hasModal, closeAllModals } from '../ui.js';
+import { el, emoji, fmt, toast, modal, confirmBox, floatText, $, clear, append, hasModal, closeAllModals, download } from '../ui.js';
 import * as store from '../store.js';
 import * as C from '../../../shared/constants.js';
 import * as PG from '../../../shared/progression.js';
@@ -11,12 +11,17 @@ import { Game } from '../../../shared/engine.js';
 import { getCard, cardText } from '../../../shared/cards/index.js';
 import { tileKey, keyXY, cheb, pathTo } from '../../../shared/board.js';
 import { updateSkill, advanceCycle, seedFromTutorial } from '../../../shared/opponents.js';
-import { cardEl, inspectCard, statRow, GLOSSARY } from '../cardView.js';
+import { cardEl, inspectCard, statRow } from '../cardView.js';
 import { portraitIcon, frameColor } from '../art.js';
 import { BoardView } from './render.js';
 import { LocalHost, RemoteHost, savedMatch, dropSavedMatch } from './host.js';
 import { recordRecent } from '../social.js';
 import { Tutor } from './tutorial.js';
+import { Minimap } from './minimap.js';
+import { TABS, PINGS, pingOf, makeRoster, makeEvents, makeLog, makeChat, makeActivity, makeReference, playerCard, eventChips, canStillAct, chatChannels } from './panels.js';
+import * as social from '../social.js';
+import * as net from '../net.js';
+import * as K from '../keys.js';
 import { sfx, duckMusic } from '../sfx.js';
 import * as radio from '../radio/engine.js';
 import * as router from '../router.js';
@@ -65,7 +70,13 @@ class Battle {
     this.sel = null;          // current selection / targeting state
     this.inspect = null;      // ref shown in the side panel
     this.discard = new Set();
-    this.logOpen = false;
+    this.util = { tab: null }; // the open utility panel (GDD 17.18)
+    this.panels = {};
+    this.chat = [];            // chat and system lines for this match
+    this.unread = 0;
+    this.muted = new Set();    // seats muted for this match (chat, pings, emotes)
+    this.pingMode = null;      // a chosen ping kind waiting for its tile
+    this.sent = { chat: [], ping: [], emote: [] };
     this.found = [];          // new Codex discoveries this match
     this.speed = 1;
     this.S = store.settings();
@@ -80,31 +91,57 @@ class Battle {
     this.top = el('div.b-top');
     this.prompt = el('div.b-prompt', { 'aria-live': 'polite' });
     this.side = el('div.b-side');
-    this.logBox = el('div.b-log', { hidden: true });
     this.coach = el('div.b-coach', { hidden: true });
+    this.notice = el('div.b-notice', { hidden: true });
+    this.bubbles = el('div.b-bubbles');
     this.handBox = el('div.b-hand');
     this.actions = el('div.b-actions');
     this.bottom = el('div.b-bottom', this.handBox, this.actions);
+    const tool = (icon, label, tip, onclick, extra = {}) => el('button.icon-btn', { onclick, 'aria-label': label, 'data-tip': tip, ...extra }, icon);
+    this.pingBtn = tool('📍', 'Team ping', K.tip('Ping a tile for your teammate', 'ping'), () => this.pingMenu(), { hidden: true });
+    this.emoteBtn = tool('😊', 'Emotes', K.tip('Emotes', 'emote'), () => this.emoteMenu());
     this.tools = el('div.b-tools',
-      el('button.icon-btn', { onclick: () => this.view.zoomBy(1.2), 'aria-label': 'Zoom in', 'data-tip': 'Zoom in (mouse wheel)' }, '＋'),
-      el('button.icon-btn', { onclick: () => this.view.zoomBy(1 / 1.2), 'aria-label': 'Zoom out', 'data-tip': 'Zoom out' }, '－'),
-      el('button.icon-btn', { onclick: () => this.view.fit(), 'aria-label': 'Fit battlefield', 'data-tip': 'Fit the battlefield <span class=kbd>F</span>' }, '⤢'),
-      el('button.icon-btn', { onclick: () => { this.logOpen = !this.logOpen; this.renderLog(); }, 'aria-label': 'Match log', 'data-tip': 'Match log <span class=kbd>L</span>' }, '📜'),
-      el('button.icon-btn', { onclick: () => { document.body.classList.toggle('dock-open'); import('../radio/dock.js').then((m) => m.renderDock()); }, 'aria-label': 'Radio', 'data-tip': 'Radio player' }, '📻'),
-      el('button.icon-btn', { onclick: () => this.menu(), 'aria-label': 'Match menu', 'data-tip': 'Menu <span class=kbd>Esc</span>' }, '☰'));
-    r.append(this.canvas, this.top, this.prompt, this.coach, this.side, this.logBox, this.tools, this.bottom);
+      tool('＋', 'Zoom in', K.tip('Zoom in (mouse wheel)', 'zoomIn'), () => this.view.zoomBy(1.2)),
+      tool('－', 'Zoom out', K.tip('Zoom out', 'zoomOut'), () => this.view.zoomBy(1 / 1.2)),
+      tool('⤢', 'Fit battlefield', K.tip('Fit the battlefield', 'fit'), () => this.view.fit()),
+      tool('⌂', 'Home Lanes', K.tip('Go to your Home Lanes', 'home'), () => this.goHome()),
+      this.pingBtn, this.emoteBtn,
+      tool('📻', 'Radio', 'Radio player', () => { document.body.classList.toggle('dock-open'); import('../radio/dock.js').then((m) => m.renderDock()); }),
+      tool('☰', 'Match menu', 'Menu <span class=kbd>Esc</span>', () => this.menu()));
     this.view = new BoardView(this.canvas, {
       format: this.setup.format || (this.host.V && this.host.V.format) || '1v1', me: this.me, spectator: this.spectator, theme: (PG.unlockable(store.acct().equipped.board) || {}).theme || 'forest', prefs: () => store.settings().controls,
       onTile: (t, e) => this.clickTile(t, e), onHover: (t) => this.hoverTile(t), onContext: (t) => this.contextTile(t),
     });
     this.view.patterns = !!this.S.accessibility.colorPatterns;
     this.view.reduced = !!this.S.accessibility.reducedMotion;
+    // Left edge: coach (introduction), the utility drawer, and the minimap with its tabs.
+    this.minimap = new Minimap(this.view, { selected: () => { const sel = this.sel && this.sel.unit ? { u: this.sel.unit } : this.inspect || {}; return { u: sel.u, s: sel.s }; } });
+    this.view.afterDraw = () => this.minimap.request();
+    this.drawerTitle = el('b.grow');
+    this.drawerBody = el('div.b-util-body');
+    this.drawer = el('div.b-util', { hidden: true, role: 'region', 'aria-label': 'Match utilities' },
+      el('div.row.nowrap.b-util-head', this.drawerTitle, el('button.icon-btn', { onclick: () => this.openUtil(null), 'aria-label': 'Close panel' }, '✕')), this.drawerBody);
+    this.tabBtns = TABS.map((t) => el('button.tab-btn', { 'data-tab': t.id, 'aria-label': t.label, 'data-tip': K.tip(t.label, t.key), onclick: () => this.openUtil(t.id) }, t.icon));
+    this.mapToggle = el('button.tab-btn', { 'aria-label': 'Minimap', 'data-tip': K.tip('Show or hide the minimap', 'minimap'), onclick: () => this.toggleMinimap() }, '🗺️');
+    this.mapbox = el('div.b-mapbox', el('div.b-tabs', this.tabBtns, this.mapToggle), this.minimap.cv);
+    this.left = el('div.b-left', this.coach, this.drawer, this.mapbox);
+    r.append(this.canvas, this.top, this.prompt, this.notice, this.left, this.side, this.tools, this.bottom, this.bubbles);
+    this.applyMinimap();
     this.keys = (e) => this.onKey(e);
     document.addEventListener('keydown', this.keys);
     // Settings → General → confirm before closing the page during a match.
     this.unload = (e) => { if (!this.finished && !this.spectator && store.settings().general.confirmQuit) { e.preventDefault(); e.returnValue = ''; } };
     addEventListener('beforeunload', this.unload);
     this.tick = setInterval(() => this.renderTimer(), 250);
+    // The players strip can wrap (4 participants, narrow windows): panels below it follow its height.
+    this.hudObs = new ResizeObserver(() => this.layoutHud());
+    this.hudObs.observe(this.top);
+  }
+  layoutHud() {
+    if (this.dead) return;
+    const R = this.root.getBoundingClientRect(), T = this.top.getBoundingClientRect();
+    const y = Math.round(Math.max(52, T.bottom - R.top) + 8) + 'px';
+    if (document.body.style.getPropertyValue('--hud-top') !== y) document.body.style.setProperty('--hud-top', y);
   }
   start() {
     const H = this.host;
@@ -114,6 +151,10 @@ class Battle {
     this.offs.push(H.on('out', (summary) => { this.outSummary = summary; this.checkOut(); }));
     this.offs.push(H.on('timeout', (kind) => toast(kind === 'turn' ? 'Your turn timer expired. Your hand is kept.' : 'Response timer expired: passed.', 'warn', 3)));
     this.offs.push(H.on('connection', (ok) => { if (!ok) toast('Connection lost — reconnecting. Your match is held on the server.', 'bad', 5); }));
+    this.offs.push(H.on('chat', (m) => this.onChat(m)));
+    this.offs.push(H.on('ping', (m) => this.onPing(m)));
+    this.offs.push(H.on('emote', (m) => this.onEmote(m)));
+    this.offs.push(H.on('chatFail', (msg) => this.sysLine(`Not sent: ${msg}`)));
     // AI pacing: wait for animations, then a readable pause (Settings → Gameplay → AI speed).
     H.pace = async () => { await this.view.idle(); const sp = this.spectator ? this.speed : (this.S.gameplay.aiSpeed || 1); await new Promise((r) => setTimeout(r, 420 / sp)); };
     if (this.setup.tutorial) { this.tutor = new Tutor(this); }
@@ -135,6 +176,12 @@ class Battle {
     document.removeEventListener('keydown', this.keys);
     removeEventListener('beforeunload', this.unload);
     this.view.destroy();
+    this.minimap.destroy();
+    this.closePop();
+    clearTimeout(this.noticeT);
+    clearTimeout(this.discT);
+    this.hudObs.disconnect();
+    document.body.style.removeProperty('--hud-top');
     this.host.destroy();
     if (this.tutor) this.tutor.destroy();
     radio.matchEnded && radio.matchEnded();
@@ -163,7 +210,7 @@ class Battle {
     // Skipping ahead after going out: no animation, sound or toasts, and at most one redraw a frame.
     if (this.skipping) { if (!this.skipFrame) this.skipFrame = requestAnimationFrame(() => { this.skipFrame = null; if (!this.dead) this.render(); }); return; }
     if (evs.length) {
-      this.view.playEvents(evs, { onFloat: (p, text, cls) => { const c = this.view.clientPos(p.x, p.y); floatText(c.x, c.y - 10, text, 'float-num ' + cls); }, onEvent: (e) => this.sound(e) });
+      this.view.playEvents(evs, { onFloat: (p, text, cls) => { const c = this.view.clientPos(p.x, p.y); floatText(c.x, c.y - 10, text, 'float-num ' + cls); }, onEvent: (e) => { this.sound(e); this.noteEvent(e); } });
       this.noteDiscoveries(evs);
       if (evs.some((e) => e.t === 'turn' && e.p === this.me)) { this.discard.clear(); this.sel = null; sfx('turn'); }
     }
@@ -219,10 +266,16 @@ class Battle {
     for (const e of evs) if (e.t === 'abilityDeclare' && this.V.s.units[e.unit]) ids.push(this.V.s.units[e.unit].cardId);
     if (!ids.length) return;
     const fresh = store.recordEncounters(ids);
-    for (const id of fresh) {
-      this.found.push(id);
-      toast(`📖 New Codex discovery: ${getCard(id).name}`, 'tear', 2.4);
-    }
+    if (!fresh.length) return;
+    this.found.push(...fresh);
+    // Discoveries that arrive close together (several opponents acting) share one notice.
+    (this.discNew || (this.discNew = [])).push(...fresh);
+    clearTimeout(this.discT);
+    this.discT = setTimeout(() => {
+      const names = this.discNew.splice(0).map((id) => getCard(id).name);
+      if (this.dead || !names.length) return;
+      toast(names.length === 1 ? `📖 New Codex discovery: ${names[0]}` : `📖 ${names.length} new Codex discoveries: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`, 'tear', 2.8);
+    }, 700);
   }
   autoActions() {
     const d = this.host.myDecision();
@@ -308,6 +361,7 @@ class Battle {
   clickTile(t, e) {
     const V = this.V;
     if (!V || this.finished) return;
+    if (this.pingMode) { this.sendPing(t); return; }
     const ent = V.at(t.x, t.y);
     const lane = V.laneAt(t.x, t.y);
     const s = this.sel;
@@ -427,7 +481,9 @@ class Battle {
     this.renderHand();
     this.renderActions();
     this.renderSide();
-    this.renderLog();
+    this.renderUtil();
+    this.pingBtn.hidden = !this.canPing();
+    this.emoteBtn.hidden = !this.canEmote();
   }
   renderTop() {
     const V = this.V, s = V.s;
@@ -435,7 +491,7 @@ class Battle {
       const isMe = P.idx === this.me;
       const col = this.view.colorOf(P.idx);
       const lanes = V.lanesControlled(P.idx);
-      return el('div.b-player' + (s.active === P.idx ? '.active' : '') + (P.alive ? '' : '.out'), { style: { '--pc': col }, 'data-tip': `${P.name}${P.ai ? ' · computer-controlled' : ''} · ${C.SIDE_NAMES[P.side]} arm${s.format === '2v2' ? ' · team ' + (P.team + 1) : ''}` },
+      return el('div.b-player' + (s.active === P.idx ? '.active' : '') + (P.alive ? '' : '.out') + (this.muted.has(P.idx) ? '.muted' : ''), { style: { '--pc': col }, 'data-p': P.idx, role: 'button', tabindex: 0, 'aria-label': `${P.name}: open Player Card`, onclick: () => this.showPlayer(P.idx), onkeydown: (e) => { if (e.key === 'Enter') this.showPlayer(P.idx); }, 'data-tip': `${P.name}${P.ai ? ' · computer-controlled' : ''} · ${C.SIDE_NAMES[P.side]} arm${s.format === '2v2' ? ' · team ' + (P.team + 1) : ''}<br><i>Select for the Player Card</i>` },
         el('div.avatar.sm', { style: { borderColor: col } }, portraitIcon(P.avatar) || '🙂'),
         el('div.bp-meta', el('b', P.name + (isMe ? ' (you)' : '')), el('span.tiny', `✋${P.hand.length} · 🂠${P.deck.length} · 🗺️${lanes} · 🧍${V.unitsOf(P.idx).length}`)),
         P.ai ? el('span.pill.small', { 'data-tip': 'Computer-controlled participant' }, '🤖') : null,
@@ -447,7 +503,7 @@ class Battle {
     }));
     const who = s.over ? 'Match over' : `${s.active === this.me ? 'Your turn' : s.players[s.active].name + '’s turn'} · Round ${s.round} · Turn ${s.turn}`;
     this.timerEl = el('span.b-timer');
-    append(clear(this.top), [el('div.b-players', players), el('div.b-center', el('div.b-turn', who, this.setup.mode === 'practice' ? el('span.pill.small', '🧪 Practice') : null, this.setup.tutorial ? el('span.pill.tear.small', '🎓 Introduction') : null, this.spectator ? el('span.pill.small', '👁 Spectating') : null, this.timerEl), phases),
+    append(clear(this.top), [el('div.b-players', players), el('div.b-center', el('div.b-turn', who, this.setup.mode === 'practice' ? el('span.pill.small', '🧪 Practice') : null, this.setup.tutorial ? el('span.pill.tear.small', '🎓 Introduction') : null, this.spectator ? el('span.pill.small', '👁 Spectating') : null, this.timerEl), phases, eventChips(this)),
       this.spectator ? el('div.row.small', 'Speed', [0.5, 1, 2, 4].map((x) => el('button.btn.tiny' + (this.speed === x ? '.gold' : '.ghost'), { onclick: () => { this.speed = x; this.view.speed = x; this.renderTop(); } }, x + '×')), el('button.btn.tiny.ghost', { onclick: () => { this.host.paused = !this.host.paused; this.renderTop(); } }, this.host.paused ? '▶' : '⏸')) : null]);
     this.renderTimer();
   }
@@ -467,6 +523,7 @@ class Battle {
     const box = clear(this.prompt);
     const line = (...kids) => box.appendChild(el('div.bp-line', ...kids));
     if (s.over) return;
+    if (this.pingMode) { const pg = pingOf(this.pingMode); line(el('b', `${pg.icon} ${pg.label}:`), ' select a tile, Identity, Structure or Lane for your teammate.', el('button.btn.small.ghost', { onclick: () => { this.pingMode = null; this.render(); } }, 'Cancel')); }
     if (sel && sel.mode !== 'unit' && sel.mode !== 'discard') {
       const name = sel.card ? V.cname(V.s.inst[sel.card]) : sel.label;
       let text = '';
@@ -581,8 +638,10 @@ class Battle {
     const turn = this.myTurn();
     const cur = C.PHASES.indexOf(s.phase);
     const next = C.PHASES[cur + 1];
+    const ready = turn ? V.unitsOf(this.me).filter((u) => canStillAct(V, u)).length : 0;
     append(box, [
       el('div.small.muted', `Deck ${s.players[this.me].deck.length} · Discard ${s.players[this.me].discard.length}`),
+      turn && ready ? el('button.btn.small.ghost', { 'data-act': 'next-identity', onclick: () => this.nextReady(1), 'data-tip': K.tip('Select the next Identity that can still act. Selecting never activates it.', 'next') }, `🧍 Next Identity (${ready})`) : null,
       turn && next && next !== 'end' ? el('button.btn.small', { 'data-act': 'advance', onclick: () => this.act({ t: 'advance' }), 'data-tip': 'Skip to the next phase. Earlier phases cannot be revisited this turn.' }, `▸ ${C.PHASE_NAMES[next].replace(' Phase', '')}`) : null,
       el('button.btn.gold' + (turn ? '' : '.disabled') + (turn && this.tutor && this.tutor.glowEnd() ? '.coach-glow' : ''), { 'data-act': 'end-turn', disabled: !turn, onclick: () => this.endTurnFlow() }, '⏹ End Turn')]);
   }
@@ -595,6 +654,12 @@ class Battle {
   }
   renderSide() {
     const V = this.V, box = clear(this.side);
+    if (this.inspect && this.inspect.player != null) {
+      if (!V.s.players[this.inspect.player]) { this.inspect = null; box.hidden = true; return; }
+      box.hidden = false;
+      box.appendChild(playerCard(this, this.inspect.player));
+      return;
+    }
     const ref = this.sel && this.sel.unit ? { u: this.sel.unit } : this.inspect;
     if (!ref) { box.hidden = true; return; }
     box.hidden = false;
@@ -607,7 +672,10 @@ class Battle {
       box.appendChild(el('div.row.nowrap', el('span.emoji', { style: { fontSize: '30px' } }, d.emoji), el('div.grow', el('b', d.name), el('div.tiny', { style: { color: this.view.colorOf(e.owner) } }, `${P.name}${mine ? ' (you)' : ''} · ${V.laneName(V.laneOf(e))}`)), el('button.icon-btn', { onclick: () => this.inspectCardId(d.id), 'aria-label': 'Inspect card', 'data-tip': 'Inspect card' }, '🔍'), el('button.icon-btn', { onclick: () => { this.inspect = null; this.sel = null; this.render(); }, 'aria-label': 'Close' }, '✕')));
       if (e.kind === 'unit') {
         const cur = { bp: V.curBp(e), maxBp: V.maxBp(e), sp: V.stat(e, 'sp'), mp: V.curMp(e), ap: V.apLeft(e), rp: V.stat(e, 'rp') };
-        box.appendChild(statRow(d.stats, cur));
+        // Modified-stat explanations (17.17): every modifier behind a changed number.
+        const why = {};
+        for (const k of C.STAT_KEYS) { const parts = V.modBreakdown(e, k); if (parts.length) why[k] = parts.map((m) => `${m.label}: ${m.n ? (m.n > 0 ? '+' : '') + fmt(m.n) : ''}${m.pct ? ` ${m.pct > 0 ? '+' : ''}${m.pct}%` : ''}`).join('<br>'); }
+        box.appendChild(statRow(d.stats, cur, why));
         box.appendChild(el('div.tiny.muted', `MP ${V.curMp(e)}/${V.stat(e, 'mp')} · AP ${V.apLeft(e)}/${V.stat(e, 'ap')} · ${e.actState === 'done' ? 'activation complete' : e.actState === 'active' ? 'activating' : 'ready'}${e.house ? ' · housed' : e.token ? ' · token' : ''}`));
         const mods = (e.mods || []).filter((m) => m.label || m.k);
         if (mods.length) box.appendChild(el('div.mods', mods.slice(0, 8).map((m) => el('span.pill.small' + (m.bad ? '.bad' : '.good'), m.label || `${m.k}${m.stat ? ' ' + C.STAT_SHORT[m.stat] : ''}${m.n ? ' ' + (m.n > 0 ? '+' : '') + m.n : ''}`))));
@@ -627,7 +695,7 @@ class Battle {
           const consD = e.cons && V.s.inst[e.cons] ? getCard(V.s.inst[e.cons].cardId) : null;
           box.appendChild(el('div.row', { style: { marginTop: '6px' } },
             consD && consD.use ? el('button.btn.small', { onclick: () => this.beginTargets({ unit: e.iid, specs: consD.use.targets, ctx: { p: this.me, self: e, bearer: e }, label: consD.name, done: (t) => this.act({ t: 'consume', unit: e.iid, targets: t }), confirm: !(consD.use.targets && consD.use.targets.length) }) }, `🧪 Use ${consD.name}`) : null,
-            e.actState !== 'done' ? el('button.btn.small.ghost', { onclick: () => this.act({ t: 'finish', unit: e.iid }), 'data-tip': 'Complete this Identity’s activation' }, '✓ Finish') : null));
+            e.actState !== 'done' ? el('button.btn.small.ghost', { 'data-act': 'finish', onclick: () => this.finishUnit(e.iid), 'data-tip': K.tip('Complete this Identity’s activation', 'finish') }, '✓ Finish') : null));
         }
       } else {
         box.appendChild(el('div.row.small', el('span.pill', `BP ${fmt(V.curBp(e))}/${fmt(V.maxBp(e))}`), el('span.pill', `🏠 ${V.housed(e).length}/${V.capacity(e)}`)));
@@ -652,60 +720,301 @@ class Battle {
     }
   }
   renderHoverTip() { /* tooltips come from the side panel; keep the board uncluttered */ }
-  renderLog() {
-    const box = this.logBox;
-    box.hidden = !this.logOpen;
-    if (!this.logOpen || !this.V) return;
-    const log = this.V.s.log.slice(-80);
-    clear(box).append(el('div.row', el('b.grow', '📜 Match log'), el('button.icon-btn', { onclick: () => { this.logOpen = false; this.renderLog(); }, 'aria-label': 'Close log' }, '✕')),
-      el('div.log-list', log.map((l) => el('div.log-' + l.kind, this.S.interface.showLogTimes ? el('span.tiny.muted', `T${l.turn} `) : null, l.text))));
-    const list = box.querySelector('.log-list');
-    list.scrollTop = list.scrollHeight;
-  }
-
+  // ---------------------------------------------------------------------------
+  // Keys (bindings in Settings → Controls). Typing in a field never triggers gameplay.
   // ---------------------------------------------------------------------------
   onKey(e) {
-    if (hasModal() || (e.target && /INPUT|TEXTAREA/.test(e.target.tagName))) return;
-    const k = e.key.toLowerCase();
-    if (k === 'f') this.view.fit();
-    else if (k === 'l') { this.logOpen = !this.logOpen; this.renderLog(); }
-    else if (k === 'e' && this.myTurn() && !this.sel) this.endTurnFlow();
-    else if (k === ' ' && this.host.myDecision() && this.host.myDecision().kind === 'response') { e.preventDefault(); this.act({ t: 'pass' }); }
-    else if (k === '+' || k === '=') this.view.zoomBy(1.2);
-    else if (k === '-') this.view.zoomBy(1 / 1.2);
-    else if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) { const d = 3 * (this.S.controls.panSpeed || 1); this.view.cam.x += k === 'arrowleft' ? -d : k === 'arrowright' ? d : 0; this.view.cam.y += k === 'arrowup' ? -d : k === 'arrowdown' ? d : 0; this.view.clampCam(); this.view.dirty = true; }
+    if (hasModal() || (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName))) return;
+    const a = K.actionFor(e);
+    if (!a) return;
+    const pan = (dx, dy) => { const d = 3 * (this.S.controls.panSpeed || 1); this.view.cam.x += dx * d; this.view.cam.y += dy * d; this.view.clampCam(); this.view.dirty = true; };
+    const did = {
+      fit: () => this.view.fit(),
+      home: () => this.goHome(),
+      locate: () => this.locateSelected(),
+      zoomIn: () => this.view.zoomBy(1.2),
+      zoomOut: () => this.view.zoomBy(1 / 1.2),
+      panUp: () => pan(0, -1), panDown: () => pan(0, 1), panLeft: () => pan(-1, 0), panRight: () => pan(1, 0),
+      endTurn: () => { if (this.myTurn() && !this.sel) this.endTurnFlow(); },
+      pass: () => { const d = this.host.myDecision(); if (d && d.kind === 'response') this.act({ t: 'pass' }); else return false; },
+      next: () => this.nextReady(1),
+      prev: () => this.nextReady(-1),
+      finish: () => { const u = this.sel && this.sel.mode === 'unit' && this.V.unit(this.sel.unit); if (u && this.myTurn() && u.actState !== 'done') this.finishUnit(u.iid); },
+      ping: () => this.pingMenu(),
+      emote: () => this.emoteMenu(),
+      chat: () => this.openUtil('chat', null, true),
+      roster: () => this.openUtil('roster'),
+      events: () => this.openUtil('events'),
+      log: () => this.openUtil('log'),
+      activity: () => this.openUtil('activity'),
+      reference: () => this.openUtil('reference'),
+      minimap: () => this.toggleMinimap(),
+    }[a];
+    if (!did) return;
+    if (did() !== false) e.preventDefault();
   }
   escape() {
+    if (this.pop) { this.closePop(); return; }
+    if (this.pingMode) { this.pingMode = null; this.render(); return; }
     if (this.sel) { this.sel = null; this.render(); return; }
     if (this.inspect) { this.inspect = null; this.render(); return; }
+    if (this.util.tab) { this.openUtil(null); return; }
     this.menu();
   }
   async menu() {
+    this.closePop();
     const v = await modal({ title: 'Match menu', body: el('div.col', { style: { gap: '6px' } },
       el('p.small.muted', `${C.FORMATS[this.V.s.format].long} · ${this.setup.mode === 'quick' ? 'Quick Play' : this.setup.mode === 'competitive' ? 'Competitive' : this.setup.mode === 'practice' ? 'Practice' : this.setup.mode === 'spectate' ? 'Spectating' : this.setup.tutorial ? 'Introduction' : 'Custom Game'} · rules ${C.RULES_VERSION}`),
-      el('p.small', 'Participants: ', this.V.s.players.map((P) => `${P.name}${P.ai ? ' (computer-controlled)' : ''}`).join(', '))),
+      el('p.small', 'Participants: ', this.V.s.players.map((P) => `${P.name}${P.ai ? ' (computer-controlled)' : ''}`).join(', ')),
+      !this.spectator && !this.setup.tutorial ? el('p.tiny.muted', this.setup.mode === 'competitive' ? 'Surrendering counts as a defeat and changes your rating like any loss.' : this.setup.eligible ? 'Surrendering counts as a defeat; progress from the match is still recorded.' : 'Surrendering ends the match as a defeat. This match does not affect progression.') : null),
     actions: [
       { label: 'Resume', value: null, cls: 'ghost' },
-      { label: 'Rules & glossary', value: 'rules' },
+      { label: '🎯 Activity', value: 'activity' },
+      { label: '📘 Rules reference', value: 'rules' },
       { label: 'Settings', value: 'settings' },
+      { label: 'Report a problem', value: 'problem', cls: 'ghost' },
       ...(this.spectator ? [{ label: 'Stop watching', value: 'leave', cls: 'red' }] : this.setup.tutorial ? [{ label: 'Skip Introduction', value: 'skip', cls: 'ghost' }, { label: 'Leave (resume later)', value: 'leave' }] : [{ label: 'Leave', value: 'leave' }, { label: 'Surrender', value: 'surrender', cls: 'red' }]),
     ] });
     if (v === 'surrender') { if (await confirmBox('Surrender this match? It counts as a defeat.', { yes: 'Surrender', danger: true, title: 'Surrender' })) { this.host.surrender(); } }
     if (v === 'leave') { if (this.spectator) { this.finished = true; router.back({ force: true }); } else router.back(); }
-    if (v === 'rules') this.rules();
+    if (v === 'rules') this.openUtil('reference', null, true);
+    if (v === 'activity') this.openUtil('activity', null, true);
+    if (v === 'problem') this.reportProblem();
     if (v === 'settings') router.go('settings', { group: 'gameplay' });
     if (v === 'skip' && this.tutor) this.tutor.skip();
   }
-  rules() {
-    modal({ title: '📘 Quick rules', cls: 'wide', body: el('div.rules',
-      el('p', el('b', 'Turn: '), 'Draw to seven → Zone → Build → Summon → Equip → Movement & Combat → End. Phases only move forward; playing a card of a later phase skips the ones before it.'),
-      el('p', el('b', 'Territory: '), 'A Zone claims a Lane (your Home Lanes need no presence during your first two turns). Build one Structure per Lane you control; Structures house Identities, and Identities are summoned onto tiles in a Lane with your Structure that has free Housing.'),
-      el('p', el('b', 'Activation: '), 'Each Identity activates once per turn: move up to its AP (diagonals count as one), then attack within its RP for 2 MP or use abilities. Attacking ends movement.'),
-      el('p', el('b', 'Combat: '), 'A basic attack deals the attacker’s SP. The defender may retaliate for 2 MP; both deal damage at the same time. BP damage persists; MP refreshes at the start of your turn.'),
-      el('p', el('b', 'Responses: '), 'Declaring an attack, ability or card opens a response window. Each player in turn may respond (response Actions, Consumables, response abilities) or pass; the newest effect resolves first.'),
-      el('p', el('b', 'Capture: '), 'Destroy an enemy Structure, wait for the defender’s rebuilding turn, then replace their Zone with yours while one of your Identities stands in the Lane.'),
-      el('p', el('b', 'Elimination: '), 'A player with no Identities and no Structures is eliminated (after the opening protection of two turns).'),
-      ...Object.values(GLOSSARY).map((g) => el('p.small', { html: g }))) });
+  rules(ctx = null) { this.openUtil('reference', ctx, true); }
+  // Report a Problem (17.18 Menu): a description plus the match facts a developer needs.
+  async reportProblem() {
+    const V = this.V;
+    const info = { game: C.GAME_TITLE, rules: C.RULES_VERSION, mode: this.setup.mode, format: V.s.format, round: V.s.round, turn: V.s.turn, phase: V.s.phase, local: !!this.host.local, seed: this.host.local ? this.setup.seed : undefined, at: new Date().toISOString(), agent: navigator.userAgent };
+    const text = el('textarea.field', { rows: 5, maxlength: 1000, placeholder: 'What happened, and what did you expect?', style: { width: '100%' } });
+    const v = await modal({ title: 'Report a problem', body: el('div.col', { style: { gap: '8px' } }, el('p.small.muted', 'Describe the problem. The rules version, mode, format, round and phase are attached; your hand, deck and account are not.'), text, el('pre.tiny.muted', { style: { whiteSpace: 'pre-wrap', margin: 0 } }, JSON.stringify(info, null, 1))),
+      actions: [{ label: 'Cancel', value: null, cls: 'ghost' }, { label: '⬇ Save as file', value: 'file' }, ...(net.connected() ? [{ label: 'Send', value: 'send', cls: 'gold' }] : [])] });
+    if (!v) return;
+    const report = { ...info, text: text.value.trim().slice(0, 1000) };
+    if (v === 'send') { net.send({ t: 'problem', report }); toast('Thank you: the report was sent.'); }
+    if (v === 'file') { download(`atitt-problem-${Date.now()}.json`, JSON.stringify(report, null, 2)); toast('Report saved'); }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Utilities drawer (GDD 17.18): roster, Events, log, chat, Activity, Reference.
+  // ---------------------------------------------------------------------------
+  panel(id) {
+    const make = { roster: makeRoster, events: makeEvents, log: makeLog, chat: makeChat, activity: makeActivity, reference: makeReference }[id];
+    return this.panels[id] || (this.panels[id] = make(this));
+  }
+  openUtil(id, ctx = null, force = false) {
+    this.util.tab = id && (force || ctx || this.util.tab !== id) ? id : null;
+    if (this.util.tab === 'chat') this.unread = 0;
+    this.renderUtil(true);
+    if (!this.util.tab) return;
+    sfx('tab');
+    const p = this.panel(this.util.tab);
+    if (this.util.tab === 'reference') p.show(ctx);
+    if (this.util.tab === 'chat') requestAnimationFrame(() => p.focus && p.focus());
+  }
+  renderUtil(full = false) {
+    for (const b of this.tabBtns) {
+      b.classList.toggle('on', b.dataset.tab === this.util.tab);
+      if (b.dataset.tab === 'chat') { let badge = b.querySelector('.badge'); if (this.unread) { if (!badge) b.appendChild(badge = el('span.badge')); badge.textContent = this.unread > 9 ? '9+' : this.unread; } else if (badge) badge.remove(); }
+      if (b.dataset.tab === 'events') { const n = (this.V && this.V.s.events.length) || 0; b.classList.toggle('has', n > 0); }
+    }
+    this.drawer.hidden = !this.util.tab;
+    this.left.classList.toggle('drawer-open', !!this.util.tab);
+    if (!this.util.tab) return;
+    const t = TABS.find((x) => x.id === this.util.tab);
+    const p = this.panel(this.util.tab);
+    if (full || this.drawerBody.firstChild !== p.el) { this.drawerTitle.textContent = `${t.icon} ${t.label}`; clear(this.drawerBody).appendChild(p.el); }
+    if (this.util.tab !== 'reference') p.update();
+  }
+  applyMinimap() {
+    const on = !!store.settings().interface.minimap;
+    this.minimap.cv.hidden = !on;
+    this.mapToggle.classList.toggle('on', on);
+    if (on) this.minimap.request();
+  }
+  toggleMinimap() { store.setSetting('interface', 'minimap', !store.settings().interface.minimap); this.applyMinimap(); }
+
+  // ---------------------------------------------------------------------------
+  // Camera helpers (17.13 / 17.21): Home Lanes, locate selected, next available Identity.
+  // ---------------------------------------------------------------------------
+  goHome() {
+    const V = this.V;
+    if (!V) return;
+    const rects = this.spectator ? [] : V.laneIds().filter((id) => V.s.lanes[id].homeOf === this.me).map((id) => this.view.topo.laneById[id].rect);
+    if (!rects.length) { this.view.fit(); return; }
+    this.view.fitRect(Math.min(...rects.map((r) => r.x0)), Math.min(...rects.map((r) => r.y0)), Math.max(...rects.map((r) => r.x1)), Math.max(...rects.map((r) => r.y1)));
+  }
+  locateSelected() {
+    const V = this.V;
+    const ref = this.sel && this.sel.unit ? { u: this.sel.unit } : this.inspect;
+    if (!V || !ref) { toast('Select an Identity, Structure or Lane first.', '', 1.8); return; }
+    if (ref.lane) { const c = V.laneCenter(ref.lane); this.view.centerOn(c.x, c.y); return; }
+    const e = V.entityRef(ref);
+    if (e) this.view.centerOn(e.x, e.y);
+  }
+  // Select (never activate) an Identity from a panel or shortcut, and bring it into view.
+  locateUnit(iid, select = false) {
+    const V = this.V, u = V && V.unit(iid);
+    if (!u) return;
+    if (!this.view.onScreen(u.x, u.y, 120)) this.view.centerOn(u.x, u.y);
+    if (select && !(this.sel && this.sel.mode !== 'unit')) this.selectUnit(u);
+    else { this.inspect = { u: iid }; this.render(); }
+  }
+  nextReady(dir = 1, { quiet = false } = {}) {
+    const V = this.V;
+    if (!V || this.spectator) return;
+    const order = V.laneIds();
+    // On your turn: Identities that can still act. Between turns: all of them, to look over.
+    const turn = this.myTurn();
+    const list = V.unitsOf(this.me).filter((u) => !turn || canStillAct(V, u))
+      .sort((a, b) => ((order.indexOf(V.laneOf(a)) + 99) % 99) - ((order.indexOf(V.laneOf(b)) + 99) % 99) || a.y - b.y || a.x - b.x);
+    if (!list.length) { if (!quiet) toast(turn ? 'None of your Identities can act right now.' : 'You have no Identities on the battlefield.', '', 2); return; }
+    const cur = (this.sel && this.sel.unit) || (this.inspect && this.inspect.u);
+    let i = list.findIndex((u) => u.iid === cur);
+    i = i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length;
+    this.locateUnit(list[i].iid, true);
+  }
+  async finishUnit(iid) {
+    const r = await this.act({ t: 'finish', unit: iid });
+    if (r && r.ok && this.S.gameplay.nextIdentity && this.myTurn()) this.nextReady(1, { quiet: true });
+  }
+  // Significant events: minimap markers, optional camera follow, off-screen notices (17.21).
+  noteEvent(e) {
+    const SIG = { strike: 'combat', destroy: 'destroy', defeat: 'defeat', capture: 'capture' };
+    const kind = SIG[e.t];
+    if (!kind || !this.V || this.skipping) return;
+    let pos = null;
+    if (e.t === 'capture' && e.lane) pos = this.V.laneCenter(e.lane);
+    else if (e.x != null) pos = { x: e.x, y: e.y };
+    else pos = this.view.refPos(e.target || (e.unit != null ? { u: e.unit } : null));
+    if (!pos) return;
+    this.minimap.mark(pos.x, pos.y, kind);
+    if (this.view.onScreen(pos.x, pos.y)) return;
+    if (this.S.gameplay.eventFollow && !this.sel && !this.pingMode && !hasModal()) { this.view.centerOn(pos.x, pos.y); return; }
+    const name = e.cardId ? getCard(e.cardId).name : null;
+    const text = { destroy: `${name || 'A Structure'} destroyed`, defeat: `${name || 'An Identity'} defeated`, capture: 'A Lane was captured', combat: 'Combat' }[kind];
+    const rank = { destroy: 3, capture: 3, defeat: 2, combat: 1 }[kind];
+    if (this.noticeRank > rank && Date.now() - this.noticeAt < 2500) return;
+    this.noticeRank = rank; this.noticeAt = Date.now();
+    append(clear(this.notice), [el('span', kind === 'combat' ? '⚔️' : kind === 'capture' ? '🚩' : '💥', ' Off-screen: ', el('b', text)),
+      el('button.btn.tiny', { onclick: () => { this.view.centerOn(pos.x, pos.y); this.notice.hidden = true; } }, 'Jump to it')]);
+    this.notice.hidden = false;
+    clearTimeout(this.noticeT);
+    this.noticeT = setTimeout(() => { this.notice.hidden = true; this.noticeRank = 0; }, 5000);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Communication (17.18): chat, team pings and emotes. Rate-limited here and on the
+  // server; muting is per player and per match; blocks always win.
+  // ---------------------------------------------------------------------------
+  recent(kind, n, ms) { const now = Date.now(); this.sent[kind] = this.sent[kind].filter((t) => now - t < ms); if (this.sent[kind].length >= n) return false; this.sent[kind].push(now); return true; }
+  hidden(from) {
+    if (from === this.me) return false;
+    if (this.muted.has(from)) return true;
+    const P = this.V && this.V.s.players[from];
+    return !!(P && P.code && social.isBlocked(P.code));
+  }
+  sendChat(text, channel) {
+    text = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (!text || !chatChannels(this).includes(channel)) return false;
+    if (!this.recent('chat', 6, 10000)) { this.sysLine('You are sending messages too quickly.'); return false; }
+    this.host.chat(channel, text);
+    return true;
+  }
+  onChat(m) {
+    if (!this.V || typeof m.text !== 'string') return;
+    if (this.hidden(m.from)) return;
+    const pref = store.settings().social.matchChat;
+    if (m.from !== this.me && (pref === 'off' || (pref === 'team' && m.channel !== 'team'))) return;
+    this.pushChat({ from: m.from, channel: m.channel, text: m.text.slice(0, 200), at: m.at || Date.now() });
+    if (m.from !== this.me) {
+      sfx('tap');
+      if (this.util.tab !== 'chat') { this.unread++; this.renderUtil(); const P = this.V.s.players[m.from]; if (social.myStatus() !== 'dnd') toast(`💬 ${P ? P.name : 'Player'}${m.channel === 'team' ? ' (team)' : ''}: ${m.text.slice(0, 70)}`, '', 3); }
+    }
+  }
+  sysLine(text) { this.pushChat({ system: true, text, at: Date.now() }); }
+  pushChat(line) {
+    this.chat.push(line);
+    if (this.chat.length > 200) this.chat.splice(0, this.chat.length - 200);
+    if (this.util.tab === 'chat') this.panel('chat').update();
+  }
+  canPing() { return !!(this.V && !this.spectator && this.me != null && this.V.s.format === '2v2' && !this.V.s.over); }
+  canEmote() { return !this.spectator && this.me != null && this.setup.mode !== 'competitive' && !(this.V && this.V.s.over); }
+  closePop() { if (this.pop) { this.pop.remove(); this.pop = null; document.removeEventListener('pointerdown', this.popAway, true); } }
+  popover(anchor, node) {
+    this.closePop();
+    const r = anchor.getBoundingClientRect(), R = this.root.getBoundingClientRect();
+    this.pop = el('div.b-pop', { role: 'menu', style: { right: Math.max(8, R.right - r.right) + 'px', bottom: Math.max(8, R.bottom - r.top + 8) + 'px' } }, node);
+    this.root.appendChild(this.pop);
+    this.popAway = (e) => { if (this.pop && !this.pop.contains(e.target) && e.target !== anchor) this.closePop(); };
+    document.addEventListener('pointerdown', this.popAway, true);
+    const first = this.pop.querySelector('button');
+    if (first) first.focus();
+  }
+  pingMenu() {
+    if (!this.canPing()) { toast('Pings reach your teammate in 2v2 matches.', '', 2); return; }
+    if (this.pop) { this.closePop(); return; }
+    this.popover(this.pingBtn, el('div.pop-grid', PINGS.map((p) => el('button.pop-item', { role: 'menuitem', onclick: () => { this.closePop(); this.pingMode = p.kind; this.render(); } }, el('span.emoji', p.icon), p.label))));
+  }
+  sendPing(t) {
+    const kind = this.pingMode;
+    this.pingMode = null;
+    if (!kind || !this.canPing()) { this.render(); return; }
+    if (!this.recent('ping', 5, 10000)) { toast('Pings are limited to five every ten seconds.', 'warn', 2); this.render(); return; }
+    this.host.ping({ kind, x: t.x, y: t.y });
+    this.render();
+  }
+  where(x, y) {
+    const V = this.V, ent = V.at(x, y), lane = V.laneAt(x, y);
+    return `${ent ? V.cname(ent) + ' in ' : ''}${lane ? V.laneName(lane) : 'the Void'}`;
+  }
+  onPing(m) {
+    if (!this.V || !Number.isInteger(m.x) || !Number.isInteger(m.y)) return;
+    if (this.hidden(m.from) || (m.from !== this.me && !store.settings().social.pings)) return;
+    const pg = pingOf(m.kind);
+    this.view.ping({ x: m.x, y: m.y, icon: pg.icon, color: pg.color });
+    this.minimap.request();
+    const P = this.V.s.players[m.from];
+    this.sysLine(`${P ? P.name : 'Teammate'} pinged ${pg.icon} ${pg.label}: ${this.where(m.x, m.y)}.`);
+    if (m.from !== this.me) { sfx('alert'); if (!this.view.onScreen(m.x, m.y)) toast(`${pg.icon} ${P ? P.name : 'Teammate'}: ${pg.label} — ${this.where(m.x, m.y)}`, '', 3); }
+  }
+  emoteMenu() {
+    if (!this.canEmote()) { toast(this.setup.mode === 'competitive' ? 'Emotes are not used in Competitive matches.' : 'Emotes are not available here.', '', 2); return; }
+    if (this.pop) { this.closePop(); return; }
+    const list = (store.acct().equipped.emotes || []).map((id) => PG.unlockable(id)).filter(Boolean);
+    this.popover(this.emoteBtn, list.length ? el('div.pop-grid', list.map((u) => el('button.pop-item', { role: 'menuitem', onclick: () => { this.closePop(); this.sendEmote(u.id); } }, el('span.emoji', u.icon), u.name)))
+      : el('p.small.muted', { style: { margin: '4px' } }, 'Equip emotes in Profile → Customize.'));
+  }
+  sendEmote(id) {
+    const now = Date.now();
+    if (now - (this.lastEmote || 0) < 2500 || !this.recent('emote', 4, 20000)) { toast('Wait a moment before the next emote.', '', 1.8); return; }
+    this.lastEmote = now;
+    this.host.emote(id);
+  }
+  onEmote(m) {
+    if (!this.V) return;
+    if (this.hidden(m.from) || (m.from !== this.me && store.settings().social.emotes === 'off')) return;
+    const u = PG.unlockable(m.emote);
+    if (!u || u.kind !== 'emote') return;
+    const chip = this.top.querySelector(`.b-player[data-p="${m.from}"]`);
+    if (chip) {
+      const r = chip.getBoundingClientRect(), R = this.root.getBoundingClientRect();
+      const b = el('div.emote-bubble', { style: { left: (r.left - R.left + 18) + 'px', top: (r.bottom - R.top + 6) + 'px' } }, el('span.emoji', u.icon), el('span.small', u.name));
+      this.bubbles.appendChild(b);
+      setTimeout(() => b.remove(), 2800);
+    }
+    sfx('emote');
+    const P = this.V.s.players[m.from];
+    this.sysLine(`${P ? P.name : 'Player'}: ${u.icon} ${u.name}`);
+  }
+  showPlayer(idx) { this.closePop(); this.inspect = { player: idx }; sfx('select'); this.render(); }
+  closeSide() { this.inspect = null; this.render(); }
+  toggleMute(idx) {
+    const P = this.V.s.players[idx];
+    if (this.muted.has(idx)) { this.muted.delete(idx); toast(`${P.name} unmuted`); } else { this.muted.add(idx); toast(`${P.name} muted for this match: chat, pings and emotes are hidden.`); }
+    this.render();
   }
 
   // ---------------------------------------------------------------------------

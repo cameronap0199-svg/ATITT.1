@@ -109,6 +109,14 @@ export function block(code, name) {
   for (let i = invites.length - 1; i >= 0; i--) if (invites[i].from.code === code) invites.splice(i, 1);
   watch(); notify();
 }
+// Reports go to the server's moderators (5.6 / 17.18). Offline they cannot be delivered.
+export async function report(p) {
+  const reasons = ['Offensive name or profile', 'Harassment in messages', 'Cheating or exploiting', 'Spam', 'Other'];
+  const v = await modal({ title: `Report ${p.name}`, body: el('p.small', 'Reports go to the server’s moderators when you are connected. Thank you for keeping Knotwood kind.'), actions: [...reasons.map((r) => ({ label: r, value: r })), { label: 'Cancel', value: null, cls: 'ghost' }] });
+  if (!v) return;
+  if (net.connected()) net.send({ t: 'report', code: p.code, reason: v });
+  toast(net.connected() ? 'Report sent' : 'Report noted. It will not be sent while you are offline.');
+}
 export function unblock(code) { store.mutate((a) => { a.blocked = a.blocked.filter((b) => b.code !== code); }, 'social'); watch(); notify(); }
 export function updateFriend(code, patch) { store.mutate((a) => { const f = a.friends.find((x) => x.code === code); if (f) Object.assign(f, patch); }, 'social'); notify(); }
 export async function sendMessage(code, text) {

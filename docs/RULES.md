@@ -343,6 +343,8 @@ If it was your turn, play passes to the next player. Battlefield-wide Events tha
 
 ## 19. Notes on this build
 
+- **In the game:** this document is the rules reference in every match (press K, or open it from the match menu). It opens at the section for what you are looking at, and it says whether its rules version matches the build.
+
 - **Onboarding order:** GDD 19.1 step 2 says to highlight the Shop, while step 3 claims the starter deck from the Mailbox. The build follows Appendix A.1.2: Mailbox → Decks → Play.
 - **Provisional numbers:** all card stats, the stat framework, prices and rewards are the design document's provisional values. Change them in `shared/constants.js`, `shared/cards/` and `shared/progression.js`.
 - **Not built yet:** the competitive rating and reward policy for draws and no-contests, the Card Editor, and replays. The design document leaves them for later.

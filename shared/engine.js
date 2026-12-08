@@ -17,7 +17,8 @@ export const refOf = (e) => (!e ? null : e.kind === 'unit' ? { u: e.iid } : e.ki
 
 // ---------------------------------------------------------------------------
 // Match initialisation (GDD 18.4 / 18.26)
-// players: [{ name, deck:[cardId], ai?, avatar?, title?, banner?, accountId?, code? (friend code) }]
+// players: [{ name, deck:[cardId], ai?, avatar?, title?, banner?, accountId?, code? (friend code),
+//             card? (public Player Card: level, featured Identity, affiliation, showcase) }]
 // Returns the state. s.players[k].slot is the index of the input player.
 // ---------------------------------------------------------------------------
 export function createMatch({ seed = 1, format = '1v1', players, rules = {} }) {
@@ -40,7 +41,7 @@ export function createMatch({ seed = 1, format = '1v1', players, rules = {} }) {
     s.players.push({
       idx: k, slot: order[k], side, team: fmt.teams[k], name: src.name || `Player ${k + 1}`,
       avatar: src.avatar || null, title: src.title || null, banner: src.banner || null, frame: src.frame || null,
-      ai: src.ai || null, accountId: src.accountId || null, code: src.code || null,
+      ai: src.ai || null, accountId: src.accountId || null, code: src.code || null, card: src.card || null,
       deck: [], hand: [], discard: [], alive: true, elimTurn: null, place: null,
       turnsStarted: 0, turnsCompleted: 0, established: false, actedThisTurn: false, inactiveStreak: 0,
       survival: [], surrendered: false,

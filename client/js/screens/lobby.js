@@ -11,6 +11,7 @@ import { deckSelector, readiness, explain } from '../deckPicker.js';
 import { portraitIcon } from '../art.js';
 import * as net from '../net.js';
 import { sfx } from '../sfx.js';
+import { aiCard } from '../matchmaking.js';
 
 const DIFFS = Object.keys(PRACTICE_DIFFICULTY);
 const TEAM_NAMES = ['Team Acorn', 'Team Thorn'];
@@ -92,10 +93,10 @@ function start({ state, go }) {
   const seed = randomSeed();
   const rand = makeRng(seed);
   const players = L.slots.map((s) => {
-    if (s.kind === 'me') return { name: A.name, deck: deckToList(deck.cards), avatar: A.equipped.portrait, title: A.equipped.title, banner: A.equipped.banner, frame: A.equipped.frame, accountId: A.id, local: true };
+    if (s.kind === 'me') return { name: A.name, deck: deckToList(deck.cards), avatar: A.equipped.portrait, title: A.equipped.title, banner: A.equipped.banner, frame: A.equipped.frame, accountId: A.id, local: true, card: store.publicCard() };
     const skill = PRACTICE_DIFFICULTY[s.diff] ?? 0.5;
     const persona = s.persona || PERSONALITIES[Math.floor(rand() * PERSONALITIES.length)];
-    return { name: s.name, avatar: s.portrait, title: 'Computer-controlled', profile: s.profile, ai: { skill, persona, seed: Math.floor(rand() * 1e9) }, deck: deckToList(buildDeck(makeRng(Math.floor(rand() * 1e9)), { personality: persona, skill })) };
+    return { name: s.name, avatar: s.portrait, title: 'Computer-controlled', profile: s.profile, card: aiCard(s.profile), ai: { skill, persona, seed: Math.floor(rand() * 1e9) }, deck: deckToList(buildDeck(makeRng(Math.floor(rand() * 1e9)), { personality: persona, skill })) };
   });
   // Rotate seats (keeps 2v2 teams on opposite arms); the host may opt to go first.
   const rot = Math.floor(rand() * players.length);

@@ -21,7 +21,7 @@ function setState(s) { state = s; for (const f of [...statusSubs]) try { f(s); }
 
 export function profile() {
   const A = store.acct();
-  return { name: A.name, accountId: A.id, code: A.friendCode, avatar: A.equipped.portrait, title: A.equipped.title, banner: A.equipped.banner, frame: A.equipped.frame };
+  return { name: A.name, accountId: A.id, code: A.friendCode, avatar: A.equipped.portrait, title: A.equipped.title, banner: A.equipped.banner, frame: A.equipped.frame, card: store.publicCard() };
 }
 export function defaultUrl() {
   if (location.protocol === 'http:' || location.protocol === 'https:') return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host;

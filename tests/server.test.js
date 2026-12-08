@@ -16,7 +16,7 @@ before(async () => { srv = await startServer({ port: 0, host: '127.0.0.1' }); })
 after(async () => { await srv.close(); });
 
 // A scripted client: send() and wait() for the first unread message that matches.
-async function player(name, code, accountId = 'acct-' + name) {
+async function player(name, code, accountId = 'acct-' + name, extra = {}) {
   const ws = new WebSocket(`ws://127.0.0.1:${srv.port}`);
   const inbox = [];
   const waiters = [];
@@ -40,7 +40,7 @@ async function player(name, code, accountId = 'acct-' + name) {
     },
     close: () => ws.close(),
   };
-  P.send({ t: 'hello', name, code, accountId, avatar: 'p-acorn' });
+  P.send({ t: 'hello', name, code, accountId, avatar: 'p-acorn', ...extra });
   P.welcome = await P.wait('welcome');
   return P;
 }
@@ -232,4 +232,83 @@ test('invitations reach online friends and let them into a friends-only lobby', 
   a.send({ t: 'lobby.leave' });
   assert.match((await b.wait('lobby.closed')).reason, /closed/);
   for (const p of [a, b, outsider]) p.close();
+});
+
+// Wait until a later message arrives, so anything relayed before it has arrived too.
+const none = (P, pred) => assert.equal(P.inbox.filter(pred).length, 0);
+
+test('in-match chat, team pings and emotes are relayed by the rules; Player Cards are sanitised', async () => {
+  const card = { level: 12, featured: 'KF-001', faction: 'Pelted', showcase: ['award-first-win', '<img src=x>'], rating: { '1v1': 1100, bogus: 5 }, extra: 'dropped' };
+  const a = await player('Ally', 'KW-600001', 'acct-ally', { card });
+  const b = await player('Rival', 'KW-600002');
+  const c = await player('Mate', 'KW-600003');
+  // Slots 0 and 2 share a team in 2v2; the computer seat (3) is the rival's teammate.
+  a.send({ t: 'lobby.create', name: 'Talk', format: '2v2', visibility: 'invite', rules: {}, slots: [{ kind: 'me' }, { kind: 'open' }, { kind: 'open' }, { kind: 'ai', skill: 0.3 }] });
+  const L = (await a.wait('lobby')).lobby;
+  b.send({ t: 'lobby.join', code: L.code }); await b.wait('lobby');
+  c.send({ t: 'lobby.join', code: L.code }); await c.wait('lobby');
+  for (const p of [a, b, c]) p.send({ t: 'lobby.ready', ready: true, deck: DECK, deckName: 'Starter' });
+  await a.wait((m) => m.t === 'lobby' && m.lobby.canStart);
+  a.send({ t: 'lobby.start' });
+  const [sa, sb, sc] = await Promise.all([a.wait('match.start'), b.wait('match.start'), c.wait('match.start')]);
+  assert.deepEqual([sa.seat, sb.seat, sc.seat], [0, 1, 2]);
+  const id = sa.matchId;
+  b.send({ t: 'match.resume', matchId: id });
+  const pc = (await b.wait('match.state')).view.players[0].card;
+  assert.deepEqual(pc, { level: 12, featured: 'KF-001', faction: 'Pelted', showcase: ['award-first-win'], rating: { '1v1': 1100 } });
+  // Pings reach the teammate only; malformed pings reach nobody.
+  a.send({ t: 'match.ping', matchId: id, kind: 'nuke', x: 3, y: 3 });
+  a.send({ t: 'match.ping', matchId: id, kind: 'attack', x: 99, y: 3 });
+  a.send({ t: 'match.ping', matchId: id, kind: 'defend', x: 5, y: 6 });
+  const ping = await c.wait('match.ping');
+  assert.deepEqual([ping.from, ping.kind, ping.x, ping.y], [0, 'defend', 5, 6]);
+  // Team chat reaches the teammate; All reaches everyone.
+  a.send({ t: 'match.chat', matchId: id, channel: 'team', text: 'push east' });
+  a.send({ t: 'match.chat', matchId: id, channel: 'all', text: '  good   luck  ' });
+  const [ca, cb] = await Promise.all([c.wait((m) => m.t === 'match.chat' && m.channel === 'all'), b.wait('match.chat')]);
+  assert.equal(cb.text, 'good luck');
+  assert.equal(ca.from, 0);
+  assert.equal((c.inbox.find((m) => m.t === 'match.chat' && m.channel === 'team') || {}).text, 'push east');
+  none(b, (m) => m.t === 'match.ping' || (m.t === 'match.chat' && m.channel === 'team'));
+  // Emotes reach everyone, with a cooldown; unknown emote ids are dropped.
+  a.send({ t: 'match.emote', matchId: id, emote: 'emote-wave' });
+  a.send({ t: 'match.emote', matchId: id, emote: 'emote-wave' });
+  a.send({ t: 'match.emote', matchId: id, emote: '<b>' });
+  assert.equal((await b.wait('match.emote')).emote, 'emote-wave');
+  // A block is honoured silently: the blocker stops receiving the blocked player.
+  c.send({ t: 'friends.watch', codes: [], blocked: ['KW-600001'] }); await c.wait('presence.list');
+  a.send({ t: 'match.chat', matchId: id, channel: 'all', text: 'still there?' });
+  assert.equal((await b.wait('match.chat')).text, 'still there?');
+  b.send({ t: 'match.chat', matchId: id, channel: 'all', text: 'from rival' });
+  assert.equal((await c.wait((m) => m.t === 'match.chat' && m.from === 1)).text, 'from rival');
+  none(c, (m) => m.t === 'match.chat' && m.text === 'still there?');
+  // Someone outside the match cannot post into it; flooding is refused with a reason.
+  const outsider = await player('Lurker', 'KW-600004');
+  outsider.send({ t: 'match.chat', matchId: id, channel: 'all', text: 'hi' });
+  for (let i = 0; i < 6; i++) b.send({ t: 'match.chat', matchId: id, channel: 'all', text: 'spam ' + i });
+  assert.match((await b.wait('match.chat.fail')).msg, /too quickly/);
+  none(a, (m) => m.t === 'match.chat' && m.text === 'hi');
+  a.send({ t: 'act', matchId: id, cmd: { t: 'surrender', id: 's1' } });
+  for (const p of [a, b, c, outsider]) p.close();
+});
+
+test('competitive matches allow team chat only and no emotes', async () => {
+  const a = await player('Duelist', 'KW-700001');
+  const b = await player('Opponent', 'KW-700002');
+  a.send({ t: 'queue', mode: 'competitive', formats: ['1v1'], deck: DECK, aiFill: false, ratings: { '1v1': 1000 } });
+  b.send({ t: 'queue', mode: 'competitive', formats: ['1v1'], deck: DECK, aiFill: false, ratings: { '1v1': 1000 } });
+  const [fa, fb] = await Promise.all([a.wait('match.found'), b.wait('match.found')]);
+  a.send({ t: 'match.accept', id: fa.id, accept: true });
+  b.send({ t: 'match.accept', id: fb.id, accept: true });
+  const [sa] = await Promise.all([a.wait('match.start'), b.wait('match.start')]);
+  a.send({ t: 'match.chat', matchId: sa.matchId, channel: 'all', text: 'hello' });
+  assert.match((await a.wait('match.chat.fail')).msg, /team chat only/);
+  a.send({ t: 'match.chat', matchId: sa.matchId, channel: 'team', text: 'hello' });
+  assert.match((await a.wait('match.chat.fail')).msg, /2v2/);
+  a.send({ t: 'match.emote', matchId: sa.matchId, emote: 'emote-wave' });
+  a.send({ t: 'match.ping', matchId: sa.matchId, kind: 'attack', x: 1, y: 1 });
+  b.send({ t: 'act', matchId: sa.matchId, cmd: { t: 'surrender', id: 's' } });
+  await a.wait((m) => m.t === 'match.events' && m.view.over);
+  none(b, (m) => m.t === 'match.emote' || m.t === 'match.ping' || m.t === 'match.chat');
+  a.close(); b.close();
 });

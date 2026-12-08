@@ -34,7 +34,7 @@ export class LocalHost extends Emitter {
     const S = this.setup;
     const state = savedState || createMatch({
       seed: S.seed, format: S.format, rules: S.rules || { fixedSeats: true },
-      players: S.players.map((p) => ({ name: p.name, deck: p.deck, ai: p.ai || null, avatar: p.avatar, title: p.title, banner: p.banner, frame: p.frame, accountId: p.accountId || null })),
+      players: S.players.map((p) => ({ name: p.name, deck: p.deck, ai: p.ai || null, avatar: p.avatar, title: p.title, banner: p.banner, frame: p.frame, accountId: p.accountId || null, card: p.card || null })),
     });
     this.G = new Game(state);
     this.startedAt = savedState && S.startedAt ? S.startedAt : Date.now();
@@ -124,6 +124,11 @@ export class LocalHost extends Emitter {
       this.pump();
     }, secs * 1000);
   }
+  // In-match communication (GDD 17.18). Offline, every other seat is computer-controlled,
+  // so what the player sends is shown on this screen only.
+  chat(channel, text) { this.emit('chat', { from: this.me, channel, text, at: Date.now() }); }
+  ping(p) { this.emit('ping', { kind: p.kind, x: p.x, y: p.y, from: this.me, at: Date.now() }); }
+  emote(id) { this.emit('emote', { from: this.me, emote: id, at: Date.now() }); }
   // Save at each turn so an interrupted offline match can be resumed from the Main Menu.
   save() { if (this.saver) { this.saver(JSON.parse(JSON.stringify({ setup: this.setup, state: this.G.s }))); return; } if (this.setup.noSave || this.spectator || this.setup.tutorial) return; try { localStorage.setItem(SAVE_KEY, JSON.stringify({ setup: this.setup, state: this.G.s, at: Date.now() })); } catch { /* storage full */ } }
   clearSave() { try { localStorage.removeItem(SAVE_KEY); } catch { /* ignore */ } }
@@ -152,6 +157,10 @@ export class RemoteHost extends Emitter {
       net.on('match.events', (m) => { if (m.matchId !== this.matchId) return; this.apply(m); this.emit('events', m.events, m.view); if (m.view.over) this.emit('over', m.view.result, m.summary); }),
       net.on('match.summary', (m) => { if (m.matchId === this.matchId) this.emit('summary', m.summary); }),
       net.on('match.out', (m) => { if (m.matchId === this.matchId) this.emit('out', m.summary); }),
+      net.on('match.chat', (m) => { if (m.matchId === this.matchId) this.emit('chat', m); }),
+      net.on('match.ping', (m) => { if (m.matchId === this.matchId) this.emit('ping', m); }),
+      net.on('match.emote', (m) => { if (m.matchId === this.matchId) this.emit('emote', m); }),
+      net.on('match.chat.fail', (m) => { if (m.matchId === this.matchId) this.emit('chatFail', m.msg); }),
       net.on('reconnected', () => net.send({ t: 'match.resume', matchId: this.matchId })),
       net.on('disconnected', () => this.emit('connection', false)),
     ];
@@ -173,6 +182,10 @@ export class RemoteHost extends Emitter {
     try { const r = await net.request({ t: 'act', matchId: this.matchId, cmd: { ...cmd, id } }, 'act.result', 8000); return r.res; } catch (e) { return { ok: false, msg: e.message }; }
   }
   surrender() { net.send({ t: 'act', matchId: this.matchId, cmd: { t: 'surrender' } }); }
+  // The server relays to the other players; the sender sees their own message at once.
+  chat(channel, text) { net.send({ t: 'match.chat', matchId: this.matchId, channel, text }); this.emit('chat', { from: this.me, channel, text, at: Date.now() }); }
+  ping(p) { net.send({ t: 'match.ping', matchId: this.matchId, kind: p.kind, x: p.x, y: p.y }); this.emit('ping', { kind: p.kind, x: p.x, y: p.y, from: this.me, at: Date.now() }); }
+  emote(id) { net.send({ t: 'match.emote', matchId: this.matchId, emote: id }); this.emit('emote', { from: this.me, emote: id, at: Date.now() }); }
   save() {}
   clearSave() {}
 }

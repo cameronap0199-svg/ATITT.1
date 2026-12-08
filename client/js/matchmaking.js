@@ -122,12 +122,14 @@ async function matchFound(format) {
   router.go('battle', { setup });
 }
 
+// A computer opponent's public Player Card: its chosen affiliation, nothing invented.
+export function aiCard(profile) { const a = (profile && profile.affiliation) || {}; return { featured: a.identity || null, faction: a.faction || null, showcase: [] }; }
 // Build a local match against adaptive computer opponents (GDD 20).
 export function buildAiSetup({ mode, format, deckId, practice = null }) {
   const A = store.acct();
   const deck = store.getDeck(deckId) || store.activeDeck();
   const seed = randomSeed();
-  const me = { name: A.name, deck: deckToList(deck.cards), avatar: A.equipped.portrait, title: A.equipped.title, banner: A.equipped.banner, frame: A.equipped.frame, accountId: A.id, local: true };
+  const me = { name: A.name, deck: deckToList(deck.cards), avatar: A.equipped.portrait, title: A.equipped.title, banner: A.equipped.banner, frame: A.equipped.frame, accountId: A.id, local: true, card: store.publicCard() };
   let pick;
   if (practice) {
     const skill = PRACTICE_DIFFICULTY[practice.difficulty] ?? 0.5;
@@ -138,7 +140,7 @@ export function buildAiSetup({ mode, format, deckId, practice = null }) {
   }
   const others = pick.opponents.map((o) => ({
     name: o.profile.name, deck: deckToList(o.practiceDeck ? practiceDeck(o.practiceDeck) : opponentDeck(o)), ai: { skill: o.skill, persona: o.persona, seed: o.deckSeed },
-    avatar: o.profile.portrait, title: o.teammate ? 'Teammate' : 'Computer-controlled', banner: null, frame: null, profile: o.profile, teammate: !!o.teammate,
+    avatar: o.profile.portrait, title: o.teammate ? 'Teammate' : 'Computer-controlled', banner: null, frame: null, profile: o.profile, teammate: !!o.teammate, card: aiCard(o.profile),
   }));
   // Seat order: [me, foe, mate/foe, foe]; teams in 2v2 are seats 0&2 vs 1&3.
   let players;

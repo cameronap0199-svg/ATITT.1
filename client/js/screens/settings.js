@@ -8,6 +8,7 @@ import * as net from '../net.js';
 import * as S from '../social.js';
 import { renderTopbar, applyGuide } from '../shell.js';
 import { sfx } from '../sfx.js';
+import * as K from '../keys.js';
 
 const pctOpts = { min: 0, max: 1, step: 0.05, fmt: (v) => Math.round(v * 100) + '%' };
 const GROUPS = [
@@ -21,6 +22,8 @@ const GROUPS = [
     { k: 'confirmMove', label: 'Confirm movement', desc: 'Ask before a selected Identity moves.', type: 'toggle' },
     { k: 'damagePreview', label: 'Combat outcome preview', desc: 'Show expected damage before attacking, using only information you are entitled to know.', type: 'toggle' },
     { k: 'responseTimer', label: 'Show response timers', desc: 'Display the countdown during response windows.', type: 'toggle' },
+    { k: 'nextIdentity', label: 'Select the next Identity after finishing one', desc: 'After you finish an activation, the next Identity that can still act is selected (never activated).', type: 'toggle' },
+    { k: 'eventFollow', label: 'Follow off-screen events', desc: 'Move the camera to significant events elsewhere on the battlefield. Never while you are selecting, targeting or reading a window.', type: 'toggle' },
     { k: 'aiSpeed', label: 'Computer opponent pace', desc: 'How quickly computer-controlled turns are shown. Their decisions are unchanged.', type: 'select', num: true, opts: [[0.6, 'Relaxed'], [1, 'Normal'], [1.6, 'Brisk'], [2.5, 'Fast']] },
   ] },
   { id: 'interface', title: 'Interface', icon: '🖼️', rows: [
@@ -28,6 +31,8 @@ const GROUPS = [
     { k: 'compactHand', label: 'Compact hand', desc: 'Smaller cards in your hand during matches.', type: 'toggle' },
     { k: 'showLogTimes', label: 'Times in the match log', desc: 'Prefix each event-log line with the time it happened.', type: 'toggle' },
     { k: 'cardTilt', label: 'Card tilt on hover', desc: 'A gentle 3D tilt when the pointer moves over a card.', type: 'toggle' },
+    { k: 'minimap', label: 'Minimap', desc: 'Lane ownership, Structures, Identities, recent combat and pings in a corner of the battlefield.', type: 'toggle' },
+    { k: 'eventChips', label: 'Active Events in the top bar', desc: 'Lasting Events in play and the rounds they have left, under the phase track.', type: 'toggle' },
   ] },
   { id: 'graphics', title: 'Graphics', icon: '✨', rows: [
     { k: 'ambientBg', label: 'Animated menu background', desc: 'Falling leaves, fireflies or snow behind the menus (themes are Menu background cosmetics).', type: 'toggle' },
@@ -65,10 +70,12 @@ const GROUPS = [
     { k: 'activityVisible', label: 'Share your activity', desc: 'Friends see what you are doing (for example “Building a Deck”).', type: 'toggle' },
     { k: 'listeningStatus', label: 'Share what you are listening to', desc: 'Your activity shows the Radio track or episode.', type: 'toggle' },
     { k: 'humanOnly', label: 'Quick Play: human opponents only', desc: 'Never fill Quick Play with computer opponents (needs a game server).', type: 'toggle' },
+    { k: 'matchChat', label: 'Incoming match chat', desc: 'Messages from other players during online matches. Mute individual players from their Player Card.', type: 'select', opts: [['all', 'Everyone'], ['team', 'Teammates only'], ['off', 'Off']] },
+    { k: 'pings', label: 'Teammates’ pings', desc: 'Show tactical pings from your teammate in 2v2 matches.', type: 'toggle' },
+    { k: 'emotes', label: 'Other players’ emotes', type: 'select', opts: [['all', 'Show'], ['off', 'Hide']] },
     { k: 'autoConnect', label: 'Connect to the game server at startup', type: 'toggle' },
   ], social: true },
 ];
-const KEYS = [['Esc', 'Close the top window, cancel a selection or go Back'], ['Alt+M', 'Radio play / pause'], ['E', 'End turn (battle)'], ['Space', 'Pass a response window'], ['F', 'Fit the battlefield'], ['L', 'Toggle the match log'], ['+ / −', 'Zoom'], ['Arrows', 'Move the camera']];
 
 export default {
   render(ctx) {
@@ -135,9 +142,11 @@ function presets(ctx) {
     el('span.tiny.muted', 'Presets change presentation only: never rules, hidden information or critical warnings.'));
 }
 function keys() {
+  const fixed = [['Esc', 'Close the top window, cancel a selection or go Back'], ['Alt+M', 'Radio play / pause']];
   return el('div', { style: { marginTop: '8px' } }, el('div.small', { style: { fontWeight: 700, marginBottom: '4px' } }, 'Keyboard shortcuts'),
-    el('table.list-table', KEYS.map(([k, d]) => el('tr', { style: { cursor: 'default' } }, el('td', { style: { width: '90px' } }, el('span.kbd', k)), el('td.small', d)))),
-    el('p.tiny.muted', 'Remapping shortcuts is planned.'));
+    el('table.list-table',
+      fixed.map(([k, d]) => el('tr', { style: { cursor: 'default' } }, el('td', { style: { width: '110px' } }, el('span.kbd', k)), el('td.small', d))),
+      K.KEY_ACTIONS.map((a) => el('tr', { style: { cursor: 'default' } }, el('td', { style: { width: '110px' } }, K.keysFor(a.id).map((k, i) => [i ? ' ' : null, el('span.kbd', K.keyName(k))])), el('td.small', `${a.label} `, el('span.tiny.muted', `· ${a.group}`))))));
 }
 function social(ctx) {
   const set = store.settings().social;
