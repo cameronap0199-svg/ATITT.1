@@ -2,7 +2,7 @@
 // rules engine's own queries, so every highlight and disabled reason comes from the
 // same authoritative rules. Selection → highlights → one click acts. Responses and
 // retaliation are prompted with timers; illegal attempts explain themselves.
-import { el, emoji, fmt, toast, modal, confirmBox, floatText, $, clear, append, hasModal, closeAllModals, download } from '../ui.js';
+import { el, emoji, fmt, toast, modal, confirmBox, floatText, $, clear, append, hasModal, closeAllModals, download, esc } from '../ui.js';
 import * as store from '../store.js';
 import * as C from '../../../shared/constants.js';
 import * as PG from '../../../shared/progression.js';
@@ -15,6 +15,9 @@ import { cardEl, inspectCard, statRow } from '../cardView.js';
 import { portraitIcon, frameColor } from '../art.js';
 import { BoardView } from './render.js';
 import { LocalHost, RemoteHost, savedMatch, dropSavedMatch } from './host.js';
+import { LocalReplayHost, RemoteReplayHost } from './replayHost.js';
+import * as archive from '../archive.js';
+import { HIGHLIGHTS } from '../../../shared/engine.js';
 import { recordRecent } from '../social.js';
 import { Tutor } from './tutorial.js';
 import { LessonCoach, lessonStateFor } from './lessons.js';
@@ -44,8 +47,9 @@ export default {
     const root = el('div.battle');
     let host;
     try {
-      if (params.remote) host = new RemoteHost(params.remote);
-      else if (params.resume) { const m = savedMatch(); if (!m) throw new Error('There is no saved match to resume.'); host = new LocalHost(m.setup); host.resumeState = m.state; }
+      if (params.replay) host = params.replay.matchId ? new RemoteReplayHost(params.replay) : new LocalReplayHost(params.replay);
+      else if (params.remote) host = new RemoteHost(params.remote);
+      else if (params.resume) { const m = savedMatch(); if (!m) throw new Error('There is no saved match to resume.'); host = new LocalHost(m.setup); host.resumeState = m.state; host.resumeExtra = { rec: m.rec || null, chron: m.chron || null }; }
       else if (params.tutorialResume) { const t = store.acct().tutorial; if (!t || !t.checkpoint) throw new Error('There is no saved introduction to resume.'); host = new LocalHost(t.checkpoint.setup); host.resumeState = t.checkpoint.state; }
       else if (params.setup) host = new LocalHost(params.setup);
       else throw new Error('No match was set up.');
@@ -70,6 +74,7 @@ class Battle {
     this.me = host.me;
     this.spectator = host.spectator;
     this.setup = host.setup;
+    this.replay = !!host.replay; // watching a finished match (GDD 2.4)
     this.sel = null;          // current selection / targeting state
     this.inspect = null;      // ref shown in the side panel
     this.discard = new Set();
@@ -128,12 +133,14 @@ class Battle {
     this.mapToggle = el('button.tab-btn', { 'aria-label': 'Minimap', 'data-tip': K.tip('Show or hide the minimap', 'minimap'), onclick: () => this.toggleMinimap() }, '🗺️');
     this.mapbox = el('div.b-mapbox', el('div.b-tabs', this.tabBtns, this.mapToggle), this.minimap.cv);
     this.left = el('div.b-left', this.coach, this.drawer, this.mapbox);
+    this.replayBar = el('div.b-replay', { role: 'toolbar', 'aria-label': 'Replay controls', hidden: !this.replay });
+    if (this.replay) { r.classList.add('replay'); this.bottom.append(this.replayBar); }
     r.append(this.canvas, this.top, this.prompt, this.notice, this.left, this.side, this.tools, this.bottom, this.bubbles);
     this.applyMinimap();
     this.keys = (e) => this.onKey(e);
     document.addEventListener('keydown', this.keys);
     // Settings → General → confirm before closing the page during a match.
-    this.unload = (e) => { if (!this.finished && !this.spectator && store.settings().general.confirmQuit) { e.preventDefault(); e.returnValue = ''; } };
+    this.unload = (e) => { if (!this.finished && !this.spectator && !this.replay && store.settings().general.confirmQuit) { e.preventDefault(); e.returnValue = ''; } };
     addEventListener('beforeunload', this.unload);
     this.tick = setInterval(() => this.renderTimer(), 250);
     // The players strip can wrap (4 participants, narrow windows): panels below it follow its height.
@@ -160,6 +167,15 @@ class Battle {
     this.offs.push(H.on('chatFail', (msg) => this.sysLine(`Not sent: ${msg}`)));
     // AI pacing: wait for animations, then a readable pause (Settings → Gameplay → AI speed).
     H.pace = async () => { await this.view.idle(); const sp = this.spectator ? this.speed : (this.S.gameplay.aiSpeed || 1); await new Promise((r) => setTimeout(r, 420 / sp)); };
+    if (this.replay) {
+      // Replays: one recorded action at a time, at the chosen speed.
+      H.pace = async () => { await this.view.idle(); await new Promise((r) => setTimeout(r, 520 / this.speed)); };
+      this.offs.push(H.on('replay', () => this.renderReplay()));
+      this.offs.push(H.on('replayError', (msg) => this.replayError(msg)));
+      this.renderReplay();
+      H.start(this.ctx.params.replay.step || 0).then(() => { if (this.ctx.params.replay.autoplay && !this.dead && H.ready) H.play(); });
+      return;
+    }
     if (this.setup.tutorial) { this.tutor = new Tutor(this); }
     // A standalone lesson: its scenario replaces the opening and its partner follows a script.
     if (this.setup.lesson) { this.lesson = new LessonCoach(this, this.setup.lesson); H.script = lessonById(this.setup.lesson).partner(); H.resumeState = lessonStateFor(this.setup); }
@@ -207,7 +223,7 @@ class Battle {
     radio.matchEnded && radio.matchEnded();
   }
   async leaveGuard() {
-    if (this.finished || this.host.isOver() || this.spectator || this.setup.lesson) return true;
+    if (this.replay || this.finished || this.host.isOver() || this.spectator || this.setup.lesson) return true;
     if (this.setup.tutorial) {
       const v = await modal({ title: 'Leave the introduction?', body: el('p', 'Your progress is saved at the start of your current turn; you can resume from Play.'), actions: [{ label: 'Stay', value: false, cls: 'ghost' }, { label: 'Leave and resume later', value: true, cls: 'gold' }] });
       return !!v;
@@ -245,7 +261,7 @@ class Battle {
   // Out of the match while others play on (Free-for-All, or 2v2 with a teammate left):
   // keep watching, or let the remaining computer players finish without animation.
   checkOut() {
-    if (this.spectator || this.me == null || this.finished || this.outAsked || !this.V || this.V.s.over) return;
+    if (this.replay || this.spectator || this.me == null || this.finished || this.outAsked || !this.V || this.V.s.over) return;
     const P = this.V.s.players[this.me];
     if (!P || P.alive) return;
     const mate = this.V.s.players.find((Q) => Q.idx !== this.me && Q.team === P.team && Q.alive);
@@ -280,7 +296,7 @@ class Battle {
   noteDiscoveries(evs) {
     // Codex discovery (GDD 9.12): public reveals in eligible play only. Practice (lessons
     // included) and watching computer matches never count; the introduction does.
-    if (['practice', 'spectate'].includes(this.setup.mode)) return;
+    if (['practice', 'spectate', 'replay'].includes(this.setup.mode)) return;
     const ids = [];
     for (const e of evs) {
       if (!REVEAL.has(e.t) || !e.cardId) continue;
@@ -534,8 +550,8 @@ class Battle {
     }));
     const who = s.over ? 'Match over' : `${s.active === this.me ? 'Your turn' : s.players[s.active].name + '’s turn'} · Round ${s.round} · Turn ${s.turn}`;
     this.timerEl = el('span.b-timer');
-    append(clear(this.top), [el('div.b-players', players), el('div.b-center', el('div.b-turn', who, this.setup.lesson ? el('span.pill.tear.small', '📘 Lesson') : this.setup.mode === 'practice' ? el('span.pill.small', '🧪 Practice') : null, this.setup.tutorial ? el('span.pill.tear.small', '🎓 Introduction') : null, this.spectator ? el('span.pill.small', '👁 Spectating') : null, this.timerEl), phases, eventChips(this)),
-      this.spectator ? el('div.row.small', 'Speed', [0.5, 1, 2, 4].map((x) => el('button.btn.tiny' + (this.speed === x ? '.gold' : '.ghost'), { onclick: () => { this.speed = x; this.view.speed = x; this.renderTop(); } }, x + '×')), el('button.btn.tiny.ghost', { onclick: () => { this.host.paused = !this.host.paused; this.renderTop(); } }, this.host.paused ? '▶' : '⏸')) : null]);
+    append(clear(this.top), [el('div.b-players', players), el('div.b-center', el('div.b-turn', who, this.setup.lesson ? el('span.pill.tear.small', '📘 Lesson') : this.setup.mode === 'practice' ? el('span.pill.small', '🧪 Practice') : null, this.setup.tutorial ? el('span.pill.tear.small', '🎓 Introduction') : null, this.replay ? el('span.pill.tear.small', '🎬 Replay') : this.spectator ? el('span.pill.small', '👁 Spectating') : null, this.timerEl), phases, eventChips(this)),
+      this.spectator && !this.replay ? el('div.row.small', 'Speed', [0.5, 1, 2, 4].map((x) => el('button.btn.tiny' + (this.speed === x ? '.gold' : '.ghost'), { onclick: () => { this.speed = x; this.view.speed = x; this.renderTop(); } }, x + '×')), el('button.btn.tiny.ghost', { onclick: () => { this.host.paused = !this.host.paused; this.renderTop(); } }, this.host.paused ? '▶' : '⏸')) : null]);
     this.renderTimer();
   }
   renderTimer() {
@@ -598,10 +614,12 @@ class Battle {
       if (s.stack.length > 1) line(el('span.small.muted', 'Pending, newest first: ' + [...s.stack].reverse().map((it) => this.stackText(it)).join(' ← ')));
       return;
     }
-    if (dec && dec.p !== p) {
+    if (dec && (dec.p !== p || this.replay)) {
       const P = s.players[dec.p];
       const what = dec.kind === 'response' ? 'is deciding whether to respond' : dec.kind === 'retaliate' ? 'is deciding whether to retaliate' : 'is taking their turn';
-      line(el('span.loading.inline', el('span.ring')), ` ${P.name} ${what}…`);
+      // A replay narrates whose decision it is; there is nobody to wait for.
+      if (this.replay) line(el('span', '🎬 '), el('b', P.name), ` ${what}.`);
+      else line(el('span.loading.inline', el('span.ring')), ` ${P.name} ${what}…`);
       if (s.stack.length) line(el('span.small.muted', 'Pending: ' + [...s.stack].reverse().map((it) => this.stackText(it)).join(' ← ')));
       return;
     }
@@ -638,7 +656,7 @@ class Battle {
   }
   renderHand() {
     const V = this.V, box = clear(this.handBox);
-    if (this.spectator) { box.appendChild(el('div.small.muted.center', 'Spectating: hands and decks are hidden.')); return; }
+    if (this.spectator) { box.appendChild(el('div.small.muted.center', this.replay ? 'Public view: hands and decks are hidden.' : 'Spectating: hands and decks are hidden.')); return; }
     const P = V.s.players[this.me];
     if (!P) return;
     const dec = this.host.myDecision();
@@ -666,7 +684,7 @@ class Battle {
   renderActions() {
     const V = this.V, s = V.s;
     const box = clear(this.actions);
-    if (this.spectator || s.over) return;
+    if (this.spectator || this.replay || s.over) return;
     const turn = this.myTurn();
     const cur = C.PHASES.indexOf(s.phase);
     const next = C.PHASES[cur + 1];
@@ -757,6 +775,11 @@ class Battle {
   // ---------------------------------------------------------------------------
   onKey(e) {
     if (hasModal() || (e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName))) return;
+    if (this.replay) {
+      const H = this.host;
+      const r = { replayToggle: () => H.toggle(), replayNext: () => H.next(), replayPrev: () => H.prev(), replayNextRound: () => H.nextRound(), replayPrevRound: () => H.prevRound(), replayRestart: () => H.restart() };
+      for (const [id, f] of Object.entries(r)) if (K.matches(e, id)) { e.preventDefault(); if (H.ready) f(); return; }
+    }
     const a = K.actionFor(e);
     if (!a) return;
     const pan = (dx, dy) => { const d = 3 * (this.S.controls.panSpeed || 1); this.view.cam.x += dx * d; this.view.cam.y += dy * d; this.view.clampCam(); this.view.dirty = true; };
@@ -796,20 +819,21 @@ class Battle {
   async menu() {
     this.closePop();
     const v = await modal({ title: 'Match menu', body: el('div.col', { style: { gap: '6px' } },
-      el('p.small.muted', `${C.FORMATS[this.V.s.format].long} · ${this.setup.mode === 'quick' ? 'Quick Play' : this.setup.mode === 'competitive' ? 'Competitive' : this.setup.mode === 'practice' ? 'Practice' : this.setup.mode === 'spectate' ? 'Spectating' : this.setup.tutorial ? 'Introduction' : 'Custom Game'} · rules ${C.RULES_VERSION}`),
+      el('p.small.muted', `${C.FORMATS[this.V.s.format].long} · ${this.replay ? 'Replay' : this.setup.mode === 'quick' ? 'Quick Play' : this.setup.mode === 'competitive' ? 'Competitive' : this.setup.mode === 'practice' ? 'Practice' : this.setup.mode === 'spectate' ? 'Spectating' : this.setup.tutorial ? 'Introduction' : 'Custom Game'} · rules ${C.RULES_VERSION}`),
       el('p.small', 'Participants: ', this.V.s.players.map((P) => `${P.name}${P.ai ? ' (computer-controlled)' : ''}`).join(', ')),
       this.setup.lesson ? el('p.tiny.muted', 'A standalone lesson: it grants nothing and can be restarted or left at any time.') : null,
-      !this.spectator && !this.setup.tutorial && !this.setup.lesson ? el('p.tiny.muted', this.setup.mode === 'competitive' ? 'Surrendering counts as a defeat and changes your rating like any loss.' : this.setup.eligible ? 'Surrendering counts as a defeat; progress from the match is still recorded.' : 'Surrendering ends the match as a defeat. This match does not affect progression.') : null),
+      !this.spectator && !this.replay && !this.setup.tutorial && !this.setup.lesson ? el('p.tiny.muted', this.setup.mode === 'competitive' ? 'Surrendering counts as a defeat and changes your rating like any loss.' : this.setup.eligible ? 'Surrendering counts as a defeat; progress from the match is still recorded.' : 'Surrendering ends the match as a defeat. This match does not affect progression.') : null),
     actions: [
       { label: 'Resume', value: null, cls: 'ghost' },
       { label: '🎯 Activity', value: 'activity' },
       { label: '📘 Rules reference', value: 'rules' },
       { label: 'Settings', value: 'settings' },
       { label: 'Report a problem', value: 'problem', cls: 'ghost' },
-      ...(this.spectator ? [{ label: 'Stop watching', value: 'leave', cls: 'red' }] : this.setup.lesson ? [{ label: '↺ Restart lesson', value: 'restart' }, { label: 'Leave lesson', value: 'leave-lesson', cls: 'red' }] : this.setup.tutorial ? [{ label: 'Skip Introduction', value: 'skip', cls: 'ghost' }, { label: 'Leave (resume later)', value: 'leave' }] : [{ label: 'Leave', value: 'leave' }, { label: 'Surrender', value: 'surrender', cls: 'red' }]),
+      ...(this.replay ? [{ label: 'Exit replay', value: 'exit-replay', cls: 'red' }] : this.spectator ? [{ label: 'Stop watching', value: 'leave', cls: 'red' }] : this.setup.lesson ? [{ label: '↺ Restart lesson', value: 'restart' }, { label: 'Leave lesson', value: 'leave-lesson', cls: 'red' }] : this.setup.tutorial ? [{ label: 'Skip Introduction', value: 'skip', cls: 'ghost' }, { label: 'Leave (resume later)', value: 'leave' }] : [{ label: 'Leave', value: 'leave' }, { label: 'Surrender', value: 'surrender', cls: 'red' }]),
     ] });
     if (v === 'surrender') { if (await confirmBox('Surrender this match? It counts as a defeat.', { yes: 'Surrender', danger: true, title: 'Surrender' })) { this.host.surrender(); } }
     if (v === 'leave') { if (this.spectator) { this.finished = true; router.back({ force: true }); } else router.back(); }
+    if (v === 'exit-replay') this.exitReplay();
     if (v === 'rules') this.openUtil('reference', null, true);
     if (v === 'activity') this.openUtil('activity', null, true);
     if (v === 'problem') this.reportProblem();
@@ -1056,6 +1080,70 @@ class Battle {
   // ---------------------------------------------------------------------------
   // Match end → progression → Results (GDD 6.9 / 13)
   // ---------------------------------------------------------------------------
+  async archiveMatch(out, remoteSummary) {
+    const s = this.V.s, H = this.host, st = this.setup;
+    const pub = (x = {}) => { const o = {}; for (const [k, v] of Object.entries(x)) if (k !== 'contrib' && k !== 'f') o[k] = v; return o; };
+    const at = (P) => out.players.find((q) => q.idx === P.idx) || {};
+    const report = {
+      v: 1, mode: st.mode, format: s.format, seat: this.me, rules: C.RULES_VERSION,
+      eligible: !!(H.local ? st.eligible : remoteSummary && remoteSummary.eligible),
+      result: out.result || s.result || null, won: !!out.won, draw: !!out.draw, noContest: !!out.noContest, placement: out.placement || null,
+      rounds: s.round, turns: s.turn, duration: out.duration,
+      players: s.players.map((P) => ({ idx: P.idx, name: P.name, ai: !!P.ai, team: P.team, side: P.side, avatar: P.avatar || null, alive: P.alive, place: at(P).place || P.place || null, playing: !!at(P).playing, stats: pub(s.stats[P.idx]) })),
+      deckName: (H.local ? st.deckName : remoteSummary && remoteSummary.deckName) || 'Deck',
+      deckList: (H.local ? st.players && st.players[this.me] && st.players[this.me].deck : remoteSummary && remoteSummary.deckList) || null,
+      log: H.chron || [],
+    };
+    const meta = { id: out.archiveId, at: Date.now(), mode: st.mode, format: s.format, seat: this.me, saved: false, remote: H.local ? null : { matchId: H.matchId } };
+    await archive.save(meta, report, H.local && H.recording ? H.recording() : null);
+  }
+  // ---------------------------------------------------------------------------
+  // Replay controls (GDD 2.4): play and pause, previous and next action or round, restart,
+  // speed, a scrubber marked with the match's highlights, the perspective and the way out.
+  renderReplay() {
+    const H = this.host, bar = this.replayBar;
+    if (!bar || this.dead) return;
+    if (H.error) return;
+    if (!H.ready) { append(clear(bar), [el('div.small.muted.rp-wait', '⏳ Rebuilding the match for its replay…')]); return; }
+    const len = H.length, info = H.info(H.step);
+    const btn = (icon, label, key, fn, cls = '') => el('button.icon-btn' + cls, { 'aria-label': label, 'data-tip': K.tip(label, key), onclick: () => fn() }, icon);
+    const where = (st) => (st.over ? 'Match over' : `Round ${st.round} · Turn ${st.turn}`);
+    const pos = el('span.small.rp-pos', `${where({ ...info, over: H.step >= len && this.V && this.V.s.over })} · ${H.step}/${len}`);
+    const scrub = el('input.rp-scrub', { type: 'range', min: 0, max: len, step: 1, value: H.step, 'aria-label': 'Replay position', 'aria-valuetext': where(info),
+      oninput: (e) => { pos.textContent = `${where(H.info(+e.target.value))} · ${e.target.value}/${len}`; },
+      onchange: (e) => H.jump(+e.target.value) });
+    const marks = el('div.rp-marks', { 'aria-hidden': 'true' }, H.marks.map((m) => el('button.rp-mark.hl-' + m.hl, { tabindex: -1, style: { left: `${len ? (m.step / len) * 100 : 0}%` }, 'data-tip': `<b>${HIGHLIGHTS[m.hl] || 'Highlight'}</b> · round ${m.round}<br>${esc(m.text)}`, onclick: () => H.moment(m.step) })));
+    const jump = el('select.field.small.rp-jump', { 'aria-label': 'Jump to a highlight', onchange: (e) => { if (e.target.value !== '') H.moment(+e.target.value); } },
+      el('option', { value: '' }, `⭐ Highlights (${H.marks.length})`),
+      H.marks.map((m) => el('option', { value: m.step }, `R${m.round} · ${HIGHLIGHTS[m.hl] || ''}: ${m.text.length > 60 ? m.text.slice(0, 58) + '…' : m.text}`)));
+    const rp = this.ctx.params.replay || {};
+    const persp = rp.mine != null ? el('select.field.small', { 'aria-label': 'Perspective', 'data-tip': 'Whose view to watch from. Opposing hands and every deck stay hidden.', onchange: (e) => this.replayPerspective(e.target.value === 'seat' ? rp.mine : null) },
+      el('option', { value: 'public', selected: this.me == null }, '👁 Public view'),
+      el('option', { value: 'seat', selected: this.me != null }, '🙂 Your view (your hand)')) : null;
+    append(clear(bar), [
+      el('div.row.nowrap.rp-row',
+        btn('⏮', 'Restart', 'replayRestart', () => H.restart()),
+        btn('⏪', 'Previous round', 'replayPrevRound', () => H.prevRound()),
+        btn('◀', 'Previous action', 'replayPrev', () => H.prev()),
+        btn(H.playing ? '⏸' : '▶', H.playing ? 'Pause' : 'Play', 'replayToggle', () => H.toggle(), '.rp-play'),
+        btn('▶|', 'Next action', 'replayNext', () => H.next()),
+        btn('⏩', 'Next round', 'replayNextRound', () => H.nextRound()),
+        pos, el('span.grow'),
+        el('div.row.nowrap.rp-speed', { role: 'group', 'aria-label': 'Replay speed' }, [0.5, 1, 2, 4].map((x) => el('button.btn.tiny' + (this.speed === x ? '.gold' : '.ghost'), { 'aria-pressed': this.speed === x, onclick: () => { this.speed = x; this.view.speed = x; this.renderReplay(); } }, x + '×'))),
+        el('button.btn.small', { onclick: () => this.exitReplay() }, '✕ Exit')),
+      el('div.row.nowrap.rp-row', el('div.rp-track', marks, scrub), jump, persp),
+    ]);
+  }
+  replayPerspective(seat) {
+    const rp = this.ctx.params.replay || {};
+    router.go('battle', { replay: { ...rp, seat, step: this.host.step } }, { replace: true, force: true });
+  }
+  replayError(msg) {
+    if (this.dead) return;
+    this.replayBar.hidden = false;
+    append(clear(this.replayBar), [el('div.row.rp-row', el('span.small.bad', '⚠️ ', msg), el('span.grow'), el('button.btn.small.gold', { onclick: () => this.exitReplay() }, '← Back to the report'))]);
+  }
+  exitReplay() { this.finished = true; this.host.pause && this.host.pause(); router.back({ force: true }); }
   async onOver(result, remoteSummary) {
     if (this.finished) return;
     this.finished = true;
@@ -1067,8 +1155,10 @@ class Battle {
     if (st.lesson) { if (this.lesson) this.lesson.over(result); return; }
     const A = store.acct();
     const H = this.host;
-    const duration = Math.round((Date.now() - (st.startedAt || Date.now())) / 1000);
+    // A server match is timed by the server; an offline one from when it started here.
+    const duration = (remoteSummary && remoteSummary.duration) || Math.round((Date.now() - (st.startedAt || Date.now())) / 1000);
     const V = this.V;
+    const localId = `local-${st.seed}-${st.startedAt || 0}`;
     const out = { mode: st.mode, format: V.s.format, result, players: V.s.players.map((P) => ({ name: P.name, ai: !!P.ai, team: P.team, place: P.place, alive: P.alive, idx: P.idx, avatar: P.avatar })), me: this.me, discoveries: [...this.found], rounds: V.s.round, turns: V.s.turn, duration, tutorial: !!st.tutorial, spectate: this.spectator };
     if (result && result.partial) {
       // Left after going out: places for those already out follow the order of elimination.
@@ -1084,7 +1174,7 @@ class Battle {
         out.lines = ['🎓 Introduction complete: the match reached its end.', 'Every menu is now open to you.'];
         out.conclusion = 'match'; out.witnesses = st.witnesses || [];
       } else if (H.local) {
-        const meta = { id: `local-${st.seed}`, mode: st.mode, eligible: !!st.eligible, deckName: st.deckName, deckList: st.players[this.me].deck, deckSize: st.players[this.me].deck.length, duration, opponents: V.s.players.filter((P) => P.idx !== this.me).map((P) => ({ name: P.name, ai: !!P.ai })), band: st.band, aiSkill: st.aiSkill };
+        const meta = { id: localId, replay: H.rec ? 'local' : null, mode: st.mode, eligible: !!st.eligible, deckName: st.deckName, deckList: st.players[this.me].deck, deckSize: st.players[this.me].deck.length, duration, opponents: V.s.players.filter((P) => P.idx !== this.me).map((P) => ({ name: P.name, ai: !!P.ai })), band: st.band, aiSkill: st.aiSkill };
         const sum = PG.summarizeMatch(H.full(), this.me, meta);
         const res = store.mutate((a) => {
           const r = PG.applyMatch(a, sum);
@@ -1110,6 +1200,12 @@ class Battle {
         });
         out.lines = res.lines; out.cardLines = res.cardLines; out.xp = res.xp; out.eligible = remoteSummary.eligible; out.ratingDelta = res.ratingDelta; out.rating = res.rating;
       }
+    }
+    // The Match Report (GDD 2.4): every participant's public statistics, the complete log and,
+    // offline, the replay recording, kept on this device.
+    if (!st.tutorial && !this.spectator && this.me != null) {
+      out.archiveId = H.local ? localId : (remoteSummary && remoteSummary.id) || H.matchId;
+      try { await this.archiveMatch(out, remoteSummary); } catch (e) { console.warn('Match archive:', e); }
     }
     dropSavedMatch();
     sfx(out.won ? 'victory' : out.spectate ? 'confirm' : 'loss');

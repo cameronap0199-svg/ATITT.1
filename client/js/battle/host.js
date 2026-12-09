@@ -4,16 +4,24 @@
 // sends commands and receives its authorised view and events, GDD 18.1 / 18.17).
 import { createMatch, Game, viewFor, redactEvents } from '../../../shared/engine.js';
 import { aiCommand } from '../../../shared/ai.js';
+import { recordGame, sealRecording } from '../../../shared/replay.js';
 import * as C from '../../../shared/constants.js';
 import * as net from '../net.js';
 
 const SAVE_KEY = 'atitt.match.v1';
 const TIMER_SCALE = { standard: 1, relaxed: 2, off: 0 };
 
-class Emitter {
+export class Emitter {
   constructor() { this.subs = new Map(); }
   on(t, f) { if (!this.subs.has(t)) this.subs.set(t, new Set()); this.subs.get(t).add(f); return () => this.subs.get(t).delete(f); }
   emit(t, ...a) { for (const f of [...(this.subs.get(t) || [])]) try { f(...a); } catch (e) { console.error(e); } }
+}
+// The complete event log for the Match Report: the state keeps only its last 400 lines, so
+// each host collects every line as it appears (GDD 2.4).
+// Each line notes the replay step it appeared at (how many recorded commands came before).
+function noteLog(host, log, step = null) {
+  const last = host.chron.length ? host.chron[host.chron.length - 1].n : 0;
+  for (const e of log || []) if (e.n > last) host.chron.push(step == null ? e : { ...e, step });
 }
 
 export class LocalHost extends Emitter {
@@ -29,14 +37,24 @@ export class LocalHost extends Emitter {
     this.deadline = null;
     this.paused = false;
     this.local = true;
+    this.chron = [];
+    this.rec = null;
   }
   start(savedState = null) {
     const S = this.setup;
-    const state = savedState || createMatch({
+    const extra = this.resumeExtra || {};
+    const args = savedState ? null : {
       seed: S.seed, format: S.format, rules: S.rules || { fixedSeats: true },
       players: S.players.map((p) => ({ name: p.name, deck: p.deck, ai: p.ai || null, avatar: p.avatar, title: p.title, banner: p.banner, frame: p.frame, accountId: p.accountId || null, card: p.card || null })),
-    });
+    };
+    const state = savedState || createMatch(JSON.parse(JSON.stringify(args)));
     this.G = new Game(state);
+    // Offline matches are recorded for their replay; a resumed match continues its recording
+    // (or, saved before recordings existed, starts one where it resumed). The introduction,
+    // lessons and watched computer matches are not recorded.
+    if (!S.tutorial && !S.lesson && !this.script && !this.spectator) this.rec = recordGame(this.G, { start: args, rec: extra.rec || null });
+    this.chron = Array.isArray(extra.chron) ? extra.chron : [];
+    noteLog(this, this.G.s.log, this.rec ? this.rec.cmds.length : null);
     this.startedAt = savedState && S.startedAt ? S.startedAt : Date.now();
     S.startedAt = this.startedAt;
     if (!this.script) try { this.worker = new Worker(new URL('./aiWorker.js', import.meta.url), { type: 'module' }); this.worker.onmessage = (e) => { const w = this.waiting.get(e.data.id); if (w) { this.waiting.delete(e.data.id); w(e.data.cmd); } }; this.worker.onerror = () => { this.worker = null; }; } catch { this.worker = null; }
@@ -62,6 +80,7 @@ export class LocalHost extends Emitter {
   }
   surrender() { if (this.spectator) return; this.G.act(this.me, { t: 'surrender' }); this.flush(); this.pump(); }
   flush() {
+    noteLog(this, this.G.s.log, this.rec ? this.rec.cmds.length : null);
     const evs = this.G.takeEvents();
     if (!evs.length) return;
     this.emit('events', redactEvents(evs, this.me, this.spectator), this.view());
@@ -131,7 +150,17 @@ export class LocalHost extends Emitter {
   ping(p) { this.emit('ping', { kind: p.kind, x: p.x, y: p.y, from: this.me, at: Date.now() }); }
   emote(id) { this.emit('emote', { from: this.me, emote: id, at: Date.now() }); }
   // Save at each turn so an interrupted offline match can be resumed from the Main Menu.
-  save() { if (this.saver) { this.saver(JSON.parse(JSON.stringify({ setup: this.setup, state: this.G.s }))); return; } if (this.setup.noSave || this.spectator || this.setup.tutorial) return; try { localStorage.setItem(SAVE_KEY, JSON.stringify({ setup: this.setup, state: this.G.s, at: Date.now() })); } catch { /* storage full */ } }
+  save() {
+    if (this.saver) { this.saver(JSON.parse(JSON.stringify({ setup: this.setup, state: this.G.s }))); return; }
+    if (this.setup.noSave || this.spectator || this.setup.tutorial) return;
+    const base = { setup: this.setup, state: this.G.s, at: Date.now() };
+    // The recording and log go with the save; if storage is short, the match itself comes first.
+    try { localStorage.setItem(SAVE_KEY, JSON.stringify({ ...base, rec: this.rec, chron: this.chron })); } catch {
+      try { localStorage.setItem(SAVE_KEY, JSON.stringify(base)); } catch { /* storage full */ }
+    }
+  }
+  // The finished (or left) match's recording, sealed with the state it must reproduce.
+  recording() { return this.rec ? sealRecording(this.rec, this.G) : null; }
   clearSave() { try { localStorage.removeItem(SAVE_KEY); } catch { /* ignore */ } }
 }
 export function savedMatch() { try { const m = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); return m && m.state && !m.state.over ? m : null; } catch { return null; } }
@@ -151,6 +180,7 @@ export class RemoteHost extends Emitter {
     this.deadline = null;
     this.pace = async () => {};
     this.V = null;
+    this.chron = [];
   }
   start() {
     this.offs = [
@@ -169,6 +199,7 @@ export class RemoteHost extends Emitter {
   }
   apply(m) {
     this.V = m.view;
+    noteLog(this, m.view.log, m.step);
     this.G = new Game(m.view);
     this.deadline = m.deadline ? { kind: m.deadline.kind, at: Date.now() + m.deadline.ms, total: m.deadline.total } : null;
   }

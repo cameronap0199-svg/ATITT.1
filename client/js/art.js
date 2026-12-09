@@ -131,7 +131,19 @@ export function cardBack(id = 'back-knotwood') {
   return svg;
 }
 
-export function bannerCss(id) { const u = unlockable(id); return (u && u.css) || 'linear-gradient(120deg,#1d1530,#3a2350 55%,#7b3f5e)'; }
+// Menu backgrounds preview as the colours of the theme they switch the menus to.
+const MENU_BG_CSS = {
+  canopy: 'linear-gradient(180deg,#0f2418,#1d1530)',
+  fireflies: 'radial-gradient(circle at 30% 40%,#f6d98b55,transparent 20%),radial-gradient(circle at 70% 60%,#f6d98b44,transparent 18%),#0b1a14',
+  tear: 'radial-gradient(circle at 60% 30%,#c86bff,#2a0d45 45%,#05020a)',
+  snow: 'linear-gradient(180deg,#1e2a36,#c9d6df)',
+  knotwood: 'radial-gradient(ellipse at 50% 100%,#f6d68c66,transparent 55%),linear-gradient(180deg,#08140c,#11291a 55%,#1c1a0c)',
+};
+export function bannerCss(id) {
+  const u = unlockable(id);
+  if (u && u.kind === 'menuBg' && MENU_BG_CSS[u.theme]) return MENU_BG_CSS[u.theme];
+  return (u && u.css) || 'linear-gradient(120deg,#1d1530,#3a2350 55%,#7b3f5e)';
+}
 export function frameColor(id) { const u = unlockable(id); return (u && u.css) || '#6b4a2b'; }
 export function portraitIcon(id) { const u = unlockable(id); if (u && u.icon) return u.icon; return id && !/^[\w-]+$/.test(id) ? id : '🌰'; } // computer profiles carry an emoji portrait
 export function titleName(id) { const u = unlockable(id); return (u && u.name) || 'Wanderer'; }

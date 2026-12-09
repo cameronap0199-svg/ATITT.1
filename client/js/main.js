@@ -26,10 +26,11 @@ import friends from './screens/friends.js';
 import settings from './screens/settings.js';
 import battle from './battle/screen.js';
 import results from './screens/results.js';
+import report from './screens/report.js';
 import rules from './screens/rules.js';
 import * as help from './help.js';
 
-const SCREENS = { title, home, play, lobby, decks, builder, shop, codex, radio: radioScreen, profile, mailbox, friends, settings, battle, results, rules };
+const SCREENS = { title, home, play, lobby, decks, builder, shop, codex, radio: radioScreen, profile, mailbox, friends, settings, battle, results, report, rules };
 
 function boot() {
   store.loadAll();

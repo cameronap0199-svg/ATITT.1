@@ -345,7 +345,9 @@ If it was your turn, play passes to the next player. Battlefield-wide Events tha
 
 - **In the game:** this document is the rules reference in every match (press K, or open it from the match menu). It opens at the section for what you are looking at, and it says whether its rules version matches the build. Outside matches it is the Rules page (Custom Game → Practice → Rules, or the ? button), where each section a lesson covers links to that short Practice lesson.
 - **Codex discovery:** cards revealed in Quick Play, Competitive, Custom Games and the introduction are recorded in the Codex. Practice, lessons and watching computer matches are not.
+- **Replays follow the rules version.** A replay is the match rebuilt from its recorded commands, so it can only be shown by a build with the same rules version and card content. After an update changes either, older replays say so instead of showing a different match; their reports and Round Logs stay readable.
+- **Replays show no more than you could see.** Your own view shows your hand at each moment; the public view shows no hands. Opposing hands and every deck are never shown, during the match or afterwards.
 
 - **Onboarding order:** GDD 19.1 step 2 says to highlight the Shop, while step 3 claims the starter deck from the Mailbox. The build follows Appendix A.1.2: Mailbox → Decks → Play.
 - **Provisional numbers:** all card stats, the stat framework, prices and rewards are the design document's provisional values. Change them in `shared/constants.js`, `shared/cards/` and `shared/progression.js`.
-- **Not built yet:** the competitive rating and reward policy for draws and no-contests, the Card Editor, and replays. The design document leaves them for later.
+- **Not built yet:** the competitive rating and reward policy for draws and no-contests, and the Card Editor. The design document leaves them for later.

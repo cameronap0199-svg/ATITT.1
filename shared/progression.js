@@ -561,6 +561,12 @@ export function awardMeter(acct, now = Date.now()) {
   const val = (k) => (k in col ? col[k] : k in extra ? extra[k] : acct.counters[k] || 0);
   return (a) => (a.counter === 'versatile' ? Math.min(val('wins_1v1'), val('wins_2v2'), val('wins_ffa4')) : val(a.counter));
 }
+// A tier's display name: the track's own names (mastery), roman numerals, or nothing for a
+// single-tier Award (tier counts from 1).
+export function awardTierName(a, tier) {
+  if (a.tierNames) return a.tierNames[Math.max(0, Math.min(tier, a.tierNames.length) - 1)];
+  return a.tiers.length > 1 ? roman(tier) : '';
+}
 // The requirement text for a tier (index from 0).
 export function awardDesc(a, i = 0) {
   const k = Math.max(0, Math.min(i, a.tiers.length - 1));
@@ -582,7 +588,7 @@ export function checkAwards(acct, now = Date.now(), ctx = {}) {
       const reward = { ...a.reward };
       for (const u of UNLOCKABLES) if (u.source.type === 'award' && u.source.award === a.id && u.source.tier === st.tier) reward.unlocks = [...(reward.unlocks || []), u.id];
       earned.push({ id: a.id, name: a.name, tier: st.tier, of: a.tiers.length });
-      const tierName = a.tierNames ? ` — ${a.tierNames[st.tier - 1]}` : a.tiers.length > 1 ? ' ' + roman(st.tier) : '';
+      const tierName = a.tierNames ? ` — ${awardTierName(a, st.tier)}` : a.tiers.length > 1 ? ' ' + roman(st.tier) : '';
       mail(acct, { from: 'Awards', subject: `Award earned: ${a.name}${tierName}`, body: awardDesc(a, st.tier - 1), rewards: [reward], now });
     }
     acct.awards[a.id] = st;

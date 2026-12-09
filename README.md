@@ -50,6 +50,16 @@ Progress is saved in the browser (local storage). To move it to another browser,
   - Player Cards: select a portrait for level, featured Identity, faction, showcased Awards and ratings, with Add Friend, Mute, Block and Report.
 - **Keeping track:** hover a changed stat to see each modifier behind it. Combat, captures and defeats off-screen raise a notice with a Jump button, and the camera can follow them instead (Settings → Gameplay).
 - **Saving and leaving:** a match in progress is saved; resume or abandon it from Home. If you're knocked out of a 2v2 or Free-for-All, you can keep watching or skip to the result.
+- **Match Reports:** the end screen offers Play Again, the Match Report and the Main Menu. Reports also open from Profile → History. Each one has three tabs:
+  - **Results:** every participant's statistics side by side.
+  - **Decks & Cards:** your list at match time, which opens in the Deck Builder, and the cards each player played.
+  - **Timeline:** highlights (start, territory, Structures, major Events, eliminations and the conclusion) and the full Round Log by round, with category filters and search.
+- **Replays:** watch a finished match again from the report, or from any highlight.
+  - Controls: play and pause, previous and next action or round, restart, four speeds, and a scrubber marked with the highlights.
+  - Choose your own view (with your hand) or the public view. Opposing hands and every deck stay hidden.
+  - Offline matches are rebuilt on your device from their recording. Online matches are rebuilt by the server that ran them, which sends only what your chosen view may see, and only to the match's own players.
+  - Logs and replays expire separately. History keeps your newest 150 matches, full reports for the newest 60 and offline replays for the newest 15. Online replays stay on the server for about a day.
+  - Bookmark a match (☆ on its report or in History) to keep its report and replay longer: up to 100 bookmarked matches on your device, and a week on the server.
 
 ### Ways to play
 
@@ -97,8 +107,13 @@ Each card has stats, abilities written in a shared effect language, flavour text
   - It checks legality and warns about opening risk.
   - It shows sample opening hands and can fill a deck for you.
 - **Codex:** every card, with its stats, lore, level and mastery.
-- **Progression:** player levels, daily, weekly and seasonal quests, 56 Awards, Faction mastery tracks and a Mailbox for rewards.
-- **74 unlockables:** 20 portraits, 10 banners, 7 card backs, 8 frames, 14 titles, 5 battlefields, 4 menu backgrounds and 6 emotes.
+- **Progression:** player levels, daily, weekly and seasonal quests, Faction mastery tracks and a Mailbox for rewards.
+- **92 Awards** (232 tiers) in six categories: Career, Gameplay, Competitive, Collection, Special and Mastery.
+  - Profile → Awards shows your earned count, completion by category, recent unlocks and the Awards you are nearest to.
+  - Filter by category, status or reward, or search.
+  - Select an Award for each tier's exact requirement, your progress, its reward, the date you earned it and a link to the match that earned it.
+  - Two Awards stay secret until earned. Awards from events that have ended, or are not available yet, don't count against completion.
+- **96 unlockables:** 20 portraits, 12 banners, 7 card backs, 17 frames, 24 titles, 5 battlefields, 5 menu backgrounds and 6 emotes.
 - **Currency:** Glimmer is earned by playing; Tearstones are the scarce premium currency. Nothing here costs real money.
 - **Recycling:** extra copies can be recycled for Glimmer. Copies of Gold rarity or higher are protected (favorited) when you get them.
 
@@ -162,6 +177,15 @@ Every match key below can be changed in Settings → Controls.
 | Arrow keys or W A S D | Move the camera |
 | Alt+M | Play or pause the Radio |
 
+While watching a replay:
+
+| Key | Action |
+|-----|--------|
+| Space | Play or pause |
+| , / . | Previous / next action |
+| [ / ] | Previous / next round |
+| Home | Restart |
+
 The mouse does everything else:
 - Select a card or Identity to see what it can do.
 - Click a highlighted tile or target to act.
@@ -180,11 +204,13 @@ npm start
 | `AI_FILL_SECONDS` | 20 | Seconds in the queue before computer opponents may complete a match (only for players who allowed it) |
 | `ACCEPT_SECONDS` | 15 | Time to accept a found match |
 | `AI_DELAY_MS` | 650 | Pause between computer actions, so people can follow them |
+| `REPLAY_HOURS` | 24 | Hours a finished match's replay is kept; bookmarking it extends that to 7 days |
+| `REPLAY_MAX` | 300 | The most replays held at once; the oldest go first |
 | `QUIET` | unset | Set it to silence the server log |
 
 `npm run dev` restarts the server whenever its files change. `GET /health` reports how many players are online and how many matches, lobbies and queued players there are.
 
-The server only serves `index.html`, `favicon.svg`, `client/` and `shared/`. It supports byte ranges, so recorded audio can seek.
+The server only serves `index.html`, `favicon.svg`, `client/`, `shared/` and `docs/RULES.md`. It supports byte ranges, so recorded audio can seek.
 
 ## Tests and tools
 
@@ -290,8 +316,8 @@ Files you add under `client/` (for example `client/img/` or `client/audio/`) are
 
 ## Known limitations
 
-- **The server keeps everything in memory.** Restarting it clears accounts, friendships, lobbies and matches in progress. Accounts and collections live in each player's browser. The server checks that a deck is legal, but it can't check that the player owns the cards. Matches themselves are always simulated on the server.
-- **Not built yet:** voice chat, parties, replays, the internal Card Editor, and real purchases. Settings marks where voice chat will go.
+- **The server keeps everything in memory.** Restarting it clears accounts, friendships, lobbies, matches in progress and the replays of online matches. Accounts and collections live in each player's browser. The server checks that a deck is legal, but it can't check that the player owns the cards. Matches themselves are always simulated on the server.
+- **Not built yet:** voice chat, parties, the internal Card Editor, and real purchases. Settings marks where voice chat will go.
 - **Spoken Radio** depends on the voices the browser and operating system provide. When there is no voice, the transcript advances on a timer instead.
 - **Onboarding order:** GDD 19.1 step 2 says to highlight the Shop, but step 3 claims the starter deck from the Mailbox. The build follows Appendix A.1.2 (Mailbox → Decks → Play).
 - **The starter deck** follows the GDD's starter template, which fails to place both a Zone and a Structure by the end of your second turn in about 17% of openings. The deck builder shows this warning for it, as the rules allow; no deck ratios are enforced.

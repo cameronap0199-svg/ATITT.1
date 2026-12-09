@@ -28,6 +28,13 @@ export const KEY_ACTIONS = [
   { id: 'panDown', group: 'Camera', label: 'Move the camera down', key: 'arrowdown', alt: ['s'] },
   { id: 'panLeft', group: 'Camera', label: 'Move the camera left', key: 'arrowleft', alt: ['a'] },
   { id: 'panRight', group: 'Camera', label: 'Move the camera right', key: 'arrowright', alt: ['d'] },
+  // Replays only (GDD 2.4): these keys mean nothing during a live match.
+  { id: 'replayToggle', group: 'Replay', label: 'Play or pause the replay', key: ' ' },
+  { id: 'replayPrev', group: 'Replay', label: 'Previous action', key: ',' },
+  { id: 'replayNext', group: 'Replay', label: 'Next action', key: '.' },
+  { id: 'replayPrevRound', group: 'Replay', label: 'Previous round', key: '[' },
+  { id: 'replayNextRound', group: 'Replay', label: 'Next round', key: ']' },
+  { id: 'replayRestart', group: 'Replay', label: 'Restart the replay', key: 'home' },
 ];
 // Keys that are never offered for binding: they belong to the browser or to navigation.
 export const RESERVED = new Set(['escape', 'tab', 'f5', 'f11', 'f12', 'meta', 'control', 'alt', 'shift', 'capslock', 'contextmenu']);
@@ -67,6 +74,8 @@ export const label = (id) => keyName(keyFor(id));
 export const tip = (text, id) => `${text} <span class=kbd>${label(id).replace(/[<>&]/g, '')}</span>`;
 // Another action already using this key, if any.
 export function conflict(id, k) {
-  for (const a of KEY_ACTIONS) if (a.id !== id && keyFor(a.id) === k) return a;
+  const ctx = (g) => (g === 'Replay' ? 'replay' : 'match');
+  const mine = ctx((BY_ID[id] || {}).group);
+  for (const a of KEY_ACTIONS) if (a.id !== id && ctx(a.group) === mine && keyFor(a.id) === k) return a;
   return null;
 }

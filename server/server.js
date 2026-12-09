@@ -7,7 +7,9 @@
 //     disclosed computer-controlled fill for players who allow it;
 //   - Custom Game lobbies (GDD 6.4): public, friends-only or invite-only, joined by code;
 //   - presence, friend requests, direct messages, match invitations and reports (GDD 05);
-//   - in-match text chat, team pings and emotes, relayed but never stored (GDD 17.18).
+//   - in-match text chat, team pings and emotes, relayed but never stored (GDD 17.18);
+//   - replays of finished matches (GDD 2.4), rebuilt here from each match's recording and
+//     shown to its own players only, one authorised view at a time.
 //
 // Everything is held in memory. Restarting the server ends running matches; friends lists
 // live on each player's device and simply reconnect. Offline play never needs this server.
@@ -26,6 +28,7 @@ import { aiCommand } from '../shared/ai.js';
 import { makeProfile } from '../shared/opponents.js';
 import { makeRng, randomSeed } from '../shared/rng.js';
 import { summarizeMatch } from '../shared/progression.js';
+import { recordGame, sealRecording, Replay, replayView, replayEvents, replayInfo } from '../shared/replay.js';
 import * as C from '../shared/constants.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -39,6 +42,9 @@ export const CFG = {
   dropForfeit: 120 * 1000,                           // untimed matches: a seat gone this long concedes
   reconnectGrace: 10 * 60 * 1000,                    // a disconnected player's identity is kept this long
   finishedKeep: 5 * 60 * 1000,                       // finished matches stay available for late reconnects
+  replayKeep: +(process.env.REPLAY_HOURS ?? 24) * 3600 * 1000, // replays of finished matches, in memory
+  replayBookmarked: 7 * 24 * 3600 * 1000,            // ...longer while one of its players has bookmarked it
+  replayMax: +(process.env.REPLAY_MAX ?? 300),       // at most this many replays are held at once
   quiet: !!process.env.QUIET,
 };
 const log = (...a) => { if (!CFG.quiet) console.log(...a); };
@@ -445,8 +451,8 @@ const HANDLERS = {
     const S = M.seats[seat];
     S.left = false;
     if (S.dropTimer) { clearTimeout(S.dropTimer); S.dropTimer = null; }
-    if (M.over) send(c, { t: 'match.events', matchId: M.id, events: [], view: viewFor(M.G.s, seat, false), deadline: null, summary: summaryFor(M, seat) });
-    else send(c, { t: 'match.state', matchId: M.id, view: viewFor(M.G.s, seat, false), deadline: deadlineFor(M) });
+    if (M.over) send(c, { t: 'match.events', matchId: M.id, events: [], view: viewFor(M.G.s, seat, false), step: M.rec.cmds.length, deadline: null, summary: summaryFor(M, seat) });
+    else send(c, { t: 'match.state', matchId: M.id, view: viewFor(M.G.s, seat, false), step: M.rec.cmds.length, deadline: deadlineFor(M) });
   },
   'match.leave'(c, m) {
     const M = typeof m.matchId === 'string' ? matches.get(m.matchId) : null;
@@ -678,7 +684,7 @@ function startLobby(L) {
 const matches = new Map();
 const TIMER_SCALE = { standard: 1, relaxed: 2, off: 0 };
 function humanSeat(c, deck, deckName, rating) {
-  return { kind: 'human', cid: c.id, name: c.profile.name, avatar: c.profile.avatar, title: c.profile.title, banner: c.profile.banner, frame: c.profile.frame, card: c.profile.card || null, code: c.code, deck, deckName, rating };
+  return { kind: 'human', cid: c.id, acct: c.accountId || null, name: c.profile.name, avatar: c.profile.avatar, title: c.profile.title, banner: c.profile.banner, frame: c.profile.frame, card: c.profile.card || null, code: c.code, deck, deckName, rating };
 }
 function aiSeat(rand, used, skill, persona, preset = null) {
   const p = preset || aiSlot(rand, used, skill, persona);
@@ -688,11 +694,14 @@ function aiSeat(rand, used, skill, persona, preset = null) {
 }
 function startMatch({ mode, format, eligible, seats, rules, timers, lobby = null }) {
   const id = 'm-' + rid(8);
-  const state = createMatch({
+  const start = {
     seed: randomSeed(), format, rules: { fixedSeats: true, ...rules },
     players: seats.map((S) => ({ name: S.name, deck: S.deck, ai: S.ai || null, avatar: S.avatar, title: S.title, banner: S.banner || null, frame: S.frame || null, code: S.code || null, card: S.card || null })),
-  });
+  };
+  const state = createMatch(JSON.parse(JSON.stringify(start)));
   const M = { id, mode, format, eligible, G: new Game(state), seats, startedAt: Date.now(), timerScale: TIMER_SCALE[timers] ?? 1, deadline: null, timer: null, aiTimer: null, aiFails: 0, outSent: new Set(), over: false };
+  // Every command the engine is handed is recorded, so the match can be replayed (GDD 2.4).
+  M.rec = recordGame(M.G, { start });
   M.G.takeEvents();
   matches.set(id, M);
   seats.forEach((S, seat) => { if (S.kind === 'human') send(clients.get(S.cid), { t: 'match.start', matchId: id, seat, mode, format, eligible, lobby }); });
@@ -747,7 +756,7 @@ function runAi(M) {
 function summaryFor(M, seat) {
   const S = M.seats[seat];
   const meta = {
-    id: M.id, mode: M.mode, eligible: M.eligible, deckName: S.deckName, deckList: S.deck, deckSize: S.deck.length,
+    id: M.id, mode: M.mode, eligible: M.eligible, deckName: S.deckName, deckList: S.deck, deckSize: S.deck.length, replay: 'server',
     duration: Math.round(((M.finishedAt || Date.now()) - M.startedAt) / 1000),
     opponents: M.seats.filter((_, j) => j !== seat).map((o) => ({ name: o.name, ai: o.kind === 'ai' })),
   };
@@ -766,7 +775,7 @@ function flush(M) {
   if (over && !M.over) { M.over = true; M.finishedAt = Date.now(); clearTimeout(M.timer); clearTimeout(M.aiTimer); M.aiTimer = null; M.deadline = null; }
   M.seats.forEach((S, seat) => {
     if (S.kind !== 'human') return;
-    const msg = { t: 'match.events', matchId: M.id, events: redactEvents(evs, seat, false), view: viewFor(M.G.s, seat, false), deadline: deadlineFor(M) };
+    const msg = { t: 'match.events', matchId: M.id, events: redactEvents(evs, seat, false), view: viewFor(M.G.s, seat, false), step: M.rec.cmds.length, deadline: deadlineFor(M) };
     if (over) msg.summary = summaryFor(M, seat);
     send(clients.get(S.cid), msg);
   });
@@ -774,6 +783,7 @@ function flush(M) {
     const r = M.G.s.result || {};
     log(`[server] match ${M.id} over: ${r.noContest ? 'no contest' : r.draw ? 'draw' : (r.winners || []).map((i) => M.seats[i].name).join(' & ')}`);
     for (const S of M.seats) if (S.dropTimer) clearTimeout(S.dropTimer);
+    keepReplay(M);
     setTimeout(() => matches.delete(M.id), CFG.finishedKeep).unref();
     return;
   }
@@ -792,6 +802,7 @@ function nobodyNeedsTheRest(M) {
   return M.seats.every((S, seat) => S.kind !== 'human' || (M.outSent.has(seat) && (S.left || !clients.get(S.cid) || !clients.get(S.cid).ws)));
 }
 function closeMatch(M, why) {
+  if (!M.over) keepReplay(M); // every player already has a result: the replay runs up to here
   M.over = true;
   clearTimeout(M.timer); clearTimeout(M.aiTimer);
   for (const S of M.seats) if (S.dropTimer) clearTimeout(S.dropTimer);
@@ -813,10 +824,79 @@ function dropped(M, seat) {
 }
 
 // ---------------------------------------------------------------------------
+// Replays (GDD 2.4). A finished match keeps its recording here for CFG.replayKeep (longer
+// while one of its players has it bookmarked). Only that match's own players may open it,
+// and each step is sent as their own authorised view: their hand, never anyone else's, and
+// no deck; or, if they ask, the public view with no hands at all.
+// ---------------------------------------------------------------------------
+const replays = new Map(); // match id -> { rec, seats, until, keep: Set of seats, rp }
+function keepReplay(M) {
+  if (!M.rec || replays.has(M.id) || !M.rec.cmds.length) return;
+  sealRecording(M.rec, M.G);
+  const now = Date.now();
+  replays.set(M.id, { id: M.id, rec: M.rec, format: M.format, mode: M.mode, at: now, until: now + CFG.replayKeep, keep: new Set(), rp: null, seats: M.seats.map((S) => ({ kind: S.kind, cid: S.cid || null, acct: S.acct || null })) });
+  while (replays.size > CFG.replayMax) {
+    const old = [...replays.values()].sort((a, b) => (a.keep.size > 0) - (b.keep.size > 0) || a.at - b.at)[0];
+    replays.delete(old.id);
+  }
+}
+// The seat a connection played in that match: the same connection, or the same account.
+function replaySeat(R, c) {
+  return R.seats.findIndex((S) => S.kind === 'human' && ((S.cid && S.cid === c.id) || (S.acct && c.accountId && S.acct === c.accountId)));
+}
+function openReplay(c, m, reply) {
+  const R = typeof m.matchId === 'string' ? replays.get(m.matchId) : null;
+  if (!R) {
+    const live = typeof m.matchId === 'string' ? matches.get(m.matchId) : null;
+    reply({ ok: false, msg: live && !live.over ? 'This match is still being played: its replay is available once it ends.' : 'This replay is no longer kept on the server.' });
+    return null;
+  }
+  const seat = replaySeat(R, c);
+  if (seat < 0) { reply({ ok: false, msg: 'Only the players of a match can watch its replay.' }); return null; }
+  if (!R.rp) R.rp = new Replay(R.rec).index();
+  if (R.rp.error) { reply({ ok: false, msg: R.rp.error }); return null; }
+  return { R, seat };
+}
+Object.assign(HANDLERS, {
+  'replay.open'(c, m) {
+    const reply = (x) => send(c, { t: 'replay.info', q: m.q, matchId: m.matchId, ...x });
+    const got = openReplay(c, m, reply);
+    if (!got) return;
+    const info = replayInfo(got.R.rp);
+    reply({ ok: true, seat: got.seat, format: got.R.format, mode: got.R.mode, steps: info.steps, log: info.log, until: got.R.until });
+  },
+  'replay.at'(c, m) {
+    const reply = (x) => send(c, { t: 'replay.view', q: m.q, matchId: m.matchId, ...x });
+    const got = openReplay(c, m, reply);
+    if (!got) return;
+    const { R, seat } = got;
+    const step = Math.max(0, Math.min(R.rp.length, Number.isInteger(m.step) ? m.step : 0));
+    const pub = m.view === 'public';
+    // Each viewer keeps a cursor, so playing forward costs one command per step.
+    let cur = c.replayCur && c.replayCur.id === R.id ? c.replayCur : null;
+    const events = [];
+    if (cur && step >= cur.step && step - cur.step <= 80) { while (cur.step < step) events.push(...R.rp.advance(cur.G, cur.step++)); }
+    else cur = c.replayCur = { id: R.id, G: R.rp.gameAt(step), step };
+    reply({ ok: true, step, view: replayView(cur.G, seat, pub), events: replayEvents(events, seat, pub) });
+  },
+  // Bookmarking a match on a device keeps its server replay longer.
+  'replay.keep'(c, m) {
+    const R = typeof m.matchId === 'string' ? replays.get(m.matchId) : null;
+    if (!R) return;
+    const seat = replaySeat(R, c);
+    if (seat < 0) return;
+    if (m.keep) R.keep.add(seat); else R.keep.delete(seat);
+    R.until = R.at + (R.keep.size ? CFG.replayBookmarked : CFG.replayKeep);
+  },
+});
+
+// ---------------------------------------------------------------------------
 // Upkeep
 // ---------------------------------------------------------------------------
 function sweep() {
   const now = Date.now();
+  for (const R of [...replays.values()]) if (R.until < now) replays.delete(R.id);
+  for (const c of clients.values()) if (c.replayCur && !replays.has(c.replayCur.id)) c.replayCur = null;
   for (const c of [...clients.values()]) {
     if (c.ws || now - c.last < CFG.reconnectGrace) continue;
     if ([...matches.values()].some((M) => !M.over && M.seats.some((S) => S.cid === c.id))) continue;

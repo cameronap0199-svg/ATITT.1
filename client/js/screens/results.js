@@ -103,7 +103,7 @@ export default {
     const actions = el('div.row', { style: { justifyContent: 'center', marginTop: '6px' } },
       found.length ? el('button.btn.tear', { onclick: () => go('codex', { tab: 'cards', highlight: found }) }, '📖 View in Codex') : null,
       again,
-      !R.tutorial && !R.spectate ? el('button.btn.ghost', { onclick: () => go('profile', { tab: 'history' }) }, '🗂 Match history') : null,
+      R.archiveId ? el('button.btn', { 'data-act': 'match-report', onclick: () => go('report', { id: R.archiveId }) }, '📜 Match Report') : !R.tutorial && !R.spectate ? el('button.btn.ghost', { onclick: () => go('profile', { tab: 'history' }) }, '🗂 Match history') : null,
       el('button.btn.gold', { 'data-act': 'main-menu', onclick: () => go('home', {}, { replace: true }) }, R.tutorial ? 'Continue to the Main Menu' : 'Main Menu'));
 
     return el('div.results',

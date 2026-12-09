@@ -339,3 +339,68 @@ test('beginner matchmaking: new players meet each other first, then anyone after
     for (const p of [a, b, c, d]) p.close();
   } finally { CFG.newcomerFor = keep; }
 });
+
+test('replays: only the match\'s own players may open them, one authorised view per step', async () => {
+  const a = await player('Replayer', 'KW-200091', 'acct-replayer');
+  a.send({ t: 'lobby.create', name: 'Replay lobby', format: '1v1', visibility: 'invite', rules: { first: 'host', timers: 'off' }, slots: [{ kind: 'me' }, { kind: 'ai', skill: 0.4 }] });
+  await a.wait('lobby');
+  a.send({ t: 'lobby.ready', ready: true, deck: DECK, deckName: 'Starter' });
+  await a.wait((m) => m.t === 'lobby' && m.lobby.canStart);
+  a.send({ t: 'lobby.start' });
+  const st = await a.wait('match.start');
+  a.send({ t: 'match.resume', matchId: st.matchId });
+  const s0 = await a.wait('match.state');
+  assert.equal(typeof s0.step, 'number', 'views carry the replay step');
+  // Still running: no replay yet.
+  a.send({ t: 'replay.open', matchId: st.matchId, q: 1 });
+  assert.match((await a.wait((m) => m.t === 'replay.info' && m.q === 1)).msg, /still being played/);
+  a.send({ t: 'act', matchId: st.matchId, cmd: { t: 'endTurn', id: 'r1' } });
+  await a.wait('act.result');
+  // The computer's turn can open response windows for us (timers are off): pass them until our turn.
+  for (let k = 0; ; k++) {
+    const m = await a.wait((x) => x.t === 'match.events', 15000);
+    if (m.view.active === 0 && m.view.turn >= 3) break;
+    if (m.view.pending && m.view.pending.p === 0) a.send({ t: 'act', matchId: st.matchId, cmd: { t: 'retaliate', yes: false, id: 'rp' + k } });
+    else if (m.view.prio && m.view.prio.p === 0) a.send({ t: 'act', matchId: st.matchId, cmd: { t: 'pass', id: 'rp' + k } });
+  }
+  a.send({ t: 'act', matchId: st.matchId, cmd: { t: 'surrender', id: 'r2' } });
+  await a.wait((m) => m.t === 'match.events' && m.view.over);
+  a.send({ t: 'replay.open', matchId: st.matchId, q: 2 });
+  const info = await a.wait((m) => m.t === 'replay.info' && m.q === 2);
+  assert.equal(info.ok, true, info.msg);
+  assert.equal(info.seat, 0);
+  assert.ok(info.steps.length >= 3);
+  assert.ok(info.log.some((e) => e.hl === 'start') && info.log.some((e) => e.hl === 'over'));
+  assert.ok(info.log.every((e) => Number.isInteger(e.step)));
+  // My view: my hand, never theirs, never a deck.
+  a.send({ t: 'replay.at', matchId: st.matchId, step: 0, view: 'seat', q: 3 });
+  const v0 = await a.wait((m) => m.t === 'replay.view' && m.q === 3);
+  assert.ok(v0.view.players[0].hand.every((iid) => v0.view.inst[iid]));
+  assert.ok(v0.view.players[1].hand.every((h) => h === null));
+  assert.ok(v0.view.players.every((P) => P.deck.every((x) => x === null)));
+  a.send({ t: 'replay.at', matchId: st.matchId, step: 2, view: 'seat', q: 4 });
+  const v2 = await a.wait((m) => m.t === 'replay.view' && m.q === 4);
+  assert.equal(v2.step, 2);
+  assert.ok(Array.isArray(v2.events), 'stepping forward sends that step\'s events');
+  a.send({ t: 'replay.at', matchId: st.matchId, step: info.steps.length - 1, view: 'public', q: 5 });
+  const vEnd = await a.wait((m) => m.t === 'replay.view' && m.q === 5);
+  assert.ok(vEnd.view.over);
+  assert.ok(vEnd.view.players.every((P) => P.hand.every((h) => h === null)), 'the public view shows no hand');
+  // Somebody else may not watch it; the same account on a new connection may.
+  const other = await player('Snoop', 'KW-200092', 'acct-snoop');
+  other.send({ t: 'replay.open', matchId: st.matchId, q: 6 });
+  assert.match((await other.wait((m) => m.t === 'replay.info' && m.q === 6)).msg, /Only the players/);
+  other.send({ t: 'replay.at', matchId: st.matchId, step: 0, q: 7 });
+  assert.equal((await other.wait((m) => m.t === 'replay.view' && m.q === 7)).ok, false);
+  a.close();
+  const again = await player('Replayer', 'KW-200091', 'acct-replayer');
+  again.send({ t: 'replay.open', matchId: st.matchId, q: 8 });
+  const back = await again.wait((m) => m.t === 'replay.info' && m.q === 8);
+  assert.equal(back.ok, true);
+  again.send({ t: 'replay.keep', matchId: st.matchId, keep: true });
+  again.send({ t: 'replay.open', matchId: st.matchId, q: 9 });
+  assert.ok((await again.wait((m) => m.t === 'replay.info' && m.q === 9)).until > back.until, 'a bookmark keeps it longer');
+  again.send({ t: 'replay.open', matchId: 'm-nothing', q: 10 });
+  assert.match((await again.wait((m) => m.t === 'replay.info' && m.q === 10)).msg, /no longer kept/);
+  again.close(); other.close();
+});

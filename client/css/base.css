@@ -58,6 +58,7 @@ a { color: var(--gold); }
 body.theme-mire #bg { background: radial-gradient(ellipse at 50% 0%, rgba(111, 227, 255, .18), transparent 50%), linear-gradient(180deg, #08130f, #0f2a22 60%, #0a1410); }
 body.theme-tear #bg { background: radial-gradient(ellipse at 60% 10%, rgba(200, 107, 255, .35), transparent 50%), linear-gradient(180deg, #0a0614, #1a0f2e 60%, #07040d); }
 body.theme-snow #bg { background: radial-gradient(ellipse at 50% 0%, rgba(255, 255, 255, .18), transparent 50%), linear-gradient(180deg, #121a24, #22303f 60%, #0e141c); }
+body.theme-knotwood #bg { background: radial-gradient(ellipse at 50% 105%, rgba(246, 200, 110, .28), transparent 50%), radial-gradient(ellipse at 15% 0%, rgba(120, 200, 120, .16), transparent 45%), radial-gradient(ellipse at 85% 10%, rgba(180, 140, 255, .12), transparent 40%), linear-gradient(180deg, #08140c 0%, #11291a 50%, #1c1a0c 100%); }
 body.theme-ember #bg { background: radial-gradient(ellipse at 40% 100%, rgba(255, 140, 60, .25), transparent 55%), linear-gradient(180deg, #120b08, #2a160d 60%, #0d0806); }
 #topbar { position: fixed; left: 0; right: 0; top: 0; height: var(--top-h); z-index: 20; }
 #app { position: fixed; left: 0; right: 0; top: 0; bottom: var(--dock-h); z-index: 2; overflow: hidden; outline: none; }

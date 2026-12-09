@@ -116,6 +116,8 @@ export function startBackground() {
     const W = cv.width, H = cv.height, d = devicePixelRatio;
     if (t === 'snow') return { x: Math.random() * W, y: -10, vx: (Math.random() - 0.5) * 12 * d, vy: (18 + Math.random() * 30) * d, r: (1 + Math.random() * 2.5) * d, a: 0.5 + Math.random() * 0.5, c: '255,255,255' };
     if (t === 'tear') return { x: Math.random() * W, y: H + 10, vx: (Math.random() - 0.5) * 8 * d, vy: -(10 + Math.random() * 25) * d, r: (0.8 + Math.random() * 2) * d, a: 0.3 + Math.random() * 0.6, c: Math.random() < 0.5 ? '200,160,255' : '120,230,255' };
+    // Heart of Knotwood: warm seed-motes rising from the roots, swaying as they go.
+    if (t === 'knotwood') return { x: Math.random() * W, y: H + 10, vx: 0, vy: -(6 + Math.random() * 16) * d, r: (0.9 + Math.random() * 2.2) * d, a: 0.3 + Math.random() * 0.5, c: Math.random() < 0.65 ? '246,214,140' : '160,225,150', sway: Math.random() * 6, sw: (6 + Math.random() * 10) * d };
     if (t === 'canopy') return { x: Math.random() * W, y: -10, vx: (8 + Math.random() * 18) * d, vy: (14 + Math.random() * 20) * d, r: (2 + Math.random() * 3) * d, a: 0.35 + Math.random() * 0.4, c: Math.random() < 0.5 ? '214,160,90' : '160,190,100', leaf: true, rot: Math.random() * 6 };
     return { x: Math.random() * W, y: Math.random() * H, vx: (Math.random() - 0.5) * 14 * d, vy: (Math.random() - 0.5) * 14 * d, r: (1 + Math.random() * 2) * d, a: 0, ph: Math.random() * 6, c: '255,230,140' };
   };
@@ -131,14 +133,16 @@ export function startBackground() {
     g.clearRect(0, 0, cv.width, cv.height);
     if (!s.graphics.ambientBg || document.body.classList.contains('in-battle') || document.hidden) return;
     const target = s.graphics.particles ? (t === 'fireflies' ? 70 : 46) : 0;
-    while (parts.length < target) parts.push(spawn(t));
+    // Rising motes start spread over the screen rather than all at the bottom edge.
+    while (parts.length < target) { const q = spawn(t); if (t === 'knotwood' || t === 'tear') q.y = Math.random() * cv.height; parts.push(q); }
     if (parts.length > target) parts.length = target;
     const motion = document.body.classList.contains('reduced-motion') ? 0.15 : 1;
     for (let i = 0; i < parts.length; i++) {
       const p = parts[i];
       p.x += p.vx * dt * motion; p.y += p.vy * dt * motion;
+      if (p.sway != null) { p.sway += dt * 0.9 * motion; p.x += Math.cos(p.sway) * p.sw * dt * motion; }
       if (p.ph != null) { p.ph += dt * 1.4; p.a = 0.25 + 0.55 * Math.max(0, Math.sin(p.ph)); }
-      if (p.y > cv.height + 20 || p.y < -30 || p.x > cv.width + 30 || p.x < -30) { parts[i] = spawn(t); if (t !== 'fireflies' && t !== 'tear') parts[i].y = -10; continue; }
+      if (p.y > cv.height + 20 || p.y < -30 || p.x > cv.width + 30 || p.x < -30) { parts[i] = spawn(t); if (t !== 'fireflies' && t !== 'tear' && t !== 'knotwood') parts[i].y = -10; continue; }
       g.fillStyle = `rgba(${p.c},${p.a})`;
       if (p.leaf) { g.save(); g.translate(p.x, p.y); g.rotate((p.rot += dt) ); g.beginPath(); g.ellipse(0, 0, p.r * 2, p.r, 0, 0, Math.PI * 2); g.fill(); g.restore(); }
       else { g.beginPath(); g.arc(p.x, p.y, p.r, 0, Math.PI * 2); g.fill(); if (p.ph != null) { g.fillStyle = `rgba(${p.c},${p.a * 0.15})`; g.beginPath(); g.arc(p.x, p.y, p.r * 5, 0, Math.PI * 2); g.fill(); } }

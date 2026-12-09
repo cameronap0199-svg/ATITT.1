@@ -315,3 +315,52 @@
   .rules-side { position: static; max-height: none; }
   .rules-toc { flex-direction: row; flex-wrap: wrap; }
 }
+
+/* Match Report (GDD 2.4) */
+.report { display: flex; flex-direction: column; gap: 12px; max-width: 1100px; margin: 0 auto; }
+.rep-head { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; padding: 14px 16px; border-radius: var(--radius); background: rgba(0, 0, 0, .24); border: 1px solid rgba(255, 255, 255, .07); }
+.rep-icon { font-size: 44px; font-family: var(--emoji); }
+.rep-replay { margin-top: 4px; }
+.rep-body { margin-top: 4px; }
+.table-scroll { overflow-x: auto; }
+.rep-stats { border-collapse: collapse; width: 100%; font-size: 14px; }
+.rep-stats th, .rep-stats td { padding: 6px 10px; text-align: right; border-bottom: 1px solid rgba(255, 255, 255, .06); white-space: nowrap; }
+.rep-stats th:first-child, .rep-stats td:first-child { text-align: left; color: var(--ink-dim); white-space: normal; }
+.rep-stats thead th { color: var(--gold); font-weight: 700; }
+.rep-stats td.best { color: var(--gold); font-weight: 700; }
+.rep-played { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-top: 1px solid rgba(255, 255, 255, .06); }
+.rep-hl { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.rep-hl li { display: flex; gap: 10px; align-items: center; padding: 6px 10px; border-radius: 10px; background: rgba(255, 255, 255, .04); border-left: 3px solid var(--gold); }
+.rep-hl li.hl-elim, .rep-hl li.hl-destroy { border-left-color: var(--bad); }
+.rep-hl li.hl-claim, .rep-hl li.hl-capture, .rep-hl li.hl-build { border-left-color: var(--good); }
+.rep-hl li.hl-event { border-left-color: var(--tear); }
+.rep-hl-icon { font-size: 20px; font-family: var(--emoji); }
+.rep-rounds { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.rep-round { border-radius: 10px; background: rgba(0, 0, 0, .18); }
+.rep-round > summary { cursor: pointer; padding: 7px 10px; list-style-position: inside; }
+.rep-round-hl { margin-left: 8px; font-family: var(--emoji); }
+.rep-lines { display: flex; flex-direction: column; gap: 2px; padding: 0 12px 10px 26px; font-size: 13px; }
+.rep-lines .rep-line-hl { color: var(--gold); }
+.rep-lines .log-turn { margin-top: 6px; font-weight: 700; color: var(--ink-dim); }
+
+/* Awards (GDD 2.5) */
+.warn-text { color: var(--warn); }
+.award { cursor: pointer; transition: background .12s; }
+.award:hover, .award:focus-visible { background: rgba(255, 255, 255, .06); }
+.award.dim { opacity: .62; }
+.tier-dots i.na { background: transparent; border: 1px dashed rgba(255, 255, 255, .25); }
+.aw-summary { display: grid; grid-template-columns: auto auto 1fr; gap: 12px; align-items: stretch; }
+.aw-big { display: flex; flex-direction: column; justify-content: center; padding: 10px 16px; border-radius: 12px; background: rgba(0, 0, 0, .22); }
+.aw-big b { font-size: 26px; color: var(--gold); }
+.aw-big span { font-size: 12px; color: var(--ink-mute); max-width: 180px; }
+.aw-cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 6px; }
+.aw-cat { display: flex; flex-direction: column; gap: 3px; padding: 7px 9px; border-radius: 10px; background: rgba(0, 0, 0, .2); border: 1px solid rgba(255, 255, 255, .07); color: var(--ink); text-align: left; cursor: pointer; font: inherit; font-size: 13px; }
+.aw-cat.on { border-color: var(--gold); }
+.aw-line { display: flex; gap: 8px; align-items: center; width: 100%; padding: 6px 8px; border-radius: 9px; background: rgba(255, 255, 255, .04); border: 0; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.aw-line:hover { background: rgba(255, 255, 255, .08); }
+.aw-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.aw-tiers { margin: 0; padding: 0 0 0 18px; display: flex; flex-direction: column; gap: 10px; }
+.aw-tiers li { padding: 8px 10px; border-radius: 10px; background: rgba(255, 255, 255, .04); }
+.aw-tiers li.done { background: rgba(246, 217, 139, .08); }
+.aw-tiers li.na { opacity: .6; }
+@media (max-width: 900px) { .aw-summary, .aw-two { grid-template-columns: 1fr; } }

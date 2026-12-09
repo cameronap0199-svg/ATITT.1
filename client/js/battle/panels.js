@@ -313,11 +313,11 @@ export function makeActivity(B) {
         const need = a.tiers[Math.min(s.tier, a.tiers.length - 1)];
         const v = meter(a);
         const p = s.tier < a.tiers.length ? pendingFor(B, a.counter) : { n: 0 };
-        return el('div.act-row', el('div.small', el('b', a.name), a.tiers.length > 1 ? ` ${PG.roman(Math.min(s.tier + 1, a.tiers.length))}` : ''),
+        return el('div.act-row', el('div.small', el('b', a.name), a.tiers.length > 1 ? ` ${PG.awardTierName(a, Math.min(s.tier + 1, a.tiers.length))}` : ''),
           s.tier >= a.tiers.length ? el('div.tiny.good-text', '✓ Complete') : [bar(Math.min(v, need), Math.min(p.n, Math.max(0, need - v)), need), el('div.tiny.muted', `${fmt(Math.min(v, need))} / ${fmt(need)}`, p.n ? el('span.pend-text', ` · +${fmt(p.n)} ${p.note}`) : null)]);
       }),
       el('div.roster-group', 'Recent accomplishments'),
-      recent.length ? recent.map((r) => { const a = PG.awardById(r.id); return a ? el('div.small', '🏅 ', el('b', a.name), a.tiers.length > 1 ? ` ${PG.roman(r.tier)}` : '', el('span.tiny.muted', ` · ${timeAgo(r.t)}`)) : null; }) : el('p.tiny.muted', 'Awards you earn appear here. Celebrations wait for the match results.'),
+      recent.length ? recent.map((r) => { const a = PG.awardById(r.id); return a ? el('div.small', '🏅 ', el('b', a.name), a.tiers.length > 1 ? ` ${PG.awardTierName(a, r.tier)}` : '', el('span.tiny.muted', ` · ${timeAgo(r.t)}`)) : null; }) : el('p.tiny.muted', 'Awards you earn appear here. Celebrations wait for the match results.'),
     ]);
   }
   return { el: root, update };
