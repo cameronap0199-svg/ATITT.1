@@ -113,9 +113,11 @@ export const UNLOCKABLES = [
   { id: 'banner-mist', kind: 'banner', name: 'Morning Mist', css: 'linear-gradient(120deg,#1e2a36,#5a7186 60%,#c9d6df)', source: { type: 'shop', price: PRICES.banner } },
   { id: 'banner-brass', kind: 'banner', name: 'Brassworks', css: 'linear-gradient(120deg,#2b1d0e,#8a6326 55%,#e7c46a)', source: { type: 'shop', price: PRICES.banner } },
   { id: 'banner-void', kind: 'banner', name: 'The Tear', css: 'radial-gradient(circle at 70% 50%,#c86bff,#3b0d5c 40%,#08030f)', source: { type: 'award', award: 'GP07', tier: 2 } },
-  { id: 'banner-career', kind: 'banner', name: 'Career', css: 'linear-gradient(120deg,#1a1a1a,#4a3b1a 60%,#d4af37)', source: { type: 'award', award: 'CR03', tier: 3 } },
-  { id: 'banner-traveler', kind: 'banner', name: 'Traveler', css: 'linear-gradient(120deg,#102030,#2f5d73 60%,#9fd3c7)', source: { type: 'award', award: 'GP08', tier: 2 } },
+  { id: 'banner-career', kind: 'banner', name: 'Career', css: 'linear-gradient(120deg,#1a1a1a,#4a3b1a 60%,#d4af37)', source: { type: 'award', award: 'CR05', tier: 1 } },
+  { id: 'banner-traveler', kind: 'banner', name: 'Traveler', css: 'linear-gradient(120deg,#102030,#2f5d73 60%,#9fd3c7)', source: { type: 'award', award: 'GP08', tier: 4 } },
   { id: 'banner-bestiary', kind: 'banner', name: 'Bestiary', css: 'linear-gradient(120deg,#13200f,#43612a 50%,#c2a35a)', source: { type: 'award', award: 'CL10', tier: 1 } },
+  { id: 'banner-excellence', kind: 'banner', name: 'Consistent Excellence', css: 'linear-gradient(120deg,#0b1626,#1f4f7a 55%,#6fe3ff)', source: { type: 'award', award: 'CP08', tier: 1 } },
+  { id: 'banner-forest-dweller', kind: 'banner', name: 'Forest Dweller', css: 'linear-gradient(120deg,#0c1a0e,#2f5a2c 55%,#9bc46a)', source: { type: 'award', award: 'MR09', tier: 2 } },
   { id: 'banner-aurora', kind: 'banner', name: 'Aurora of the Tear', css: 'linear-gradient(120deg,#05101e,#13506b 35%,#3fd1a0 60%,#9b59d0)', source: { type: 'quest' }, animated: true },
   // Card backs
   { id: 'back-knotwood', kind: 'cardBack', name: 'Knotwood', pattern: 'knot', colors: ['#2c1d12', '#8c5a2b'], source: { type: 'default' } },
@@ -123,15 +125,16 @@ export const UNLOCKABLES = [
   { id: 'back-moonlit', kind: 'cardBack', name: 'Moonlit', pattern: 'moon', colors: ['#0d1430', '#a9b8ff'], source: { type: 'shop', price: PRICES.cardBack } },
   { id: 'back-brass', kind: 'cardBack', name: 'Brass Gearwork', pattern: 'gear', colors: ['#1f160b', '#d9a84a'], source: { type: 'shop', price: PRICES.cardBack } },
   { id: 'back-mire', kind: 'cardBack', name: 'Mire', pattern: 'mire', colors: ['#0b1a14', '#4fa37a'], source: { type: 'quest' } },
-  { id: 'back-retaliation', kind: 'cardBack', name: 'Reprisal', pattern: 'thorn', colors: ['#1a0610', '#c23a5a'], source: { type: 'award', award: 'GP02', tier: 3 } },
+  { id: 'back-retaliation', kind: 'cardBack', name: 'Reprisal', pattern: 'thorn', colors: ['#1a0610', '#c23a5a'], source: { type: 'award', award: 'GP02', tier: 4 } },
   { id: 'back-tear', kind: 'cardBack', name: 'Through the Tear', pattern: 'tear', colors: ['#09030f', '#c86bff'], source: { type: 'shop', price: PRICES.animated }, animated: true },
   // Frames
   { id: 'frame-none', kind: 'frame', name: 'Plain', css: '#3a3330', source: { type: 'default' } },
   { id: 'frame-bark', kind: 'frame', name: 'Bark', css: '#6b4a2b', source: { type: 'default' } },
   { id: 'frame-silver', kind: 'frame', name: 'Silverleaf', css: '#b8c4cc', source: { type: 'level', level: 15 } },
   { id: 'frame-gold', kind: 'frame', name: 'Gilded', css: '#d4af37', source: { type: 'level', level: 50 } },
-  { id: 'frame-ruin', kind: 'frame', name: 'Ruin', css: '#8a1f1f', source: { type: 'award', award: 'GP03', tier: 3 } },
-  { id: 'frame-ashes', kind: 'frame', name: 'From the Ashes', css: '#e0682b', source: { type: 'award', award: 'GP26', tier: 1 } },
+  { id: 'frame-ruin', kind: 'frame', name: 'Ruin', css: '#8a1f1f', source: { type: 'award', award: 'GP03', tier: 4 } },
+  { id: 'frame-ashes', kind: 'frame', name: 'From the Ashes', css: '#e0682b', source: { type: 'award', award: 'GP18', tier: 1 } },
+  { id: 'frame-champion', kind: 'frame', name: 'Among the Greatest', css: '#6fe3ff', source: { type: 'award', award: 'CP06', tier: 1 } },
   { id: 'frame-founder', kind: 'frame', name: 'Founder', css: '#9b59d0', source: { type: 'award', award: 'SP01', tier: 1 } },
   { id: 'frame-thorn', kind: 'frame', name: 'Thornwreath', css: '#4fa37a', source: { type: 'shop', price: PRICES.frame } },
   // Titles
@@ -140,12 +143,14 @@ export const UNLOCKABLES = [
   { id: 'title-warden', kind: 'title', name: 'Warden of the Lanes', source: { type: 'level', level: 12 } },
   { id: 'title-harvester', kind: 'title', name: 'Harvester', source: { type: 'award', award: 'GP01', tier: 4 } },
   { id: 'title-builder', kind: 'title', name: 'Master Builder', source: { type: 'award', award: 'GP13', tier: 4 } },
-  { id: 'title-dominion', kind: 'title', name: 'Dominion', source: { type: 'award', award: 'GP12', tier: 1 } },
+  { id: 'title-dominion', kind: 'title', name: 'Dominion', source: { type: 'award', award: 'GP12', tier: 4 } },
   { id: 'title-preservation', kind: 'title', name: 'Preserver', source: { type: 'award', award: 'GP04', tier: 4 } },
   { id: 'title-veteran', kind: 'title', name: 'The Veteran', source: { type: 'award', award: 'CR03', tier: 5 } },
   { id: 'title-versatile', kind: 'title', name: 'The Versatile', source: { type: 'award', award: 'CR10', tier: 1 } },
   { id: 'title-last-stand', kind: 'title', name: 'Last Stand', source: { type: 'award', award: 'GP26', tier: 1 } },
   { id: 'title-archivist', kind: 'title', name: 'Archivist of Knotwood', source: { type: 'award', award: 'CL09', tier: 1 } },
+  { id: 'title-unbroken', kind: 'title', name: 'Unbroken', source: { type: 'award', award: 'CP04', tier: 3 } },
+  { id: 'title-child-knotwood', kind: 'title', name: 'Child of Knotwood', source: { type: 'award', award: 'MR09', tier: 3 } },
   { id: 'title-radio', kind: 'title', name: 'Late-Night Listener', source: { type: 'quest' } },
   { id: 'title-centurion', kind: 'title', name: 'Centurion', source: { type: 'level', level: 100 } },
   { id: 'title-bookworm', kind: 'title', name: 'Bookworm', source: { type: 'shop', price: PRICES.title } },
@@ -154,11 +159,12 @@ export const UNLOCKABLES = [
   { id: 'board-mire', kind: 'board', name: 'Gloamfen Mire', theme: 'mire', source: { type: 'shop', price: PRICES.board } },
   { id: 'board-ember', kind: 'board', name: 'Emberfall', theme: 'ember', source: { type: 'level', level: 20 } },
   { id: 'board-moon', kind: 'board', name: 'Moonlit Clearing', theme: 'moon', source: { type: 'quest' } },
-  { id: 'board-legend', kind: 'board', name: 'Legend of Knotwood', theme: 'legend', source: { type: 'award', award: 'MR09', tier: 5 } },
+  { id: 'board-legend', kind: 'board', name: 'Legend of Knotwood', theme: 'legend', source: { type: 'award', award: 'MR09', tier: 4 } },
   { id: 'menu-canopy', kind: 'menuBg', name: 'Canopy at Dusk', theme: 'canopy', source: { type: 'default' } },
   { id: 'menu-fireflies', kind: 'menuBg', name: 'Firefly Hollow', theme: 'fireflies', source: { type: 'level', level: 7 } },
   { id: 'menu-tear', kind: 'menuBg', name: 'Under the Tear', theme: 'tear', source: { type: 'shop', price: PRICES.menuBg } },
   { id: 'menu-snow', kind: 'menuBg', name: 'First Snow', theme: 'snow', source: { type: 'quest' } },
+  { id: 'menu-knotwood', kind: 'menuBg', name: 'Heart of Knotwood', theme: 'knotwood', source: { type: 'award', award: 'CL09', tier: 1 } },
   // Emotes (in-match, quick and friendly only)
   { id: 'emote-wave', kind: 'emote', name: 'Wave', icon: '👋', source: { type: 'default' } },
   { id: 'emote-gg', kind: 'emote', name: 'Good game', icon: '🤝', source: { type: 'default' } },
@@ -167,12 +173,20 @@ export const UNLOCKABLES = [
   { id: 'emote-leaf', kind: 'emote', name: 'Falling leaf', icon: '🍂', source: { type: 'quest' } },
   { id: 'emote-tea', kind: 'emote', name: 'Tea break', icon: '🍵', source: { type: 'shop', price: { lesser: 200 } } },
 ];
+// Faction mastery rewards (GDD 2.5): a frame at Devotee, the faction's title at Paragon.
+for (const [f, info] of Object.entries(C.FACTION_INFO)) {
+  const slug = f.toLowerCase().replace(/[^a-z]+/g, '');
+  UNLOCKABLES.push({ id: `frame-mf-${slug}`, kind: 'frame', name: `${info.mastery}`, css: info.color, source: { type: 'award', award: 'MF-' + f, tier: 3 } });
+  UNLOCKABLES.push({ id: `title-mf-${slug}`, kind: 'title', name: info.capstone, source: { type: 'award', award: 'MF-' + f, tier: 4 } });
+}
 export const UNLOCK_KINDS = { portrait: 'Portraits', banner: 'Banners', cardBack: 'Card backs', frame: 'Frames', title: 'Titles', board: 'Battlefields', menuBg: 'Menu backgrounds', emote: 'Emotes', emblem: 'Emblems' };
 export const unlockable = (id) => UNLOCKABLES.find((u) => u.id === id) || null;
 
 // ---------------------------------------------------------------------------
-// Awards (02.5). Stable IDs; working names. Counters come from match summaries.
-// thresholds are cumulative; reward per tier (currency and/or unlock).
+// Awards (GDD 2.5). Stable IDs; working names. Counters come from match summaries.
+// Thresholds are cumulative; the reward is granted at every tier (currency and/or unlock).
+// cap: milestones beyond what released content allows stay unavailable until it exists.
+// event: Special Awards that can only be earned while that kind of event runs.
 // ---------------------------------------------------------------------------
 const A = (id, cat, name, desc, counter, tiers, reward = {}, x = {}) => ({ id, cat, name, desc, counter, tiers, reward, ...x });
 export const AWARDS = [
@@ -186,56 +200,140 @@ export const AWARDS = [
   A('CR08', 'Career', 'Everyone Is an Enemy', 'Complete {n} Free-for-All matches.', 'matches_ffa4', [10, 50, 100], { lesser: 150 }),
   A('CR09', 'Career', 'Last One Standing', 'Win {n} Free-for-All matches.', 'wins_ffa4', [10, 50, 100], { lesser: 250 }),
   A('CR10', 'Career', 'The Versatile', 'Win at least 10 matches in each of 1v1, 2v2 and Free-for-All.', 'versatile', [10], { primary: 50 }),
+  // Combat
   A('GP01', 'Gameplay', 'The Harvester', 'Defeat {n} opposing Identities.', 'kills', [10, 100, 500, 1000], { lesser: 150 }),
-  A('GP02', 'Gameplay', 'Reprisal', 'Retaliate {n} times.', 'retaliations', [5, 25, 100, 250], { lesser: 150 }),
-  A('GP03', 'Gameplay', 'Ruin Incarnate', 'Inflict {n} BP damage.', 'damage', [10000, 100000, 1000000, 10000000], { lesser: 200 }),
-  A('GP04', 'Gameplay', 'Preservation', 'Restore {n} friendly BP through card effects.', 'healed', [5000, 50000, 250000, 1000000], { lesser: 200 }),
+  A('GP02', 'Gameplay', 'Reprisal', 'Defeat {n} opposing Identities through retaliation.', 'retalKills', [5, 25, 100, 250], { lesser: 150 }),
+  A('GP03', 'Gameplay', 'Ruin Incarnate', 'Inflict {n} actual BP damage.', 'damage', [10000, 100000, 1000000, 10000000], { lesser: 200 }),
+  A('GP04', 'Gameplay', 'Preservation', 'Restore {n} friendly Identity BP through card effects.', 'healed', [5000, 50000, 250000, 1000000], { lesser: 200 }),
   A('GP05', 'Gameplay', 'Mind Over Matter', 'Resolve {n} activated Identity abilities.', 'abilities', [100, 500, 2500, 10000], { lesser: 150 }),
+  A('GP06', 'Gameplay', 'One Against Many', 'Defeat three opposing Identities with one Identity in a single activation.', 'manyKills', [1], { primary: 30 }),
+  // Territory and movement
   A('GP07', 'Gameplay', 'Beyond the Void', 'Cross the Void into opposing territory in {n} matches.', 'voidCross', [1, 25, 100, 500], { lesser: 150 }),
   A('GP08', 'Gameplay', 'The Wanderer', 'Move friendly Identities {n} tiles.', 'tiles', [100, 1000, 10000, 50000], { lesser: 150 }),
   A('GP09', 'Gameplay', 'The Conqueror', 'Capture {n} opposing Lanes.', 'captures', [1, 25, 100, 500], { lesser: 200 }),
-  A('GP11', 'Gameplay', 'Home Is Sacred', 'Win {n} matches without losing a Home Lane.', 'homeSafeWins', [1, 10, 50], { lesser: 200 }),
-  A('GP12', 'Gameplay', 'Dominion', 'Control six Lanes at once.', 'maxLanes', [6], { primary: 40 }),
+  A('GP10', 'Gameplay', 'What Was Ours', 'Reclaim {n} Lanes you had lost to opponents.', 'reclaims', [1, 10, 50, 100], { lesser: 200 }),
+  A('GP11', 'Gameplay', 'Home Is Sacred', 'Win a 1v1 after claiming all three of your Home Lanes without losing any of them afterwards.', 'homeSafeWins', [1], { primary: 30 }),
+  A('GP12', 'Gameplay', 'Dominion', 'Control {n} Lanes at the same time.', 'maxLanes', [4, 6, 9, 12], { lesser: 200 }, { note: 'Nine and twelve Lanes are only possible in four-player formats.' }),
+  // Structures and housing
   A('GP13', 'Gameplay', 'Master Builder', 'Construct {n} Structures.', 'builds', [10, 100, 500, 1000], { lesser: 150 }),
   A('GP14', 'Gameplay', 'Demolitionist', 'Destroy {n} opposing Structures.', 'structKills', [10, 50, 250, 1000], { lesser: 200 }),
+  A('GP15', 'Gameplay', 'Sanctuary', 'Summon {n} Identities through your Structures.', 'summons', [25, 250, 1000, 5000], { lesser: 150 }),
+  A('GP16', 'Gameplay', 'Second Home', 'Rehouse {n} displaced Identities.', 'rehoused', [10, 50, 250], { lesser: 150 }),
+  A('GP17', 'Gameplay', 'From the Ruins', 'Rebuild {n} Structures on Zones you kept after an opponent destroyed the Structure there.', 'rebuilds', [1, 25, 100], { lesser: 200 }),
+  A('GP18', 'Gameplay', 'Homeless, Not Hopeless', 'Lose every Structure to opponents, hold on with your Identities, rebuild and win.', 'homelessWins', [1], { primary: 40 }),
+  // Card utilization
   A('GP19', 'Gameplay', 'Armed to Survive', 'Attach {n} Equipment Cards.', 'equips', [10, 100, 500, 1000], { lesser: 120 }),
   A('GP20', 'Gameplay', 'Prepared for Anything', 'Use {n} Consumable Cards.', 'consumables', [10, 100, 500, 1000], { lesser: 120 }),
   A('GP21', 'Gameplay', 'A Calculated Move', 'Resolve {n} Action Cards.', 'actions', [10, 100, 500, 1000], { lesser: 120 }),
   A('GP22', 'Gameplay', 'Change of Circumstance', 'Resolve {n} Event Cards.', 'events', [10, 50, 250, 500], { lesser: 120 }),
+  A('GP23', 'Gameplay', 'The Cycle Continues', 'Win after running out of cards and shuffling your discard pile into a new deck.', 'cycleWins', [1], { lesser: 200 }),
   A('GP24', 'Gameplay', 'Jack of All Trades', 'Use all seven Card Types in one match and win.', 'sevenTypesWin', [1], { primary: 30 }),
+  // Tactical
+  A('GP25', 'Gameplay', 'Against All Odds', 'Win a 1v1 after trailing your opponent by three or more Lanes.', 'oddsWins', [1], { primary: 30 }),
   A('GP26', 'Gameplay', 'Last Stand', 'Win a 1v1 after having no Structures and exactly one Identity.', 'lastStand', [1], { primary: 40 }, { hidden: true }),
+  A('GP27', 'Gameplay', 'Not Today', 'Bring an Identity back from a tenth of its BP or less to full BP, and keep it alive until you win.', 'notTodayWins', [1], { primary: 30 }, { hidden: true }),
+  A('GP28', 'Gameplay', 'Chain Reaction', 'Resolve three of your own effects in one response sequence that an opponent took part in.', 'chains', [1], { primary: 25 }),
   A('GP29', 'Gameplay', 'Strange Bedfellows', 'Win with Identities from at least five factions.', 'fiveFactionWins', [1], { primary: 25 }),
+  A('GP30', 'Gameplay', 'The Architect', 'Win with Identities from all five Knotwood classes.', 'fiveClassWins', [1], { primary: 25 }),
+  // Defensive and support
+  A('GP31', 'Gameplay', 'The Unyielding', 'Win without losing a Structure after building at least three in that match.', 'unyieldingWins', [1], { primary: 25 }),
+  A('GP32', 'Gameplay', 'Guardian Angel', 'Prevent lethal damage to a friendly Identity {n} times.', 'lethalSaves', [1, 10, 50], { lesser: 200 }),
+  A('GP33', 'Gameplay', 'Still Standing', 'Keep one Identity standing through five enemy turns in which it took damage.', 'stillStanding', [1], { primary: 25 }),
+  A('GP34', 'Gameplay', 'The Protector', 'Prevent {n} BP damage through card effects.', 'prevented', [10000, 100000, 1000000], { lesser: 200 }),
+  A('GP35', 'Gameplay', 'A Helping Hand', 'Resolve effects that help another friendly Identity in {n} matches.', 'helpMatches', [10, 50, 250], { lesser: 150 }),
+  // Teams
   A('GP36', 'Gameplay', 'Brothers in Arms', 'Win your first 2v2 match.', 'wins_2v2', [1], { lesser: 200 }),
   A('GP37', 'Gameplay', 'United We Stand', 'Win {n} 2v2 matches.', 'wins_2v2', [10, 50, 100], { lesser: 250 }),
+  A('GP38', 'Gameplay', 'Together Until the End', 'Win a 2v2 with both teammates still in the match.', 'togetherWins', [1], { lesser: 200 }),
+  A('GP39', 'Gameplay', 'In Your Absence', 'Win a 2v2 after your teammate was eliminated.', 'absenceWins', [1], { primary: 25 }),
+  A('GP40', 'Gameplay', 'Mutual Aid', 'Resolve effects that help your teammate’s Identities in {n} matches.', 'aidMatches', [10, 50, 100], { lesser: 200 }),
+  // Deck building
+  A('GP41', 'Gameplay', 'The Decksmith', 'Win with your first distinct legal deck composition.', 'deckComps', [1], { lesser: 150 }),
+  A('GP42', 'Gameplay', 'Experimentation', 'Win with {n} meaningfully different deck compositions.', 'deckComps', [5, 10, 25], { lesser: 200 }, { note: 'Decks count as different when at least a quarter of their cards differ.' }),
   A('GP43', 'Gameplay', 'Less Is More', 'Win with a legal 60-card deck.', 'wins60', [1], { lesser: 100 }),
   A('GP44', 'Gameplay', 'The Grand Design', 'Win with a legal 120-card deck.', 'wins120', [1], { primary: 25 }),
-  A('GP50', 'Gameplay', 'The Underdog', 'Defeat a Hard or Extremely hard opponent.', 'underdog', [1, 10, 50], { primary: 20 }, { hidden: true }),
+  A('GP45', 'Gameplay', 'United by Difference', 'Win with Identities from all eight Knotwood factions.', 'eightFactionWins', [1], { primary: 50 }),
+  // Advanced tactical
+  A('GP46', 'Gameplay', 'Out of Reach', 'Defeat an opposing Identity with a basic attack from beyond its retaliation range.', 'outOfReach', [1], { lesser: 200 }),
+  A('GP47', 'Gameplay', 'Exhausted Defenses', 'Defeat an opposing Identity in the same turn it spent its last MP on retaliating.', 'exhausted', [1], { lesser: 200 }),
+  A('GP48', 'Gameplay', 'Perfect Timing', 'Respond so that an opposing attack or effect resolves without its intended result.', 'perfectTiming', [1], { lesser: 200 }),
+  A('GP49', 'Gameplay', 'No Ground Given', 'Rebuild a destroyed Structure before an opponent captures its Lane, then win.', 'noGroundWins', [1], { primary: 25 }),
+  A('GP50', 'Gameplay', 'The Underdog', 'Win with only Base and Bronze Identities in your starting deck, deploying at least one.', 'underdogWins', [1], { primary: 30 }),
+  // Competitive
   A('CP01', 'Competitive', 'The Challenger', 'Complete your first Competitive match.', 'compMatches', [1], { lesser: 200 }),
   A('CP02', 'Competitive', 'A Worthy Opponent', 'Win your first Competitive match.', 'compWins', [1], { primary: 20 }),
   A('CP03', 'Competitive', 'Proven', 'Win {n} Competitive matches.', 'compWins', [10, 50, 100, 500], { primary: 25 }),
-  A('CL01', 'Collection', 'The Collector', 'Own {n} distinct cards.', 'distinct', [25, 100, 250], { lesser: 200 }),
-  A('CL02', 'Collection', 'The Naturalist', 'Own {n} distinct Identities.', 'distinctIdentities', [10, 50], { lesser: 200 }),
-  A('CL03', 'Collection', 'Sevenfold', 'Own at least one card of every Card Type.', 'sevenTypes', [7], { lesser: 150 }),
-  A('CL04', 'Collection', 'A Spectrum of Wonders', 'Own at least one card of each of the seven rarities.', 'sevenRarities', [7], { primary: 50 }),
+  A('CP04', 'Competitive', 'Unbroken', 'Win {n} Competitive matches in a row in one format.', 'compStreak', [3, 5, 10], { primary: 25 }),
+  A('CP05', 'Competitive', 'The Ascendant', 'Reach the {label} rank in any Competitive format.', 'peakRank', [1, 2, 3, 4, 5, 6], { primary: 25 }, { labels: ['Silver', 'Gold', 'Platinum', 'Diamond', 'Master', 'Grandmaster'] }),
+  A('CP06', 'Competitive', 'Among the Greatest', 'Reach the Champion rank in any Competitive format.', 'peakRank', [7], { primary: 100 }),
+  A('CP07', 'Competitive', 'Seasoned', 'Complete {n} Competitive seasons.', 'compSeasons', [1, 3, 5, 10], { primary: 30 }, { note: 'A season counts once it has ended, if you played at least ten ranked matches in it.' }),
+  A('CP08', 'Competitive', 'Consistent Excellence', 'Finish three Competitive seasons at Diamond rank or higher.', 'eliteSeasons', [3], { primary: 100 }),
+  // Collection: lifetime acquisitions, never reduced by recycling
+  A('CL01', 'Collection', 'The Collector', 'Acquire {n} distinct cards.', 'distinct', [25, 100, 250, 500, 1000], { lesser: 200 }, { cap: 'cards' }),
+  A('CL02', 'Collection', 'The Naturalist', 'Acquire {n} distinct Identities.', 'distinctIdentities', [10, 50, 100, 500, 1000], { lesser: 200 }, { cap: 'identities' }),
+  A('CL03', 'Collection', 'Sevenfold', 'Acquire at least one card of every Card Type.', 'sevenTypes', [7], { lesser: 150 }),
+  A('CL04', 'Collection', 'A Spectrum of Wonders', 'Acquire at least one card of each of the seven rarities.', 'sevenRarities', [7], { primary: 50 }),
   A('CL05', 'Collection', 'Into Infinity', 'Acquire your first Infinite Identity.', 'infinite', [1], { primary: 50 }),
-  A('CL06', 'Collection', 'A Different Face', 'Own two cosmetic variations of one card.', 'variantPairs', [1], { lesser: 150 }),
-  A('CL08', 'Collection', 'Student of Knotwood', 'Own {n}% of the Knotwood set.', 'setPct', [25, 50, 75], { primary: 30 }),
-  A('CL09', 'Collection', 'Archivist of Knotwood', 'Own all 280 Knotwood cards.', 'distinct', [280], { primary: 300 }),
-  A('CL10', 'Collection', 'The Complete Bestiary', 'Own all 85 Knotwood Identities.', 'distinctIdentities', [85], { primary: 150 }),
-  A('SP01', 'Special', 'The First Generation', 'Complete a match during the launch event.', 'launchMatches', [1], { primary: 25 }),
+  A('CL06', 'Collection', 'A Different Face', 'Acquire two cosmetic variations of one card.', 'variantPairs', [1], { lesser: 150 }),
+  A('CL07', 'Collection', 'The Curator', 'Acquire two or more cosmetic variations of {n} distinct cards.', 'variantPairs', [10, 25, 100], { lesser: 200 }),
+  A('CL08', 'Collection', 'Student of Knotwood', 'Acquire {n}% of the Knotwood set.', 'setPct', [25, 50, 75], { primary: 30 }),
+  A('CL09', 'Collection', 'Archivist of Knotwood', 'Acquire all 280 Knotwood cards.', 'distinct', [280], { primary: 300 }),
+  A('CL10', 'Collection', 'The Complete Bestiary', 'Acquire all 85 Knotwood Identities.', 'distinctIdentities', [85], { primary: 150 }),
+  A('CL11', 'Collection', 'All Walks of Life', 'Complete the Identity collection of {n} Knotwood factions.', 'factionsComplete', [1, 4, 8], { primary: 30 }),
+  A('CL12', 'Collection', 'Beyond the Forest', 'Complete {n} regional card sets.', 'regionSets', [2, 5, 10, 22], { primary: 100 }, { cap: 'regions' }),
+  // Special: only while that kind of event runs; missed editions never block completion
+  A('SP01', 'Special', 'The First Generation', 'Complete an eligible match during the launch event.', 'launchMatches', [1], { primary: 25 }, { event: 'launch' }),
+  A('SP02', 'Special', 'Witness to Time', 'Complete an eligible match during an anniversary event.', 'anniversaryMatches', [1], { primary: 25 }, { event: 'anniversary' }),
+  A('SP03', 'Special', 'A New Frontier', 'Complete an eligible match during a regional expansion event.', 'expansionMatches', [1], { primary: 25 }, { event: 'expansion' }),
 ];
-// Faction mastery tracks (02.5 broader mastery): qualifying matches with the faction's Identities.
-export const FACTION_TRACKS = {
-  Feathered: 'Children of the Sky', Pelted: 'Fur and Fang', Scaled: 'Cold Blood', Artho: 'Many Legs',
-  'Knot-Bot': 'Brass Hearts', Ghoul: 'Restless Dead', Unnatural: 'Things That Should Not Be', Character: 'Folk of Knotwood',
-};
-export const MASTERY_TIERS = [25, 75, 150, 300, 500];
-export const MASTERY_NAMES = ['Initiate', 'Adherent', 'Devotee', 'Paragon', 'Legend'];
+// Faction and region mastery (GDD 2.5 broader mastery). A faction track counts a match with
+// two or more different Identities of that faction; the region track a match with three or
+// more different Knotwood cards of at least two Card Types. Victories are not required.
+export const FACTION_TRACKS = Object.fromEntries(Object.entries(C.FACTION_INFO).map(([f, i]) => [f, i.mastery]));
+export const MASTERY_TIERS = [25, 75, 150, 300];
+export const MASTERY_NAMES = ['Initiate', 'Adherent', 'Devotee', 'Paragon'];
+export const REGION_TIERS = [50, 150, 300, 500];
+export const REGION_NAMES = ['Into the Woods', 'Forest Dweller', 'Child of Knotwood', 'Legend of Knotwood'];
 for (const [f, name] of Object.entries(FACTION_TRACKS)) {
-  AWARDS.push(A('MF-' + f, 'Mastery', name, `Play {n} qualifying matches with ${f} Identities.`, 'faction_' + f, MASTERY_TIERS, { lesser: 200 }));
+  AWARDS.push(A('MF-' + f, 'Mastery', name, `Play {n} qualifying matches with at least two different ${f} Identities.`, 'faction_' + f, MASTERY_TIERS, { lesser: 200 }, { tierNames: MASTERY_NAMES, faction: f }));
 }
-AWARDS.push(A('MR09', 'Mastery', 'Legend of Knotwood', 'Play {n} qualifying matches in the Knotwood Forest region.', 'region_knotwood', MASTERY_TIERS, { lesser: 250 }));
+AWARDS.push(A('MR09', 'Mastery', 'Legend of Knotwood', 'Play {n} qualifying matches with at least three different Knotwood cards of two or more Card Types.', 'region_knotwood', REGION_TIERS, { lesser: 250 }, { tierNames: REGION_NAMES, region: 'Knotwood' }));
 export const awardById = (id) => AWARDS.find((a) => a.id === id) || null;
+
+// Special events (provisional dates, retuned by live operations).
+export const SPECIAL_EVENTS = [
+  { id: 'launch-2026', kind: 'launch', name: 'Launch Celebration', from: Date.UTC(2026, 11, 1), to: Date.UTC(2027, 0, 31, 23, 59, 59) },
+  { id: 'anniversary-2027', kind: 'anniversary', name: 'First Anniversary', from: Date.UTC(2027, 11, 1), to: Date.UTC(2027, 11, 14, 23, 59, 59) },
+];
+export const activeEvents = (now = Date.now()) => SPECIAL_EVENTS.filter((e) => e.from <= now && now <= e.to);
+const EVENT_COUNTERS = { launch: 'launchMatches', anniversary: 'anniversaryMatches', expansion: 'expansionMatches' };
+// Content the collection milestones can reach today.
+export const RELEASED_REGIONS = 1;
+function capOf(cap) {
+  if (cap === 'cards') return CARD_IDS.length;
+  if (cap === 'identities') return allCards().filter((c) => c.type === 'Identity').length;
+  if (cap === 'regions') return RELEASED_REGIONS;
+  return Infinity;
+}
+// How an Award stands for display and completion: which tiers can be earned at all, and
+// whether a Special Award's event is running, scheduled, over or not yet announced.
+export function awardStatus(a, acct, now = Date.now()) {
+  const st = (acct.awards && acct.awards[a.id]) || { tier: 0, at: [] };
+  const tier = Math.min(st.tier || 0, a.tiers.length);
+  const open = a.cap ? a.tiers.filter((t) => t <= capOf(a.cap)).length : a.tiers.length;
+  let event = null, state = tier >= a.tiers.length ? 'complete' : tier ? 'earned' : 'locked';
+  if (a.event) {
+    const evs = SPECIAL_EVENTS.filter((e) => e.kind === a.event);
+    event = evs.find((e) => e.from <= now && now <= e.to) || evs.find((e) => e.from > now) || evs[evs.length - 1] || null;
+    if (!tier) state = !event ? 'unannounced' : event.from > now ? 'upcoming' : event.to < now ? 'expired' : 'locked';
+  }
+  if (!tier && a.hidden) state = 'secret';
+  if (tier < open || tier) { /* earnable or already earned */ } else state = 'unavailable';
+  // Counts toward completion unless it cannot be earned now: an expired, unannounced or
+  // upcoming event, an undiscovered secret, or milestones beyond released content.
+  const counts = tier > 0 || !['unannounced', 'upcoming', 'expired', 'secret', 'unavailable'].includes(state);
+  return { tier, of: a.tiers.length, open: Math.max(open, tier), state, event, counts, st };
+}
 
 // ---------------------------------------------------------------------------
 // Quests (13.5). Deterministic rotation from day/week keys; auto-complete; rewards are
@@ -411,54 +509,81 @@ export function addCard(acct, id, n = 1, variant = 0, foil = false, lines = null
   const e = acct.collection[id] || (acct.collection[id] = { n: 0, variants: {}, foil: 0, fav: false, protect: 0, acquired: Date.now() });
   e.n += n;
   e.variants[variant] = (e.variants[variant] || 0) + n;
+  (e.vseen || (e.vseen = {}))[variant] = 1; // lifetime palettes, for Collection Awards
   if (foil) e.foil += n;
   acct.discoveries[id] = true; // acquisition unlocks mechanics and lore (09.13)
   if (lines) lines.push(`🃏 ${c.name}${n > 1 ? ' ×' + n : ''}`);
 }
 export function owned(acct, id) { return acct.collection[id] ? acct.collection[id].n : 0; }
 
-// Collection-derived counters (absolute values, not increments).
+// Collection-derived counters. Collection Awards use lifetime acquisitions (GDD 2.5): an
+// entry stays in the collection record after its last copy is recycled, so recycling never
+// lowers these. Cosmetic variations count every palette ever acquired.
 export function collectionCounters(acct) {
-  const ids = Object.keys(acct.collection).filter((id) => acct.collection[id].n > 0);
-  const cards = ids.map(getCard).filter(Boolean);
+  const ids = Object.keys(acct.collection).filter((id) => getCard(id));
+  const cards = ids.map(getCard);
   const types = new Set(cards.map((c) => c.type));
   const rar = new Set(cards.map((c) => c.rarity));
   const factions = {};
-  for (const c of allCards()) if (c.type === 'Identity') { factions[c.faction] = factions[c.faction] || { total: 0, have: 0 }; factions[c.faction].total++; if (acct.collection[c.id] && acct.collection[c.id].n) factions[c.faction].have++; }
+  for (const c of allCards()) if (c.type === 'Identity') { factions[c.faction] = factions[c.faction] || { total: 0, have: 0 }; factions[c.faction].total++; if (acct.collection[c.id]) factions[c.faction].have++; }
+  const seen = (e) => Object.keys({ ...(e.vseen || {}), ...(e.variants || {}) }).length;
   return {
     distinct: ids.length,
     distinctIdentities: cards.filter((c) => c.type === 'Identity').length,
     sevenTypes: types.size,
     sevenRarities: rar.size,
-    infinite: cards.filter((c) => c.rarity === 'Infinite').length,
-    variantPairs: ids.filter((id) => Object.values(acct.collection[id].variants).filter((n) => n > 0).length >= 2).length,
+    infinite: cards.filter((c) => c.rarity === 'Infinite' && c.type === 'Identity').length,
+    variantPairs: ids.filter((id) => seen(acct.collection[id]) >= 2).length,
     setPct: Math.floor((ids.length / CARD_IDS.length) * 100),
     factionsComplete: Object.values(factions).filter((f) => f.have === f.total).length,
+    regionSets: ids.length >= CARD_IDS.length ? 1 : 0,
   };
 }
-
-// Re-evaluate Awards against current counters; new tiers deliver rewards to the Mailbox.
-// Current counter value behind an award (shared with the Profile's progress bars).
-export function awardMeter(acct) {
+// Competitive seasons (CP07 / CP08): a season counts once it has ended, with enough ranked
+// matches; it is "advanced" when any format finished at Diamond or above.
+export const SEASON_MIN_MATCHES = 10;
+export const ADVANCED_RANK = 4; // Diamond
+export function rankIndex(rating) { return RANKS.indexOf(rankOf(rating).rank); }
+export function seasonRecords(acct, now = Date.now()) {
+  const cur = seasonKey(now);
+  let compSeasons = 0, eliteSeasons = 0;
+  for (const [k, S] of Object.entries((acct.comp && acct.comp.seasons) || {})) {
+    if (k >= cur || (S.matches || 0) < SEASON_MIN_MATCHES) continue;
+    compSeasons++;
+    if (Object.values(S.rating || {}).some((r) => rankIndex(r) >= ADVANCED_RANK)) eliteSeasons++;
+  }
+  return { compSeasons, eliteSeasons };
+}
+// The current value behind an Award's counter (shared with the Profile's progress bars).
+export function awardMeter(acct, now = Date.now()) {
   const col = collectionCounters(acct);
-  const val = (k) => (k in col ? col[k] : acct.counters[k] || 0);
+  const extra = seasonRecords(acct, now);
+  const val = (k) => (k in col ? col[k] : k in extra ? extra[k] : acct.counters[k] || 0);
   return (a) => (a.counter === 'versatile' ? Math.min(val('wins_1v1'), val('wins_2v2'), val('wins_ffa4')) : val(a.counter));
 }
-export function checkAwards(acct, now = Date.now()) {
-  const col = collectionCounters(acct);
-  const val = (k) => (k in col ? col[k] : acct.counters[k] || 0);
+// The requirement text for a tier (index from 0).
+export function awardDesc(a, i = 0) {
+  const k = Math.max(0, Math.min(i, a.tiers.length - 1));
+  return a.desc.replace('{n}', a.tiers[k].toLocaleString('en')).replace('{label}', a.labels ? a.labels[k] : '');
+}
+// Re-evaluate Awards against current counters; each new tier is recorded once (with the
+// date and, when a match earned it, that match) and its rewards go to the Mailbox.
+export function checkAwards(acct, now = Date.now(), ctx = {}) {
+  const meter = awardMeter(acct, now);
   const earned = [];
   for (const a of AWARDS) {
     const st = acct.awards[a.id] || { tier: 0, at: [] };
-    let v = val(a.counter);
-    if (a.counter === 'versatile') v = Math.min(val('wins_1v1'), val('wins_2v2'), val('wins_ffa4'));
+    if (st.tier > a.tiers.length) st.tier = a.tiers.length; // a requirement change never takes an Award away
+    const v = meter(a);
     while (st.tier < a.tiers.length && v >= a.tiers[st.tier]) {
       st.tier++;
       st.at.push(now);
+      if (ctx.matchId) { st.match = st.match || []; st.match[st.tier - 1] = ctx.matchId; }
       const reward = { ...a.reward };
       for (const u of UNLOCKABLES) if (u.source.type === 'award' && u.source.award === a.id && u.source.tier === st.tier) reward.unlocks = [...(reward.unlocks || []), u.id];
       earned.push({ id: a.id, name: a.name, tier: st.tier, of: a.tiers.length });
-      mail(acct, { from: 'Awards', subject: `Award earned: ${a.name}${a.tiers.length > 1 ? ' ' + roman(st.tier) : ''}`, body: a.desc.replace('{n}', a.tiers[st.tier - 1].toLocaleString('en')), rewards: [reward], now });
+      const tierName = a.tierNames ? ` — ${a.tierNames[st.tier - 1]}` : a.tiers.length > 1 ? ' ' + roman(st.tier) : '';
+      mail(acct, { from: 'Awards', subject: `Award earned: ${a.name}${tierName}`, body: awardDesc(a, st.tier - 1), rewards: [reward], now });
     }
     acct.awards[a.id] = st;
   }
@@ -466,7 +591,7 @@ export function checkAwards(acct, now = Date.now()) {
   for (const u of UNLOCKABLES) {
     if (u.source.type !== 'collection' || acct.unlocks.includes(u.id)) continue;
     const ids = allCards().filter((c) => c.type === 'Identity' && c.faction === u.source.faction);
-    if (ids.every((c) => owned(acct, c.id) > 0)) unlock(acct, u.id);
+    if (ids.every((c) => acct.collection[c.id])) unlock(acct, u.id);
   }
   return earned;
 }
@@ -530,23 +655,66 @@ export function summarizeMatch(G, seat, meta = {}) {
   const used = {};
   for (const [id, n] of Object.entries(st.cardsUsed)) used[id] = { used: n, contrib: st.contrib[id] || 0 };
   for (const [id, n] of Object.entries(st.contrib)) if (!used[id]) used[id] = { used: 0, contrib: n };
-  const types = new Set(Object.keys(st.cardsUsed).map((id) => getCard(id)).filter(Boolean).map((c) => c.type));
-  const factions = new Set(Object.keys(st.cardsUsed).map((id) => getCard(id)).filter((c) => c && c.type === 'Identity').map((c) => c.faction));
+  const played = Object.keys(st.cardsUsed).filter((id) => st.cardsUsed[id] > 0).map(getCard).filter(Boolean);
+  const types = new Set(played.map((c) => c.type));
+  const idents = played.filter((c) => c.type === 'Identity');
+  const factions = new Set(idents.map((c) => c.faction));
+  const classes = new Set(idents.map((c) => c.cls));
+  // The starting deck: the match-time list, or every card instance this seat began with.
+  const deck = meta.deckList || Object.values(s.inst).filter((I) => I.owner === seat && !I.token).map((I) => I.cardId);
+  const deckIds = deck.map(getCard).filter((c) => c && c.type === 'Identity');
   let maxLanes = 0;
   for (const l of Object.values(s.lanes)) if (l.zone && l.zone.owner === seat) maxLanes++;
+  const f = st.f || {};
+  const mates = s.players.filter((Q) => Q.idx !== seat && Q.team === P.team);
+  const feats = {
+    homeSafe: s.format === '1v1' && !!f.homeAll && !f.homeLost,
+    odds: s.format === '1v1' && !!f.trailed,
+    lastStand: s.format === '1v1' && !!f.lastStand,
+    notToday: Object.values(s.units).some((u) => u.owner === seat && u.notToday),
+    homeless: !!f.rebuilt,
+    cycle: (st.reshuffles || 0) > 0,
+    unyielding: P.alive && st.builds >= 3 && !st.structLost,
+    together: s.format === '2v2' && P.alive && mates.every((Q) => Q.alive),
+    absence: s.format === '2v2' && P.alive && mates.some((Q) => !Q.alive),
+    noGround: (st.rebuilds || 0) > 0,
+    voidCross: !!f.voidCross,
+    helped: (st.helps || 0) > 0,
+    aided: (st.aids || 0) > 0,
+    underdog: deckIds.length > 0 && deckIds.every((c) => c.rarity === 'Base' || c.rarity === 'Bronze') && st.summons > 0,
+  };
   return {
     id: meta.id || `match-${s.seed}-${s.turn}`,
     at: meta.at || Date.now(),
     mode: meta.mode || 'practice', format: s.format, eligible: !!meta.eligible,
-    won, draw, noContest: !!res.noContest, placement, team,
-    rounds: s.round, turns: s.turn, duration: meta.duration || 0,
-    deckName: meta.deckName || 'Deck', deckList: P.deckList || meta.deckList || null, deckSize: meta.deckSize || null,
+    won, draw, noContest: !!res.noContest, placement, team, seat,
+    rounds: s.round, turns: s.turn, duration: meta.duration || 0, rules: s.rulesVersion || C.RULES_VERSION,
+    deckName: meta.deckName || 'Deck', deckList: meta.deckList || null, deckSize: meta.deckSize || null,
     opponents: meta.opponents || [], band: meta.band || null, aiSkill: meta.aiSkill,
-    stats: { ...st, cardsUsed: undefined, contrib: undefined },
-    used, sevenTypes: types.size === 7, factions: factions.size, maxLanes,
-    voidCross: !!meta.voidCross, lastStand: !!meta.lastStand, homeSafe: !!meta.homeSafe,
-    log: meta.log || null,
+    stats: { ...st, cardsUsed: undefined, contrib: undefined, f: undefined, maxLanes: Math.max(st.maxLanes || 0, maxLanes) },
+    used, sevenTypes: types.size === 7, factions: factions.size, classes: classes.size, maxLanes: Math.max(st.maxLanes || 0, maxLanes), feats,
+    replay: meta.replay || null,
   };
+}
+
+// Deck compositions (GP41 / GP42): two decks are meaningfully different when at least a
+// quarter of their cards differ.
+export const DECK_DIFFERENCE = 0.25;
+const countsOf = (list) => { const m = {}; for (const id of list || []) m[id] = (m[id] || 0) + 1; return m; };
+const sizeOf = (m) => Object.values(m).reduce((a, b) => a + b, 0);
+export function deckDifference(a, b) {
+  let same = 0;
+  for (const [id, n] of Object.entries(a)) same += Math.min(n, b[id] || 0);
+  const size = Math.max(sizeOf(a), sizeOf(b));
+  return size ? 1 - same / size : 0;
+}
+function noteDeckComposition(acct, list) {
+  if (!list || !list.length) return false;
+  const m = countsOf(list);
+  acct.deckComps = acct.deckComps || [];
+  if (acct.deckComps.some((c) => deckDifference(c, m) < DECK_DIFFERENCE)) return false;
+  if (acct.deckComps.length < 40) acct.deckComps.push(m);
+  return true;
 }
 
 export function applyMatch(acct, sum, now = Date.now()) {
@@ -555,7 +723,7 @@ export function applyMatch(acct, sum, now = Date.now()) {
   acct.history.unshift({
     id: sum.id, at: sum.at, mode: sum.mode, format: sum.format, won: sum.won, draw: sum.draw, noContest: sum.noContest,
     placement: sum.placement, rounds: sum.rounds, duration: sum.duration, deckName: sum.deckName, deckList: sum.deckList,
-    opponents: sum.opponents, stats: sum.stats, saved: false, eligible: sum.eligible, log: sum.log,
+    opponents: sum.opponents, stats: sum.stats, saved: false, eligible: sum.eligible, seat: sum.seat, rules: sum.rules, replay: sum.replay || null,
   });
   if (acct.history.length > 200) acct.history = acct.history.filter((h, i) => i < 150 || h.saved);
   // Per-mode statistics are kept for every mode; progression only for eligible matches.
@@ -590,6 +758,7 @@ export function applyMatch(acct, sum, now = Date.now()) {
   }
   // Counters (also progress quests)
   const st = sum.stats;
+  const F = sum.feats || {};
   const add = (k, n) => bump(acct, k, n, now);
   add('matches', 1);
   add('matches_' + sum.format, 1);
@@ -599,25 +768,37 @@ export function applyMatch(acct, sum, now = Date.now()) {
   add('abilities', st.abilities); add('tiles', st.tiles); add('captures', st.captures); add('builds', st.builds);
   add('structKills', st.structKills); add('equips', st.equips); add('consumables', st.consumables); add('actions', st.actions);
   add('events', st.events); add('tactics', st.actions + st.events); add('summons', st.summons); add('zones', st.zones);
-  if (sum.voidCross) add('voidCross', 1);
-  if (sum.won && sum.sevenTypes) add('sevenTypesWin', 1);
-  if (sum.won && sum.factions >= 5) add('fiveFactionWins', 1);
-  if (sum.won && sum.deckSize === 60) add('wins60', 1);
-  if (sum.won && sum.deckSize === 120) add('wins120', 1);
-  if (sum.won && sum.lastStand && sum.format === '1v1') add('lastStand', 1);
-  if (sum.won && sum.homeSafe) add('homeSafeWins', 1);
-  if (sum.won && (sum.band === 'Hard' || sum.band === 'Extremely hard')) add('underdog', 1);
-  acct.counters.maxLanes = Math.max(acct.counters.maxLanes || 0, sum.maxLanes);
-  // Mastery tracks
-  const usedFactions = new Set(Object.keys(sum.used).map(getCard).filter((c) => c && c.type === 'Identity').map((c) => c.faction));
-  for (const f of usedFactions) add('faction_' + f, 1);
-  add('region_knotwood', 1);
-  checkAwards(acct, now);
+  for (const k of ['retalKills', 'manyKills', 'reclaims', 'rehoused', 'rebuilds', 'lethalSaves', 'prevented', 'stillStanding', 'chains', 'outOfReach', 'exhausted', 'perfectTiming']) add(k, st[k] || 0);
+  if (F.voidCross) add('voidCross', 1);
+  if (F.helped) add('helpMatches', 1);
+  if (F.aided) add('aidMatches', 1);
+  if (sum.won) {
+    if (sum.sevenTypes) add('sevenTypesWin', 1);
+    if (sum.factions >= 5) add('fiveFactionWins', 1);
+    if (sum.factions >= 8) add('eightFactionWins', 1);
+    if (sum.classes >= 5) add('fiveClassWins', 1);
+    if (sum.deckSize === 60) add('wins60', 1);
+    if (sum.deckSize === 120) add('wins120', 1);
+    const wins = { homeSafe: 'homeSafeWins', odds: 'oddsWins', lastStand: 'lastStand', notToday: 'notTodayWins', homeless: 'homelessWins', cycle: 'cycleWins', unyielding: 'unyieldingWins', together: 'togetherWins', absence: 'absenceWins', noGround: 'noGroundWins', underdog: 'underdogWins' };
+    for (const [k, c] of Object.entries(wins)) if (F[k]) add(c, 1);
+    if (noteDeckComposition(acct, sum.deckList)) add('deckComps', 1);
+  }
+  acct.counters.maxLanes = Math.max(acct.counters.maxLanes || 0, sum.maxLanes || 0);
+  // Special events running now
+  for (const ev of activeEvents(now)) if (EVENT_COUNTERS[ev.kind]) add(EVENT_COUNTERS[ev.kind], 1);
+  // Mastery tracks: two different Identities of a faction; three different cards of two types for the region
+  const played = Object.entries(sum.used).filter(([, u]) => u.used > 0).map(([id]) => getCard(id)).filter(Boolean);
+  const byFaction = {};
+  for (const c of played) if (c.type === 'Identity') byFaction[c.faction] = (byFaction[c.faction] || 0) + 1;
+  for (const [f, n] of Object.entries(byFaction)) if (n >= 2) add('faction_' + f, 1);
+  if (played.length >= 3 && new Set(played.map((c) => c.type)).size >= 2) add('region_knotwood', 1);
+  checkAwards(acct, now, { matchId: sum.id });
   return { lines, cardLines, xp };
 }
 
-// Competitive rating (placeholder Elo until Section 21 finalizes the model).
-export function applyRating(acct, format, outcome, oppRating) {
+// Competitive rating (placeholder Elo until Section 21 finalizes the model), with the
+// streak, peak rank and season records the Competitive Awards read.
+export function applyRating(acct, format, outcome, oppRating, now = Date.now()) {
   const r = acct.rating[format];
   const exp = 1 / (1 + Math.pow(10, (oppRating - r.r) / 400));
   const k = r.games < 10 ? 48 : 24;
@@ -625,6 +806,14 @@ export function applyRating(acct, format, outcome, oppRating) {
   r.r = Math.max(0, r.r + delta);
   r.peak = Math.max(r.peak, r.r);
   r.games++;
+  const comp = acct.comp || (acct.comp = { streak: {}, seasons: {} });
+  comp.streak[format] = outcome === 1 ? (comp.streak[format] || 0) + 1 : 0;
+  acct.counters.compStreak = Math.max(acct.counters.compStreak || 0, comp.streak[format]);
+  acct.counters.peakRank = Math.max(acct.counters.peakRank || 0, rankIndex(r.r));
+  const S = comp.seasons[seasonKey(now)] || (comp.seasons[seasonKey(now)] = { matches: 0, rating: {} });
+  S.matches++;
+  S.rating[format] = r.r;
+  checkAwards(acct, now);
   return delta;
 }
 export const RANKS = ['Bronze', 'Silver', 'Gold', 'Platinum', 'Diamond', 'Master', 'Grandmaster', 'Champion'];
