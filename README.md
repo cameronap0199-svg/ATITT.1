@@ -68,8 +68,19 @@ The first launch plays a short opening; click or press any key to skip it. Setti
 - **Guided introduction:** a real 1v1 with your own starter deck. A coach explains each step at the moment it becomes legal, and you take every action yourself.
 - **Quick Play and Competitive:** Competitive has a ranked ladder from Bronze to Champion. Offline, computer opponents fill the match after a short search, and the game tells you before that happens. With a game server connected, it looks for human opponents first.
 - **Custom Games:**
-  - Create a lobby: pick the format, who goes first and the timer, and fill seats with friends or computer opponents.
-  - Browse public lobbies, or join one by code.
+  - Create a lobby: pick the format, fill seats with friends or computer opponents, and in 2v2 arrange the teams or have them drawn at random.
+  - **Rules:** play the standard rules, pick a preset (Skirmish, Blitz, Land Rush, Settled Lands, Highlander, Humble Beginnings), or open **Advanced Rules**:
+    - hand size, drawing each turn and sure opening hands;
+    - a starting Zone (and Structure), opening protection and Housing;
+    - Identity AP, RP, MP, SP and BP;
+    - Territory victory and a round limit;
+    - who goes first and the turn timers;
+    - deck restrictions: deck size, copies, rarity, factions, card types and up to 30 banned cards.
+
+    Only combinations the engine supports are offered; the rules reference describes each one (§20). Save your own presets, or share one as a `TT1-` code.
+  - Every player sees the differences from the standard rules before readying, and the match shows them under ⚙ **Custom rules**. Rounds count down in the top bar when there is a round limit.
+  - After the match, **Rematch** (or **Back to the lobby** online) reopens the lobby with the same settings.
+  - Browse public lobbies and friends' lobbies by format, rules and open seats, or join one by code.
 - **Practice** (Custom Game → Practice) has three tabs:
   - **Against the computer:** five difficulties and five practice decks.
   - **Lessons:** nine short scenarios against a practice partner, each about one part of the rules: claiming and building, Housing, movement, combat and retaliation, responses, Equipment and Consumables, Events, capture, and elimination. A coach checks each step as you play it, and you can restart or replay any lesson. Lessons never replay the introduction.
@@ -140,6 +151,12 @@ With the game server running and connected (Settings → Account & Social):
   - A Match Found prompt lets you accept or decline.
   - Computer fill only happens when you allow it.
   - Beginner matchmaking: during your first 15 online matches, Quick Play looks for other new players first, then everyone (Settings → Account & Social).
+- **Lobbies:**
+  - A lobby can have a password. Players joining by code are asked for it, and friends you invite join without it.
+  - The host can change the format, teams and rules at any time; doing so clears everyone's readiness.
+  - The host can hand the lobby to another player. If the host leaves, the player who has waited longest takes over.
+  - A seat whose player loses their connection is kept for a minute.
+  - After the match, Back to the lobby brings everyone back to the same lobby.
 - **Server matches:** lobbies run on the server, and so does every online match. The server keeps the authoritative copy of the engine, so each player only receives what they are allowed to see.
 - **Talking in a match:**
   - Text chat to everyone or, in 2v2, to your team. Competitive matches allow team chat only.
@@ -244,14 +261,15 @@ The server only serves `index.html`, `favicon.svg`, `client/`, `shared/` and `do
 npm test
 ```
 
-This runs 93 tests:
+This runs 110 tests:
 - the rules engine
+- the Custom Game rules and deck restrictions, including whole computer matches under every preset
 - cards
 - the nine lessons, each played through step by step, and the scenario builder
 - computer opponents
 - packs
 - progression and Awards
-- the server, over real WebSockets, including the privacy choices it enforces
+- the server, over real WebSockets, including the privacy choices it enforces and Custom Game lobbies (passwords, host transfer, reconnection and rematches)
 - the translation layer and the Spanish dictionary, the strong-language filter and key bindings
 
 The whole run takes under a minute.
@@ -302,6 +320,7 @@ client/
     social.js           friends, presence, messages, invitations
     matchmaking.js      queues, Match Found, computer fill
     deckPicker.js       deck selection
+    rulesPanel.js       a lobby's rules: presets, Advanced Rules, deck restrictions, saved and shared presets
     battle/             match screen, renderer, minimap, utility panels, local/remote hosts,
                         AI worker, tutorial, lesson coach
     radio/              Radio playback engine and the dock
@@ -316,6 +335,7 @@ shared/                 used by both the browser and the server
   ai.js                 computer opponent policy
   opponents.js          difficulty director and opponent generator
   decks.js              deck rules, starter and practice decks, opening risk
+  variants.js           Custom Game rules, deck restrictions and presets
   packs.js              booster generation
   progression.js        XP, quests, Awards, unlockables, economy, ratings
   radio.js              the Radio catalog (tracks, albums, audiobooks, podcast)
@@ -340,6 +360,7 @@ Everything below is data or a single file, so you can replace it without touchin
 | Music | `shared/radio.js`: give a track `src` (audio file path or URL) and `duration` (seconds) to use a recording instead of the synthesizer |
 | Audiobooks and podcast | Their text is in `shared/radio.js` |
 | Rules numbers (hand size, costs, timers, deck limits) | `shared/constants.js` |
+| Custom Game options and presets | `shared/variants.js` |
 | Currency names, prices, rewards, XP, quests, Awards, unlockables | `shared/constants.js` (`CURRENCY`) and `shared/progression.js` |
 | Starter deck and practice decks | `shared/decks.js` |
 | Computer opponent names, portraits and difficulty | `shared/opponents.js` |

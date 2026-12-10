@@ -2,7 +2,7 @@
 // or shared presets. The host edits them; everyone else reads the differences from the
 // standard rules before readying. Every option comes from shared/variants.js, the list of
 // configurations the rules engine supports.
-import { el, toast, modal, promptBox, confirmBox, copyText } from './ui.js';
+import { el, raw, toast, modal, promptBox, confirmBox, copyText } from './ui.js';
 import * as store from './store.js';
 import * as C from '../../shared/constants.js';
 import * as V from '../../shared/variants.js';
@@ -40,12 +40,12 @@ export function rulesPanel({ cfg, format, editable, onChange, ui = {} }) {
   const name = presetName(cfg);
   const preset = V.presetOf(cfg.custom, cfg.restrict);
   const head = el('div.panel-title', '📜 Rules', el('span.grow'),
-    V.isStandard(cfg.custom, cfg.restrict) ? el('span.pill', 'Standard') : el('span.pill.tear', name || 'Modified'));
+    V.isStandard(cfg.custom, cfg.restrict) ? el('span.pill', 'Standard') : el('span.pill.tear', preset ? preset.name : name ? raw(name) : 'Modified'));
   const body = [head];
   if (editable) {
     const chips = el('div.chipset', { role: 'group', 'aria-label': 'Rules presets' },
       V.PRESETS.map((p) => el('button.chip' + (preset && preset.id === p.id ? '.on' : ''), { 'data-preset': p.id, 'data-tip': p.text, onclick: () => set({ custom: p.rules, restrict: p.restrict }) }, p.name)),
-      savedPresets().map((p) => el('button.chip' + (!preset && name === p.name ? '.on' : ''), { 'data-tip': V.ruleLines(p.rules, p.restrict, format).join('<br>') || 'The standard rules.', onclick: () => set({ custom: p.rules, restrict: p.restrict }) }, '★ ', p.name)));
+      savedPresets().map((p) => el('button.chip' + (!preset && name === p.name ? '.on' : ''), { 'data-tip': V.ruleLines(p.rules, p.restrict, format).join('<br>') || 'The standard rules.', onclick: () => set({ custom: p.rules, restrict: p.restrict }) }, '★ ', raw(p.name))));
     body.push(chips);
     if (preset && preset.id !== 'standard') body.push(el('p.small.muted', { style: { margin: '6px 0 0' } }, preset.text));
   }
@@ -110,7 +110,7 @@ function bannedEditor(list, put) {
   const wrap = el('div.chipset');
   for (const id of list) {
     const c = getCard(id);
-    wrap.appendChild(el('button.chip.on', { 'data-tip': 'Allow it again', 'aria-label': `Allow ${c.name} again`, onclick: () => put(list.filter((x) => x !== id)) }, c.emoji + ' ' + c.name + ' ✕'));
+    wrap.appendChild(el('button.chip.on', { 'data-tip': 'Allow it again', 'aria-label': `Allow ${c.name} again`, onclick: () => put(list.filter((x) => x !== id)) }, c.emoji + ' ', raw(c.name), ' ✕'));
   }
   if (list.length < V.MAX_BANNED) wrap.appendChild(el('button.chip', { onclick: async () => { const id = await pickCard(new Set(list)); if (id) put([...list, id]); } }, '＋ Ban a card'));
   return wrap;
@@ -159,7 +159,7 @@ async function loadPreset() {
 async function managePresets(refresh) {
   const body = el('div.col', { style: { gap: '6px' } });
   const draw = () => body.replaceChildren(...savedPresets().map((p) => el('div.slot',
-    el('div.grow', el('b', p.name), el('div.tiny.muted', V.ruleLines(p.rules, p.restrict).join(' · ') || 'The standard rules.')),
+    el('div.grow', el('b', raw(p.name)), el('div.tiny.muted', V.ruleLines(p.rules, p.restrict).join(' · ') || 'The standard rules.')),
     el('button.btn.tiny.ghost', { onclick: () => copyText(V.presetCode(p)) }, 'Share code'),
     el('button.btn.tiny.ghost', { onclick: async () => { const n = await promptBox('Rename this preset', { title: 'Rename', value: p.name, max: 40 }); if (n) { store.mutate((a) => { const x = a.customPresets.find((y) => y.id === p.id); if (x) x.name = n; }); draw(); } } }, 'Rename'),
     el('button.btn.tiny.ghost', { onclick: () => { store.mutate((a) => { a.customPresets = a.customPresets.filter((y) => y.id !== p.id); }); draw(); } }, 'Delete'))),

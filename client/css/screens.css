@@ -427,3 +427,8 @@ body.reduced-motion .op-tear { stroke-dashoffset: 0; }
 .rule-row .field { width: 100%; min-height: 30px; padding: 4px 8px; }
 .rule-row select:disabled { opacity: .6; }
 .b-custom { cursor: pointer; border: 0; font: inherit; }
+.issue-list { margin: 2px 0 0; padding-left: 18px; }
+.issue-list li { margin: 1px 0; }
+.lobby-settings { display: flex; flex-direction: column; gap: 6px; }
+.lobby-settings > label { margin-top: 4px; }
+.lobby-settings > .field { width: 100%; }

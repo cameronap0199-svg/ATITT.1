@@ -295,7 +295,7 @@ Losing your last Structure doesn't knock you out while an Identity survives. A p
 
 In four-player matches, the players knocked out earlier are placed by the order they went out.
 
-**No time limit.** There is no turn limit and no draw for running long. A match ends without a winner only as the technical no-contest in §13. The game server can also declare one if a computer seat repeatedly fails to act.
+**No time limit.** There is no turn limit and no draw for running long. A match ends without a winner only as the technical no-contest in §13. The game server can also declare one if a computer seat repeatedly fails to act. A Custom Game can add a round limit or a Territory victory (§20).
 
 ## 16. Precedence
 
@@ -351,3 +351,40 @@ If it was your turn, play passes to the next player. Battlefield-wide Events tha
 - **Onboarding order:** GDD 19.1 step 2 says to highlight the Shop, while step 3 claims the starter deck from the Mailbox. The build follows Appendix A.1.2: Mailbox → Decks → Play.
 - **Provisional numbers:** all card stats, the stat framework, prices and rewards are the design document's provisional values. Change them in `shared/constants.js`, `shared/cards/` and `shared/progression.js`.
 - **Not built yet:** the competitive rating and reward policy for draws and no-contests, and the Card Editor. The design document leaves them for later.
+
+## 20. Custom Game rules
+
+Every mode plays the rules above. A **Custom Game** host may change some of them before the match, choosing from the options below; the engine supports each of them, and nothing else can be changed. Every player sees the differences from these rules before readying, and during the match the ⚙ **Custom rules** button in the top bar lists them again. Custom Games keep their own statistics and grant no competitive rating.
+
+**Cards**
+- **Hand size:** 5 to 9 cards (standard 7). It is both the opening hand and the most a hand holds.
+- **Drawing each turn:** the Draw Phase draws back up to your hand size (standard), or draws only one or two cards, never past your hand size.
+- **Opening hand:** with **Always a Zone and a Structure**, every opening hand holds a Zone and a Structure when the deck has them: a missing one is moved up from the deck in place of the last card dealt that is neither. It is always on with hands smaller than 7 or with one- or two-card drawing, which leave too few cards to find them before opening protection ends.
+
+**Territory**
+- **Starting territory:** each player begins with the first Zone in their deck already claimed in their centre Home Lane, and optionally the first Structure in their deck built there as well, in the middle of the Lane's back row. A player who starts with a Structure can summon on their first turn.
+- **Opening protection:** 2 (standard), 3 or 4 of your own turns (§5).
+- **Housing:** every Structure houses one Identity more or one fewer than printed (never fewer than none).
+
+**Identities.** These change every Identity's statistics, never a Structure's, and show as *Custom rules* among the modifiers (§14):
+- **Movement (AP):** −1 to +2.
+- **Range (RP)** and **Mind (MP):** +1 or +2.
+- **Attack strength (SP)** and **Identity health (BP):** −25%, +25% or +50%, combined with other percentages before rounding.
+
+**Victory**
+- **Elimination or Territory:** as well as by elimination, a side wins by holding enough Lanes at the start of one of its turns: 4 in 1v1, 7 for a team in 2v2, and 5 in Free-for-All.
+- **Round limit:** 8, 12, 16 or 20 rounds. When the last round is over, the side holding the most Lanes wins; if that is level, the side with the most BP on the battlefield (Identities and Structures) wins; otherwise the match is a draw. In Free-for-All the others are placed the same way, after the players already out.
+
+**Deck restrictions.** Every deck in the lobby must follow them; computer opponents build decks that do.
+- **Deck size:** 60–120 cards (standard), 40–60 cards, or exactly 60.
+- **Copies of a card:** up to 3 (standard), up to 2, or one of each.
+- **Rarity:** any, Base and Bronze only, up to Silver, or up to Gold.
+- **Factions:** only the factions chosen. Cards without a faction are always allowed.
+- **Card types left out:** any of Equipment, Consumables, Actions and Events. Identities, Zones and Structures are always allowed.
+- **Banned cards:** up to 30 named cards.
+
+Every card so far comes from one region, Knotwood Forest, so there is no region restriction yet.
+
+**Presets.** Skirmish (five-card hands that always open with a Zone and a Structure, 40–60 card decks and a 12-round limit), Blitz (+1 AP and +25% SP), Land Rush (a starting Zone and Territory victory), Settled Lands (a starting Zone and Structure, +1 Housing and a 20-round limit), Highlander (one copy of each card) and Humble Beginnings (Base and Bronze cards only). A host can save their own presets and share them as a code beginning `TT1-`.
+
+**The lobby** also chooses who goes first (at random, or the host) and the turn timers (standard, doubled, or off). Computer opponents never wait for timers.

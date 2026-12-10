@@ -72,7 +72,7 @@ function playerCard(A, ctx, preview = null) {
 // ---------------------------------------------------------------------------
 function outcomeOf(h) {
   if (h.noContest) return { k: 'nc', label: 'No contest', short: 'NC', cls: 'res-draw' };
-  if (h.draw) return { k: 'd', label: 'Draw', short: 'D', cls: 'res-draw' };
+  if (h.draw) return { k: 'd', label: 'Drawn', short: 'D', cls: 'res-draw' };
   if (h.format === 'ffa4' && h.placement) return { k: h.placement === 1 ? 'w' : 'l', label: `${ORD(h.placement)} place`, short: ORD(h.placement), cls: h.placement === 1 ? 'res-win' : 'res-loss' };
   return h.won ? { k: 'w', label: 'Victory', short: 'W', cls: 'res-win' } : { k: 'l', label: 'Defeat', short: 'L', cls: 'res-loss' };
 }

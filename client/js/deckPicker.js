@@ -55,6 +55,11 @@ export function deckTile(d, { on = false, onClick = null, restrict = null } = {}
     el('div.dt-meta', el('span', `${deckSize(d.cards)} cards`), factionIcons(d.cards, 3), st.matches ? el('span', `${st.wins}/${st.matches} W`) : null),
     el('span.pill.small.' + r.cls, { 'data-tip': r.ok ? 'Legal and fully owned.' : explain(r) }, r.icon + ' ' + r.label));
 }
+// The same reasons as a list, at most `max` of them: one translatable line each.
+export function explainLines(r, max = 5) {
+  const lines = r.ok ? [] : explain(r).split('<br>');
+  return lines.length > max ? [...lines.slice(0, max), `…and ${lines.length - max} more`] : lines;
+}
 export function explain(r) {
   const lines = [...r.legal.errors];
   for (const m of r.missing.slice(0, 6)) lines.push(`${getCard(m.id).name}: own ${m.have} of ${m.need}`);

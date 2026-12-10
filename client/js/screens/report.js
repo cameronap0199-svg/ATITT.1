@@ -54,7 +54,7 @@ function fromHistory(h) {
 }
 function outcome(R) {
   if (R.noContest) return { icon: '⚠️', label: 'No contest', cls: 'warn' };
-  if (R.draw) return { icon: '🤝', label: 'Draw', cls: 'gold-text' };
+  if (R.draw) return { icon: '🤝', label: 'Drawn', cls: 'gold-text' };
   if (R.format === 'ffa4' && R.placement) return { icon: R.placement === 1 ? '🏆' : '🍂', label: `${ORD(R.placement)} place`, cls: R.placement === 1 ? 'gold-text' : '' };
   return R.won ? { icon: '🏆', label: 'Victory', cls: 'gold-text' } : { icon: '🍂', label: 'Defeat', cls: 'bad' };
 }

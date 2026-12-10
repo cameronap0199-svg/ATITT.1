@@ -119,6 +119,27 @@ test('Spanish: sample lines from the menus, the match and the Awards', () => {
   for (const [en, es] of Object.entries(cases)) assert.equal(I.t(en), es);
 });
 
+test('Spanish: every Custom Game rule, option, preset and rule line is translated', async () => {
+  // Collection notes every string that has no exact entry and no pattern.
+  localStorage.setItem('atitt.i18n.collect', '1');
+  await I.setLanguage('es');
+  const V = await import('../shared/variants.js');
+  const texts = [];
+  for (const d of [...V.RULES, ...V.RESTRICTIONS]) { texts.push(d.label); if (d.tip) texts.push(d.tip); for (const [, label] of d.options || []) texts.push(label); }
+  for (const p of V.PRESETS) texts.push(p.name, p.text);
+  for (const d of V.RULES) for (const [v] of d.options) for (const f of ['1v1', '2v2', 'ffa4']) texts.push(...V.ruleLines({ [d.id]: v }, {}, f));
+  for (const d of V.RESTRICTIONS) for (const [v] of d.options || []) texts.push(...V.ruleLines({}, { [d.id]: v }));
+  texts.push(...V.ruleLines({}, { factions: ['Pelted', 'Scaled'], noTypes: ['Equipment', 'Consumable', 'Action'], banned: ['KF-010', 'KF-020'] }));
+  texts.push(...V.lobbyLines({ first: 'host', timers: 'relaxed' }), ...V.lobbyLines({ timers: 'off' }));
+  for (const s of texts) I.t(s);
+  assert.ok(texts.length > 120);
+  assert.deepEqual([...globalThis.__i18nMissing], []);
+  assert.equal(I.t('Card types left out: Equipment, Consumable, Action'), 'Tipos de carta excluidos: Equipo, Consumible, Acción');
+  assert.equal(I.t('Mistfox: Silver cards are not allowed (up to Bronze).'), 'Mistfox: las cartas de rareza Plata no están permitidas (hasta Bronce).');
+  assert.equal(I.t('Your turn · Round 3 of 12 · Turn 5'), 'Tu turno · Ronda 3 de 12 · Turno 5');
+  localStorage.removeItem('atitt.i18n.collect');
+});
+
 // ---- strong-language filter ----------------------------------------------------------------
 test('the strong-language filter masks whole words, disguised or not, in English and Spanish', () => {
   assert.equal(P.mask('what the fuck'), 'what the f•••');

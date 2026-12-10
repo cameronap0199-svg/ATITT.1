@@ -25,7 +25,9 @@ export const TIPS = {
   ] },
   lobby: { icon: '🏗️', title: 'Custom Game lobby', points: [
     'Fill each seat with an open place for a player or a computer opponent, and choose each computer opponent’s difficulty.',
-    'Everyone picks a deck and readies up. The host starts once every human seat is ready.',
+    '<b>Rules</b>: choose a preset such as Skirmish or Highlander, or open <b>Advanced Rules</b> to change hands, drawing, territory, Identity stats, how a match is won and which decks are allowed. Every player sees the differences before readying.',
+    'Everyone picks a deck and readies up. The host starts once every player is ready.',
+    'Hosted on a game server, a lobby can have a password, and the host can hand it to another player. After the match, <b>Back to the lobby</b> keeps everyone together.',
     'Custom Games keep their own statistics and grant no competitive rating.',
   ] },
   decks: { icon: '🗂️', title: 'Decks', points: [

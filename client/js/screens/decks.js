@@ -156,7 +156,7 @@ function deckStats(d) {
     body: el('div',
       el('div.stat-grid', [['Matches', st.matches], ['Wins', st.wins], ['Losses', st.matches - st.wins], ['Win rate', st.matches ? pct(st.wins / st.matches) : '—'], ['Sample', st.matches < 10 ? 'Small' : 'OK']].map(([k, v]) => el('div.stat-tile', el('b', v), el('span', k)))),
       el('h4', 'Recent matches with this deck'),
-      games.length ? games.slice(0, 8).map((h) => el('div.hist-row', el('span.' + (h.won ? 'res-win' : h.draw ? 'res-draw' : 'res-loss'), h.won ? 'Victory' : h.draw ? 'Draw' : 'Defeat'), el('span', `${C.FORMATS[h.format].name} · ${h.mode}`), el('span.muted', timeAgo(h.at)))) : el('p.small.muted', 'No recorded matches.'),
+      games.length ? games.slice(0, 8).map((h) => el('div.hist-row', el('span.' + (h.won ? 'res-win' : h.draw ? 'res-draw' : 'res-loss'), h.won ? 'Victory' : h.draw ? 'Drawn' : 'Defeat'), el('span', `${C.FORMATS[h.format].name} · ${h.mode}`), el('span.muted', timeAgo(h.at)))) : el('p.small.muted', 'No recorded matches.'),
       el('h4', 'Most used cards (all decks, lifetime)'),
       el('div.val-list', cards.map((c) => el('span.small', `${getCard(c.id).name}: used ${c.s.used} times in ${c.s.matches} matches`)))),
   });

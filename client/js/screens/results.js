@@ -28,7 +28,7 @@ function outcome(R) {
   const meP = (R.players || []).find((P) => P.idx === R.me);
   const foes = meP ? R.players.filter((P) => P.team !== meP.team) : [];
   const conceded = foes.length > 0 && foes.every((P) => P.surrendered);
-  if (R.draw) return { icon: '🤝', title: 'Draw', cls: 'gold-text', sub: why === 'round limit' ? 'The round limit was reached with the sides level on Lanes and BP.' : 'Every remaining participant was eliminated at the same time.' };
+  if (R.draw) return { icon: '🤝', title: 'Match drawn', cls: 'gold-text', sub: why === 'round limit' ? 'The round limit was reached with the sides level on Lanes and BP.' : 'Every remaining participant was eliminated at the same time.' };
   if (R.format === 'ffa4' && R.placement) {
     const ranked = why === 'territory' || why === 'round limit';
     const first = why === 'territory' ? 'You held enough Lanes for a Territory victory.' : why === 'round limit' ? 'You led when the round limit was reached.' : 'Last one standing in the Free-for-All.';
