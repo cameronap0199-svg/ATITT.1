@@ -46,6 +46,8 @@ export const CFG = {
   replayBookmarked: 7 * 24 * 3600 * 1000,            // ...longer while one of its players has bookmarked it
   replayMax: +(process.env.REPLAY_MAX ?? 300),       // at most this many replays are held at once
   quiet: !!process.env.QUIET,
+  // A short message shown to players as they connect (Settings → General → Notifications → Announcements).
+  announcement: String(process.env.ANNOUNCEMENT || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 280),
 };
 const log = (...a) => { if (!CFG.quiet) console.log(...a); };
 
@@ -114,7 +116,7 @@ function newClient() {
   const c = {
     id: 'p-' + rid(6), token: rid(18), ws: null, accountId: null, code: null,
     profile: { name: 'Wanderer', avatar: null, title: null, banner: null, frame: null },
-    status: 'online', activity: null, watch: new Set(), blocked: new Set(),
+    status: 'online', activity: null, watch: new Set(), blocked: new Set(), favs: new Set(), privacy: cleanPrivacy(null),
     lobby: null, entry: null, found: null, last: Date.now(), rate: { t: 0, n: 0 }, dmRate: { t: 0, n: 0 },
   };
   clients.set(c.id, c);
@@ -146,6 +148,20 @@ function cleanCard(c) {
   if (c.rating && typeof c.rating === 'object') for (const f of C.FORMAT_IDS) if (Number.isInteger(c.rating[f]) && c.rating[f] >= 0 && c.rating[f] < 10000) rating[f] = c.rating[f];
   return { level, featured, faction, showcase, rating };
 }
+// A player's privacy choices (GDD 4.9), enforced here: other players receive only what is allowed.
+const SEE = ['public', 'friends', 'private'], WHO = ['friends', 'favorites', 'nobody'], REQ = ['everyone', 'recent', 'nobody'];
+function cleanPrivacy(p) {
+  const o = p && typeof p === 'object' ? p : {};
+  const pick = (v, list, d) => (list.includes(v) ? v : d);
+  return { card: pick(o.card, SEE, 'public'), stats: pick(o.stats, SEE, 'public'), invites: pick(o.invites, WHO, 'friends'), dms: pick(o.dms, WHO, 'friends'), requests: pick(o.requests, REQ, 'everyone') };
+}
+// May `from` reach `to` this way ('invites' or 'dms')? Friends only, favourites, or nobody.
+function reachable(to, from, kind) {
+  const pref = (to.privacy || {})[kind] || 'friends';
+  if (pref === 'nobody') return false;
+  if (!mutual(to, from)) return false;
+  return pref !== 'favorites' || to.favs.has(from.code);
+}
 const clientByCode = (code) => { const id = byCode.get(code); return id ? clients.get(id) : null; };
 
 function hello(ws, m) {
@@ -158,13 +174,14 @@ function hello(ws, m) {
   ws.cid = c.id;
   c.accountId = accountId;
   c.profile = cleanProfile(m);
+  c.privacy = cleanPrivacy(m.privacy);
   c.last = Date.now();
   // A friend code belongs to the first account that used it while this server runs, so a
   // code someone shared cannot be claimed by another player to read their messages.
   const code = typeof m.code === 'string' && CODE_RE.test(m.code) ? m.code : null;
   const owner = code ? codeOwner.get(code) : null;
   if (code && (!owner || owner === (accountId || c.id))) { codeOwner.set(code, accountId || c.id); c.code = code; byCode.set(code, c.id); } else c.code = null;
-  send(c, { t: 'welcome', id: c.id, token: c.token, game: C.GAME_TITLE, rules: C.RULES_VERSION, online: onlineCount(), social: !!c.code });
+  send(c, { t: 'welcome', id: c.id, token: c.token, game: C.GAME_TITLE, rules: C.RULES_VERSION, online: onlineCount(), social: !!c.code, announcement: CFG.announcement || undefined });
   if (code && !c.code) error(c, 'hello', 'Your friend code is already in use on this server, so friend features are off for this connection.');
   if (c.code) {
     const q = pendingSocial.get(c.code);
@@ -222,7 +239,14 @@ function unqueueSocial(code, pred) {
 const needCode = (c, re) => { if (c.code) return true; error(c, re, 'Friend features need a valid friend code on this server.'); return false; };
 
 const HANDLERS = {
-  ping(c) { send(c, { t: 'pong', at: Date.now() }); },
+  ping(c, m) { send(c, { t: 'pong', at: Date.now(), q: typeof m.q === 'number' ? m.q : null }); },
+
+  // A changed name, portrait, Player Card or privacy choice while connected.
+  profile(c, m) {
+    if (!allow(c.profileRate || (c.profileRate = { t: 0, n: 0 }), 10, 10000)) return;
+    c.profile = cleanProfile(m);
+    c.privacy = cleanPrivacy(m.privacy);
+  },
 
   presence(c, m) {
     const status = STATUSES.has(m.status) ? m.status : c.status;
@@ -236,8 +260,10 @@ const HANDLERS = {
   'friends.watch'(c, m) {
     const codes = Array.isArray(m.codes) ? m.codes.filter((x) => typeof x === 'string' && CODE_RE.test(x)).slice(0, 500) : [];
     const blocked = Array.isArray(m.blocked) ? m.blocked.filter((x) => typeof x === 'string' && CODE_RE.test(x)).slice(0, 500) : [];
+    const favs = Array.isArray(m.favs) ? m.favs.filter((x) => typeof x === 'string' && CODE_RE.test(x)).slice(0, 500) : [];
     c.watch = new Set(codes);
     c.blocked = new Set(blocked);
+    c.favs = new Set(favs);
     send(c, { t: 'presence.list', players: codes.map((code) => { const o = clientByCode(code); return o && mutual(c, o) ? presenceOf(o) : { code, online: false, status: 'offline', activity: null }; }) });
     announce(c);
   },
@@ -249,6 +275,7 @@ const HANDLERS = {
     if (code === c.code) return error(c, m.t, 'That is your own friend code.');
     const target = clientByCode(code);
     if (!target && !codeOwner.has(code)) return error(c, m.t, 'No player with that code has connected to this server yet.');
+    if (target && target.privacy.requests === 'nobody' && !target.blocked.has(c.code)) return error(c, m.t, 'That player is not accepting friend requests.');
     // A block is never revealed: the request is acknowledged but not delivered.
     if (!(target && target.blocked.has(c.code))) {
       unqueueSocial(code, (x) => x.t === 'friend.requested' && x.from.code === c.code);
@@ -284,6 +311,7 @@ const HANDLERS = {
     const t = typeof m.to === 'string' ? clientByCode(m.to) : null;
     if (!t || !t.ws || t.status === 'invisible') return error(c, m.t, 'That friend is offline. Messages are delivered while you are both online.');
     if (!t.watch.has(c.code) || !c.watch.has(t.code)) return error(c, m.t, 'Messages can only be sent between friends.');
+    if (!t.blocked.has(c.code) && !reachable(t, c, 'dms')) return error(c, m.t, 'That friend is not accepting messages right now.');
     if (!t.blocked.has(c.code)) send(t, { t: 'dm', from: c.code, text });
     send(c, { t: 'dm.ok', to: t.code });
   },
@@ -294,6 +322,7 @@ const HANDLERS = {
     if (!L || !L.slots.some((s) => s.kind === 'human' && s.id === c.id)) return error(c, m.t, 'Invitations need a lobby you are in.');
     const t = typeof m.to === 'string' ? clientByCode(m.to) : null;
     if (!t || !t.ws || !mutual(c, t)) return error(c, m.t, 'That friend is not online.');
+    if (!reachable(t, c, 'invites')) return error(c, m.t, 'That friend is not accepting invitations right now.');
     L.invited.add(t.code);
     send(t, { t: 'invite', from: publicProfile(c), lobby: L.code, format: L.format });
     send(c, { t: 'invite.ok', to: t.code });
@@ -451,8 +480,8 @@ const HANDLERS = {
     const S = M.seats[seat];
     S.left = false;
     if (S.dropTimer) { clearTimeout(S.dropTimer); S.dropTimer = null; }
-    if (M.over) send(c, { t: 'match.events', matchId: M.id, events: [], view: viewFor(M.G.s, seat, false), step: M.rec.cmds.length, deadline: null, summary: summaryFor(M, seat) });
-    else send(c, { t: 'match.state', matchId: M.id, view: viewFor(M.G.s, seat, false), step: M.rec.cmds.length, deadline: deadlineFor(M) });
+    if (M.over) send(c, { t: 'match.events', matchId: M.id, events: [], view: seatView(M, seat), step: M.rec.cmds.length, deadline: null, summary: summaryFor(M, seat) });
+    else send(c, { t: 'match.state', matchId: M.id, view: seatView(M, seat), step: M.rec.cmds.length, deadline: deadlineFor(M) });
   },
   'match.leave'(c, m) {
     const M = typeof m.matchId === 'string' ? matches.get(m.matchId) : null;
@@ -684,7 +713,7 @@ function startLobby(L) {
 const matches = new Map();
 const TIMER_SCALE = { standard: 1, relaxed: 2, off: 0 };
 function humanSeat(c, deck, deckName, rating) {
-  return { kind: 'human', cid: c.id, acct: c.accountId || null, name: c.profile.name, avatar: c.profile.avatar, title: c.profile.title, banner: c.profile.banner, frame: c.profile.frame, card: c.profile.card || null, code: c.code, deck, deckName, rating };
+  return { kind: 'human', cid: c.id, acct: c.accountId || null, name: c.profile.name, avatar: c.profile.avatar, title: c.profile.title, banner: c.profile.banner, frame: c.profile.frame, card: c.profile.card || null, privacy: { ...c.privacy }, code: c.code, deck, deckName, rating };
 }
 function aiSeat(rand, used, skill, persona, preset = null) {
   const p = preset || aiSlot(rand, used, skill, persona);
@@ -768,6 +797,28 @@ function summaryFor(M, seat) {
   }
   return sum;
 }
+// Player Card details another seat may see (GDD 4.9 privacy): everything for yourself,
+// otherwise what that player shares with everyone, or with friends when you are friends.
+const NO_CARD = { level: null, featured: null, faction: null, showcase: [], rating: {} };
+const clientOf = (S) => (S && S.kind === 'human' ? (S.cid && clients.get(S.cid)) || (S.acct ? [...clients.values()].find((x) => x.accountId === S.acct) : null) : null);
+function cardFor(seats, viewer, i, viewerClient = null) {
+  const S = seats[i];
+  if (!S || !S.card) return null;
+  if (i === viewer) return S.card;
+  const pv = S.privacy || {};
+  const vc = viewerClient || clientOf(seats[viewer]);
+  const oc = clientOf(S);
+  const friends = !!(vc && oc && mutual(vc, oc));
+  const see = (lvl) => !lvl || lvl === 'public' || (lvl === 'friends' && friends);
+  const card = see(pv.card) ? { ...S.card } : { ...NO_CARD };
+  if (!see(pv.stats)) card.rating = {};
+  return card;
+}
+function scrubView(seats, viewer, v, viewerClient = null) {
+  if (v && Array.isArray(v.players)) v.players.forEach((P, i) => { if (P && 'card' in P) P.card = cardFor(seats, viewer, i, viewerClient); });
+  return v;
+}
+const seatView = (M, seat) => scrubView(M.seats, seat, viewFor(M.G.s, seat, false));
 function flush(M) {
   const evs = M.G.takeEvents();
   if (!evs.length) return;
@@ -775,7 +826,7 @@ function flush(M) {
   if (over && !M.over) { M.over = true; M.finishedAt = Date.now(); clearTimeout(M.timer); clearTimeout(M.aiTimer); M.aiTimer = null; M.deadline = null; }
   M.seats.forEach((S, seat) => {
     if (S.kind !== 'human') return;
-    const msg = { t: 'match.events', matchId: M.id, events: redactEvents(evs, seat, false), view: viewFor(M.G.s, seat, false), step: M.rec.cmds.length, deadline: deadlineFor(M) };
+    const msg = { t: 'match.events', matchId: M.id, events: redactEvents(evs, seat, false), view: seatView(M, seat), step: M.rec.cmds.length, deadline: deadlineFor(M) };
     if (over) msg.summary = summaryFor(M, seat);
     send(clients.get(S.cid), msg);
   });
@@ -834,7 +885,7 @@ function keepReplay(M) {
   if (!M.rec || replays.has(M.id) || !M.rec.cmds.length) return;
   sealRecording(M.rec, M.G);
   const now = Date.now();
-  replays.set(M.id, { id: M.id, rec: M.rec, format: M.format, mode: M.mode, at: now, until: now + CFG.replayKeep, keep: new Set(), rp: null, seats: M.seats.map((S) => ({ kind: S.kind, cid: S.cid || null, acct: S.acct || null })) });
+  replays.set(M.id, { id: M.id, rec: M.rec, format: M.format, mode: M.mode, at: now, until: now + CFG.replayKeep, keep: new Set(), rp: null, seats: M.seats.map((S) => ({ kind: S.kind, cid: S.cid || null, acct: S.acct || null, card: S.card || null, privacy: S.privacy || null })) });
   while (replays.size > CFG.replayMax) {
     const old = [...replays.values()].sort((a, b) => (a.keep.size > 0) - (b.keep.size > 0) || a.at - b.at)[0];
     replays.delete(old.id);
@@ -877,7 +928,7 @@ Object.assign(HANDLERS, {
     const events = [];
     if (cur && step >= cur.step && step - cur.step <= 80) { while (cur.step < step) events.push(...R.rp.advance(cur.G, cur.step++)); }
     else cur = c.replayCur = { id: R.id, G: R.rp.gameAt(step), step };
-    reply({ ok: true, step, view: replayView(cur.G, seat, pub), events: replayEvents(events, seat, pub) });
+    reply({ ok: true, step, view: scrubView(R.seats, seat, replayView(cur.G, seat, pub), c), events: replayEvents(events, seat, pub) });
   },
   // Bookmarking a match on a device keeps its server replay longer.
   'replay.keep'(c, m) {

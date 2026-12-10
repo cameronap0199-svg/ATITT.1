@@ -3,9 +3,14 @@
 
 let ctx = null;
 const bus = {};
-const vol = { master: 0.8, music: 0.55, audiobooks: 0.9, podcast: 0.9, effects: 0.7, interface: 0.55, ambience: 0.4, announcer: 0.7 };
+const vol = { master: 0.8, music: 0.55, audiobooks: 0.9, podcast: 0.9, effects: 0.7, interface: 0.55, ambience: 0.4, announcer: 0.7, emotes: 0.6 };
+const BUSES = ['music', 'effects', 'interface', 'ambience', 'announcer', 'emotes'];
 let muted = false;
 let noiseBuf = null;
+// Audio preferences that are not volumes (Settings → Audio, General).
+const prefs = { duck: true, bgAudio: true, outputDevice: 'default' };
+let hiddenMute = false; // the page is in the background and background sound is off
+let duckLevel = 1;
 
 export function audioCtx() {
   if (ctx) return ctx;
@@ -14,8 +19,9 @@ export function audioCtx() {
   try { ctx = new AC(); } catch { return null; }
   bus.master = ctx.createGain();
   bus.master.connect(ctx.destination);
-  for (const k of ['music', 'effects', 'interface', 'ambience']) { bus[k] = ctx.createGain(); bus[k].connect(bus.master); }
+  for (const k of BUSES) { bus[k] = ctx.createGain(); bus[k].connect(bus.master); }
   applyVolumes();
+  applySink();
   return ctx;
 }
 export function busFor(name) { audioCtx(); return bus[name] || bus.master; }
@@ -24,19 +30,57 @@ export function setVolumes(v) { Object.assign(vol, v || {}); applyVolumes(); }
 export function getVolumes() { return { ...vol }; }
 export function setMuted(m) { muted = !!m; applyVolumes(); }
 export function isMuted() { return muted; }
+export function setAudioPrefs(p) {
+  const sink = prefs.outputDevice;
+  Object.assign(prefs, p || {});
+  if (prefs.outputDevice !== sink) applySink();
+  background();
+}
 function applyVolumes() {
   if (!ctx) return;
   const t = ctx.currentTime;
-  bus.master.gain.setTargetAtTime(muted ? 0 : vol.master, t, 0.03);
-  for (const k of ['music', 'effects', 'interface', 'ambience']) bus[k].gain.setTargetAtTime(vol[k], t, 0.03);
+  bus.master.gain.setTargetAtTime(muted || hiddenMute ? 0 : vol.master, t, 0.03);
+  for (const k of BUSES) bus[k].gain.setTargetAtTime(k === 'music' ? vol.music * duckLevel : vol[k], t, 0.03);
 }
-// Ducking for spoken content and critical alerts (GDD 10.5).
-let duckLevel = 1;
+// Ducking for spoken content and critical alerts (GDD 10.5). Off in Settings keeps music level.
 export function duckMusic(on, amount = 0.35) {
   if (!audioCtx()) return;
-  duckLevel = on ? amount : 1;
+  duckLevel = on && prefs.duck ? amount : 1;
   bus.music.gain.setTargetAtTime(vol.music * duckLevel, ctx.currentTime, 0.25);
 }
+// A short dip under announcer sounds: turn changes, alerts and results.
+let dipTimer = null;
+function dip() {
+  if (!prefs.duck || !bus.music) return;
+  bus.music.gain.setTargetAtTime(vol.music * duckLevel * 0.35, ctx.currentTime, 0.06);
+  clearTimeout(dipTimer);
+  dipTimer = setTimeout(() => { if (ctx) bus.music.gain.setTargetAtTime(vol.music * duckLevel, ctx.currentTime, 0.4); }, 1300);
+}
+// Output device (GDD 4.6): only where the browser can route Web Audio to a chosen device.
+export function outputSupported() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  return !!(AC && 'setSinkId' in AC.prototype && navigator.mediaDevices && navigator.mediaDevices.enumerateDevices);
+}
+export async function listOutputs() {
+  if (!outputSupported()) return [];
+  const all = await navigator.mediaDevices.enumerateDevices();
+  return all.filter((d) => d.kind === 'audiooutput' && d.deviceId && d.deviceId !== 'communications');
+}
+let sinkSet = false; // the context plays through a chosen device, not the default
+function applySink() {
+  if (!ctx || !outputSupported()) return;
+  const id = prefs.outputDevice && prefs.outputDevice !== 'default' ? prefs.outputDevice : '';
+  if (!id && !sinkSet) return; // already on the system default
+  sinkSet = !!id;
+  // A device that has gone away falls back to the system default.
+  ctx.setSinkId(id).catch(() => { sinkSet = false; ctx.setSinkId('').catch(() => {}); });
+}
+// Sound in the background (GDD 4.2): silence everything while another window is in front.
+function background() {
+  const h = typeof document !== 'undefined' && document.hidden && !prefs.bgAudio;
+  if (h !== hiddenMute) { hiddenMute = h; applyVolumes(); }
+}
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', background);
 
 function noise() {
   if (noiseBuf) return noiseBuf;
@@ -76,13 +120,21 @@ function hiss(out, { t0 = 0, dur = 0.2, gain = 0.2, freq = 2000, type = 'bandpas
 }
 
 const UI = new Set(['tap', 'tab', 'open', 'back', 'confirm', 'error', 'coin', 'reward', 'levelup', 'tear', 'flip', 'rare', 'epic', 'legend', 'toggle', 'mail', 'match']);
+// The announcer bus (GDD 4.6): turn changes, alerts and match results.
+const ANNOUNCER = new Set(['turn', 'alert', 'victory', 'loss', 'match']);
+// Visual sound cues (Accessibility): screens subscribe to show essential sounds as captions.
+const cueFns = new Set();
+export function onCue(fn) { cueFns.add(fn); return () => cueFns.delete(fn); }
+function cue(name, text) { for (const f of cueFns) try { f(name, text); } catch { /* a listener failed */ } }
 const lastPlay = {};
 export function sfx(name, opts = {}) {
+  if (ANNOUNCER.has(name)) cue(name, opts.cue); // captions appear even when sound is off
   if (!audioCtx() || ctx.state !== 'running') return;
   const now = performance.now();
   if (lastPlay[name] && now - lastPlay[name] < 40) return; // de-duplicate bursts
   lastPlay[name] = now;
-  const out = UI.has(name) ? bus.interface : bus.effects;
+  const out = ANNOUNCER.has(name) ? bus.announcer : name === 'emote' ? bus.emotes : UI.has(name) ? bus.interface : bus.effects;
+  if (ANNOUNCER.has(name)) dip();
   const g = opts.gain || 1;
   switch (name) {
     case 'tap': tone(out, { f: 660, f2: 880, type: 'triangle', dur: 0.06, gain: 0.12 * g }); break;

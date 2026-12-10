@@ -123,16 +123,20 @@ export function startBackground() {
   };
   const frame = (now) => {
     bgRaf = requestAnimationFrame(frame);
-    const dt = Math.min(0.05, (now - last) / 1000);
-    last = now;
     const s = store.settings();
+    // Frame-rate limits: Settings → Graphics, and General while another window has focus.
+    const bg = !document.hasFocus() ? +s.general.bgFps || 0 : 0;
+    const cap = bg && (!s.graphics.fps || bg < s.graphics.fps) ? bg : +s.graphics.fps || 0;
+    if (cap && now - last < 1000 / cap - 2) return;
+    const dt = Math.min(cap ? 0.25 : 0.05, (now - last) / 1000);
+    last = now;
     const A = store.acct();
     const want = unlockable(A.equipped.menuBg);
     const t = (want && want.theme) || 'canopy';
     if (t !== theme) { theme = t; parts = []; document.body.className = document.body.className.replace(/\btheme-\S+/g, '').trim(); document.body.classList.add('theme-' + t); }
     g.clearRect(0, 0, cv.width, cv.height);
     if (!s.graphics.ambientBg || document.body.classList.contains('in-battle') || document.hidden) return;
-    const target = s.graphics.particles ? (t === 'fireflies' ? 70 : 46) : 0;
+    const target = s.graphics.particles && !s.accessibility.reduceCosmetic ? (t === 'fireflies' ? 70 : 46) : 0;
     // Rising motes start spread over the screen rather than all at the bottom edge.
     while (parts.length < target) { const q = spawn(t); if (t === 'knotwood' || t === 'tear') q.y = Math.random() * cv.height; parts.push(q); }
     if (parts.length > target) parts.length = target;

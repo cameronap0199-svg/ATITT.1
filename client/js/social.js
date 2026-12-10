@@ -9,6 +9,8 @@ import * as radio from './radio/engine.js';
 import { el, toast, modal } from './ui.js';
 import { portraitIcon } from './art.js';
 import { sfx } from './sfx.js';
+import { notify as alert } from './notify.js';
+import { clean } from './profanity.js';
 
 export const STATUSES = { online: 'Online', away: 'Away', dnd: 'Do Not Disturb', invisible: 'Appear Offline' };
 export const CODE_RE = /^KW-\d{6}$/;
@@ -55,7 +57,7 @@ function push() {
 }
 function watch() {
   if (!net.connected()) return;
-  const m = { t: 'friends.watch', codes: A().friends.map((f) => f.code), blocked: A().blocked.map((b) => b.code) };
+  const m = { t: 'friends.watch', codes: A().friends.map((f) => f.code), blocked: A().blocked.map((b) => b.code), favs: A().friends.filter((f) => f.fav).map((f) => f.code) };
   const key = JSON.stringify(m);
   if (key === lastWatch) return;
   lastWatch = key;
@@ -118,7 +120,13 @@ export async function report(p) {
   toast(net.connected() ? 'Report sent' : 'Report noted. It will not be sent while you are offline.');
 }
 export function unblock(code) { store.mutate((a) => { a.blocked = a.blocked.filter((b) => b.code !== code); }, 'social'); watch(); notify(); }
-export function updateFriend(code, patch) { store.mutate((a) => { const f = a.friends.find((x) => x.code === code); if (f) Object.assign(f, patch); }, 'social'); notify(); }
+export function updateFriend(code, patch) { store.mutate((a) => { const f = a.friends.find((x) => x.code === code); if (f) Object.assign(f, patch); }, 'social'); if ('fav' in patch) watch(); notify(); }
+// Who may reach me this way ('invites' or 'dms'): friends, favourite friends, or nobody (GDD 4.9).
+function welcome(kind, f) {
+  const pref = store.settings().social[kind];
+  return !!f && pref !== 'nobody' && (pref !== 'favorites' || f.fav);
+}
+const quiet = () => myStatus() === 'dnd';
 export async function sendMessage(code, text) {
   text = String(text || '').trim().slice(0, 400);
   if (!text) return;
@@ -170,7 +178,13 @@ export function init() {
   router.onRoute(() => push());
   radio.onChange(() => { if (store.settings().social.listeningStatus) pushSoon(); });
   net.onStatus((s) => { lastPush = ''; lastWatch = ''; if (s === 'online') { push(); watch(); } else { presence.clear(); } notify(); });
-  net.on('presence', (m) => { presence.set(m.code, { online: !!m.online, status: m.status, activity: m.activity }); notify(); });
+  net.on('presence', (m) => {
+    const was = presence.get(m.code);
+    presence.set(m.code, { online: !!m.online, status: m.status, activity: m.activity });
+    const f = A().friends.find((x) => x.code === m.code);
+    if (f && was && !was.online && m.online && !quiet()) alert('friends', `🟢 ${f.name} is online`);
+    notify();
+  });
   net.on('presence.list', (m) => { for (const p of m.players || []) presence.set(p.code, { online: !!p.online, status: p.status, activity: p.activity }); notify(); });
   net.on('friend.requested', (m) => {
     const p = m.from || {};
@@ -181,7 +195,7 @@ export function init() {
     if (out) { respond(p.code, true); return; }
     if (A().requests.some((r) => r.code === p.code && r.dir === 'in')) return;
     store.mutate((a) => { a.requests.unshift({ code: p.code, dir: 'in', at: Date.now(), name: p.name, avatar: p.avatar, title: p.title, frame: p.frame }); }, 'social');
-    if (myStatus() !== 'dnd') { toast(`👥 Friend request from ${p.name}`); sfx('mail'); }
+    if (!quiet()) alert('friends', `👥 Friend request from ${p.name}`, { sound: 'mail' });
     notify();
   });
   net.on('friend.accepted', (m) => {
@@ -190,7 +204,7 @@ export function init() {
     if (!out || isBlocked(p.code)) return;
     store.mutate((a) => { a.requests = a.requests.filter((r) => r.code !== p.code); if (!a.friends.some((f) => f.code === p.code)) a.friends.push(friendFrom(p)); }, 'social');
     watch();
-    if (myStatus() !== 'dnd') toast(`👥 ${p.name} accepted your friend request`);
+    if (!quiet()) alert('friends', `👥 ${p.name} accepted your friend request`);
     notify();
   });
   // The other player withdrew a request, or ended the friendship (it is mutual).
@@ -206,21 +220,22 @@ export function init() {
   });
   net.on('dm', (m) => {
     const f = A().friends.find((x) => x.code === m.from);
-    if (!f || f.muted || isBlocked(m.from)) return;
+    if (!f || f.muted || isBlocked(m.from) || !welcome('dms', f)) return;
     pushMsg(m.from, { me: false, text: String(m.text || '').slice(0, 400), at: Date.now() });
     const onThread = router.currentName() === 'friends' && (router.current().state || {}).sel === m.from;
-    if (!onThread) { store.mutate((a) => { a.unreadDm = a.unreadDm || {}; a.unreadDm[m.from] = (a.unreadDm[m.from] || 0) + 1; }, 'social'); if (myStatus() !== 'dnd') { toast(`💬 ${f.name}: ${String(m.text).slice(0, 60)}`); sfx('mail'); } }
+    if (!onThread) { store.mutate((a) => { a.unreadDm = a.unreadDm || {}; a.unreadDm[m.from] = (a.unreadDm[m.from] || 0) + 1; }, 'social'); if (!quiet()) alert('friends', `💬 ${f.name}: ${clean(String(m.text)).slice(0, 60)}`, { sound: 'mail' }); }
     notify();
   });
   net.on('invite', (m) => {
     const p = m.from || {};
-    if (!isFriend(p.code) || isBlocked(p.code)) return;
+    if (!isFriend(p.code) || isBlocked(p.code) || !welcome('invites', A().friends.find((x) => x.code === p.code))) return;
     const inv = { from: p, lobby: m.lobby, format: m.format || '1v1', at: Date.now() };
     invites.unshift(inv);
     if (invites.length > 10) invites.length = 10;
     notify();
-    if (myStatus() === 'dnd' || router.currentName() === 'battle') return; // queued silently
-    sfx('alert');
+    if (quiet()) return; // queued silently
+    if (router.currentName() === 'battle') { alert('friends', `📨 ${p.name} invites you to a ${m.format || '1v1'} Custom Game. It waits in Friends until the match ends.`, { life: 5 }); return; }
+    sfx('alert', { cue: 'Match invitation' });
     modal({
       title: 'Match invitation',
       body: el('div.row', el('div.avatar.lg', portraitIcon(p.avatar)), el('div', el('b', p.name), el('p.small', `invites you to a ${m.format || '1v1'} Custom Game. Choose your deck in the lobby; nothing starts without your readiness.`))),

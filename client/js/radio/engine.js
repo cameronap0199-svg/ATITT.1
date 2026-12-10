@@ -230,8 +230,18 @@ function baseMeta() {
   return { title: `#${ep.number} ${ep.title}`, sub: `Dev Team Podcast${host ? ' · ' + host.name + ' speaking' : ''}`, cover: ep.cover };
 }
 export function speakingUnit() { return speech ? { unit: speech.unit, word: speech.word } : null; }
-// Pause spoken content during matches if the player prefers (GDD 10.5).
-export function matchStarted() { if (store.settings().audio.pauseSpokenInMatch && speech && st.playing) { pause(); st.resumeAfterMatch = true; } }
+// The words being spoken now, for subtitles (Settings → Accessibility).
+export function speakingText() {
+  if (!speech || speech.stopped || speech.paused) return null;
+  const u = speech.units[speech.unit];
+  return u ? { words: u.words, word: Math.max(0, speech.word), host: u.host ? (PODCAST_HOSTS[u.host] || {}).name || null : null, kind: speech.kind } : null;
+}
+// Pause spoken content, or music, during matches if the player prefers (GDD 10.5 / 4.6).
+export function matchStarted() {
+  const au = store.settings().audio;
+  if (!st.playing) return;
+  if ((speech && au.pauseSpokenInMatch) || (music && au.radioInMatch === false)) { pause(); st.resumeAfterMatch = true; }
+}
 export function matchEnded() { if (st.resumeAfterMatch) { st.resumeAfterMatch = false; resume(); } }
 
 function markListened(key, finished = false) {

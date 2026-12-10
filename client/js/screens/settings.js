@@ -1,197 +1,498 @@
 // Settings (GDD 04): one scrollable page of expandable categories with search, modified
-// indicators, per-category reset and Restore Defaults. Changes apply and save at once.
-// Only options that do something in this build are listed; voice chat, display modes
-// and keybinding remapping are noted as not yet available.
-import { el, toast, confirmBox, promptBox, download, alertBox } from '../ui.js';
+// indicators, per-category reset and Restore Defaults. Changes apply and save at once,
+// except display changes, which revert unless confirmed. The same page opens over a match
+// (openSettingsOverlay), where options that cannot change mid-match are disabled with the
+// reason. Only options that work in this build are listed; voice chat arrives with parties.
+import { el, toast, confirmBox, promptBox, download, alertBox, modal, copyText, fmt, timeAgo } from '../ui.js';
 import * as store from '../store.js';
 import * as net from '../net.js';
 import * as S from '../social.js';
+import * as router from '../router.js';
 import { renderTopbar, applyGuide } from '../shell.js';
-import { sfx } from '../sfx.js';
+import { sfx, outputSupported, listOutputs } from '../sfx.js';
 import * as K from '../keys.js';
 import { resetTips } from '../help.js';
+import { LANGS, resolve, setLanguage } from '../i18n.js';
+import { KINDS } from '../notify.js';
+import { CURRENCY } from '../../../shared/progression.js';
+import { GAME_TITLE, SET, RULES_VERSION } from '../../../shared/constants.js';
 
 const pctOpts = { min: 0, max: 1, step: 0.05, fmt: (v) => Math.round(v * 100) + '%' };
+const NOT_IN_MATCH = 'Change this from the Main Menu: it cannot change during a match.';
+
+// Graphics presets (4.5). Changing any of these options by hand makes the preset Custom.
+export const QUALITY = {
+  low: { renderScale: 0.75, fps: 30, shadows: false, effects: 'low', envFx: false, particles: false },
+  medium: { renderScale: 1, fps: 60, shadows: false, effects: 'low', envFx: false, particles: true },
+  high: { renderScale: 1, fps: 60, shadows: true, effects: 'high', envFx: true, particles: true },
+  ultra: { renderScale: 1.5, fps: 0, shadows: true, effects: 'high', envFx: true, particles: true },
+};
+const QUALITY_KEYS = Object.keys(QUALITY.high);
+function presetOf(gr) { for (const [k, v] of Object.entries(QUALITY)) if (QUALITY_KEYS.every((x) => gr[x] === v[x])) return k; return 'custom'; }
+// Hardware detection (4.5 Recovery): a recommendation the player can take or leave.
+export function recommendQuality() {
+  const cores = navigator.hardwareConcurrency || 4, mem = navigator.deviceMemory || 4;
+  const px = (screen.width || 1280) * (screen.height || 800) * Math.min(3, devicePixelRatio || 1) ** 2;
+  let q = 'high';
+  if (cores <= 2 || mem <= 2) q = 'low';
+  else if (cores <= 4 || mem < 4) q = 'medium';
+  else if (cores >= 8 && mem >= 8 && px <= 9e6) q = 'ultra';
+  return { q, why: `${cores} processor threads${navigator.deviceMemory ? `, ${mem} GB of memory` : ''}, ${Math.round(px / 1e6 * 10) / 10} megapixels` };
+}
+
+// Gameplay presentation presets (4.3): editable starting points that never change rules.
+const PRESETS = {
+  beginner: { gameplay: { confirmations: 'extended', endTurnWarnings: 'expanded', tutorialAssist: 'on', highlightAssist: true, autoPass: false }, interface: { abilityText: 'detailed', keywordHelp: true, identityStats: 'expanded' }, accessibility: { extendedTooltips: true } },
+  standard: { gameplay: { confirmations: 'standard', endTurnWarnings: 'standard', tutorialAssist: 'contextual', highlightAssist: false, autoPass: true }, interface: { abilityText: 'detailed', keywordHelp: true, identityStats: 'standard' }, accessibility: { extendedTooltips: false } },
+  advanced: { gameplay: { confirmations: 'standard', endTurnWarnings: 'minimal', tutorialAssist: 'off', highlightAssist: false, autoPass: true }, interface: { abilityText: 'concise', keywordHelp: true, identityStats: 'standard' }, accessibility: { extendedTooltips: false } },
+};
+
+const langOpts = () => [['auto', `Automatic (${LANGS[resolve('auto')].native})`], ...Object.entries(LANGS).map(([k, L]) => [k, L.native])];
+const WHO = [['friends', 'Friends'], ['favorites', 'Favourite friends only'], ['nobody', 'Nobody']];
+const SEE = [['public', 'Everyone'], ['friends', 'Friends only'], ['private', 'Only me']];
+
+// Rows: { k (path in the group), g (other storage group), label, desc, type, opts, num,
+//   min/max/step/fmt, test (sound), match: false (not during a match), when() → reason
+//   it is unavailable, after(v, ctx) → called after a change, head (a sub-heading) }.
 const GROUPS = [
   { id: 'general', title: 'General', icon: '⚙️', rows: [
+    { k: 'lang', label: 'Language', desc: 'The language of menus, Settings and matches.', type: 'select', opts: langOpts, match: false, after: (v) => changeLanguage(v) },
     { k: 'startScreen', label: 'Start screen', desc: 'Where the game opens after the title screen (once the introduction is over).', type: 'select', opts: [['home', 'Main Menu'], ['play', 'Play'], ['decks', 'Decks'], ['codex', 'Codex'], ['radio', 'Radio']] },
+    { k: 'startupCinematic', label: 'Opening cinematic', desc: 'The short opening as the game starts. Click or press any key to skip it.', type: 'select', opts: [['always', 'Every time'], ['first', 'First launch only'], ['off', 'Off']] },
+    { k: 'startupNotices', label: 'Startup summary', desc: 'When the game opens, list rewards waiting in the Mailbox, quests ready to claim and unread messages.', type: 'toggle' },
     { k: 'confirmQuit', label: 'Confirm before leaving a match', desc: 'Ask before closing or reloading the page while a match is running.', type: 'toggle' },
+    { k: 'bgAudio', label: 'Sound in the background', desc: 'Keep music and sounds playing while another window or tab is in front.', type: 'toggle' },
+    { k: 'bgFps', label: 'Frame rate in the background', desc: 'Limits drawing while the game is not the focused window, to save power.', type: 'select', num: true, opts: [[0, 'No limit'], [30, '30 per second'], [15, '15 per second'], [5, '5 per second']] },
+    { head: 'Notifications', desc: 'Essential match, purchase and security alerts are always shown.' },
+    ...Object.entries(KINDS).map(([k, label]) => ({ k: 'notify.' + k, label, type: 'toggle' })),
+    { k: 'dndInMatch', label: 'Do Not Disturb during matches', desc: 'Hold other alerts and invitations until the match ends, then show them together. Your online status does not change.', type: 'toggle' },
   ] },
   { id: 'gameplay', title: 'Gameplay', icon: '⚔️', preset: true, rows: [
-    { k: 'autoPass', label: 'Pass automatically without a legal response', desc: 'Skip response windows in which you have nothing you could play.', type: 'toggle' },
-    { k: 'endTurnWarning', label: 'End-turn warnings', desc: 'Warn before ending a turn with unused opportunities. Critical warnings always remain.', type: 'toggle' },
-    { k: 'confirmMove', label: 'Confirm movement', desc: 'Ask before a selected Identity moves.', type: 'toggle' },
+    { k: 'confirmations', label: 'Action confirmations', desc: 'Extended also asks before moving, attacking and playing a card. Destructive and irreversible actions always ask.', type: 'select', opts: [['standard', 'Standard'], ['extended', 'Extended']] },
+    { k: 'endTurnWarnings', label: 'End-turn warnings', desc: 'Warnings before ending a turn with unused opportunities. Standard: Identities that have not acted. Expanded: also cards you could still play. Critical warnings always remain.', type: 'select', opts: [['minimal', 'Minimal'], ['standard', 'Standard'], ['expanded', 'Expanded']] },
+    { k: 'highlightAssist', label: 'Supplemental highlighting', desc: 'Dims ground that is not a legal choice and draws legal tiles and targets more strongly. Legal actions are always shown either way.', type: 'toggle' },
     { k: 'damagePreview', label: 'Combat outcome preview', desc: 'Show expected damage before attacking, using only information you are entitled to know.', type: 'toggle' },
+    { k: 'tutorialAssist', label: 'Tutorial assistance', desc: 'On: a hint at the start of each turn and an explanation for every selection. Contextual: explanations when you select something. Off: only the decisions you must make. The rules reference is always one key away.', type: 'select', opts: [['on', 'On'], ['contextual', 'Contextual'], ['off', 'Off']] },
+    { k: 'autoPass', label: 'Pass automatically without a legal response', desc: 'Skip response windows in which you have nothing you could play.', type: 'toggle' },
     { k: 'responseTimer', label: 'Show response timers', desc: 'Display the countdown during response windows.', type: 'toggle' },
     { k: 'nextIdentity', label: 'Select the next Identity after finishing one', desc: 'After you finish an activation, the next Identity that can still act is selected (never activated).', type: 'toggle' },
-    { k: 'eventFollow', label: 'Follow off-screen events', desc: 'Move the camera to significant events elsewhere on the battlefield. Never while you are selecting, targeting or reading a window.', type: 'toggle' },
+    { k: 'eventFollow', label: 'Automatic camera focus', desc: 'Move the camera to significant events elsewhere on the battlefield. Never while you are selecting, targeting or reading a window.', type: 'toggle' },
+    { k: 'skipCosmetic', label: 'Skip nonessential animations', desc: 'Summons, builds, defeats and Lane flashes appear at once. Movement and attacks still play, since they show what happened.', type: 'toggle' },
+    { g: 'social', k: 'emotes', label: 'Other players’ emotes', type: 'select', opts: [['all', 'Show'], ['off', 'Hide']] },
     { k: 'aiSpeed', label: 'Computer opponent pace', desc: 'How quickly computer-controlled turns are shown. Their decisions are unchanged.', type: 'select', num: true, opts: [[0.6, 'Relaxed'], [1, 'Normal'], [1.6, 'Brisk'], [2.5, 'Fast']] },
   ] },
-  { id: 'interface', title: 'Interface', icon: '🖼️', rows: [
-    { k: 'textScale', label: 'Text size', desc: 'Scales text across menus and the battle interface.', type: 'range', min: 0.85, max: 1.3, step: 0.05, fmt: (v) => Math.round(v * 100) + '%' },
-    { k: 'compactHand', label: 'Compact hand', desc: 'Smaller cards in your hand during matches.', type: 'toggle' },
+  { id: 'interface', title: 'Interface', icon: '🖼️', help: true, rows: [
+    { k: 'uiScale', label: 'Interface scale', desc: 'Scales menus, panels and the match interface. The battlefield zooms on its own.', type: 'range', min: 0.85, max: 1.25, step: 0.05, fmt: (v) => Math.round(v * 100) + '%' },
+    { k: 'previewSize', label: 'Card preview size', desc: 'The enlarged card shown when you hover a card.', type: 'select', opts: [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']] },
+    { k: 'previewDelay', label: 'Card preview delay', type: 'select', num: true, opts: [[0, 'Instant'], [250, 'Short'], [600, 'Long']] },
+    { k: 'tooltipDelay', label: 'Tooltip delay', type: 'select', num: true, opts: [[0, 'Instant'], [250, 'Short'], [700, 'Long']] },
+    { k: 'abilityText', label: 'Ability descriptions', desc: 'Detailed adds what each keyword means to card text.', type: 'select', opts: [['concise', 'Concise'], ['detailed', 'Detailed']] },
+    { k: 'keywordHelp', label: 'Keyword explanations', desc: 'Hover a keyword in card text for its meaning.', type: 'toggle' },
+    { k: 'identityStats', label: 'Identity statistics', desc: 'Expanded lists every statistic with its modifiers when you inspect an Identity.', type: 'select', opts: [['standard', 'Standard'], ['expanded', 'Expanded']] },
+    { k: 'resources', label: 'Health and Movement Points on the battlefield', desc: 'Bars and pips, numbers, or both (numbers appear when you zoom in).', type: 'select', opts: [['both', 'Both'], ['icons', 'Bars and pips'], ['numbers', 'Numbers']] },
+    { k: 'floatingNumbers', label: 'Floating combat numbers', desc: 'Damage, healing and Movement Point changes rise from the battlefield.', type: 'toggle' },
+    { k: 'logDetail', label: 'Match log', desc: 'Collapsed shows one line per turn that you can open.', type: 'select', opts: [['expanded', 'Expanded'], ['collapsed', 'Collapsed']] },
     { k: 'showLogTimes', label: 'Times in the match log', desc: 'Prefix each event-log line with the time it happened.', type: 'toggle' },
-    { k: 'cardTilt', label: 'Card tilt on hover', desc: 'A gentle 3D tilt when the pointer moves over a card.', type: 'toggle' },
     { k: 'minimap', label: 'Minimap', desc: 'Lane ownership, Structures, Identities, recent combat and pings in a corner of the battlefield.', type: 'toggle' },
     { k: 'eventChips', label: 'Active Events in the top bar', desc: 'Lasting Events in play and the rounds they have left, under the phase track.', type: 'toggle' },
+    { k: 'showCoords', label: 'Tile coordinates', desc: 'Show the coordinates of the tile under the pointer.', type: 'toggle' },
+    { k: 'compactHand', label: 'Compact hand', desc: 'Smaller cards in your hand during matches.', type: 'toggle' },
+    { k: 'cardTilt', label: 'Card tilt on hover', desc: 'A gentle 3D tilt when the pointer moves over a card.', type: 'toggle' },
+    { k: 'uiAnimations', label: 'Interface animations', desc: 'Screen transitions and panel animations in menus. Off makes changes instant.', type: 'toggle' },
+    { k: 'cosmeticFx', label: 'Cosmetic effects in matches', desc: 'Animated emotes, portrait frames and foil shimmer. Card art, rarity borders, factions and targeting never change.', type: 'select', opts: [['all', 'Everyone’s'], ['mine', 'Only mine'], ['none', 'None']] },
     { k: 'firstVisitTips', label: 'First-visit notes', desc: 'After the introduction, a short note explains each screen the first time you open it. The ? button in the top bar shows it again at any time.', type: 'toggle' },
-  ], help: true },
-  { id: 'graphics', title: 'Graphics', icon: '✨', rows: [
-    { k: 'ambientBg', label: 'Animated menu background', desc: 'Falling leaves, fireflies or snow behind the menus (themes are Menu background cosmetics).', type: 'toggle' },
-    { k: 'particles', label: 'Background particles', desc: 'Turn off to keep the background still while staying animated elsewhere.', type: 'toggle' },
   ] },
-  { id: 'audio', title: 'Audio', icon: '🔊', rows: [
+  { id: 'graphics', title: 'Graphics', icon: '✨', display: true, rows: [
+    { k: 'quality', label: 'Quality preset', desc: 'Sets the options below together. Every option stays editable.', type: 'select', opts: [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra'], ['custom', 'Custom']], set: (v) => applyQuality(v) },
+    { k: 'renderScale', label: 'Battlefield resolution', desc: 'Lower is faster; 150% is sharper on large screens. Asks you to confirm.', type: 'select', num: true, opts: [[0.5, '50%'], [0.75, '75%'], [1, '100%'], [1.5, '150%']], confirm: true },
+    { k: 'fps', label: 'Frame-rate limit', type: 'select', num: true, opts: [[30, '30 per second'], [60, '60 per second'], [0, 'No limit']] },
+    { k: 'effects', label: 'Battlefield effects', desc: 'Hits, bursts, aiming lines and the shimmer of the Void.', type: 'select', opts: [['high', 'High'], ['low', 'Low'], ['off', 'Off']] },
+    { k: 'shadows', label: 'Shadows', desc: 'Soft shadows under Identities and Structures.', type: 'toggle' },
+    { k: 'envFx', label: 'Battlefield ambience', desc: 'Motes drifting over the battlefield.', type: 'toggle' },
+    { k: 'ambientBg', label: 'Animated menu background', desc: 'Falling leaves, fireflies or snow behind the menus (themes are Menu background cosmetics).', type: 'toggle' },
+    { k: 'particles', label: 'Background particles', desc: 'Turn off to keep the menu background still.', type: 'toggle' },
+    { k: 'shake', label: 'Screen shake', desc: 'Shakes the battlefield for heavy hits and destroyed Structures. Reduced motion turns it off.', type: 'range', ...pctOpts },
+  ] },
+  { id: 'audio', title: 'Audio', icon: '🔊', output: true, rows: [
     { k: 'master', label: 'Master volume', type: 'range', ...pctOpts },
     { k: 'music', label: 'Radio · music', type: 'range', ...pctOpts },
     { k: 'audiobooks', label: 'Radio · audiobooks', type: 'range', ...pctOpts },
     { k: 'podcast', label: 'Radio · podcast', type: 'range', ...pctOpts },
-    { k: 'effects', label: 'Gameplay effects', type: 'range', ...pctOpts, test: 'attack' },
+    { k: 'effects', label: 'Sound effects', type: 'range', ...pctOpts, test: 'attack' },
+    { k: 'announcer', label: 'Announcer', desc: 'Turn changes, alerts and match results.', type: 'range', ...pctOpts, test: 'turn' },
     { k: 'interface', label: 'Interface sounds', type: 'range', ...pctOpts, test: 'confirm' },
     { k: 'ambience', label: 'Ambience', type: 'range', ...pctOpts },
-    { k: 'announcer', label: 'Announcer', type: 'range', ...pctOpts, test: 'turn' },
+    { k: 'emotes', label: 'Emote sounds', type: 'range', ...pctOpts, test: 'emote' },
     { k: 'muted', label: 'Mute all sound', type: 'toggle' },
-    { k: 'duck', label: 'Lower music for important moments', desc: 'Radio music ducks during turn changes, alerts and match results.', type: 'toggle' },
-    { k: 'pauseSpokenInMatch', label: 'Pause audiobooks and podcasts in matches', desc: 'Spoken content pauses when a match starts and resumes afterwards. Music always continues.', type: 'toggle' },
+    { k: 'duck', label: 'Lower music for important moments', desc: 'Radio music dips during turn changes, alerts, match results and spoken content.', type: 'toggle' },
+    { k: 'radioInMatch', label: 'Radio music during matches', desc: 'Off pauses music when a match starts and resumes it afterwards.', type: 'toggle' },
+    { k: 'pauseSpokenInMatch', label: 'Pause audiobooks and podcasts in matches', desc: 'Spoken content pauses when a match starts and resumes afterwards.', type: 'toggle' },
     { k: 'radioAutoplay', label: 'Default soundtrack at startup', desc: 'Start Songs of the Canopy when the game opens. The Radio owns all music.', type: 'toggle' },
     { k: 'crossfade', label: 'Crossfade between tracks', type: 'toggle' },
-  ], note: 'Voice chat (devices, push-to-talk, channels) is planned and not available in this prototype.' },
-  { id: 'controls', title: 'Controls', icon: '🎮', rows: [
+  ], note: 'Voice chat (devices, push-to-talk and channels) arrives with parties.' },
+  { id: 'controls', title: 'Controls', icon: '🎮', keys: true, rows: [
     { k: 'panSpeed', label: 'Camera speed', desc: 'Arrow-key and edge-scrolling speed on the battlefield.', type: 'range', min: 0.5, max: 2.5, step: 0.1, fmt: (v) => v.toFixed(1) + '×' },
+    { k: 'zoomSpeed', label: 'Zoom sensitivity', desc: 'How far each wheel step or zoom key zooms.', type: 'range', min: 0.5, max: 2, step: 0.1, fmt: (v) => v.toFixed(1) + '×' },
     { k: 'invertZoom', label: 'Invert mouse-wheel zoom', type: 'toggle' },
     { k: 'edgePan', label: 'Edge scrolling', desc: 'Move the camera when the mouse reaches the edge of the battlefield.', type: 'toggle' },
-  ], keys: true },
+    { k: 'interaction', label: 'Playing cards', desc: 'Select a card and then a tile, drag the card onto the battlefield, or either.', type: 'select', opts: [['both', 'Click or drag'], ['click', 'Click to select'], ['drag', 'Drag and drop']] },
+    { k: 'utilityKeys', label: 'Utility panel keys', desc: 'Roster, Events, log, Activity and reference keys open their panel, or show it only while held.', type: 'select', opts: [['toggle', 'Press to open or close'], ['hold', 'Hold to show']] },
+  ] },
   { id: 'accessibility', title: 'Accessibility', icon: '♿', rows: [
-    { k: 'reducedMotion', label: 'Reduced motion', desc: 'Shortens or removes animations everywhere.', type: 'toggle' },
-    { k: 'flashReduction', label: 'Reduce flashing', desc: 'Softens flashes and pulsing highlights.', type: 'toggle' },
-    { k: 'highContrast', label: 'High contrast', desc: 'Stronger borders and text contrast.', type: 'toggle' },
+    { k: 'colorVision', label: 'Colour vision', desc: 'Replaces team, highlight and status colours with a palette you can tell apart. Patterns and symbols are added either way.', type: 'select', opts: [['none', 'Standard colours'], ['protan', 'Protanopia (red-weak)'], ['deutan', 'Deuteranopia (green-weak)'], ['tritan', 'Tritanopia (blue-weak)'], ['mono', 'Monochrome']], preview: () => cvdPreview() },
     { k: 'colorPatterns', label: 'Patterns as well as colours', desc: 'Teams, highlights and ranges add patterns so nothing relies on colour alone.', type: 'toggle' },
+    { k: 'highContrast', label: 'High contrast', desc: 'Stronger borders and text contrast.', type: 'toggle' },
+    { g: 'interface', k: 'textScale', label: 'Text size', desc: 'Scales text across menus and the match interface, on its own.', type: 'range', min: 0.85, max: 1.4, step: 0.05, fmt: (v) => Math.round(v * 100) + '%' },
+    { k: 'reducedMotion', label: 'Reduced motion', desc: 'Shortens or removes animations everywhere, including screen shake.', type: 'toggle' },
+    { k: 'flashReduction', label: 'Reduce flashing', desc: 'Softens flashes, pulsing highlights and lane flashes.', type: 'toggle' },
+    { k: 'reduceCosmetic', label: 'Reduce cosmetic effects', desc: 'Stops background particles, card tilt, foil shimmer and animated emotes.', type: 'toggle' },
+    { k: 'captions', label: 'Subtitles', desc: 'Spoken audiobooks and podcasts appear as subtitles wherever you are in the game.', type: 'toggle', preview: () => captionPreview() },
+    { k: 'captionSize', label: 'Subtitle size', type: 'select', opts: [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']] },
+    { k: 'captionBg', label: 'Subtitle background', type: 'select', opts: [['none', 'None'], ['dim', 'Dimmed'], ['solid', 'Solid']] },
+    { k: 'soundCues', label: 'Show sound cues', desc: 'Essential sounds also appear as short captions: your turn, decisions waiting, timers and match results.', type: 'toggle' },
+    { k: 'extendedTooltips', label: 'Extended tooltips', desc: 'Tooltips add fuller explanations of statistics, keywords and controls.', type: 'toggle' },
     { k: 'speechRate', label: 'Spoken Radio speed', desc: 'Base reading speed for audiobooks and podcasts.', type: 'range', min: 0.7, max: 1.5, step: 0.05, fmt: (v) => v.toFixed(2) + '×' },
   ] },
-  { id: 'social', title: 'Account & Social', icon: '👥', rows: [
+  { id: 'social', title: 'Account & Social', icon: '👥', social: true, rows: [
+    { head: 'Presence and invitations' },
     { k: 'friendRequests', label: 'Who can send you friend requests', type: 'select', opts: [['everyone', 'Everyone'], ['recent', 'Only players I recently met'], ['nobody', 'Nobody']] },
+    { k: 'invites', label: 'Game invitations', desc: 'Challenges and lobby invitations.', type: 'select', opts: WHO },
     { k: 'activityVisible', label: 'Share your activity', desc: 'Friends see what you are doing (for example “Building a Deck”).', type: 'toggle' },
     { k: 'listeningStatus', label: 'Share what you are listening to', desc: 'Your activity shows the Radio track or episode.', type: 'toggle' },
-    { k: 'humanOnly', label: 'Quick Play: human opponents only', desc: 'Never fill Quick Play with computer opponents (needs a game server).', type: 'toggle' },
-    { k: 'beginnerMatch', label: 'Beginner matchmaking', desc: 'During your first 15 online matches, Quick Play looks for other new players first, then everyone (needs a game server).', type: 'select', opts: [['auto', 'While I am new'], ['off', 'Off']] },
+    { head: 'Privacy', desc: 'Enforced by the game server: other players receive only what you allow.' },
+    { k: 'profileVisibility', label: 'Player Card details', desc: 'Level, featured Identity, faction and showcased Awards. Your name and portrait are always visible to people you play with.', type: 'select', opts: SEE, after: () => net.refreshProfile && net.refreshProfile() },
+    { k: 'statsVisibility', label: 'Ratings', desc: 'Your competitive ratings on your Player Card.', type: 'select', opts: SEE, after: () => net.refreshProfile && net.refreshProfile() },
+    { head: 'Communication' },
+    { k: 'dms', label: 'Direct messages', type: 'select', opts: WHO },
     { k: 'matchChat', label: 'Incoming match chat', desc: 'Messages from other players during online matches. Mute individual players from their Player Card.', type: 'select', opts: [['all', 'Everyone'], ['team', 'Teammates only'], ['off', 'Off']] },
     { k: 'pings', label: 'Teammates’ pings', desc: 'Show tactical pings from your teammate in 2v2 matches.', type: 'toggle' },
-    { k: 'emotes', label: 'Other players’ emotes', type: 'select', opts: [['all', 'Show'], ['off', 'Hide']] },
+    { k: 'profanityFilter', label: 'Filter strong language', desc: 'Masks common profanity in chat and messages from other players.', type: 'toggle' },
+    { head: 'Matchmaking' },
+    { k: 'humanOnly', label: 'Quick Play: human opponents only', desc: 'Never fill Quick Play with computer opponents (needs a game server).', type: 'toggle' },
+    { k: 'beginnerMatch', label: 'Beginner matchmaking', desc: 'During your first 15 online matches, Quick Play looks for other new players first, then everyone (needs a game server).', type: 'select', opts: [['auto', 'While I am new'], ['off', 'Off']] },
     { k: 'autoConnect', label: 'Connect to the game server at startup', type: 'toggle' },
-  ], social: true },
+  ] },
 ];
+const groupOf = (g, r) => r.g || g.id;
+const getv = (g, r) => store.getSetting(groupOf(g, r), r.k);
+const defv = (g, r) => { let o = store.DEFAULT_SETTINGS[groupOf(g, r)]; for (const k of r.k.split('.')) o = o == null ? undefined : o[k]; return o; };
+const optList = (r) => (typeof r.opts === 'function' ? r.opts() : r.opts);
 
+async function changeLanguage(v) {
+  await setLanguage(v);
+  renderTopbar();
+  router.refresh();
+}
+function applyQuality(q) {
+  store.setSetting('graphics', 'quality', q);
+  if (!QUALITY[q]) return;
+  for (const [k, v] of Object.entries(QUALITY[q])) store.setSetting('graphics', k, v);
+}
+// Display changes (4.5): applied at once, reverted after ten seconds unless kept.
+export async function confirmDisplay(apply, revert) {
+  await apply();
+  let left = 10;
+  const note = el('p', { style: { margin: '4px 0 0' } }, `Keep these display settings? They revert in ${left} seconds.`);
+  const p = modal({ title: 'Display settings', body: note, actions: [{ label: 'Revert', value: false, cls: 'ghost' }, { label: 'Keep', value: true, cls: 'gold' }] });
+  const timer = setInterval(() => { left--; note.textContent = `Keep these display settings? They revert in ${left} seconds.`; if (left <= 0) p.api.close(false); }, 1000);
+  const keep = await p;
+  clearInterval(timer);
+  if (!keep) { await revert(); toast('Display settings restored'); }
+  return !!keep;
+}
+async function toggleFullscreen(refresh) {
+  if (!document.fullscreenEnabled) { toast('Fullscreen is not available here.', 'warn'); return; }
+  // Leaving fullscreen is always safe; entering it asks to be confirmed.
+  if (document.fullscreenElement) { await document.exitFullscreen().catch(() => {}); refresh(); return; }
+  await confirmDisplay(() => document.documentElement.requestFullscreen().catch((e) => toast(`Fullscreen was refused: ${e.message}`, 'warn')), () => (document.fullscreenElement ? document.exitFullscreen().catch(() => {}) : null));
+  refresh();
+}
+
+// ---------------------------------------------------------------------------
 export default {
-  render(ctx) {
-    const { state, params, refresh } = ctx;
-    const set = store.settings();
-    const D = store.DEFAULT_SETTINGS;
-    state.q = state.q || '';
-    state.open = state.open || Object.fromEntries(GROUPS.map((g) => [g.id, true]));
-    if (params.group && !state.jumped) { state.jumped = true; requestAnimationFrame(() => { const n = document.getElementById('set-' + params.group); if (n) n.scrollIntoView({ block: 'start' }); }); }
-    const q = state.q.trim().toLowerCase();
-    const modified = (g, r) => JSON.stringify(set[g.id][r.k]) !== JSON.stringify(D[g.id][r.k]);
-    const visible = (r) => !q || (r.label + ' ' + (r.desc || '')).toLowerCase().includes(q);
-    const search = el('input.field', { type: 'search', placeholder: 'Search settings…', value: state.q, 'aria-label': 'Search settings', style: { width: '100%' }, oninput: (e) => { state.q = e.target.value; refresh(); requestAnimationFrame(() => { const s = document.querySelector('.set-search input'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }); } });
-    const nav = el('div.set-nav', el('div.set-search', search),
-      GROUPS.map((g) => { const n = g.rows.filter((r) => modified(g, r)).length; return el('button', { onclick: () => { state.open[g.id] = true; refresh(); requestAnimationFrame(() => document.getElementById('set-' + g.id).scrollIntoView({ behavior: 'smooth', block: 'start' })); } }, `${g.icon} ${g.title}`, n ? el('span.pill.gold.small', { style: { marginLeft: '6px' } }, n) : null); }),
-      el('button', { style: { marginTop: '10px', color: 'var(--bad)' }, onclick: async () => { if (await confirmBox('Restore every setting to its default? Your account, collection and progress are not affected.', { yes: 'Restore Defaults', danger: true })) { store.resetSettings(); toast('Settings restored'); refresh(); } } }, '↺ Restore Defaults'));
-    const sections = GROUPS.map((g) => {
-      const rows = g.rows.filter(visible);
-      const extra = (g.social || g.keys || g.preset || g.help) && !q;
-      if (!rows.length && !extra) return null;
-      const n = g.rows.filter((r) => modified(g, r)).length;
-      return el('section.panel', { id: 'set-' + g.id, style: { scrollMarginTop: '12px' } },
-        el('div.panel-title', { role: 'button', tabindex: 0, style: { cursor: 'pointer' }, 'aria-expanded': String(!!state.open[g.id] || !!q), onclick: () => { state.open[g.id] = !state.open[g.id]; refresh(); } },
-          `${state.open[g.id] || q ? '▾' : '▸'} ${g.icon} ${g.title}`, el('span.grow'), n ? el('span.pill.gold.small', `${n} changed`) : null,
-          n ? el('button.btn.tiny.ghost', { onclick: async (e) => { e.stopPropagation(); if (await confirmBox(`Reset ${g.title} settings to their defaults?`, { yes: 'Reset' })) { for (const r of g.rows) store.setSetting(g.id, r.k, structuredClone(D[g.id][r.k])); toast(`${g.title} reset`); refresh(); } } }, 'Reset') : null),
-        state.open[g.id] || q ? [
-          g.preset && !q ? presets(ctx) : null,
-          rows.map((r) => row(g, r, ctx, modified(g, r))),
-          g.note ? el('p.tiny.muted', g.note) : null,
-          g.keys && !q ? keys() : null,
-          g.help && !q ? helpRow() : null,
-          g.social && !q ? social(ctx) : null,
-        ] : null);
-    });
-    return el('div',
-      el('div.screen-head', el('h1', 'Settings'), el('span.crumb', 'Saved automatically'), el('span.grow')),
-      el('div.settings-layout', el('div', { style: { position: 'sticky', top: '8px', alignSelf: 'start' } }, nav), el('div.col', { style: { gap: '12px' }, 'data-scroll-keep': '' }, sections.filter(Boolean).length ? sections : el('div.empty', `No settings match “${state.q}”.`))));
-  },
+  render(ctx) { return renderPage(ctx, { inMatch: false }); },
 };
 
-function row(g, r, ctx, mod) {
-  const v = store.settings()[g.id][r.k];
-  const setv = (x) => { store.setSetting(g.id, r.k, x); if (r.test) sfx(r.test); };
+// The same page inside a match (GDD 4.1): the battle keeps running underneath.
+let overlayState = { q: '', open: null };
+export function openSettingsOverlay(group = null) {
+  const wrap = el('div.settings-overlay');
+  const ctx = { state: overlayState, params: { group }, refresh: () => draw(), go: () => {}, inMatch: true };
+  const draw = () => { const top = wrap.querySelector('[data-scroll-keep]'); const y = top ? top.scrollTop : 0; wrap.replaceChildren(renderPage(ctx, { inMatch: true })); const n = wrap.querySelector('[data-scroll-keep]'); if (n) n.scrollTop = y; };
+  const p = modal({ title: '⚙️ Settings', body: wrap, actions: [{ label: 'Back to the match', value: true, cls: 'gold' }], cls: 'settings-modal' });
+  draw();
+  return p;
+}
+
+function renderPage(ctx, { inMatch }) {
+  const { state, params } = ctx;
+  const refresh = () => ctx.refresh();
+  const set = store.settings();
+  state.q = state.q || '';
+  state.open = state.open || Object.fromEntries(GROUPS.map((g) => [g.id, true]));
+  if (params.group && !state.jumped) { state.jumped = true; requestAnimationFrame(() => { const n = document.getElementById('set-' + params.group); if (n) n.scrollIntoView({ block: 'start' }); }); }
+  const q = state.q.trim().toLowerCase();
+  const isRow = (r) => !r.head;
+  const modified = (g, r) => isRow(r) && JSON.stringify(getv(g, r)) !== JSON.stringify(defv(g, r));
+  const visible = (r) => !q || (!r.head && (r.label + ' ' + (r.desc || '')).toLowerCase().includes(q));
+  const keyHits = q ? K.KEY_ACTIONS.filter((a) => a.label.toLowerCase().includes(q) || 'key binding keyboard shortcut'.includes(q)) : [];
+  const search = el('input.field', { type: 'search', placeholder: 'Search settings…', value: state.q, 'aria-label': 'Search settings', style: { width: '100%' }, oninput: (e) => { state.q = e.target.value; refresh(); requestAnimationFrame(() => { const s = document.querySelector('.set-search input'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }); } });
+  const nav = el('div.set-nav', el('div.set-search', search),
+    GROUPS.map((g) => { const n = g.rows.filter((r) => modified(g, r)).length + (g.keys ? Object.keys(set.controls.keys || {}).length : 0); return el('button', { onclick: () => { state.open[g.id] = true; refresh(); requestAnimationFrame(() => { const t = document.getElementById('set-' + g.id); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }); } }, `${g.icon} ${g.title}`, n ? el('span.pill.gold.small', { style: { marginLeft: '6px' } }, n) : null); }),
+    el('button', { style: { marginTop: '10px', color: 'var(--bad)' }, onclick: async () => { if (await confirmBox('Restore every setting to its default? Your account, collection and progress are not affected.', { yes: 'Restore Defaults', danger: true })) { const L = set.general.lang; store.resetSettings(); if (L !== 'auto') await changeLanguage('auto'); toast('Settings restored'); refresh(); } } }, '↺ Restore Defaults'));
+  const sections = GROUPS.map((g) => {
+    const rows = g.rows.filter(visible);
+    const keyRows = g.keys && keyHits.length;
+    const extra = (g.social || g.keys || g.preset || g.help || g.display || g.output) && !q;
+    if (!rows.length && !extra && !keyRows) return null;
+    const n = g.rows.filter((r) => modified(g, r)).length;
+    const open = state.open[g.id] || q;
+    return el('section.panel', { id: 'set-' + g.id, style: { scrollMarginTop: '12px' } },
+      el('div.panel-title', { role: 'button', tabindex: 0, style: { cursor: 'pointer' }, 'aria-expanded': String(!!open), onclick: () => { state.open[g.id] = !state.open[g.id]; refresh(); }, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); state.open[g.id] = !state.open[g.id]; refresh(); } } },
+        `${open ? '▾' : '▸'} ${g.icon} ${g.title}`, el('span.grow'), n ? el('span.pill.gold.small', `${n} changed`) : null,
+        n ? el('button.btn.tiny.ghost', { onclick: async (e) => { e.stopPropagation(); if (await confirmBox(`Reset ${g.title} settings to their defaults?`, { yes: 'Reset' })) { for (const r of g.rows) if (isRow(r)) store.setSetting(groupOf(g, r), r.k, structuredClone(defv(g, r))); if (g.id === 'general') await changeLanguage('auto'); toast(`${g.title} reset`); refresh(); } } }, 'Reset') : null),
+      open ? [
+        g.preset && !q ? presets(refresh) : null,
+        g.display && !q ? displayRows(refresh, inMatch) : null,
+        rows.map((r) => (r.head ? el('div.set-head', el('b', r.head), r.desc ? el('span.tiny.muted', ' ', r.desc) : null) : row(g, r, refresh, modified(g, r), inMatch))),
+        g.output && !q ? outputRow(refresh) : null,
+        g.note && !q ? el('p.tiny.muted', g.note) : null,
+        g.keys && (!q || keyRows) ? keyEditor(refresh, q ? keyHits : null) : null,
+        g.help && !q ? helpRow() : null,
+        g.social && !q ? social(refresh, inMatch) : null,
+      ] : null);
+  });
+  const shown = sections.filter(Boolean);
+  return el('div',
+    inMatch ? null : el('div.screen-head', el('h1', 'Settings'), el('span.crumb', 'Saved automatically'), el('span.grow')),
+    inMatch ? el('p.tiny.muted', { style: { margin: '0 0 8px' } }, 'The match continues while Settings is open. Changes apply at once.') : null,
+    el('div.settings-layout', el('div', { style: { position: 'sticky', top: '8px', alignSelf: 'start' } }, nav), el('div.col', { style: { gap: '12px' }, 'data-scroll-keep': '' }, shown.length ? shown : el('div.empty', `No settings match “${state.q}”.`))));
+}
+
+function row(g, r, refresh, mod, inMatch) {
+  const v = getv(g, r);
+  const why = (inMatch && r.match === false ? NOT_IN_MATCH : null) || (r.when ? r.when() : null);
+  const commit = async (x) => {
+    const old = getv(g, r);
+    if (r.set) r.set(x);
+    else if (r.confirm) await confirmDisplay(() => store.setSetting(groupOf(g, r), r.k, x), () => store.setSetting(groupOf(g, r), r.k, old));
+    else store.setSetting(groupOf(g, r), r.k, x);
+    if (g.id === 'graphics' && r.k !== 'quality' && QUALITY_KEYS.includes(r.k)) store.setSetting('graphics', 'quality', presetOf(store.settings().graphics));
+    if (r.test) sfx(r.test);
+    if (r.after) await r.after(x);
+  };
   let input;
-  if (r.type === 'toggle') input = el('input', { type: 'checkbox', checked: !!v, 'aria-label': r.label, style: { width: '20px', height: '20px', accentColor: 'var(--gold)' }, onchange: (e) => { setv(e.target.checked); ctx.refresh(); } });
-  else if (r.type === 'select') input = el('select.field', { 'aria-label': r.label, onchange: (e) => { setv(r.num ? +e.target.value : e.target.value); ctx.refresh(); } }, r.opts.map(([val, l]) => el('option', { value: val, selected: String(v) === String(val) }, l)));
+  const dis = !!why;
+  if (r.type === 'toggle') input = el('input', { type: 'checkbox', checked: !!v, disabled: dis, 'aria-label': r.label, style: { width: '20px', height: '20px', accentColor: 'var(--gold)' }, onchange: async (e) => { await commit(e.target.checked); refresh(); } });
+  else if (r.type === 'select') input = el('select.field', { 'aria-label': r.label, disabled: dis, onchange: async (e) => { await commit(r.num ? +e.target.value : e.target.value); refresh(); } }, optList(r).map(([val, l]) => el('option', { value: val, selected: String(v) === String(val) }, l)));
   else if (r.type === 'range') {
     const out = el('span.small', { style: { minWidth: '48px', textAlign: 'right' } }, r.fmt(v));
-    input = el('div.row.nowrap', { style: { gap: '8px' } }, el('input', { type: 'range', style: { width: '200px' }, min: r.min, max: r.max, step: r.step, value: v, 'aria-label': r.label, oninput: (e) => { out.textContent = r.fmt(+e.target.value); store.setSetting(g.id, r.k, +e.target.value); }, onchange: (e) => { if (r.test) sfx(r.test); ctx.refresh(); } }), out);
+    input = el('div.row.nowrap', { style: { gap: '8px' } }, el('input', { type: 'range', disabled: dis, style: { width: '200px' }, min: r.min, max: r.max, step: r.step, value: v, 'aria-label': r.label, 'aria-valuetext': r.fmt(v), oninput: (e) => { out.textContent = r.fmt(+e.target.value); store.setSetting(groupOf(g, r), r.k, +e.target.value); }, onchange: async (e) => { if (r.test) sfx(r.test); if (r.after) await r.after(+e.target.value); refresh(); } }), out);
   }
-  return el('div.row', { style: { padding: '9px 2px', borderBottom: '1px solid rgba(255,255,255,.05)', alignItems: 'center' } },
-    el('div.grow', { style: { minWidth: '200px' } }, el('div', mod ? el('span', { style: { color: 'var(--gold)' }, 'data-tip': 'Changed from the default' }, '● ') : null, r.label), r.desc ? el('div.tiny.muted', r.desc) : null),
+  return el('div.set-row' + (dis ? '.off' : ''),
+    el('div.grow', { style: { minWidth: '200px' } }, el('div', mod ? el('span', { style: { color: 'var(--gold)' }, 'data-tip': 'Changed from the default' }, '● ') : null, r.label), r.desc ? el('div.tiny.muted', r.desc) : null, why ? el('div.tiny.warn-text', why) : null, r.preview ? r.preview() : null),
     input);
 }
 // First-visit notes can be shown again; the introduction itself is never reset (A.1.3).
 function helpRow() {
   const n = Object.keys(store.acct().helpSeen || {}).length;
-  return el('div.row', { style: { padding: '9px 2px', alignItems: 'center' } },
+  return el('div.set-row',
     el('div.grow', { style: { minWidth: '200px' } }, el('div', 'Show every first-visit note again'), el('div.tiny.muted', `${n} note${n === 1 ? '' : 's'} read so far. Your introduction, progress and lessons are not affected.`)),
     el('button.btn.small', { disabled: !n, onclick: () => { resetTips(); toast('First-visit notes will appear again.'); } }, '↺ Show again'));
 }
-// Presentation presets (4.3): editable starting points that never change rules.
-function presets(ctx) {
+function presets(refresh) {
   const apply = (p) => {
-    const vals = { beginner: { endTurnWarning: true, confirmMove: true, damagePreview: true, autoPass: false, responseTimer: true }, standard: { endTurnWarning: true, confirmMove: false, damagePreview: true, autoPass: true, responseTimer: true }, advanced: { endTurnWarning: false, confirmMove: false, damagePreview: true, autoPass: true, responseTimer: true } }[p];
-    for (const [k, v] of Object.entries(vals)) store.setSetting('gameplay', k, v);
+    for (const [grp, vals] of Object.entries(PRESETS[p])) for (const [k, v] of Object.entries(vals)) store.setSetting(grp, k, v);
     toast(`${p[0].toUpperCase() + p.slice(1)} preset applied. Every option stays editable.`);
-    ctx.refresh();
+    refresh();
   };
   return el('div.row', { style: { marginBottom: '6px' } }, el('span.small.muted', 'Presets:'),
-    el('button.chip', { onclick: () => apply('beginner') }, '🌱 Beginner'), el('button.chip', { onclick: () => apply('standard') }, '🌳 Standard'), el('button.chip', { onclick: () => apply('advanced') }, '🦉 Advanced'),
+    el('button.chip', { onclick: () => apply('beginner'), 'data-tip': 'Extended confirmations and warnings, full tutorial assistance, detailed card text' }, '🌱 Beginner'),
+    el('button.chip', { onclick: () => apply('standard'), 'data-tip': 'Standard confirmations and warnings, contextual assistance' }, '🌳 Standard'),
+    el('button.chip', { onclick: () => apply('advanced'), 'data-tip': 'Minimal explanations and warnings; critical warnings stay' }, '🦉 Advanced'),
     el('span.tiny.muted', 'Presets change presentation only: never rules, hidden information or critical warnings.'));
 }
-function keys() {
-  const fixed = [['Esc', 'Close the top window, cancel a selection or go Back'], ['Alt+M', 'Radio play / pause']];
-  return el('div', { style: { marginTop: '8px' } }, el('div.small', { style: { fontWeight: 700, marginBottom: '4px' } }, 'Keyboard shortcuts'),
-    el('table.list-table',
-      fixed.map(([k, d]) => el('tr', { style: { cursor: 'default' } }, el('td', { style: { width: '110px' } }, el('span.kbd', k)), el('td.small', d))),
-      K.KEY_ACTIONS.map((a) => el('tr', { style: { cursor: 'default' } }, el('td', { style: { width: '110px' } }, K.keysFor(a.id).map((k, i) => [i ? ' ' : null, el('span.kbd', K.keyName(k))])), el('td.small', `${a.label} `, el('span.tiny.muted', `· ${a.group}`))))));
+function displayRows(refresh) {
+  const fs = !!document.fullscreenElement;
+  const rec = recommendQuality();
+  const cur = store.settings().graphics.quality;
+  return [
+    el('div.set-row',
+      el('div.grow', { style: { minWidth: '200px' } }, el('div', 'Display mode'), el('div.tiny.muted', 'Fullscreen hides the browser’s own bars. Entering it asks you to confirm; Esc or F11 also leaves it.')),
+      document.fullscreenEnabled ? el('button.btn.small', { onclick: () => toggleFullscreen(refresh) }, fs ? '🗗 Windowed' : '⛶ Fullscreen') : el('span.tiny.muted', 'Not available in this browser')),
+    el('div.set-row',
+      el('div.grow', { style: { minWidth: '200px' } }, el('div', `Recommended for this device: ${rec.q[0].toUpperCase() + rec.q.slice(1)}`), el('div.tiny.muted', `Based on ${rec.why}.`)),
+      el('button.btn.small', { disabled: cur === rec.q, onclick: () => { applyQuality(rec.q); toast('Recommended graphics applied'); refresh(); } }, cur === rec.q ? '✓ In use' : 'Use recommended')),
+  ];
 }
-function social(ctx) {
+function outputRow(refresh) {
+  if (!outputSupported()) return el('div.set-row', el('div.grow', el('div', 'Output device'), el('div.tiny.muted', 'This browser plays through the system’s default output. Choose another device in your operating system.')));
+  const sel = el('select.field', { 'aria-label': 'Output device', onchange: (e) => { store.setSetting('audio', 'outputDevice', e.target.value); sfx('confirm'); } }, el('option', { value: 'default' }, 'System default'));
+  listOutputs().then((list) => {
+    for (const d of list) if (d.deviceId !== 'default') sel.appendChild(el('option', { value: d.deviceId, selected: store.settings().audio.outputDevice === d.deviceId }, d.label || `Output ${sel.options.length}`));
+  }).catch(() => {});
+  return el('div.set-row', el('div.grow', { style: { minWidth: '200px' } }, el('div', 'Output device'), el('div.tiny.muted', 'Music and sound effects. Spoken Radio uses the system’s default output.')), sel);
+}
+
+// ---------------------------------------------------------------------------
+// Key bindings (4.8): every remappable action, grouped by where it applies. A key can do
+// one thing in each context (a match, or a replay); a clash offers to swap the two.
+function keyEditor(refresh, only) {
+  const own = store.settings().controls.keys || {};
+  const bind = (id, k) => { const keys = { ...(store.settings().controls.keys || {}) }; if (k === K.defaultKey(id)) delete keys[id]; else keys[id] = k; store.setSetting('controls', 'keys', keys); };
+  const capture = async (a) => {
+    const msg = el('p.small.muted', 'Esc cancels. Backspace leaves the action without a key.');
+    const big = el('div.keycap-wait', '…');
+    let off = null;
+    const p = modal({ title: `Press a key for “${a.label}”`, body: el('div.col', { style: { alignItems: 'center', gap: '10px' } }, big, msg), actions: [{ label: 'Cancel', value: null, cls: 'ghost' }] });
+    const result = await new Promise((res) => {
+      const onKey = (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const k = K.normKey(e);
+        if (k === 'escape') { res(null); return; }
+        if (e.ctrlKey || e.metaKey || e.altKey) { msg.textContent = 'Combinations with Ctrl, Alt or ⌘ belong to the browser and the Radio. Choose a single key.'; return; }
+        if (k === 'backspace' || k === 'delete') { res(''); return; }
+        if (K.RESERVED.has(k)) { msg.textContent = `${K.keyName(k)} is reserved for the browser or for navigation. Choose another key.`; return; }
+        res(k);
+      };
+      addEventListener('keydown', onKey, { capture: true });
+      off = () => removeEventListener('keydown', onKey, { capture: true });
+      p.then(() => res(undefined));
+    });
+    off();
+    p.api.close(null);
+    if (result === undefined || result === null) return;
+    const clash = result ? K.conflict(a.id, result) : null;
+    if (clash) {
+      const mine = K.keyFor(a.id);
+      const v = await modal({ title: 'That key is in use', body: el('p', `${K.keyName(result)} already does “${clash.label}”. Swap the two, so “${clash.label}” takes ${K.keyName(mine)}?`), actions: [{ label: 'Cancel', value: false, cls: 'ghost' }, { label: 'Swap keys', value: true, cls: 'gold' }] });
+      if (!v) return;
+      bind(clash.id, mine);
+    }
+    bind(a.id, result);
+    sfx('confirm');
+    refresh();
+  };
+  const groups = [...new Set(K.KEY_ACTIONS.map((a) => a.group))];
+  const list = only || K.KEY_ACTIONS;
+  const fixed = [['Esc', 'Close the top window, cancel a selection or go Back'], ['Alt+M', 'Radio play / pause'], ['F11', 'Browser fullscreen']];
+  return el('div', { style: { marginTop: '8px' } },
+    el('div.row', el('div.small', { style: { fontWeight: 700 } }, 'Key bindings'), el('span.grow'),
+      Object.keys(own).length ? el('button.btn.tiny.ghost', { onclick: async () => { if (await confirmBox('Restore every key binding to its default?', { yes: 'Restore keys' })) { store.setSetting('controls', 'keys', {}); toast('Key bindings restored'); refresh(); } } }, '↺ Restore keybindings') : null),
+    el('p.tiny.muted', 'Select a key to change it. A key does one thing in a match and one thing in a replay; if it is taken you can swap the two.'),
+    groups.map((grp) => {
+      const acts = list.filter((a) => a.group === grp);
+      if (!acts.length) return null;
+      return el('div', el('div.tiny.muted', { style: { margin: '8px 0 2px', textTransform: 'uppercase', letterSpacing: '.06em' } }, grp === 'Replay' ? 'Replays' : grp),
+        el('table.list-table.keys-table', acts.map((a) => {
+          const changed = own[a.id] != null;
+          return el('tr', { style: { cursor: 'default' } },
+            el('td.small', changed ? el('span', { style: { color: 'var(--gold)' } }, '● ') : null, a.label),
+            el('td', { style: { width: '170px', textAlign: 'right' } },
+              el('button.btn.tiny' + (changed ? '.gold' : '.ghost'), { 'aria-label': `Change the key for ${a.label}`, onclick: () => capture(a) }, K.keysFor(a.id).length ? K.keysFor(a.id).map((k, i) => [i ? ' / ' : null, el('span.kbd', K.keyName(k))]) : el('span.muted', 'Unbound')),
+              changed ? el('button.btn.tiny.ghost', { 'aria-label': `Reset the key for ${a.label}`, 'data-tip': 'Default: ' + K.keyName(K.defaultKey(a.id)), onclick: () => { const keys = { ...own }; delete keys[a.id]; store.setSetting('controls', 'keys', keys); refresh(); } }, '↺') : null));
+        })));
+    }),
+    !only ? el('div', el('div.tiny.muted', { style: { margin: '8px 0 2px', textTransform: 'uppercase', letterSpacing: '.06em' } }, 'Fixed'),
+      el('table.list-table', fixed.map(([k, d]) => el('tr', { style: { cursor: 'default' } }, el('td.small', d), el('td', { style: { width: '170px', textAlign: 'right' } }, el('span.kbd', k)))))) : null);
+}
+
+// ---------------------------------------------------------------------------
+function cvdPreview() {
+  return el('div.cvd-swatches', { 'aria-hidden': 'true' },
+    [['var(--me)', 'You'], ['var(--ally)', 'Ally'], ['var(--foe)', 'Opponent'], ['var(--good)', 'Reach'], ['var(--bad)', 'Danger'], ['var(--gold)', 'Target']].map(([c, l]) => el('span.cvd-sw', el('i', { style: { background: c } }), l)));
+}
+function captionPreview() {
+  return el('div.caption-sample', el('span.caption-line', '“The lanterns of Knotwood never go out,” said the heron.'));
+}
+
+// ---------------------------------------------------------------------------
+function social(refresh, inMatch) {
   const set = store.settings().social;
   const A = store.acct();
   const st = net.status();
-  const url = el('input.field', { value: set.server || net.defaultUrl(), placeholder: 'ws://localhost:8080', 'aria-label': 'Game server address', style: { flex: 1, minWidth: '220px' } });
+  const url = el('input.field', { value: set.server || net.defaultUrl(), placeholder: 'ws://localhost:8080', 'aria-label': 'Game server address', disabled: inMatch, style: { flex: 1, minWidth: '220px' } });
+  const ping = el('span.tiny.muted');
+  if (st === 'online' && net.latency) net.latency().then((ms) => { ping.textContent = ms == null ? '' : ` · ${ms} ms`; }).catch(() => {});
   const connect = async () => {
     store.setSetting('social', 'server', url.value.trim());
     try { await net.connect(url.value.trim()); toast(`Connected to ${net.serverName()}`); } catch (e) { toast(`Could not connect: ${e.message}`, 'bad', 4); }
-    ctx.refresh();
+    refresh();
   };
   const importFile = el('input', { type: 'file', accept: 'application/json,.json', style: { display: 'none' }, onchange: async (e) => {
     const f = e.target.files[0]; if (!f) return;
-    try { const text = await f.text(); if (!(await confirmBox('Replace this device’s account with the imported one? Export your current account first if you want to keep it.', { yes: 'Import', danger: true }))) return; store.importAccount(text); renderTopbar(); applyGuide(); toast('Account imported'); ctx.refresh(); } catch (err) { alertBox(err.message, { title: 'Import failed' }); }
+    try { const text = await f.text(); if (!(await confirmBox('Replace this device’s account with the imported one? Export your current account first if you want to keep it.', { yes: 'Import', danger: true }))) return; store.importAccount(text); renderTopbar(); applyGuide(); toast('Account imported'); refresh(); } catch (err) { alertBox(err.message, { title: 'Import failed' }); }
   } });
-  return el('div.col', { style: { gap: '12px', marginTop: '10px' } },
-    el('div', el('div.small', { style: { fontWeight: 700 } }, 'Presence'), el('div.row', { style: { marginTop: '4px' } },
-      Object.entries(S.STATUSES).map(([v, l]) => el('button.chip' + (S.myStatus() === v ? '.on' : ''), { onclick: () => { S.setStatus(v); ctx.refresh(); } }, l)),
+  const muted = A.friends.filter((f) => f.muted);
+  const blocked = A.blocked || [];
+  const off = (b) => (inMatch ? { disabled: true, 'data-tip': NOT_IN_MATCH } : b);
+  return el('div.col', { style: { gap: '14px', marginTop: '10px' } },
+    el('div', el('div.small', { style: { fontWeight: 700 } }, 'Online status'), el('div.row', { style: { marginTop: '4px' } },
+      Object.entries(S.STATUSES).map(([v, l]) => el('button.chip' + (S.myStatus() === v ? '.on' : ''), { onclick: () => { S.setStatus(v); refresh(); } }, l)),
       el('span.tiny.muted', 'Do Not Disturb queues invitations and messages silently.'))),
+    el('div', el('div.small', { style: { fontWeight: 700 } }, 'Muted and blocked players'),
+      !muted.length && !blocked.length ? el('p.tiny.muted', 'Nobody is muted or blocked. Mute or block someone from their Player Card or the Friends list.') : null,
+      muted.map((f) => el('div.set-row', el('div.grow', '🔇 ', f.name, el('span.tiny.muted', ` · ${f.code} · muted friend`)), el('button.btn.tiny', { onclick: () => { S.updateFriend(f.code, { muted: false }); toast(`${f.name} unmuted`); refresh(); } }, 'Unmute'))),
+      blocked.map((b) => el('div.set-row', el('div.grow', '⛔ ', b.name, el('span.tiny.muted', ` · ${b.code} · blocked ${timeAgo(b.at)}`)), el('button.btn.tiny', { onclick: async () => { if (await confirmBox(`Unblock ${b.name}? They can send you friend requests again.`, { yes: 'Unblock' })) { S.unblock(b.code); refresh(); } } }, 'Unblock')))),
     el('div', el('div.small', { style: { fontWeight: 700 } }, 'Game server'),
       el('div.tiny.muted', 'Optional. Offline play never needs one. With a server, Quick Play and Competitive look for human players first, Custom Games can be shared by code, and friends can see each other.'),
       el('div.row', { style: { marginTop: '6px' } }, url,
-        st === 'online' ? el('button.btn', { onclick: () => { net.disconnect(); ctx.refresh(); } }, 'Disconnect') : el('button.btn.gold', { disabled: st === 'connecting', onclick: connect }, st === 'connecting' ? 'Connecting…' : 'Connect'),
-        el('span.pill' + (st === 'online' ? '.good' : ''), st === 'online' ? `● Online · ${net.serverName()}` : st === 'connecting' ? 'Connecting…' : 'Offline'))),
+        inMatch ? null : st === 'online' ? el('button.btn', { onclick: () => { net.disconnect(); refresh(); } }, 'Disconnect') : el('button.btn.gold', { disabled: st === 'connecting', onclick: connect }, st === 'connecting' ? 'Connecting…' : 'Connect'),
+        el('span.pill' + (st === 'online' ? '.good' : ''), st === 'online' ? [`● Online · ${net.serverName()}`, ping] : st === 'connecting' ? 'Connecting…' : 'Offline'))),
     el('div', el('div.small', { style: { fontWeight: 700 } }, 'Account'),
       el('div.tiny.muted', `${A.name} · ${A.id} · created ${new Date(A.created).toLocaleDateString()} · friend code ${A.friendCode}. Your account is stored in this browser.`),
       el('div.row', { style: { marginTop: '6px' } },
-        el('button.btn.small', { onclick: async () => { const n = await promptBox('Choose a display name (2–20 characters).', { title: 'Change name', value: A.name, max: 20 }); if (n == null) return; if (store.rename(n)) { renderTopbar(); toast('Name changed'); ctx.refresh(); } else toast('Names need 2–20 characters', 'bad'); } }, '✎ Change name'),
+        el('button.btn.small', { onclick: async () => { const n = await promptBox('Choose a display name (2–20 characters).', { title: 'Change name', value: A.name, max: 20 }); if (n == null) return; if (store.rename(n)) { renderTopbar(); toast('Name changed'); refresh(); } else toast('Names need 2–20 characters', 'bad'); } }, '✎ Change name'),
+        el('button.btn.small', { onclick: () => purchaseHistory() }, '🧾 Purchase history'),
         el('button.btn.small', { onclick: () => { download(`atitt-account-${new Date().toISOString().slice(0, 10)}.json`, store.exportAccount()); toast('Account exported'); } }, '⬇ Export account'),
-        el('button.btn.small', { onclick: () => importFile.click() }, '⬆ Import account'), importFile,
-        el('button.btn.small.red', { onclick: async () => {
+        el('button.btn.small', off({ onclick: () => importFile.click() }), '⬆ Import account'), importFile,
+        el('button.btn.small', off({ onclick: () => signOut() }), '⎋ Sign out'),
+        el('button.btn.small.red', off({ onclick: async () => {
           const typed = await promptBox('This permanently deletes the account on this device: collection, decks, progress and purchases. Type DELETE to confirm.', { title: 'Delete account', value: '', max: 10 });
           if (typed !== 'DELETE') { if (typed != null) toast('Account kept'); return; }
           store.resetAccount(); location.reload();
-        } }, 'Delete account'))),
-    el('p.tiny.muted', 'A Tear in the Trinity · Knotwood Forest prototype. Card text, art, music and stories are placeholders. Purchases use in-game currency only; no real money is involved.'));
+        } }), 'Delete account'))),
+    el('div', el('div.small', { style: { fontWeight: 700 } }, 'Help and information'),
+      el('div.row', { style: { marginTop: '6px' } },
+        el('button.btn.small', { onclick: () => bugReport() }, '🐞 Report a bug'),
+        el('button.btn.small', { onclick: () => credits() }, '📜 Credits and legal'))),
+    el('p.tiny.muted', `${GAME_TITLE} · ${SET.name} prototype · rules ${RULES_VERSION}. Card text, art, music and stories are placeholders. Purchases use in-game currency only; no real money is involved.`));
+}
+function priceText(price) {
+  if (price == null) return '—';
+  if (typeof price === 'number') return fmt(price);
+  return Object.entries(price).map(([k, n]) => `${CURRENCY[k] ? CURRENCY[k].icon + ' ' : ''}${fmt(n)}${CURRENCY[k] ? ' ' + CURRENCY[k].name : ''}`).join(' + ') || '—';
+}
+function purchaseHistory() {
+  const list = store.acct().purchases || [];
+  alertBox(el('div', list.length
+    ? el('table.list-table', el('tr', el('th', 'When'), el('th', 'Item'), el('th', 'Price')), list.slice(0, 200).map((p) => el('tr', { style: { cursor: 'default' } }, el('td.tiny', new Date(p.at).toLocaleString()), el('td.small', p.what), el('td.small', priceText(p.price)))))
+    : el('p.muted', 'Nothing bought yet.'),
+  el('p.tiny.muted', 'Purchases use in-game currency only. Redeemed codes and rewards appear in the Mailbox.')), { title: '🧾 Purchase history', ok: 'Close' });
+}
+function credits() {
+  alertBox(el('div.col', { style: { gap: '8px' } },
+    el('p', el('b', GAME_TITLE), ` · ${SET.name}`),
+    el('p.small', 'Built from the game design document (v0.30) as a playable prototype in plain JavaScript, without frameworks.'),
+    el('p.small', 'Music is synthesised in the browser with Web Audio; spoken Radio uses the speech voices of your system; card art is emoji. All names, text, art, music and stories are placeholders.'),
+    el('p.small', 'The optional game server runs on Node.js and uses the ws library (MIT licence).'),
+    el('p.small', 'No real money is involved anywhere. Your account and collection are stored in this browser; a connected game server receives only your name, portrait, friend code and the Player Card details you allow.')), { title: '📜 Credits and legal', ok: 'Close' });
+}
+function bugReport() {
+  const text = el('textarea.field', { rows: 5, maxlength: 2000, placeholder: 'What happened, and what did you expect?', style: { width: '100%' } });
+  const withTech = el('input', { type: 'checkbox', checked: true, style: { accentColor: 'var(--gold)' } });
+  const report = () => ({ kind: 'bug', text: text.value.trim().slice(0, 2000), at: new Date().toISOString(), screen: router.currentName(), ...(withTech.checked ? { rules: RULES_VERSION, agent: navigator.userAgent, size: `${innerWidth}×${innerHeight}@${devicePixelRatio}`, lang: document.documentElement.lang, settings: store.settings() } : {}) });
+  return modal({ title: '🐞 Report a bug', body: el('div.col', { style: { gap: '8px' } }, text, el('label.row.small', withTech, 'Include technical details: browser, screen, language and settings (never your account or collection)')),
+    actions: [
+      { label: 'Cancel', value: null, cls: 'ghost' },
+      { label: 'Copy', onClick: () => { copyText(JSON.stringify(report(), null, 2)); return false; } },
+      { label: 'Save file', onClick: () => { download(`atitt-bug-${Date.now()}.json`, JSON.stringify(report(), null, 2)); toast('Report saved'); } },
+      { label: net.connected() ? 'Send' : 'Send (offline)', cls: 'gold', disabled: !net.connected(), onClick: () => { net.send({ t: 'problem', report: report() }); toast('Thank you: the report was sent.'); } },
+    ] });
+}
+async function signOut() {
+  if (!(await confirmBox('Sign out and return to the title screen? Your account stays on this device, and you can continue as yourself from there.', { yes: 'Sign out' }))) return;
+  net.disconnect();
+  store.saveNow();
+  router.home({ force: true }).then(() => router.go('title', {}, { replace: true, force: true }));
 }

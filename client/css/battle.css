@@ -90,6 +90,20 @@ canvas.minimap[hidden] { display: none; }
 .log-list { overflow: auto; display: flex; flex-direction: column; gap: 3px; padding-right: 4px; min-height: 0; }
 .log-list > div { padding: 2px 0; border-bottom: 1px solid rgba(255,255,255,.04); line-height: 1.35; }
 .log-turn { color: var(--gold); font-weight: 800; margin-top: 4px; }
+/* Settings → Interface → Match log: Collapsed */
+.log-group { border-bottom: 1px solid rgba(255,255,255,.06); padding: 2px 0; }
+.log-group > summary { display: flex; gap: 6px; align-items: center; cursor: pointer; color: var(--gold); font-weight: 700; list-style: none; padding: 2px 0; }
+.log-group > summary::-webkit-details-marker { display: none; }
+.log-group > summary::before { content: '▸'; color: var(--ink-dim); transition: transform .12s; }
+.log-group[open] > summary::before { transform: rotate(90deg); }
+.log-group > div { padding-left: 14px; }
+/* Settings → Interface → Identity statistics: Expanded */
+.stat-table { display: grid; gap: 2px; margin: 6px 0; font-size: 12px; }
+.stat-line { display: flex; gap: 6px; align-items: baseline; padding: 2px 6px; border-radius: 6px; background: rgba(255,255,255,.04); }
+.stat-line > b:first-child { width: 24px; color: var(--gold); }
+.stat-mods { display: flex; flex-wrap: wrap; gap: 2px 8px; font-size: 11px; }
+.stat-mods .good { color: var(--good); }
+.stat-mods .bad { color: var(--bad); }
 .log-combat, .log-damage { color: #ffc9c9; }
 .log-defeat, .log-destroy { color: var(--bad); }
 .log-heal { color: var(--good); }
@@ -153,6 +167,7 @@ canvas.minimap[hidden] { display: none; }
 .b-bubbles { position: absolute; inset: 0; pointer-events: none; z-index: 12; }
 .emote-bubble { position: absolute; display: flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 14px 14px 14px 4px; background: #f7f1df; color: #1d160b; box-shadow: 0 6px 18px rgba(0,0,0,.4); animation: bubbleIn calc(.25s * var(--anim)) ease-out, bubbleOut .4s ease-in 2.4s forwards; }
 .emote-bubble .emoji { font-size: 22px; }
+.emote-bubble.still { animation: none; }
 @keyframes bubbleIn { from { transform: translateY(-6px) scale(.8); opacity: 0; } }
 @keyframes bubbleOut { to { opacity: 0; transform: translateY(-4px); } }
 
@@ -188,6 +203,11 @@ canvas.minimap[hidden] { display: none; }
 .b-hand .hand-card.unplayable:hover { filter: saturate(.7) brightness(.9); }
 .b-hand .hand-card.discarding { transform: translateY(-14px) rotate(-4deg); filter: grayscale(.6) brightness(.6); box-shadow: 0 0 0 3px var(--bad), 0 0 18px rgba(255,122,122,.6); }
 .b-hand .hand-card.discarding::after { content: '🗑'; position: absolute; top: 6px; right: 6px; font-size: 20px; font-family: var(--emoji); }
+/* Settings → Controls → Playing cards: drag a card onto the battlefield. */
+.b-hand.drag-play .hand-card:not(.unplayable) { touch-action: none; cursor: grab; }
+.b-hand .hand-card.dragging { opacity: .35; transform: translateY(-10px); }
+.drag-ghost { position: fixed !important; left: 0; top: 0; margin: 0 !important; z-index: 950; pointer-events: none; --w: 118px; box-shadow: 0 14px 30px rgba(0,0,0,.6), 0 0 0 2px var(--gold); transition: none !important; }
+body.card-dragging, body.card-dragging * { cursor: grabbing !important; }
 .b-actions { display: flex; flex-direction: column; align-items: stretch; gap: 7px; padding-bottom: 12px; min-width: 150px; }
 .b-actions .btn { justify-content: center; }
 .b-actions .small.muted { text-align: center; }

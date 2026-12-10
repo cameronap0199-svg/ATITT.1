@@ -251,6 +251,41 @@ body.reduced-motion *, body.reduced-motion *::before, body.reduced-motion *::aft
 body.high-contrast { --ink-dim: #e6e3d6; --ink-mute: #c4c8bd; --edge: rgba(255, 233, 168, .6); }
 body.high-contrast .panel { background: #101a15; }
 body.high-contrast .btn { border-color: #fff3c4; }
+/* Colour vision (Settings → Accessibility): team, highlight and status colours. The
+   battlefield reads the same palettes from client/js/palette.js. */
+body.cvd-protan, body.cvd-deutan { --me: #56b4e9; --ally: #009e73; --foe: #e69f00; --good: #56b4e9; --bad: #e69f00; --warn: #f0e442; }
+body.cvd-tritan { --me: #4fd1c5; --ally: #e8f4f0; --foe: #ff5a5a; --good: #4fd1c5; --bad: #ff5a5a; --warn: #ff9ed8; }
+body.cvd-mono { --me: #ffffff; --ally: #c8c8c8; --foe: #8a8a8a; --good: #ffffff; --bad: #a8a8a8; --warn: #d8d8d8; }
+body.cvd-mono .card, body.cvd-mono .pill, body.cvd-mono .gem { filter: grayscale(1); }
+/* Reduce flashing: no pulsing glows or flashes anywhere. */
+body.flash-safe .coach-glow, body.flash-safe .pulse, body.flash-safe .keycap-wait { animation: none !important; }
+body.flash-safe .toast { animation-name: none !important; }
+/* Interface animations off: menus change instantly (gameplay animation is separate). */
+body.no-ui-anim .screen, body.no-ui-anim .modal, body.no-ui-anim .modal-back, body.no-ui-anim .toast, body.no-ui-anim .help-card, body.no-ui-anim .help-banner { animation: none !important; }
+body.no-ui-anim .btn, body.no-ui-anim .chip, body.no-ui-anim .card { transition: none !important; }
+/* Reduce cosmetic effects: no foil shimmer, tilt or animated emotes. */
+body.reduce-cosmetic .card.foil .c-art::after, body.reduce-cosmetic .foil-sheen { display: none; }
+body.reduce-cosmetic .card { transform: none !important; }
+body.reduce-cosmetic .emote-bubble { animation: none !important; }
+/* Interface scale: menus, windows and the match interface; the battlefield zooms by itself.
+   Elements positioned from measured coordinates (tooltips, previews, popovers) are not scaled. */
+:root { --top-h: calc(58px * var(--ui-scale)); }
+#topbar { height: 58px; zoom: var(--ui-scale); }
+.screen:not(.battle), .modal, #toast-root, .battle .b-top, .battle .b-bottom, .battle .b-tools, .battle .b-left, .battle .b-replay { zoom: var(--ui-scale); }
+
+/* Subtitles for spoken Radio and visual sound cues */
+#captions { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--dock-h) + 22px); z-index: 160; width: min(900px, calc(100vw - 40px)); text-align: center; pointer-events: none; }
+.caption-line { display: inline; padding: 3px 10px; line-height: 1.75; border-radius: 6px; color: #fff; font-size: calc(19px * var(--text-scale)); font-weight: 600; text-shadow: 0 1px 3px rgba(0,0,0,.9); box-decoration-break: clone; -webkit-box-decoration-break: clone; background: rgba(0, 0, 0, .55); }
+body[data-caption-size="small"] .caption-line { font-size: calc(15px * var(--text-scale)); }
+body[data-caption-size="large"] .caption-line { font-size: calc(25px * var(--text-scale)); }
+body[data-caption-bg="none"] .caption-line { background: none; text-shadow: 0 0 4px #000, 0 1px 2px #000, 0 0 1px #000; }
+body[data-caption-bg="solid"] .caption-line { background: #000; text-shadow: none; }
+#sound-cues { position: fixed; left: 16px; bottom: calc(var(--dock-h) + 16px); z-index: 160; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+.sound-cue { padding: 5px 11px; border-radius: 8px; background: rgba(0, 0, 0, .78); color: #fff; font-size: calc(14px * var(--text-scale)); font-weight: 700; border-left: 3px solid var(--gold); animation: fadeIn .15s; }
+/* Enlarged card preview on hover */
+.card-preview { position: fixed; z-index: 190; pointer-events: none; filter: drop-shadow(0 18px 40px rgba(0,0,0,.65)); animation: popIn calc(.12s * var(--anim)) ease-out; }
+.card-preview .card { transform: none !important; }
+.tooltip .tip-more { margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,.12); color: var(--ink-dim); }
 
 /* ---------- empty / loading ---------- */
 .empty { padding: 28px; text-align: center; color: var(--ink-mute); }

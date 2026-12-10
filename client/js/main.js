@@ -1,6 +1,6 @@
 // Boot: load the account, wire global input, register every screen and start at the
 // title screen (GDD A.1.2: launch -> account -> Main Menu; resume interrupted tutorials).
-import { $, el, initTooltips, closeTopModal, hasModal, toast } from './ui.js';
+import { $, el, initTooltips, closeTopModal, hasModal, toast, setTipPrefs } from './ui.js';
 import * as store from './store.js';
 import * as router from './router.js';
 import { renderTopbar, startBackground, applyGuide } from './shell.js';
@@ -29,20 +29,36 @@ import results from './screens/results.js';
 import report from './screens/report.js';
 import rules from './screens/rules.js';
 import * as help from './help.js';
+import { setLanguage } from './i18n.js';
+import { initCaptions } from './captions.js';
+import { initPreview } from './preview.js';
+import { releaseHeld } from './notify.js';
+import { initAlerts } from './alerts.js';
+import { playOpening } from './cinematic.js';
 
 const SCREENS = { title, home, play, lobby, decks, builder, shop, codex, radio: radioScreen, profile, mailbox, friends, settings, battle, results, report, rules };
 
-function boot() {
+async function boot() {
   store.loadAll();
+  // The chosen language loads before the first screen draws (GDD 4.2).
+  try { await setLanguage(store.settings().general.lang); } catch (e) { console.warn('Language unavailable', e); }
   let away = help.noteVisit(); // days since the last visit, if long enough for a refresher
   for (const [name, def] of Object.entries(SCREENS)) router.register(name, def);
+  const prefs = (S) => setTipPrefs({ delay: S.interface.tooltipDelay, extended: S.accessibility.extendedTooltips });
+  prefs(store.settings());
+  store.onSettings(prefs);
   initTooltips();
+  initPreview();
+  initCaptions();
+  initAlerts();
   startBackground();
   radio.init();
   social.init();
   social.onSocial(() => renderTopbar());
   router.onRoute(() => {
     renderTopbar(); renderDock(); help.onRoute();
+    // Alerts held during a match (Do Not Disturb) are summarised once it closes.
+    if (router.currentName() !== 'battle') setTimeout(releaseHeld, 800);
     if (away && router.currentName() === 'home') { const d = away; away = 0; setTimeout(() => { if (router.currentName() === 'home') help.welcomeBack(d); }, 700); }
   });
   const S = store.settings().social;
@@ -63,6 +79,7 @@ function boot() {
   window.addEventListener('error', (e) => { console.error(e.error || e.message); });
   window.addEventListener('unhandledrejection', (e) => { console.error(e.reason); });
   router.go('title');
+  playOpening(); // over the title screen, which is ready underneath when it ends
 }
 
 function onKey(e) {

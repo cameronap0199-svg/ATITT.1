@@ -2,7 +2,8 @@
 // match log, chat, Activity (quests and Awards), the rules reference and the condensed
 // Player Card. Each panel reads the player's own authorised view. Nothing here acts on
 // the match: selecting from a panel only selects, and never commits an action.
-import { el, fmt, toast, confirmBox, clear, append, timeAgo } from '../ui.js';
+import { el, fmt, toast, confirmBox, clear, append, timeAgo, raw } from '../ui.js';
+import { clean } from '../profanity.js';
 import * as store from '../store.js';
 import * as C from '../../../shared/constants.js';
 import * as PG from '../../../shared/progression.js';
@@ -200,12 +201,35 @@ export function makeLog(B) {
   const list = el('div.log-list');
   const root = el('div.util-log', el('div.row.util-controls', search, kinds), list);
   const kindOk = (k) => !st.kind || (st.kind === 'combat' ? ['combat', 'damage', 'defeat', 'destroy', 'heal'].includes(k) : st.kind === 'card' ? ['card', 'response', 'ability'].includes(k) : k === st.kind);
+  // Settings → Interface → Match log: Collapsed shows one line per turn; a turn opens on
+  // click, the current turn stays open, and a search or filter opens every turn it matches.
+  const opened = new Set(), shut = new Set();
   function update(force) {
     const V = B.V;
     if (!V) return;
     const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 30;
     const lines = V.s.log.filter((l) => kindOk(l.kind) && (!st.q || l.text.toLowerCase().includes(st.q))).slice(-200);
-    append(clear(list), lines.length ? lines.map((l) => el('div.log-' + l.kind, store.settings().interface.showLogTimes ? el('span.tiny.muted', `T${l.turn} `) : null, l.text)) : [el('div.tiny.muted', 'Nothing matches.')]);
+    const I = store.settings().interface;
+    const row = (l) => el('div.log-' + l.kind, I.showLogTimes ? el('span.tiny.muted', `T${l.turn} `) : null, l.text);
+    if (!lines.length) append(clear(list), [el('div.tiny.muted', 'Nothing matches.')]);
+    else if (I.logDetail !== 'collapsed') append(clear(list), lines.map(row));
+    else {
+      const groups = [];
+      for (const l of lines) { const g = groups[groups.length - 1]; if (g && g.turn === l.turn) g.lines.push(l); else groups.push({ turn: l.turn, lines: [l] }); }
+      const last = V.s.turn, filtering = !!(st.q || st.kind);
+      append(clear(list), groups.map((g) => {
+        const head = g.lines.find((l) => l.kind === 'turn') || null;
+        const rest = g.lines.filter((l) => l !== head);
+        const count = (ks) => rest.filter((l) => ks.includes(l.kind)).length;
+        const facts = [[count(['combat']), '⚔'], [count(['card', 'response', 'ability', 'summon']), '🃏'], [count(['territory']), '🚩'], [count(['elim', 'over']), '☠']].filter(([n]) => n).map(([n, ic]) => `${ic}${n}`).join(' ');
+        const open = filtering || (opened.has(g.turn) ? true : shut.has(g.turn) ? false : g.turn === last);
+        const d = el('details.log-group', { open });
+        const sum = el('summary', { onclick: () => { const willOpen = !d.open; (willOpen ? opened : shut).add(g.turn); (willOpen ? shut : opened).delete(g.turn); } },
+          el('span.grow', head ? head.text.replace(/^—\s*|\s*—$/g, '') : g.turn ? `Turn ${g.turn}` : 'Match setup'), facts ? el('span.tiny.muted', facts) : null);
+        append(d, [sum, rest.length ? rest.map(row) : el('div.tiny.muted', 'Nothing else happened.')]);
+        return d;
+      }));
+    }
     if (atBottom || force) list.scrollTop = list.scrollHeight;
   }
   return { el: root, update, focus: () => search.focus() };
@@ -257,7 +281,7 @@ export function makeChat(B) {
       const P = V && V.s.players[m.from];
       return el('div.chat-line' + (m.from === B.me ? '.me' : ''), el('span.tiny.muted', new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' '),
         m.channel === 'team' ? el('span.pill.small', 'Team') : null, ' ',
-        el('b', { style: { color: B.view.colorOf(m.from) } }, P ? P.name : 'Player'), ': ', el('span', m.text));
+        el('b', { style: { color: B.view.colorOf(m.from) } }, P ? raw(P.name) : 'Player'), ': ', el('span', raw(m.from === B.me ? m.text : clean(m.text))));
     }) : [el('div.tiny.muted', { style: { padding: '6px 2px' } }, 'No messages yet.')]);
     if (atBottom) list.scrollTop = list.scrollHeight;
   }
@@ -386,7 +410,7 @@ export function playerCard(B, idx) {
   const status = !P.alive ? (P.place ? `Out · placed #${P.place}` : 'Out') : V.s.active === idx ? 'Taking their turn' : 'In the match';
   const act = (label, fn, { disabled = false, tip = null, cls = '' } = {}) => el('button.btn.tiny' + cls, { disabled, 'data-tip': tip, onclick: fn }, label);
   return el('div.player-card',
-    el('div.row.nowrap', el('div.avatar.lg', { style: { borderColor: P.frame ? frameColor(P.frame) : B.view.colorOf(idx) } }, portraitIcon(P.avatar) || '🙂'),
+    el('div.row.nowrap', el('div.avatar.lg', { style: { borderColor: P.frame && B.cosmetic(idx) ? frameColor(P.frame) : B.view.colorOf(idx) } }, portraitIcon(P.avatar) || '🙂'),
       el('div.grow', el('b', { style: { fontSize: '16px' } }, P.name + (isMe ? ' (you)' : '')),
         el('div.small.gold-text', P.ai ? 'Computer-controlled' : titleOf(P.title)),
         el('div.tiny.muted', `${C.SIDE_NAMES[P.side]} arm${V.s.format === '2v2' ? ` · team ${P.team + 1}${!B.spectator && V.allied(idx, B.me) && !isMe ? ' (your teammate)' : ''}` : ''} · ${status}`)),

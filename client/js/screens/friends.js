@@ -1,7 +1,8 @@
 // Friends (GDD 05): presence, Friends / Requests / Recent, contextual player actions,
 // private notes, direct messages and challenges. Relationships are stored in the
 // account; delivering requests, presence and messages needs the game server.
-import { el, fmt, tabs, toast, modal, confirmBox, promptBox, copyText, timeAgo } from '../ui.js';
+import { el, fmt, tabs, toast, modal, confirmBox, promptBox, copyText, timeAgo, raw } from '../ui.js';
+import { clean } from '../profanity.js';
 import * as store from '../store.js';
 import * as net from '../net.js';
 import * as S from '../social.js';
@@ -110,7 +111,7 @@ function detail(p, ctx) {
   const send = async () => { const v = input.value; if (!v.trim()) return; try { await S.sendMessage(p.code, v); input.value = ''; ctx.state.typing = false; ctx.refresh(); requestAnimationFrame(() => { const i = document.querySelector('.dm-box input'); if (i) i.focus(); }); } catch (e) { toast(e.message, 'bad', 4); } };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(); });
   const log = el('div.col', { style: { gap: '4px', maxHeight: '320px', overflow: 'auto', padding: '8px', background: 'rgba(0,0,0,.22)', borderRadius: '10px' } },
-    msgs.length ? msgs.map((m) => el('div', { style: { alignSelf: m.me ? 'flex-end' : 'flex-start', maxWidth: '80%', padding: '6px 10px', borderRadius: '12px', background: m.me ? 'rgba(246,217,139,.16)' : 'rgba(255,255,255,.07)' } }, el('div.small', m.text), el('div.tiny.muted', new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))))
+    msgs.length ? msgs.map((m) => el('div', { style: { alignSelf: m.me ? 'flex-end' : 'flex-start', maxWidth: '80%', padding: '6px 10px', borderRadius: '12px', background: m.me ? 'rgba(246,217,139,.16)' : 'rgba(255,255,255,.07)' } }, el('div.small', raw(m.me ? m.text : clean(m.text))), el('div.tiny.muted', new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))))
       : el('p.tiny.muted', 'No messages yet. Direct messages are text only and are kept on this device.'));
   requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
   const act = (label, fn, { disabled = false, tip = null, cls = '' } = {}) => el('button.btn.small' + cls, { disabled, 'data-tip': tip, onclick: fn }, label);

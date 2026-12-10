@@ -92,3 +92,9 @@
 /* card back */
 .cardback { width: var(--w, 120px); aspect-ratio: 3/4; border-radius: 10px; overflow: hidden; box-shadow: 0 6px 16px rgba(0,0,0,.5); border: 2px solid rgba(255,255,255,.2); }
 .cardback svg { width: 100%; height: 100%; display: block; }
+
+/* Settings → Interface: Keyword explanations (hover) and Ability descriptions: Detailed */
+.kw { text-decoration: underline dotted rgba(246,217,139,.7); text-underline-offset: 2px; cursor: help; }
+.kw-notes { margin-top: 8px; padding: 6px 9px; border-left: 2px solid rgba(246,217,139,.45); background: rgba(246,217,139,.05); border-radius: 0 8px 8px 0; font-size: 12px; }
+.kw-notes p { margin: 2px 0; }
+.kw-notes b { color: var(--gold); }

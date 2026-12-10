@@ -40,6 +40,7 @@ export const KEY_ACTIONS = [
 export const RESERVED = new Set(['escape', 'tab', 'f5', 'f11', 'f12', 'meta', 'control', 'alt', 'shift', 'capslock', 'contextmenu']);
 const BY_ID = Object.fromEntries(KEY_ACTIONS.map((a) => [a.id, a]));
 
+export const defaultKey = (id) => (BY_ID[id] || {}).key;
 export function normKey(e) { const k = (e.key || '').toLowerCase(); return k === 'spacebar' ? ' ' : k; }
 export function keyFor(id) {
   const own = (store.settings().controls.keys || {})[id];

@@ -3,7 +3,7 @@
 import * as C from '../../shared/constants.js';
 import { getCard, cardText, allCards } from '../../shared/cards/index.js';
 import { cardLevel, cardStamp, CARD_XP_TOTAL, bump } from '../../shared/progression.js';
-import { el, emoji, modal, fmt, esc, toast } from './ui.js';
+import { el, emoji, modal, fmt, esc, toast, raw } from './ui.js';
 import { cardArt } from './art.js';
 import * as store from './store.js';
 import { sfx } from './sfx.js';
@@ -17,6 +17,72 @@ export const GLOSSARY = {
   Housing: '<b>Housing</b> — how many of your Identities a Structure supports at once.',
 };
 const STAT_TIPS = { bp: GLOSSARY.BP, sp: GLOSSARY.SP, mp: GLOSSARY.MP, ap: GLOSSARY.AP, rp: GLOSSARY.RP };
+// Extended tooltips (Settings → Accessibility) add these fuller explanations (Rules §9, §10, §14).
+export const GLOSSARY_MORE = {
+  BP: 'A change to maximum BP keeps the damage already taken. Guard reduces incoming damage first, then Shields absorb what is left. Structures have BP too.',
+  SP: 'Damage is the attacker’s SP plus bonuses from its cards and effects. A retaliation deals the defender’s SP at the same moment as the attack.',
+  MP: 'A basic attack costs 2 MP, paid when you declare it, and there is no limit on attacks while MP lasts. Retaliating also costs 2 MP. A change to maximum MP keeps what was already spent.',
+  AP: 'An Identity moves once per activation, up to its remaining AP. Attacking or using an ability ends its movement. It cannot pass through Identities or Structures.',
+  RP: 'Nothing blocks line of sight. To retaliate, a defender needs the attacker within its own Range.',
+  Housing: 'Housing is assigned automatically. When slots open, Identities without Housing are reassigned before any new summon.',
+};
+const STAT_MORE = { bp: GLOSSARY_MORE.BP, sp: GLOSSARY_MORE.SP, mp: GLOSSARY_MORE.MP, ap: GLOSSARY_MORE.AP, rp: GLOSSARY_MORE.RP };
+
+// Keywords in card text (Settings → Interface): "Keyword explanations" puts each meaning on
+// hover; "Ability descriptions: Detailed" also lists them under the text in inspectors.
+export const KEYWORDS = [
+  { label: 'Root', re: /\broot(?:s|ed)?\b/gi, text: 'A rooted Identity cannot move. It can still attack and use abilities.' },
+  { label: 'Stun', re: /\bstun(?:s|ned)?\b/gi, text: 'A stunned Identity cannot move, attack, use abilities, retaliate or respond.' },
+  { label: 'Shield', re: /\bshields?\b/gi, text: 'Absorbs damage before BP is lost (after any Guard reduction) until it is used up or expires.' },
+  { label: 'Mark', re: /\bmark(?:s|ed)?\b/gi, text: 'A marked Identity takes the extra attack damage the card names, for as long as the card says.' },
+  { label: 'Push', re: /\bpush(?:es|ed)?\b/gi, text: 'Forced movement away from the source, one tile at a time. It stops early at anything in the way.' },
+  { label: 'Pull', re: /\bpull(?:s|ed)?\b/gi, text: 'Forced movement toward the source, one tile at a time. It stops when adjacent or blocked.' },
+  { label: 'Forced movement', re: /\bforcibly mov(?:e|ed)\b/gi, text: 'Being pushed, pulled or swapped by an effect. It is not a move and spends no AP.' },
+  { label: 'Token', re: /\btokens?\b/gi, text: 'An Identity created by an effect, not played from a deck. It has no Shared ability and leaves play entirely when defeated. Each player can control at most ' + C.TOKEN_CAP + '.' },
+  { label: 'Restore', re: /\brestor(?:e|es|ed)\b/gi, text: 'Removes damage already taken. It never raises BP above the maximum.' },
+  { label: 'Adjacent', re: /\badjacent\b/gi, text: 'On one of the eight touching tiles, diagonals included.' },
+  { label: 'Within N tiles', re: /\bwithin \d+ tiles?\b/gi, text: 'Distance counts a diagonal step as 1 tile, like movement and Range.' },
+  { label: 'Response', re: /\bresponse\b/gi, text: 'Can be played or used while a response window is open, including on another player’s turn.' },
+  { label: 'Once per turn', re: /\bonce per turn\b/gi, text: 'At most once during each turn, yours or anyone else’s.' },
+  { label: 'Retaliation', re: /\bretaliat(?:e|es|ed|ion|ions)\b/gi, text: 'A defender with the attacker within its Range may spend 2 MP to strike back at the same moment.' },
+  { label: 'Automatic', re: /\bautomatic(?:ally)?\b/gi, text: 'Happens on its own when the condition is met. No action or choice is needed.' },
+  { label: 'Housing', re: /\bhousing\b/gi, text: 'How many of your Identities a Structure supports at once.' },
+  { label: 'Discard', re: /\bdiscard(?:s|ed)?\b/gi, text: 'Put into its owner’s discard pile.' },
+  { label: 'Shared', re: /\bshared\b/gi, text: 'An ability every Identity with the same class and archetype has. Tokens have none.' },
+];
+const kwTip = (k) => `<b>${k.label}</b> — ${k.text}`;
+function kwMatches(text) {
+  const out = [];
+  for (const k of KEYWORDS) for (const m of String(text).matchAll(k.re)) out.push({ k, i: m.index, n: m[0].length });
+  out.sort((a, b) => a.i - b.i || b.n - a.n);
+  const kept = [];
+  let end = 0;
+  for (const m of out) if (m.i >= end) { kept.push(m); end = m.i + m.n; }
+  return kept;
+}
+// Card text with each keyword wrapped in its explanation, when Keyword explanations is on.
+export function kwText(text) {
+  if (!text || !store.settings().interface.keywordHelp) return text || '';
+  const hits = kwMatches(text);
+  if (!hits.length) return text;
+  const out = [];
+  let at = 0;
+  for (const h of hits) {
+    if (h.i > at) out.push(raw(text.slice(at, h.i)));
+    out.push(el('span.kw', { 'data-tip': kwTip(h.k) }, raw(text.slice(h.i, h.i + h.n))));
+    at = h.i + h.n;
+  }
+  if (at < text.length) out.push(raw(text.slice(at)));
+  return out;
+}
+// "Ability descriptions: Detailed": the meaning of every keyword in these lines of card text.
+export function keywordNotes(lines) {
+  if (store.settings().interface.abilityText !== 'detailed') return null;
+  const seen = new Set();
+  for (const l of lines) for (const h of kwMatches(`${l.head || ''} ${l.text || ''}`)) seen.add(h.k);
+  if (!seen.size) return null;
+  return el('div.kw-notes', KEYWORDS.filter((k) => seen.has(k)).map((k) => el('p', el('b', k.label), ' — ', k.text)));
+}
 
 export function rarityGem(r) { return el('span.gem.r-' + r, { 'data-tip': `<b>${r}</b> rarity` }); }
 
@@ -37,14 +103,14 @@ export function cardEl(cardOrId, opts = {}) {
   const typeLine = [c.type, c.cls, c.faction].filter(Boolean).join(' · ');
   face.appendChild(el('div.c-type', el('span.emoji', C.TYPE_ICONS[c.type]), ' ', typeLine));
   if (c.type === 'Identity') {
-    face.appendChild(el('div.c-stats', C.STAT_KEYS.map((k) => el('span.st.st-' + k, { 'data-tip': STAT_TIPS[k] }, el('i', C.STAT_SHORT[k]), el('b', locked ? '?' : statShort(k, c.stats[k]))))));
+    face.appendChild(el('div.c-stats', C.STAT_KEYS.map((k) => el('span.st.st-' + k, { 'data-tip': STAT_TIPS[k], 'data-tip-more': STAT_MORE[k] }, el('i', C.STAT_SHORT[k]), el('b', locked ? '?' : statShort(k, c.stats[k]))))));
   } else if (c.type === 'Structure') {
-    face.appendChild(el('div.c-stats', el('span.st.st-bp', { 'data-tip': GLOSSARY.BP }, el('i', 'BP'), el('b', locked ? '?' : fmt(c.stats.bp))), el('span.st.st-house', { 'data-tip': GLOSSARY.Housing }, el('i', '🏠'), el('b', locked ? '?' : c.housing))));
+    face.appendChild(el('div.c-stats', el('span.st.st-bp', { 'data-tip': GLOSSARY.BP, 'data-tip-more': GLOSSARY_MORE.BP }, el('i', 'BP'), el('b', locked ? '?' : fmt(c.stats.bp))), el('span.st.st-house', { 'data-tip': GLOSSARY.Housing, 'data-tip-more': GLOSSARY_MORE.Housing }, el('i', '🏠'), el('b', locked ? '?' : c.housing))));
   }
   if (size !== 'mini') {
     const tx = el('div.c-text');
     if (locked) tx.appendChild(el('p.locked', '🔒 Encounter or obtain this card to reveal its rules.'));
-    else for (const line of cardText(c)) tx.appendChild(el('p', line.head ? el('b', line.head + ' — ') : null, line.text));
+    else for (const line of cardText(c)) tx.appendChild(el('p', line.head ? el('b', line.head + ' — ') : null, kwText(line.text)));
     face.appendChild(tx);
   }
   face.appendChild(el('div.c-foot', el('span', c.id), opts.level ? el('span.c-lvl', { 'data-tip': 'Card level' }, 'Lv ' + opts.level) : null));
@@ -80,7 +146,7 @@ export function statRow(stats, cur = null, mods = null) {
   return el('div.statrow', C.STAT_KEYS.map((k) => {
     const v = cur && cur[k] != null ? cur[k] : stats[k];
     const diff = cur && cur[k] != null && k !== 'bp' ? cur[k] - stats[k] : 0;
-    return el('div.statbox.st-' + k, { 'data-tip': STAT_TIPS[k] + (mods && mods[k] ? '<br>' + mods[k] : '') }, el('i', C.STAT_SHORT[k]), el('b' + (diff > 0 ? '.up' : diff < 0 ? '.down' : ''), k === 'bp' && cur && cur.maxBp ? `${fmt(cur.bp)}/${fmt(cur.maxBp)}` : fmt(v)), el('small', C.STAT_NAMES[k]));
+    return el('div.statbox.st-' + k, { 'data-tip': STAT_TIPS[k] + (mods && mods[k] ? '<br>' + mods[k] : ''), 'data-tip-more': STAT_MORE[k] }, el('i', C.STAT_SHORT[k]), el('b' + (diff > 0 ? '.up' : diff < 0 ? '.down' : ''), k === 'bp' && cur && cur.maxBp ? `${fmt(cur.bp)}/${fmt(cur.maxBp)}` : fmt(v)), el('small', C.STAT_NAMES[k]));
   }));
 }
 
@@ -113,13 +179,15 @@ export function inspectCard(id, { mode = 'codex', list = null, extra = null, act
       if (c.type === 'Identity') right.appendChild(statRow(c.stats));
       if (c.type === 'Structure') right.appendChild(el('div.row', el('span.pill', `BP ${fmt(c.stats.bp)}`), el('span.pill', `🏠 Housing ${c.housing}`)));
       const rules = el('div.rules');
-      for (const line of cardText(c)) rules.appendChild(el('div.rule', el('b', line.head || line.name), el('p', line.text)));
+      for (const line of cardText(c)) rules.appendChild(el('div.rule', el('b', line.head || line.name), el('p', kwText(line.text))));
       if (c.type === 'Action' || c.type === 'Event') {
         const timing = (c.play && c.play.timing) || 'main';
         rules.appendChild(el('div.rule.small', el('b', 'Timing'), el('p', timing === 'main' ? 'Your turn, outside a response window.' : timing === 'response' ? 'Only as a response, while a response window is open.' : 'Your turn, or as a response.')));
         if (c.play && c.play.reqText) rules.appendChild(el('div.rule.small', el('b', 'Requirement'), el('p', c.play.reqText)));
       }
       if (c.type === 'Consumable' && c.response) rules.appendChild(el('div.rule.small', el('b', 'Timing'), el('p', 'Can also be used as a response.')));
+      const notes = keywordNotes(cardText(c));
+      if (notes) rules.appendChild(notes);
       right.appendChild(rules);
     } else {
       right.appendChild(el('div.locked-box', '🔒 Statistics and abilities unlock when you encounter this card in a match or obtain it.'));

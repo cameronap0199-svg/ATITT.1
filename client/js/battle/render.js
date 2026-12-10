@@ -5,6 +5,7 @@
 import * as C from '../../../shared/constants.js';
 import { getCard } from '../../../shared/cards/index.js';
 import { topology, ARM_RECT, tileKey, keyXY, cheb } from '../../../shared/board.js';
+import { palette, rgba } from '../palette.js';
 
 const GROUND = {
   grass: ['#2f5a34', '#356640'], fog: ['#4a5a5e', '#56676b'], mud: ['#4a3a28', '#56442f'], water: ['#1f4a66', '#245677'], sand: ['#8a7346', '#977f50'],
@@ -20,15 +21,21 @@ export const BOARD_THEMES = {
   legend: { arm: ['#28220f', '#2e2713'], void: ['#190e27', '#1f122e'], bg: '#080603' },
 };
 export const SEAT_COLORS = { me: '#5aa9ff', ally: '#5fe0a0', foe: ['#ff6b6b', '#ffb547', '#c07dff'] };
+// Presentation options read from Settings once per frame (graphics, accessibility, interface).
+const DEFAULT_OPTS = { pal: palette('none'), patterns: false, reduced: false, flashSafe: false, effects: 'high', shadows: true, shake: 0, env: false, fps: 0, bgFps: 0, scale: 1, resources: 'both', coords: false, assist: false, skipCosmetic: false };
+const compact = (n) => (n >= 10000 ? Math.round(n / 1000) + 'k' : n >= 1000 ? (Math.round(n / 100) / 10) + 'k' : String(Math.round(n)));
 
 const EMOJI_FONT = '"Noto Color Emoji","Apple Color Emoji","Segoe UI Emoji","Twemoji Mozilla",sans-serif';
 const lerp = (a, b, t) => a + (b - a) * t;
 const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 
 export class BoardView {
-  constructor(canvas, { format, me, spectator = false, onTile, onHover, onContext, theme = 'forest', prefs = null }) {
+  constructor(canvas, { format, me, spectator = false, onTile, onHover, onContext, theme = 'forest', prefs = null, settings = null }) {
     this.cv = canvas;
     this.prefs = prefs || (() => ({}));
+    this.all = settings || (() => null);
+    this.o = this.readOpts();
+    this.motes = [];
     this.th = BOARD_THEMES[theme] || BOARD_THEMES.forest;
     canvas.style.background = this.th.bg;
     this.g = canvas.getContext('2d');
@@ -50,8 +57,6 @@ export class BoardView {
     this.idleWaiters = [];
     this.cam = { x: 19.5, y: 19.5, s: 20 };
     this.dirty = true;
-    this.patterns = false;
-    this.reduced = false;
     this.speed = 1;
     // Bounds of the active region (1v1 has no west/east arms).
     const xs = [], ys = [];
@@ -61,27 +66,65 @@ export class BoardView {
     this.resize();
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(canvas);
-    const loop = (t) => { this.raf = requestAnimationFrame(loop); this.frame(t); };
+    // Frame-rate limits (Settings → Graphics, and General for an unfocused window).
+    const loop = (t) => {
+      this.raf = requestAnimationFrame(loop);
+      const cap = this.fpsCap();
+      if (cap && t - (this.lastTick || 0) < 1000 / cap - 2) return;
+      this.lastTick = t;
+      this.frame(t);
+    };
     this.raf = requestAnimationFrame(loop);
   }
   destroy() { cancelAnimationFrame(this.raf); this.ro.disconnect(); this.unbind && this.unbind(); }
+
+  // ---- settings ------------------------------------------------------------------
+  readOpts() {
+    const S = this.all();
+    if (!S) return DEFAULT_OPTS;
+    const a = S.accessibility, gr = S.graphics, ui = S.interface, gp = S.gameplay;
+    return {
+      pal: palette(a.colorVision), patterns: !!a.colorPatterns, reduced: !!a.reducedMotion, flashSafe: !!a.flashReduction,
+      effects: gr.effects || 'high', shadows: gr.shadows !== false, shake: a.reducedMotion ? 0 : Math.max(0, +gr.shake || 0),
+      env: !!gr.envFx && gr.effects !== 'off' && !a.reducedMotion && !a.reduceCosmetic,
+      fps: +gr.fps || 0, bgFps: +S.general.bgFps || 0, scale: +gr.renderScale || 1,
+      resources: ui.resources || 'both', coords: !!ui.showCoords, assist: !!gp.highlightAssist, skipCosmetic: !!gp.skipCosmetic,
+    };
+  }
+  // Called when Settings change: a new resolution needs a resize, everything else a redraw.
+  applySettings() {
+    const scale = this.o.scale;
+    this.o = this.readOpts();
+    if (this.o.scale !== scale) this.resize();
+    if (!this.o.env) this.motes = [];
+    this.dirty = true;
+  }
+  get patterns() { return this.o.patterns; }
+  get reduced() { return this.o.reduced; }
+  fpsCap() {
+    const o = this.o;
+    const bg = typeof document !== 'undefined' && !document.hasFocus() ? o.bgFps : 0;
+    return bg && (!o.fps || bg < o.fps) ? bg : o.fps;
+  }
 
   // ---- state -------------------------------------------------------------------
   setState(V) { this.V = V; this.dirty = true; }
   setHighlights(h) { this.hl = h || {}; this.dirty = true; }
   colorOf(p) {
     if (p == null || !this.V) return '#999';
-    if (!this.spectator && p === this.me) return SEAT_COLORS.me;
-    if (!this.spectator && this.V.allied(p, this.me)) return SEAT_COLORS.ally;
+    const pal = this.o.pal;
+    if (!this.spectator && p === this.me) return pal.me;
+    if (!this.spectator && this.V.allied(p, this.me)) return pal.ally;
     const others = this.V.s.players.map((P) => P.idx).filter((i) => this.spectator || (i !== this.me && !this.V.allied(i, this.me)));
-    if (this.spectator) return ['#5aa9ff', '#ff6b6b', '#ffb547', '#c07dff'][p % 4];
-    return SEAT_COLORS.foe[Math.max(0, others.indexOf(p)) % 3];
+    if (this.spectator) return pal.spect[p % 4];
+    return pal.foe[Math.max(0, others.indexOf(p)) % 3];
   }
 
   // ---- camera ------------------------------------------------------------------
   resize() {
     const r = this.cv.getBoundingClientRect();
-    const dpr = Math.min(2, devicePixelRatio || 1);
+    // Battlefield resolution (Settings → Graphics) scales the backing store, not the layout.
+    const dpr = Math.max(0.5, Math.min(3, Math.min(2, devicePixelRatio || 1) * (this.o.scale || 1)));
     this.dpr = dpr;
     this.cw = r.width; this.ch = r.height;
     this.cv.width = Math.max(1, Math.round(r.width * dpr));
@@ -168,7 +211,7 @@ export class BoardView {
       if (drag && !drag.moved && drag.button === 0) { const t = this.tileAt(e.clientX, e.clientY); if (t) this.onTile && this.onTile(t, e); }
       if (!pointers.size) drag = null;
     };
-    const wheel = (e) => { e.preventDefault(); const r = cv.getBoundingClientRect(); const zin = (e.deltaY < 0) !== !!this.prefs().invertZoom; this.zoomBy(zin ? 1.12 : 1 / 1.12, e.clientX - r.left, e.clientY - r.top); };
+    const wheel = (e) => { e.preventDefault(); const r = cv.getBoundingClientRect(); const P = this.prefs(); const zin = (e.deltaY < 0) !== !!P.invertZoom; const f = 1 + 0.12 * (P.zoomSpeed || 1); this.zoomBy(zin ? f : 1 / f, e.clientX - r.left, e.clientY - r.top); };
     const ctx = (e) => { e.preventDefault(); const t = this.tileAt(e.clientX, e.clientY); if (t) this.onContext && this.onContext(t, e); };
     const leave = () => { this.ptr = null; this.hover = null; this.dirty = true; this.onHover && this.onHover(null); };
     cv.addEventListener('pointerdown', down);
@@ -207,6 +250,8 @@ export class BoardView {
     const V = this.V;
     const sp = this.reduced ? 3 : this.speed;
     const T = (ms) => ms / sp;
+    // Skip nonessential animations (Settings → Gameplay): these appear at once.
+    const quick = this.o.skipCosmetic;
     switch (e.t) {
       case 'forced': case 'blink': {
         const dur = T(e.t === 'blink' ? 260 : 320);
@@ -234,7 +279,11 @@ export class BoardView {
       }
       case 'damage': {
         const p = this.refPos(e.target);
-        if (p && e.amount > 0) { this.add({ kind: 'hit', at: { ...p }, t0: now, dur: T(260), blocking: false }); hooks.onFloat && hooks.onFloat(p, `−${e.amount}`, e.amount >= 600 ? 'dmg big' : 'dmg'); }
+        if (p && e.amount > 0) {
+          this.add({ kind: 'hit', at: { ...p }, t0: now, dur: T(260), blocking: false });
+          hooks.onFloat && hooks.onFloat(p, `−${e.amount}`, e.amount >= 600 ? 'dmg big' : 'dmg');
+          if (e.amount >= 600) this.shakeAt(now, 0.5);
+        }
         return T(140);
       }
       case 'heal': {
@@ -245,20 +294,25 @@ export class BoardView {
       case 'mp': { const p = this.refPos(e.target); if (p && e.amount) hooks.onFloat && hooks.onFloat(p, `${e.amount > 0 ? '+' : ''}${e.amount} MP`, 'mp'); return 0; }
       case 'block': case 'resist': case 'endure': case 'miss': { const p = this.refPos(e.target || { u: e.unit }); if (p) hooks.onFloat && hooks.onFloat(p, e.t === 'miss' ? 'Miss' : e.t === 'endure' ? (e.name || 'Endure') : e.t === 'block' ? 'Blocked' : 'Resisted', 'mp'); return T(100); }
       case 'defeat': {
+        if (quick) return 0;
         const g = e.x != null ? { x: e.x, y: e.y } : this.lastPos(e.unit);
         if (g) this.ghosts.push({ cardId: e.cardId, x: g.x, y: g.y, owner: e.p != null ? e.p : e.owner, t0: now, dur: T(700) });
         return T(380);
       }
       case 'destroy': {
+        this.shakeAt(now, 1);
+        if (quick) return 0;
         const g = e.x != null ? { x: e.x, y: e.y } : null;
         if (g) this.add({ kind: 'burst', at: g, t0: now, dur: T(700), blocking: false, color: '#ffb547' });
         return T(420);
       }
       case 'summon': case 'build': {
+        if (quick) return 0;
         this.add({ kind: 'pop', iid: e.unit != null ? e.unit : e.struct, at: { x: e.x, y: e.y }, t0: now, dur: T(420), blocking: false });
         return T(300);
       }
       case 'zone': case 'capture': {
+        if (quick) return 0;
         this.flashes.push({ lane: e.lane, t0: now, dur: T(900), color: this.colorOf(e.p) });
         return T(e.t === 'capture' ? 650 : 420);
       }
@@ -266,6 +320,13 @@ export class BoardView {
       case 'turn': return T(250);
       default: return 0;
     }
+  }
+  // Screen shake (Settings → Graphics) for heavy hits and destroyed Structures.
+  shakeAt(now, power) {
+    const amt = this.o.shake;
+    if (!amt || this.o.reduced) return;
+    this.shake = { t0: now, dur: 320, mag: Math.min(12, 3 + this.cam.s * 0.12) * amt * power };
+    this.dirty = true;
   }
   posOf(iid) { const V = this.V; if (!V) return null; const d = this.disp.get(iid); if (d) return d; const u = V.s.units[iid] || V.s.structs[iid]; return u ? { x: u.x, y: u.y } : this.lastSeen.get(iid) || null; }
   lastPos(iid) { return this.lastSeen.get(iid) || null; }
@@ -275,6 +336,7 @@ export class BoardView {
   // ---- drawing -----------------------------------------------------------------
   frame(now) {
     if (!this.lastSeen) this.lastSeen = new Map();
+    this.o = this.readOpts();
     // Settings → Controls: edge scrolling at the configured camera speed.
     const dt = Math.min(0.05, (now - (this.lastFrame || now)) / 1000);
     this.lastFrame = now;
@@ -306,7 +368,9 @@ export class BoardView {
     const pinged = this.pings.length;
     this.pings = this.pings.filter((p) => now - p.t0 < p.dur);
     if (pinged !== this.pings.length) this.dirty = true;
-    const animating = this.anims.length || this.ghosts.length || this.flashes.length || this.queue.length || this.pings.length;
+    if (this.shake && now - this.shake.t0 > this.shake.dur) { this.shake = null; this.dirty = true; }
+    const ambient = this.stepMotes(now);
+    const animating = this.anims.length || this.ghosts.length || this.flashes.length || this.queue.length || this.pings.length || this.shake || ambient;
     if (!animating && was === 0 && !this.dirty && !(this.hl && this.hl.pulse)) {
       if (this.idleWaiters.length) { const w = this.idleWaiters; this.idleWaiters = []; w.forEach((f) => f()); }
       return;
@@ -316,11 +380,31 @@ export class BoardView {
     if (!this.busy() && this.idleWaiters.length) { const w = this.idleWaiters; this.idleWaiters = []; w.forEach((f) => f()); }
   }
 
+  // Battlefield ambience (Settings → Graphics): motes drifting over the board, redrawn at
+  // most 30 times a second when nothing else moves.
+  stepMotes(now) {
+    if (!this.o.env || !this.V || document.hidden) { if (this.motes.length) { this.motes = []; this.dirty = true; } return false; }
+    const want = this.o.effects === 'low' ? 14 : 28;
+    const dt = Math.min(0.1, (now - (this.moteT || now)) / 1000);
+    this.moteT = now;
+    while (this.motes.length < want) this.motes.push({ x: Math.random() * this.cw, y: Math.random() * this.ch, vx: (Math.random() - 0.5) * 10, vy: -6 - Math.random() * 10, r: 0.8 + Math.random() * 1.8, ph: Math.random() * 6.28 });
+    for (const m of this.motes) {
+      m.x += (m.vx + Math.sin(now / 1400 + m.ph) * 6) * dt; m.y += m.vy * dt;
+      if (m.y < -6) { m.y = this.ch + 6; m.x = Math.random() * this.cw; }
+      if (m.x < -6) m.x = this.cw + 6; else if (m.x > this.cw + 6) m.x = -6;
+    }
+    if (now - (this.moteDrawn || 0) < 33) return false;
+    this.moteDrawn = now;
+    return true;
+  }
   draw(now) {
-    const g = this.g, V = this.V, s = this.cam.s;
+    const g = this.g, V = this.V, s = this.cam.s, o = this.o;
+    let sx = 0, sy = 0;
+    if (this.shake) { const k = 1 - (now - this.shake.t0) / this.shake.dur; sx = Math.sin(now / 17) * this.shake.mag * k; sy = Math.cos(now / 23) * this.shake.mag * k; }
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     g.clearRect(0, 0, this.cw, this.ch);
     if (!V) return;
+    if (sx || sy) g.setTransform(this.dpr, 0, 0, this.dpr, sx * this.dpr, sy * this.dpr);
     const vis = this.visibleRect();
     // tiles
     for (let y = vis.y0; y <= vis.y1; y++) {
@@ -339,14 +423,16 @@ export class BoardView {
         g.fillRect(p.x, p.y, s + 0.5, s + 0.5);
       }
     }
-    // void shimmer
-    const vr = { x0: C.VOID_LO, y0: C.VOID_LO };
-    const vp = this.toScreen(vr.x0, vr.y0);
-    const vs = (C.VOID_HI - C.VOID_LO + 1) * s;
-    const grad = g.createRadialGradient(vp.x + vs / 2, vp.y + vs / 2, vs * 0.05, vp.x + vs / 2, vp.y + vs / 2, vs * 0.7);
-    const pulse = 0.12 + 0.05 * Math.sin(now / 900);
-    grad.addColorStop(0, `rgba(180,140,255,${pulse + 0.1})`); grad.addColorStop(1, 'rgba(111,227,255,0)');
-    g.fillStyle = grad; g.fillRect(vp.x, vp.y, vs, vs);
+    // void shimmer: animated on High, still on Low, none when effects are off
+    if (o.effects !== 'off') {
+      const vr = { x0: C.VOID_LO, y0: C.VOID_LO };
+      const vp = this.toScreen(vr.x0, vr.y0);
+      const vs = (C.VOID_HI - C.VOID_LO + 1) * s;
+      const grad = g.createRadialGradient(vp.x + vs / 2, vp.y + vs / 2, vs * 0.05, vp.x + vs / 2, vp.y + vs / 2, vs * 0.7);
+      const pulse = o.effects === 'high' && !o.reduced && !o.flashSafe ? 0.12 + 0.05 * Math.sin(now / 900) : 0.14;
+      grad.addColorStop(0, `rgba(180,140,255,${pulse + 0.1})`); grad.addColorStop(1, 'rgba(111,227,255,0)');
+      g.fillStyle = grad; g.fillRect(vp.x, vp.y, vs, vs);
+    }
     // lane outlines, zone owners, props
     for (const l of this.topo.lanes) {
       const r = l.rect;
@@ -397,11 +483,17 @@ export class BoardView {
       if (!l) continue;
       const t = (now - f.t0) / f.dur;
       const a = this.toScreen(l.rect.x0, l.rect.y0);
-      g.fillStyle = f.color; g.globalAlpha = 0.35 * (1 - t);
+      g.fillStyle = f.color; g.globalAlpha = (o.flashSafe ? 0.12 : 0.35) * (1 - t);
       g.fillRect(a.x, a.y, (l.rect.x1 - l.rect.x0 + 1) * s, (l.rect.y1 - l.rect.y0 + 1) * s);
       g.globalAlpha = 1;
     }
     this.drawHighlights(now);
+    // soft shadows under Structures and Identities
+    if (o.shadows && s >= 10) {
+      g.fillStyle = 'rgba(0,0,0,.28)';
+      for (const st of Object.values(V.s.structs)) { const p = this.toScreen(st.x + 0.5, st.y + 0.5); g.beginPath(); g.ellipse(p.x + s * 0.06, p.y + s * 0.4, s * 0.44, s * 0.14, 0, 0, 7); g.fill(); }
+      for (const u of Object.values(V.s.units)) { const d = this.disp.get(u.iid) || u; const p = this.toScreen(d.x + 0.5, d.y + 0.5); g.beginPath(); g.ellipse(p.x + s * 0.05, p.y + s * 0.38, s * 0.34, s * 0.11, 0, 0, 7); g.fill(); }
+    }
     // structures
     for (const st of Object.values(V.s.structs)) this.drawStruct(st, now);
     // units
@@ -433,7 +525,7 @@ export class BoardView {
         g.strokeStyle = 'rgba(255,107,107,.8)'; g.lineWidth = Math.max(1.5, s * 0.07); g.setLineDash([s * 0.25, s * 0.15]); g.globalAlpha = 1 - a.t;
         g.beginPath(); g.moveTo(f.x, f.y); g.lineTo(to.x, to.y); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
       }
-      if (a.kind === 'hit' || a.kind === 'burst') {
+      if ((a.kind === 'hit' || a.kind === 'burst') && o.effects !== 'off') {
         const p = this.toScreen(a.at.x + 0.5, a.at.y + 0.5);
         g.strokeStyle = a.color || '#ffffff'; g.globalAlpha = 1 - a.t; g.lineWidth = Math.max(2, s * 0.1);
         g.beginPath(); g.arc(p.x, p.y, s * (0.3 + a.t * (a.kind === 'burst' ? 1.4 : 0.6)), 0, 7); g.stroke();
@@ -457,12 +549,26 @@ export class BoardView {
       g.fillText(p.icon, c.x, c.y - s * (0.95 + (this.reduced ? 0 : Math.sin(age / 180) * 0.06)));
       g.globalAlpha = 1;
     }
-    // hover outline
+    // ambience motes
+    if (this.motes.length) {
+      g.fillStyle = 'rgba(255, 236, 170, .55)';
+      for (const m of this.motes) { g.globalAlpha = 0.35 + 0.3 * Math.sin(now / 700 + m.ph); g.beginPath(); g.arc(m.x, m.y, m.r, 0, 7); g.fill(); }
+      g.globalAlpha = 1;
+    }
+    // hover outline (and its coordinates, Settings → Interface)
     if (this.hover) {
       const p = this.toScreen(this.hover.x, this.hover.y);
       g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 2;
       g.strokeRect(p.x + 1, p.y + 1, s - 2, s - 2);
+      if (o.coords) {
+        const label = `${this.hover.x}, ${this.hover.y}`;
+        g.font = 'bold 12px system-ui,sans-serif'; g.textAlign = 'left'; g.textBaseline = 'bottom';
+        const w = g.measureText(label).width + 8;
+        g.fillStyle = 'rgba(0,0,0,.75)'; g.fillRect(p.x, p.y - 18, w, 17);
+        g.fillStyle = '#fff'; g.fillText(label, p.x + 4, p.y - 3);
+      }
     }
+    if (sx || sy) g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     if (this.afterDraw) this.afterDraw(now);
   }
   backEdge(l) {
@@ -479,28 +585,41 @@ export class BoardView {
     return { x0: Math.max(0, Math.floor(a.x)), y0: Math.max(0, Math.floor(a.y)), x1: Math.min(C.SIZE - 1, Math.ceil(b.x)), y1: Math.min(C.SIZE - 1, Math.ceil(b.y)) };
   }
   drawHighlights(now) {
-    const g = this.g, s = this.cam.s, h = this.hl;
-    const pulse = 0.55 + 0.25 * Math.sin(now / 220);
+    const g = this.g, s = this.cam.s, h = this.hl, o = this.o, pal = o.pal;
+    const pulse = o.reduced || o.flashSafe ? 0.7 : 0.55 + 0.25 * Math.sin(now / 220);
+    // Supplemental highlighting (Settings → Gameplay): dim everything that is not a legal
+    // choice, then draw the legal choices more strongly.
+    const choosing = h.reach || h.tiles || h.lanes || (h.targets && h.targets.length) || (h.attack && h.attack.length);
+    const strong = o.assist && choosing;
+    if (strong) { g.fillStyle = 'rgba(0,0,0,.42)'; g.fillRect(-20, -20, this.cw + 40, this.ch + 40); }
     if (h.lanes) {
       for (const id of h.lanes) {
         const l = this.topo.laneById[id];
         const a = this.toScreen(l.rect.x0, l.rect.y0);
-        g.fillStyle = `rgba(246,217,139,${0.16 * pulse + 0.06})`;
+        g.fillStyle = `rgba(246,217,139,${(strong ? 0.3 : 0.16) * pulse + 0.06})`;
         g.fillRect(a.x, a.y, (l.rect.x1 - l.rect.x0 + 1) * s, (l.rect.y1 - l.rect.y0 + 1) * s);
-        g.strokeStyle = '#f6d98b'; g.lineWidth = 2;
+        g.strokeStyle = '#f6d98b'; g.lineWidth = strong ? 3 : 2;
         g.strokeRect(a.x + 2, a.y + 2, (l.rect.x1 - l.rect.x0 + 1) * s - 4, (l.rect.y1 - l.rect.y0 + 1) * s - 4);
       }
     }
-    const tileSet = (list, fill, stroke) => {
+    const tileSet = (list, fill, stroke, hatch = false) => {
       for (const t of list) {
         const p = this.toScreen(t.x, t.y);
         g.fillStyle = fill; g.fillRect(p.x + 1, p.y + 1, s - 2, s - 2);
-        if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1; g.strokeRect(p.x + 1.5, p.y + 1.5, s - 3, s - 3); }
+        if (stroke) { g.strokeStyle = stroke; g.lineWidth = strong ? 2 : 1; g.strokeRect(p.x + 1.5, p.y + 1.5, s - 3, s - 3); }
+        // Patterns as well as colours: danger tiles are hatched so they never rely on colour.
+        if (hatch && o.patterns && s >= 10) {
+          g.save(); g.beginPath(); g.rect(p.x + 1, p.y + 1, s - 2, s - 2); g.clip();
+          g.strokeStyle = stroke || fill; g.globalAlpha = 0.5; g.lineWidth = 1;
+          g.beginPath(); for (let k = -s; k < s; k += Math.max(4, s * 0.25)) { g.moveTo(p.x + k, p.y + s); g.lineTo(p.x + k + s, p.y); } g.stroke();
+          g.restore();
+        }
       }
     };
-    if (h.reach) tileSet(h.reach, `rgba(95,224,160,${0.22 * pulse})`, 'rgba(95,224,160,.45)');
-    if (h.tiles) tileSet(h.tiles, `rgba(111,227,255,${0.22 * pulse})`, 'rgba(111,227,255,.5)');
-    if (h.danger) tileSet(h.danger, 'rgba(255,107,107,.10)', null);
+    const k = strong ? 1.8 : 1;
+    if (h.reach) tileSet(h.reach, rgba(pal.reachRgb, 0.22 * pulse * k), rgba(pal.reachRgb, strong ? 0.9 : 0.45));
+    if (h.tiles) tileSet(h.tiles, rgba(pal.tileRgb, 0.22 * pulse * k), rgba(pal.tileRgb, strong ? 0.95 : 0.5));
+    if (h.danger) tileSet(h.danger, rgba(pal.dangerRgb, 0.1), o.patterns ? rgba(pal.dangerRgb, 0.35) : null, true);
     // Lesson goals: a gold dashed tile with a flag.
     for (const t of h.goal || []) {
       const p = this.toScreen(t.x, t.y);
@@ -520,13 +639,13 @@ export class BoardView {
       const p = this.refPos(r);
       if (!p) return;
       const q = this.toScreen(p.x + 0.5, p.y + 0.5);
-      g.strokeStyle = color; g.lineWidth = Math.max(2, s * 0.12);
+      g.strokeStyle = color; g.lineWidth = Math.max(2, s * (strong ? 0.18 : 0.12));
       if (dash) g.setLineDash([s * 0.18, s * 0.12]);
       g.beginPath(); g.arc(q.x, q.y, s * 0.62 + pulse * 2, 0, 7); g.stroke();
       g.setLineDash([]);
     };
-    for (const r of h.attack || []) ring(r, '#ff6b6b', false);
-    for (const r of h.targets || []) ring(r, '#f6d98b', true);
+    for (const r of h.attack || []) ring(r, pal.attack, false);
+    for (const r of h.targets || []) ring(r, pal.target, true);
     for (const r of h.chosen || []) ring(r, '#ffffff', false);
     if (h.selected != null) ring({ u: h.selected }, '#ffffff', false);
     if (h.selectedStruct != null) ring({ s: h.selectedStruct }, '#ffffff', false);
@@ -545,9 +664,11 @@ export class BoardView {
     roundRect(g, p.x + pad, p.y + pad, s - pad * 2, s - pad * 2, s * 0.18); g.stroke();
     g.font = `${Math.round(s * 0.62 * k)}px ${EMOJI_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText(d.emoji, p.x + s / 2, p.y + s / 2 + 1);
-    // BP bar + housing
+    // BP bar (or number, Settings → Interface) + housing
     const max = V.maxBp(st), cur = V.curBp(st);
-    this.bar(p.x + s * 0.1, p.y + s * 0.9, s * 0.8, Math.max(2, s * 0.08), cur / max, '#ffb547');
+    const res = this.o.resources;
+    if (res !== 'numbers') this.bar(p.x + s * 0.1, p.y + s * 0.9, s * 0.8, Math.max(2, s * 0.08), cur / max, '#ffb547');
+    if (res === 'numbers' ? s >= 14 : res === 'both' && s >= 34) this.label(compact(cur), p.x + s / 2, p.y + s * (res === 'numbers' ? 0.86 : 1.06), s, '#ffd9a0');
     if (s >= 18) {
       const cap = V.capacity(st), used = V.housed(st).length;
       g.font = `bold ${Math.round(s * 0.28)}px system-ui,sans-serif`;
@@ -581,14 +702,20 @@ export class BoardView {
     g.font = `${Math.round(s * 0.56 * k)}px ${EMOJI_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText(d ? d.emoji : '❔', p.x, p.y + 1);
     g.globalAlpha = 1;
-    // BP bar
+    // BP bar and MP pips, numbers, or both (numbers once zoomed in) — Settings → Interface
     const max = V.maxBp(u), cur = V.curBp(u);
-    this.bar(p.x - s * 0.4, p.y + s * 0.44, s * 0.8, Math.max(2, s * 0.08), cur / max, cur / max > 0.5 ? '#5fe0a0' : cur / max > 0.25 ? '#ffd166' : '#ff6b6b');
+    const res = this.o.resources, hp = this.o.pal.hp;
+    const nums = res === 'numbers' ? s >= 14 : res === 'both' && s >= 34;
+    if (res !== 'numbers') this.bar(p.x - s * 0.4, p.y + s * 0.44, s * 0.8, Math.max(2, s * 0.08), cur / max, cur / max > 0.5 ? hp[0] : cur / max > 0.25 ? hp[1] : hp[2]);
+    if (nums) this.label(compact(cur), p.x, p.y + s * (res === 'numbers' ? 0.5 : 0.64), s, cur / max > 0.25 ? '#e9f5ec' : '#ffb4b4');
     if (s >= 20) {
-      // MP pips
+      // MP pips (or the MP number)
       const mpMax = V.stat(u, 'mp'), mp = V.curMp(u);
-      const n = Math.min(9, mpMax), pw = Math.max(2, s * 0.07);
-      for (let i = 0; i < n; i++) { g.fillStyle = i < mp ? '#6fe3ff' : 'rgba(255,255,255,.18)'; g.fillRect(p.x - (n * (pw + 1)) / 2 + i * (pw + 1), p.y - s * 0.52, pw, pw); }
+      if (res !== 'numbers') {
+        const n = Math.min(9, mpMax), pw = Math.max(2, s * 0.07);
+        for (let i = 0; i < n; i++) { g.fillStyle = i < mp ? '#6fe3ff' : 'rgba(255,255,255,.18)'; g.fillRect(p.x - (n * (pw + 1)) / 2 + i * (pw + 1), p.y - s * 0.52, pw, pw); }
+      }
+      if (nums) this.label(`${mp} MP`, p.x - s * 0.34, p.y - s * (res === 'numbers' ? 0.46 : 0.66), s, '#9ff0ff');
       // attachments and statuses
       const icons = [];
       if (u.eq) icons.push('🛡');
@@ -597,6 +724,14 @@ export class BoardView {
       else if ((u.mods || []).some((m) => !m.bad && (m.k === 'stat' || m.k === 'shield'))) icons.push('⬆');
       if (icons.length) { g.font = `${Math.round(s * 0.26)}px ${EMOJI_FONT}`; g.fillText(icons.join(''), p.x + s * 0.32, p.y - s * 0.36); }
     }
+  }
+  // A small number on the battlefield, legible over any ground.
+  label(text, x, y, s, color) {
+    const g = this.g;
+    g.font = `bold ${Math.max(9, Math.round(s * 0.24))}px system-ui,sans-serif`;
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,.8)'; g.strokeText(text, x, y);
+    g.fillStyle = color; g.fillText(text, x, y);
   }
   bar(x, y, w, h, f, color) {
     const g = this.g;

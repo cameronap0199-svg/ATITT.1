@@ -7,7 +7,7 @@ import { starterDeck, deckSize, deckTypeCounts, practiceDeck, PRACTICE_DECKS, va
 import { openBooster } from '../../shared/packs.js';
 import { getCard, allCards } from '../../shared/cards/index.js';
 import { makeRng, hashString } from '../../shared/rng.js';
-import { setVolumes, setMuted } from './sfx.js';
+import { setVolumes, setMuted, setAudioPrefs } from './sfx.js';
 
 const AKEY = 'atitt.account.v1';
 const SKEY = 'atitt.settings.v1';
@@ -16,21 +16,48 @@ let A = null;
 let S = null;
 let saveTimer = null;
 
+// Settings (GDD 04). Hardware-dependent choices (graphics, output device, key bindings)
+// stay on this device; the rest travel with an exported account.
+export const NOTIFY_KINDS = ['friends', 'progression', 'awards', 'competitive', 'shop', 'codex', 'radio', 'decks', 'announcements'];
 export const DEFAULT_SETTINGS = {
-  general: { name: '', confirmQuit: true, startScreen: 'home' },
-  gameplay: { autoPass: true, endTurnWarning: true, confirmMove: false, showHints: true, aiSpeed: 1, damagePreview: true, eventFollow: false, responseTimer: true, nextIdentity: true },
-  interface: { textScale: 1, uiScale: 1, showCoords: false, compactHand: false, showLogTimes: false, cardTilt: true, minimap: true, eventChips: true, firstVisitTips: true },
-  graphics: { quality: 'high', particles: true, shake: true, ambientBg: true, fps: 60 },
-  audio: { master: 0.8, music: 0.55, audiobooks: 0.9, podcast: 0.9, effects: 0.7, interface: 0.55, ambience: 0.4, announcer: 0.7, muted: false, duck: true, pauseSpokenInMatch: false, radioAutoplay: true, crossfade: false },
-  accessibility: { reducedMotion: false, flashReduction: false, highContrast: false, colorPatterns: true, speechRate: 1, captions: true },
-  controls: { edgePan: false, invertZoom: false, panSpeed: 1, keys: {} },
-  social: { aiFill: null, humanOnly: false, listeningStatus: true, friendRequests: 'everyone', server: '', autoConnect: false, activityVisible: true, matchChat: 'all', pings: true, emotes: 'all', beginnerMatch: 'auto' },
+  general: {
+    name: '', confirmQuit: true, startScreen: 'home',
+    lang: 'auto',               // 'auto' follows the browser; otherwise a language code
+    startupCinematic: 'first',  // 'always' | 'first' (first launch only) | 'off'
+    startupNotices: true,       // a summary of rewards, quests and messages waiting at startup
+    bgAudio: true,              // keep sound playing while the game is in the background
+    bgFps: 15,                  // frame limit while the window is in the background (0: none)
+    notify: Object.fromEntries(NOTIFY_KINDS.map((k) => [k, true])),
+    dndInMatch: false,          // hold nonessential alerts and invitations until a match ends
+  },
+  gameplay: { autoPass: true, endTurnWarnings: 'standard', confirmations: 'standard', highlightAssist: false, tutorialAssist: 'contextual', skipCosmetic: false, aiSpeed: 1, damagePreview: true, eventFollow: false, responseTimer: true, nextIdentity: true },
+  interface: { textScale: 1, uiScale: 1, previewSize: 'medium', previewDelay: 250, tooltipDelay: 250, abilityText: 'detailed', keywordHelp: true, identityStats: 'standard', resources: 'both', floatingNumbers: true, logDetail: 'expanded', uiAnimations: true, cosmeticFx: 'all', showCoords: false, compactHand: false, showLogTimes: false, cardTilt: true, minimap: true, eventChips: true, firstVisitTips: true },
+  graphics: { quality: 'high', renderScale: 1, fps: 60, shadows: true, effects: 'high', envFx: true, particles: true, shake: 0.6, ambientBg: true },
+  audio: { master: 0.8, music: 0.55, audiobooks: 0.9, podcast: 0.9, effects: 0.7, interface: 0.55, ambience: 0.4, announcer: 0.7, emotes: 0.6, muted: false, duck: true, pauseSpokenInMatch: false, radioInMatch: true, radioAutoplay: true, crossfade: false, outputDevice: 'default' },
+  accessibility: { reducedMotion: false, flashReduction: false, highContrast: false, colorPatterns: true, colorVision: 'none', speechRate: 1, captions: true, captionSize: 'medium', captionBg: 'dim', soundCues: false, reduceCosmetic: false, extendedTooltips: false },
+  controls: { edgePan: false, invertZoom: false, panSpeed: 1, zoomSpeed: 1, interaction: 'both', utilityKeys: 'toggle', keys: {} },
+  social: { aiFill: null, humanOnly: false, listeningStatus: true, friendRequests: 'everyone', invites: 'friends', dms: 'friends', profanityFilter: true, profileVisibility: 'public', statsVisibility: 'public', server: '', autoConnect: false, activityVisible: true, matchChat: 'all', pings: true, emotes: 'all', beginnerMatch: 'auto' },
 };
+// Older saved settings: rename or reshape options that changed.
+function migrateSettings(S) {
+  const g = S.gameplay, gr = S.graphics;
+  if (typeof g.endTurnWarning === 'boolean') { g.endTurnWarnings = g.endTurnWarning ? 'standard' : 'minimal'; }
+  delete g.endTurnWarning;
+  if (g.confirmMove === true) g.confirmations = 'extended';
+  delete g.confirmMove;
+  delete g.showHints;
+  if (typeof gr.shake === 'boolean') gr.shake = gr.shake ? 0.6 : 0;
+  if (!['low', 'medium', 'high', 'ultra', 'custom'].includes(gr.quality)) gr.quality = 'high';
+  const so = S.social;
+  for (const k of ['invites', 'dms']) if (!['friends', 'favorites', 'nobody'].includes(so[k])) so[k] = 'friends';
+  delete so.historyVisibility;
+  return S;
+}
 
 // ---------------------------------------------------------------------------
 export function loadAll() {
   try { S = JSON.parse(localStorage.getItem(SKEY) || 'null'); } catch { S = null; }
-  S = mergeDeep(structuredClone(DEFAULT_SETTINGS), S || {});
+  S = migrateSettings(mergeDeep(structuredClone(DEFAULT_SETTINGS), S || {}));
   try { A = JSON.parse(localStorage.getItem(AKEY) || 'null'); } catch { A = null; }
   if (!A || !A.v) A = PG.newAccount({ name: 'Wanderer' });
   migrate(A);
@@ -110,25 +137,45 @@ export function mutate(fn, what = 'account') { const r = fn(A); save(what); retu
 // ---------------------------------------------------------------------------
 // Settings
 // ---------------------------------------------------------------------------
+// key may be a path inside the group ('notify.friends').
 export function setSetting(group, key, value) {
-  S[group][key] = value;
+  const path = String(key).split('.');
+  let o = S[group];
+  for (const k of path.slice(0, -1)) o = o[k] = o[k] && typeof o[k] === 'object' ? o[k] : {};
+  o[path[path.length - 1]] = value;
   applySettings();
   save('settings');
+}
+export function getSetting(group, key) {
+  let o = S[group];
+  for (const k of String(key).split('.')) o = o == null ? undefined : o[k];
+  return o;
 }
 export function applySettings() {
   const b = document.body;
   if (!b) return;
-  const a11y = S.accessibility;
+  const a11y = S.accessibility, ui = S.interface;
   b.classList.toggle('reduced-motion', !!a11y.reducedMotion);
   b.classList.toggle('high-contrast', !!a11y.highContrast);
   b.classList.toggle('flash-safe', !!a11y.flashReduction);
   b.classList.toggle('patterns', !!a11y.colorPatterns);
-  document.documentElement.style.setProperty('--text-scale', S.interface.textScale);
-  document.documentElement.style.setProperty('--ui-scale', S.interface.uiScale);
+  b.classList.toggle('reduce-cosmetic', !!a11y.reduceCosmetic);
+  b.classList.toggle('no-ui-anim', !ui.uiAnimations);
+  for (const m of ['protan', 'deutan', 'tritan', 'mono']) b.classList.toggle('cvd-' + m, a11y.colorVision === m);
+  b.dataset.captionSize = a11y.captionSize;
+  b.dataset.captionBg = a11y.captionBg;
+  b.dataset.preview = ui.previewSize;
+  document.documentElement.style.setProperty('--text-scale', ui.textScale);
+  document.documentElement.style.setProperty('--ui-scale', ui.uiScale);
   const au = S.audio;
-  setVolumes({ master: au.master, music: au.music, audiobooks: au.audiobooks, podcast: au.podcast, effects: au.effects, interface: au.interface, ambience: au.ambience, announcer: au.announcer });
+  setVolumes({ master: au.master, music: au.music, audiobooks: au.audiobooks, podcast: au.podcast, effects: au.effects, interface: au.interface, ambience: au.ambience, announcer: au.announcer, emotes: au.emotes });
   setMuted(au.muted);
+  setAudioPrefs({ duck: au.duck, bgAudio: S.general.bgAudio, outputDevice: au.outputDevice });
+  for (const f of [...settingsHooks]) try { f(S); } catch (e) { console.error(e); }
 }
+// Modules that act on settings (audio output, background behaviour, language) register here.
+const settingsHooks = new Set();
+export function onSettings(fn) { settingsHooks.add(fn); return () => settingsHooks.delete(fn); }
 export function resetSettings() { S = structuredClone(DEFAULT_SETTINGS); applySettings(); save('settings'); }
 
 // ---------------------------------------------------------------------------
@@ -145,7 +192,7 @@ export function importAccount(json) {
   const o = JSON.parse(json);
   if (!o || !o.account || !o.account.v) throw new Error('That file is not an account export.');
   A = o.account; migrate(A);
-  if (o.settings) S = mergeDeep(structuredClone(DEFAULT_SETTINGS), o.settings);
+  if (o.settings) S = migrateSettings(mergeDeep(structuredClone(DEFAULT_SETTINGS), o.settings));
   applySettings(); saveNow(); emit('account');
 }
 export function resetAccount() {
