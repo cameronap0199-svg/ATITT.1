@@ -6,7 +6,7 @@
 // anything.
 export const LANGS = {
   en: { native: 'English', name: 'English', note: '' },
-  es: { native: 'Español', name: 'Spanish', note: 'Menus, Settings and matches. Rules, lessons, stories and card text stay in English for now.', load: () => import('./i18n/es.js') },
+  es: { native: 'Español', name: 'Spanish', note: 'Menus, Settings and matches. Rules, lessons, trial briefings, stories and card text stay in English for now.', load: () => import('./i18n/es.js') },
 };
 
 let code = 'en';

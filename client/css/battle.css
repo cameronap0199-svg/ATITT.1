@@ -269,3 +269,10 @@ body.in-battle:has(#overlay-root .modal-back) #toast-root { top: 14px; bottom: a
 .rp-mark.hl-claim, .rp-mark.hl-capture, .rp-mark.hl-build { background: var(--good); }
 .rp-mark.hl-event { background: var(--tear); }
 .rp-mark.hl-start, .rp-mark.hl-over { background: var(--tear-2); }
+
+/* Tactical Trials: the objective as it stands, and the hints taken */
+.trial-goals { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 13px; }
+.trial-goals li.done { color: var(--good, #7fe0a0); }
+.trial-hints { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.b-coach .good { color: var(--good, #7fe0a0); }
+.b-coach .bad { color: var(--bad, #ff8a8a); }

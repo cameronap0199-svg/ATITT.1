@@ -28,21 +28,33 @@ import battle from './battle/screen.js';
 import results from './screens/results.js';
 import report from './screens/report.js';
 import rules from './screens/rules.js';
+import lab from './screens/lab.js';
 import * as help from './help.js';
 import { setLanguage, keepEnglish } from './i18n.js';
 import { allCards, cardText } from '../../shared/cards/index.js';
+import { TRIALS, TRIAL_FOE, GAUNTLETS } from '../../shared/trials.js';
+import { LESSONS } from '../../shared/lessons.js';
+import { PRACTICE_DECKS } from '../../shared/decks.js';
 import { initCaptions } from './captions.js';
 import { initPreview } from './preview.js';
 import { releaseHeld } from './notify.js';
 import { initAlerts } from './alerts.js';
 import { playOpening } from './cinematic.js';
 
-const SCREENS = { title, home, play, lobby, decks, builder, shop, codex, radio: radioScreen, profile, mailbox, friends, settings, battle, results, report, rules };
+const SCREENS = { title, home, play, lobby, decks, builder, shop, codex, radio: radioScreen, profile, mailbox, friends, settings, battle, results, report, rules, lab };
 
 async function boot() {
   store.loadAll();
   // Card names, rules text, flavour and lore stay in English in every language for now.
   keepEnglish(allCards().flatMap((c) => [c.name, c.flavor, ...cardText(c).flatMap((l) => [l.text, l.head, l.name]), ...Object.values(c.lore || {})]));
+  // So do the stories of lessons, Tactical Trials and Battle Gauntlets (titles, briefings, hints,
+  // published exceptions, opponents) and the names of the practice decks.
+  keepEnglish([
+    ...LESSONS.flatMap((L) => [L.title, L.summary]),
+    ...TRIALS.flatMap((T) => [T.title, T.summary, T.brief, ...T.hints, ...T.exceptions]), TRIAL_FOE.name,
+    ...GAUNTLETS.flatMap((g) => [g.title, g.summary, ...g.stages.flatMap((S) => [S.name, S.title, S.blurb])]),
+    ...PRACTICE_DECKS.map((d) => d.name),
+  ]);
   // The chosen language loads before the first screen draws (GDD 4.2).
   try { await setLanguage(store.settings().general.lang); } catch (e) { console.warn('Language unavailable', e); }
   let away = help.noteVisit(); // days since the last visit, if long enough for a refresher

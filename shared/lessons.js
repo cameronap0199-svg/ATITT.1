@@ -9,7 +9,7 @@
 // holds for the current view, ui(b, ids) holds for the battle screen, or cmd(c, ids) matches
 // a command the player sent. ids maps the scenario's named pieces to instance ids.
 import * as C from './constants.js';
-import { buildScenario, cardId, laneTile } from './scenario.js';
+import { buildScenario, cardId, laneTile, pieceIds } from './scenario.js';
 
 export const PARTNER = { name: 'Sparring Badger', avatar: '🦡', title: 'Practice partner' };
 
@@ -41,19 +41,7 @@ const mine = (e, me) => e.p === me;
 const myTurns = (V, me) => V.s.players[me].turnsStarted;
 const foeTurn = (e, me) => e.t === 'turn' && e.p !== me;
 const backToMe = (e, me) => e.t === 'turn' && e.p === me;
-// Instance ids of the named pieces, found by card on the battlefield (or in a hand).
-export function pieceIds(V, me, names) {
-  const out = {};
-  for (const [key, spec] of Object.entries(names || {})) {
-    const [owner, name] = spec;
-    const cid = cardId(name);
-    const p = owner === 'me' ? me : V.s.players.find((P) => P.idx !== me).idx;
-    const u = V.unitsOf(p).find((x) => x.cardId === cid);
-    const s = V.structsOf(p).find((x) => x.cardId === cid);
-    out[key] = u ? u.iid : s ? s.iid : null;
-  }
-  return out;
-}
+export { pieceIds };
 const base = (name, avatar, extra = {}) => ({
   format: '1v1', seed: 4242, first: 0,
   players: [{ name, avatar, hand: [] }, partnerSeat()],

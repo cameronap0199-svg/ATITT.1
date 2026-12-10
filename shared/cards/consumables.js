@@ -18,7 +18,7 @@ export const CONSUMABLES = [
     text: 'The bearer gains 3 free steps.',
     fl: 'One note, and every path in the wood seems a little shorter.' },
   { n: 'Smoke Puffball', c: 'Trinket', r: 'Silver', e: '🍄', response: true,
-    use: { targets: [stackItem({ kind: 'attack', vsAlly: true, side: 'enemy', label: 'Choose an enemy attack against your side' })], ops: [negate()] },
+    use: { targets: [stackItem({ kind: 'attack', vsAlly: true, side: 'enemy', label: 'Choose an enemy attack against an Identity on your side' })], ops: [negate()] },
     text: 'Response: cancel an enemy attack against an Identity on your side. The attacker\'s MP stays spent.',
     fl: 'Stamp on it and the whole clearing disappears in a brown cough.' },
   { n: 'Compass of the Lost', c: 'Trinket', r: 'Gold', e: '🧭',

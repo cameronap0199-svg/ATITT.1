@@ -12,8 +12,8 @@ import * as C from './constants.js';
 // Currencies (GDD 13.6). Final names are open; these are placeholders.
 // ---------------------------------------------------------------------------
 export const CURRENCY = {
-  lesser: { id: 'lesser', name: 'Acorns', icon: '🌰', desc: 'The common currency: quests, player levels and card milestones.' },
-  primary: { id: 'primary', name: 'Tearstones', icon: '💠', desc: 'The scarce currency: weekly quests, 25-level milestones and Awards.' },
+  lesser: { id: 'lesser', name: 'Acorns', one: 'Acorn', icon: '🌰', desc: 'The common currency: quests, player levels and card milestones.' },
+  primary: { id: 'primary', name: 'Tearstones', one: 'Tearstone', icon: '💠', desc: 'The scarce currency: weekly quests, 25-level milestones and Awards.' },
 };
 export const PRICES = {
   standardPack: { lesser: 500 }, themedPack: { lesser: 750 }, collectorPack: { primary: 100 }, starterDeck: { lesser: 2500 },

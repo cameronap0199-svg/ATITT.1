@@ -23,6 +23,9 @@ import { recordRecent } from '../social.js';
 import { Tutor } from './tutorial.js';
 import { LessonCoach, lessonStateFor } from './lessons.js';
 import { lessonById } from '../../../shared/lessons.js';
+import { TrialCoach, trialStateFor, gauntletOver } from './trials.js';
+import { trialById, trialScript, gauntletById } from '../../../shared/trials.js';
+import { SandboxBar, sandboxScript, sandboxStateFor } from './sandbox.js';
 import { shouldShow, markSeen, TIPS, pointsOf } from '../help.js';
 import { Minimap } from './minimap.js';
 import { TABS, PINGS, pingOf, makeRoster, makeEvents, makeLog, makeChat, makeActivity, makeReference, playerCard, eventChips, canStillAct, chatChannels } from './panels.js';
@@ -201,6 +204,10 @@ class Battle {
     if (this.setup.tutorial) { this.tutor = new Tutor(this); }
     // A standalone lesson: its scenario replaces the opening and its partner follows a script.
     if (this.setup.lesson) { this.lesson = new LessonCoach(this, this.setup.lesson); H.script = lessonById(this.setup.lesson).partner(); H.resumeState = lessonStateFor(this.setup); }
+    // A Tactical Trial (GDD 13.5): its scenario, its opponent (scripted or computer) and the objective panel.
+    if (this.setup.trial) { this.trial = new TrialCoach(this, this.setup.trial); H.script = trialScript(trialById(this.setup.trial)); H.resumeState = trialStateFor(this.setup); }
+    // The Battlefield Sandbox (GDD 7.4): a scenario built in Deck testing, on the ordinary rules.
+    if (this.setup.sandbox) { this.sandbox = new SandboxBar(this); H.script = sandboxScript(this.setup.sandbox); H.resumeState = sandboxStateFor(this.setup); }
     if (this.setup.mode !== 'spectate' && !this.replay) radio.matchStarted && radio.matchStarted();
     if (H.local) {
       // Introduction checkpoints (GDD 19.5): saved at each turn start, with lesson progress.
@@ -211,7 +218,7 @@ class Battle {
       if (this.ctx.params.abandon && H.resumeState) setTimeout(() => { if (!this.finished) H.surrender(); }, 400);
     } else H.start();
     sfx('match');
-    if (!this.tutor && !this.lesson && !this.spectator) setTimeout(() => this.helpNote(), 1500);
+    if (!this.tutor && !this.lesson && !this.trial && !this.sandbox && !this.spectator) setTimeout(() => this.helpNote(), 1500);
   }
   // First-visit note for the match screen (A.1.3): the utilities and their keys, once.
   helpNote() {
@@ -245,10 +252,13 @@ class Battle {
     this.host.destroy();
     if (this.tutor) this.tutor.destroy();
     if (this.lesson) this.lesson.destroy();
+    if (this.trial) this.trial.destroy();
+    if (this.sandbox) this.sandbox.destroy();
     radio.matchEnded && radio.matchEnded();
   }
   async leaveGuard() {
-    if (this.replay || this.finished || this.host.isOver() || this.spectator || this.setup.lesson) return true;
+    if (this.replay || this.finished || this.host.isOver() || this.spectator || this.setup.lesson || this.setup.trial || this.setup.sandbox) return true;
+    if (this.setup.gauntlet) return !!(await confirmBox('The gauntlet waits at this opponent. The match itself is not kept: it starts again from the beginning.', { yes: 'Leave', title: 'Leave the gauntlet match?' }));
     if (this.setup.tutorial) {
       const v = await modal({ title: 'Leave the introduction?', body: el('p', 'Your progress is saved at the start of your current turn; you can resume from Play.'), actions: [{ label: 'Stay', value: false, cls: 'ghost' }, { label: 'Leave and resume later', value: true, cls: 'gold' }] });
       return !!v;
@@ -280,6 +290,8 @@ class Battle {
     this.render();
     if (this.tutor) this.tutor.update(evs);
     if (this.lesson) this.lesson.update(evs);
+    if (this.trial) this.trial.update(evs);
+    if (this.sandbox) this.sandbox.update(evs);
     this.autoActions();
     this.checkOut();
   }
@@ -589,7 +601,7 @@ class Battle {
     const who = s.over ? 'Match over' : `${s.active === this.me ? 'Your turn' : s.players[s.active].name + '’s turn'} · Round ${s.round}${lim ? ` of ${lim}` : ''} · Turn ${s.turn}`;
     const custom = s.rules && (s.rules.custom || s.rules.restrict) ? ruleLines(s.rules.custom, s.rules.restrict, s.format) : [];
     this.timerEl = el('span.b-timer');
-    append(clear(this.top), [el('div.b-players', players), el('div.b-center', el('div.b-turn', who, this.setup.lesson ? el('span.pill.tear.small', '📘 Lesson') : this.setup.mode === 'practice' ? el('span.pill.small', '🧪 Practice') : null, this.setup.tutorial ? el('span.pill.tear.small', '🎓 Introduction') : null, this.replay ? el('span.pill.tear.small', '🎬 Replay') : this.spectator ? el('span.pill.small', '👁 Spectating') : null,
+    append(clear(this.top), [el('div.b-players', players), el('div.b-center', el('div.b-turn', who, this.modePill(), this.setup.tutorial ? el('span.pill.tear.small', '🎓 Introduction') : null, this.replay ? el('span.pill.tear.small', '🎬 Replay') : this.spectator ? el('span.pill.small', '👁 Spectating') : null,
         custom.length ? el('button.pill.tear.small.b-custom', { 'data-tip': custom.join('<br>'), 'aria-label': 'Custom rules', onclick: () => modal({ title: 'Custom rules', body: el('div', el('p.small.muted', 'This match differs from the standard rules:'), el('ul.rule-lines', custom.map((l) => el('li', l)))) }) }, '⚙ Custom rules') : null, this.timerEl), phases, eventChips(this)),
       this.spectator && !this.replay ? el('div.row.small', 'Speed', [0.5, 1, 2, 4].map((x) => el('button.btn.tiny' + (this.speed === x ? '.gold' : '.ghost'), { onclick: () => { this.speed = x; this.view.speed = x; this.renderTop(); } }, x + '×')), el('button.btn.tiny.ghost', { onclick: () => { this.host.paused = !this.host.paused; this.renderTop(); } }, this.host.paused ? '▶' : '⏸')) : null]);
     this.renderTimer();
@@ -973,14 +985,21 @@ class Battle {
       el('p.small.muted', `${C.FORMATS[this.V.s.format].long} · ${this.replay ? 'Replay' : this.setup.mode === 'quick' ? 'Quick Play' : this.setup.mode === 'competitive' ? 'Competitive' : this.setup.mode === 'practice' ? 'Practice' : this.setup.mode === 'spectate' ? 'Spectating' : this.setup.tutorial ? 'Introduction' : 'Custom Game'} · rules ${C.RULES_VERSION}`),
       el('p.small', 'Participants: ', this.V.s.players.map((P) => `${P.name}${P.ai ? ' (computer-controlled)' : ''}`).join(', ')),
       this.setup.lesson ? el('p.tiny.muted', 'A standalone lesson: it grants nothing and can be restarted or left at any time.') : null,
-      !this.spectator && !this.replay && !this.setup.tutorial && !this.setup.lesson ? el('p.tiny.muted', this.setup.mode === 'competitive' ? 'Surrendering counts as a defeat and changes your rating like any loss.' : this.setup.eligible ? 'Surrendering counts as a defeat; progress from the match is still recorded.' : 'Surrendering ends the match as a defeat. This match does not affect progression.') : null),
+      this.setup.trial ? el('p.tiny.muted', 'A Tactical Trial: retries are free, and only the first clear grants its reward.') : null,
+      this.setup.sandbox ? el('p.tiny.muted', 'The Battlefield Sandbox: the ordinary rules apply, and nothing here is recorded or grants anything.') : null,
+      this.setup.gauntlet ? el('p.tiny.muted', 'A Battle Gauntlet match: a loss or a draw leaves the run waiting at this opponent. Retries are free.') : null,
+      !this.spectator && !this.replay && !this.setup.tutorial && !this.setup.lesson && !this.setup.trial && !this.setup.sandbox ? el('p.tiny.muted', this.setup.mode === 'competitive' ? 'Surrendering counts as a defeat and changes your rating like any loss.' : this.setup.eligible ? 'Surrendering counts as a defeat; progress from the match is still recorded.' : 'Surrendering ends the match as a defeat. This match does not affect progression.') : null),
     actions: [
       { label: 'Resume', value: null, cls: 'ghost' },
       { label: '🎯 Activity', value: 'activity' },
       { label: '📘 Rules reference', value: 'rules' },
       { label: 'Settings', value: 'settings' },
       { label: 'Report a problem', value: 'problem', cls: 'ghost' },
-      ...(this.replay ? [{ label: 'Exit replay', value: 'exit-replay', cls: 'red' }] : this.spectator ? [{ label: 'Stop watching', value: 'leave', cls: 'red' }] : this.setup.lesson ? [{ label: '↺ Restart lesson', value: 'restart' }, { label: 'Leave lesson', value: 'leave-lesson', cls: 'red' }] : this.setup.tutorial ? [{ label: 'Skip Introduction', value: 'skip', cls: 'ghost' }, { label: 'Leave (resume later)', value: 'leave' }] : [{ label: 'Leave', value: 'leave' }, { label: 'Surrender', value: 'surrender', cls: 'red' }]),
+      ...(this.replay ? [{ label: 'Exit replay', value: 'exit-replay', cls: 'red' }] : this.spectator ? [{ label: 'Stop watching', value: 'leave', cls: 'red' }] : this.setup.lesson ? [{ label: '↺ Restart lesson', value: 'restart' }, { label: 'Leave lesson', value: 'leave-lesson', cls: 'red' }]
+        : this.setup.trial ? [{ label: '↺ Retry trial', value: 'trial-retry' }, { label: 'Leave trial', value: 'trial-leave', cls: 'red' }]
+        : this.setup.sandbox ? [{ label: '⟲ Retry this turn', value: 'rewind', disabled: !this.canRetryTurn() }, { label: '↺ Reset scenario', value: 'sb-reset' }, { label: '✎ Edit scenario', value: 'sb-edit' }, { label: 'Leave', value: 'sb-leave', cls: 'red' }]
+        : this.setup.tutorial ? [{ label: 'Skip Introduction', value: 'skip', cls: 'ghost' }, { label: 'Leave (resume later)', value: 'leave' }]
+        : [...(this.setup.mode === 'practice' && !this.setup.gauntlet ? [{ label: '⟲ Retry this turn', value: 'rewind', disabled: !this.canRetryTurn() }] : []), { label: 'Leave', value: 'leave' }, { label: 'Surrender', value: 'surrender', cls: 'red' }]),
     ] });
     if (v === 'surrender') { if (await confirmBox('Surrender this match? It counts as a defeat.', { yes: 'Surrender', danger: true, title: 'Surrender' })) { this.host.surrender(); } }
     if (v === 'leave') { if (this.spectator) { this.finished = true; router.back({ force: true }); } else router.back(); }
@@ -992,6 +1011,34 @@ class Battle {
     if (v === 'skip' && this.tutor) this.tutor.skip();
     if (v === 'restart' && this.lesson) this.lesson.restart(true);
     if (v === 'leave-lesson' && this.lesson) this.lesson.leave();
+    if (v === 'trial-retry' && this.trial) this.trial.restart();
+    if (v === 'trial-leave' && this.trial) this.trial.leave();
+    if (v === 'rewind') this.retryTurn();
+    if (v === 'sb-reset' && this.sandbox) this.sandbox.reset();
+    if (v === 'sb-edit' && this.sandbox) this.sandbox.edit();
+    if (v === 'sb-leave' && this.sandbox) this.sandbox.leave();
+  }
+  // The pill beside the turn: what kind of match this is.
+  modePill() {
+    const S = this.setup;
+    if (S.lesson) return el('span.pill.tear.small', '📘 Lesson');
+    if (S.trial) return el('span.pill.tear.small', '🎯 Trial');
+    if (S.sandbox) return el('span.pill.tear.small', '🧪 Sandbox');
+    if (S.gauntlet) { const g = gauntletById(S.gauntlet.id); return el('span.pill.tear.small', { 'data-tip': g ? g.title : null }, `🏆 Gauntlet ${S.gauntlet.stage + 1}/${g ? g.stages.length : '?'}`); }
+    return S.mode === 'practice' ? el('span.pill.small', '🧪 Practice') : null;
+  }
+  // Practice and the sandbox (GDD 6, scenario reset): back to the start of the player's current turn.
+  canRetryTurn() { return !!(this.host.canRewind && this.host.canRewind() && !this.finished); }
+  async retryTurn() {
+    if (!this.canRetryTurn()) { toast('Only during your own turn: it goes back to the start of that turn.', 'warn', 3); return; }
+    if (!(await confirmBox('Go back to the start of your current turn? Everything since then is undone, and the cards you drew stay the same.', { yes: '⟲ Retry this turn', title: 'Retry this turn' }))) return;
+    if (!this.canRetryTurn()) return;
+    this.closePop();
+    this.sel = null;
+    this.inspect = null;
+    this.discard.clear();
+    this.view.skipAnimations();
+    if (this.host.rewind()) toast('Back at the start of your turn.', 'tear', 2);
   }
   rules(ctx = null) { this.openUtil('reference', ctx, true); }
   // Report a Problem (17.18 Menu): a description plus the match facts a developer needs.
@@ -1308,6 +1355,9 @@ class Battle {
     await new Promise((r) => setTimeout(r, 900));
     const st = this.setup;
     if (st.lesson) { if (this.lesson) this.lesson.over(result); return; }
+    if (st.trial) { if (this.trial) this.trial.over(result); return; }
+    if (st.sandbox) { if (this.sandbox) this.sandbox.over(result); return; }
+    if (st.gauntlet) { gauntletOver(this, result); return; }
     const A = store.acct();
     const H = this.host;
     // A server match is timed by the server; an offline one from when it started here.

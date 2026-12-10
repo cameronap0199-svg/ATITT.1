@@ -118,7 +118,7 @@ function overview(ctx, id) {
   const st = d.stats;
   const actions = el('div.col', { style: { gap: '8px' } },
     el('button.btn.gold.big', { 'data-act': 'play', disabled: !r.ok, 'data-tip': r.ok ? 'Choose a mode in Play with this deck selected' : explain(r), onclick: () => { store.setActiveDeck(d.id); go('play', { deckId: d.id }); } }, '⚔️ Play'),
-    el('div.row', el('button.btn.grow', { onclick: () => go('builder', { deckId: d.id }) }, '🛠️ Edit'), el('button.btn.grow', { onclick: () => go('play', { tab: 'custom', sub: 'practice', deckId: d.id }), 'data-tip': 'Practice against a computer opponent. Testing never grants cards or progression.' }, '🧪 Test')),
+    el('div.row', el('button.btn.grow', { onclick: () => go('builder', { deckId: d.id }) }, '🛠️ Edit'), el('button.btn.grow', { 'data-act': 'test-deck', onclick: () => go('lab', { deckId: d.id }), 'data-tip': 'Deck testing: practice, opening hands, matchups, simulation and the sandbox. Testing never grants cards or progression.' }, '🧪 Test')),
     el('div.row', el('button.btn.grow', { onclick: () => deckStats(d) }, '📊 Statistics'), el('button.btn.grow', { onclick: () => share(d) }, '🔗 Share')),
     el('button.btn.ghost', { onclick: () => manage(d, ctx) }, '⚙️ Manage'));
   const right = el('div.col', { style: { gap: '14px' } },

@@ -37,9 +37,14 @@ const at = (o, dAcross, dDepth) => (o.tile ? o.tile : laneTile(o.lane, o.across 
    zones:   [{ lane: 'S1', owner, card, fresh? }],                 // fresh: placed this turn
    structs: [{ lane, owner, card, across?, depth?, tile?, dmg? }],
    units:   [{ owner, card, lane?, across?, depth?, tile?, dmg?, mpSpent?, eq?, cons? }],
+   turnsPlayed?: n,   // a match already under way: every seat has played n turns, so the
+                      // opening exceptions (Home Lane claims, opening protection) are over
+   rules?: { custom } // Custom Game rule variants the scenario is played under
+   limitedDeck?: true // the listed cards are all there is: discard piles are not reshuffled
  }
  Seats are fixed: players[i] sits on the format's i-th side (1v1: South, North).
  A hand lists exactly the cards held; draws are the next cards drawn, in order.
+ A player with anything on the battlefield counts as established.
 */
 export function buildScenario(desc) {
   const format = desc.format || '1v1';
@@ -52,7 +57,7 @@ export function buildScenario(desc) {
   const s = createMatch({
     seed: desc.seed || 1, format,
     players: seats.map(({ P, deck }) => ({ name: P.name, deck, ai: P.ai || null, avatar: P.avatar || null, title: P.title || null })),
-    rules: { fixedSeats: true, firstSlot: desc.first || 0, noShuffle: true, opening: Object.fromEntries(seats.map((x, i) => [i, [...x.hand, ...x.draws]])) },
+    rules: { fixedSeats: true, firstSlot: desc.first || 0, noShuffle: true, opening: Object.fromEntries(seats.map((x, i) => [i, [...x.hand, ...x.draws]])), ...(desc.rules && desc.rules.custom ? { custom: desc.rules.custom } : {}), ...(desc.limitedDeck ? { limitedDeck: true } : {}) },
   });
   const g = new Game(s);
   // Hands hold exactly the listed cards; anything drawn beyond them goes back on top, in order.
@@ -86,10 +91,33 @@ export function buildScenario(desc) {
     if (u.cons) x.cons = g.newInst(cardId(u.cons), u.owner, 'attached');
   }
   g.rehouse();
+  const n = desc.turnsPlayed || 0;
+  for (const P of s.players) {
+    P.turnsStarted += n;
+    P.turnsCompleted += n;
+    if (g.unitsOf(P.idx).length || g.structsOf(P.idx).length || Object.values(s.lanes).some((l) => l.zone && l.zone.owner === P.idx)) P.established = true;
+  }
   if (desc.phase && desc.phase !== s.phase) g.setPhase(desc.phase);
   s.log = [];
   g.log(desc.intro || 'The scenario is set.', 'turn');
   g.dirty();
   g.takeEvents();
   return s;
+}
+
+// Instance ids of a scenario's named pieces, found by card on the battlefield. A spec is
+// [owner, card name, n?]: owner 'me' or 'foe' (the first other seat), n picks the n-th copy.
+const byIid = (a, b) => +a.iid.slice(1) - +b.iid.slice(1);
+export function pieceIds(V, me, names) {
+  const out = {};
+  for (const [key, spec] of Object.entries(names || {})) {
+    const [owner, name, nth = 0] = spec;
+    const cid = cardId(name);
+    const p = owner === 'me' ? me : V.s.players.find((P) => P.idx !== me).idx;
+    const us = V.unitsOf(p).filter((x) => x.cardId === cid).sort(byIid);
+    const ss = V.structsOf(p).filter((x) => x.cardId === cid).sort(byIid);
+    const hit = us[nth] || ss[nth];
+    out[key] = hit ? hit.iid : null;
+  }
+  return out;
 }

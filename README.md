@@ -81,12 +81,26 @@ The first launch plays a short opening; click or press any key to skip it. Setti
   - Every player sees the differences from the standard rules before readying, and the match shows them under ⚙ **Custom rules**. Rounds count down in the top bar when there is a round limit.
   - After the match, **Rematch** (or **Back to the lobby** online) reopens the lobby with the same settings.
   - Browse public lobbies and friends' lobbies by format, rules and open seats, or join one by code.
-- **Practice** (Custom Game → Practice) has three tabs:
-  - **Against the computer:** five difficulties and five practice decks.
+- **Practice** (Custom Game → Practice) has five tabs:
+  - **Against the computer:** five difficulties and five practice decks. During your turn, ⟲ **Retry this turn** in the match menu puts the match back to the start of that turn, with the same cards drawn.
   - **Lessons:** nine short scenarios against a practice partner, each about one part of the rules: claiming and building, Housing, movement, combat and retaliation, responses, Equipment and Consumables, Events, capture, and elimination. A coach checks each step as you play it, and you can restart or replay any lesson. Lessons never replay the introduction.
+  - **Trials:**
+    - Seven **Tactical Trials**: a puzzle, counterplay, survival, defence, recovery, territory and a specialist foe. Each is a fixed, legal starting board with an objective, played under the full rules, and any line of play that meets the objective clears it. Before you start, the briefing shows the objective, the exceptions to the standard rules, the difficulty (with the share of simulated clears) and the first-clear reward. Retries are free and hints are optional.
+    - Two **Battle Gauntlets**: three curated computer opponents in a row, played with one of your decks or a loan deck. A loss ends the attempt at that opponent, and the next attempt resumes there.
+
+    Only the first clear of each trial or gauntlet gives its reward. Nothing here changes a rating.
+  - **Deck testing:** private tests of one deck, also opened from Saved Decks and the Deck Builder (Back returns to where you were):
+    - **Practice:** full matches against computer opponents with the deck as it stands.
+    - **Opening hands:** exact odds of seeing each card type, a Zone with a Structure, or any combination you choose, by each turn. It also gives the chance that the deck can't establish its Home Lane in its first two turns, and deals sample hands you can play out turn by turn.
+    - **Matchup:** compare the deck with another (a practice deck, one of your decks or a mirror), then play it, watch the computer play both sides, or simulate it.
+    - **Simulation:** the computer plays the matchup many times in the background, alternating seats, and reports wins with confidence intervals, the sample size, the rules version and the assumptions behind it.
+    - **Sandbox:** set up a battlefield from a template or from scratch: pieces for each side, hands, next draws, who acts first, the phase, opening protection and how the opponent plays. Then play it, retry turns, reset it or go back to edit it. Save scenarios, or share one as a code.
+    - **Ability Laboratory:** put two released cards against each other on a prepared board to see how their abilities interact.
+
+    Deck testing may use released cards you don't own.
   - **Rules:** the essentials, links to each section and a search box.
 
-  Practice and lessons give no rewards and no Codex discoveries.
+  Practice, lessons and deck testing give no rewards. Practice, lessons, trials, gauntlets and deck testing record no Codex discoveries.
 - **Rules page:** the full rules with a section list, search that highlights matches, the essentials and the keyword glossary. Each section a lesson covers links to that lesson.
 - **Spectate:** watch computer opponents play a whole match with every hand hidden.
 - **Help along the way:** after the introduction, the first visit to each screen shows a short note at the top explaining what it is for, and your first ordinary match explains its tools. The **?** button in the top bar shows the current screen's note again. Settings → Interface turns the notes off or shows them all again; your introduction is never reset. After three weeks away, the Main Menu offers an optional refresher.
@@ -127,8 +141,8 @@ Each card has stats, abilities written in a shared effect language, flavour text
   - Select an Award for each tier's exact requirement, your progress, its reward, the date you earned it and a link to the match that earned it.
   - Two Awards stay secret until earned. Awards from events that have ended, or are not available yet, don't count against completion.
 - **96 unlockables:** 20 portraits, 12 banners, 7 card backs, 17 frames, 24 titles, 5 battlefields, 5 menu backgrounds and 6 emotes.
-- **Currency:** Glimmer is earned by playing; Tearstones are the scarce premium currency. Nothing here costs real money.
-- **Recycling:** extra copies can be recycled for Glimmer. Copies of Gold rarity or higher are protected (favorited) when you get them.
+- **Currency:** Acorns are earned by playing; Tearstones are the scarce currency. Nothing here costs real money.
+- **Recycling:** extra copies can be recycled for Acorns. Copies of Gold rarity or higher are protected (favorited) when you get them.
 
 ### The Radio
 
@@ -195,7 +209,7 @@ Settings has eight groups. Changes apply and save at once, and a gold dot marks 
 
 #### Languages
 
-The menus, the match and the Awards' requirements can be shown in Spanish (Español). Card names and rules text, Award and unlockable names, the rules reference, lessons, first-visit notes and the Radio stay in English for now. The translation layer is `client/js/i18n.js` and the Spanish text is `client/js/i18n/es.js`. To add a language, copy `es.js`, translate it and list it in `LANGS` in `i18n.js`.
+The menus, the match and the Awards' requirements can be shown in Spanish (Español). Card names and rules text, Award and unlockable names, the rules reference, lessons, trial briefings and stories, first-visit notes and the Radio stay in English for now. The translation layer is `client/js/i18n.js` and the Spanish text is `client/js/i18n/es.js`. To add a language, copy `es.js`, translate it and list it in `LANGS` in `i18n.js`.
 
 ## Controls
 
@@ -261,18 +275,20 @@ The server only serves `index.html`, `favicon.svg`, `client/`, `shared/` and `do
 npm test
 ```
 
-This runs 110 tests:
+This runs 129 tests:
 - the rules engine
 - the Custom Game rules and deck restrictions, including whole computer matches under every preset
 - cards
 - the nine lessons, each played through step by step, and the scenario builder
+- the Tactical Trials (each solution and recorded clear replayed on the engine, and the published difficulty checked) and the Battle Gauntlets
+- deck testing: the exact opening-hand odds, the simulation helpers, sandbox editing, templates and share codes, and Retry this turn
 - computer opponents
 - packs
 - progression and Awards
 - the server, over real WebSockets, including the privacy choices it enforces and Custom Game lobbies (passwords, host transfer, reconnection and rematches)
 - the translation layer and the Spanish dictionary, the strong-language filter and key bindings
 
-The whole run takes under a minute.
+The whole run takes about a minute.
 
 ```bash
 npm run sim -- 20 1v1 0.8 0.3
@@ -291,6 +307,12 @@ npm run fuzz -- 30 1
 ```
 
 This plays random legal commands in all three formats and checks the engine's invariants after every one. The arguments are matches and seed.
+
+```bash
+npm run trials
+```
+
+This estimates each Tactical Trial's difficulty: the computer plays it from eight seeds, and the share of clears is compared with the published stars and the recorded results.
 
 ## Project layout
 
@@ -321,11 +343,13 @@ client/
     matchmaking.js      queues, Match Found, computer fill
     deckPicker.js       deck selection
     rulesPanel.js       a lobby's rules: presets, Advanced Rules, deck restrictions, saved and shared presets
+    labWorker.js        runs deck-testing simulations off the main thread
     battle/             match screen, renderer, minimap, utility panels, local/remote hosts,
-                        AI worker, tutorial, lesson coach
+                        AI worker, tutorial, lesson coach, trial coach and gauntlets, sandbox bar
     radio/              Radio playback engine and the dock
     screens/            title, home, play, lobby, decks, builder, shop, codex,
-                        profile, mailbox, friends, radio, results, settings, rules
+                        profile, mailbox, friends, radio, results, settings, rules,
+                        practice trials, deck testing (lab), sandbox editor and Ability Laboratory
 shared/                 used by both the browser and the server
   constants.js          rules numbers, formats, card framework, currencies
   engine.js             the authoritative rules engine
@@ -342,9 +366,13 @@ shared/                 used by both the browser and the server
   tutorial.js           data for the introduction scenario
   scenario.js           builds a match state from a description (lessons, scenarios)
   lessons.js            the Practice lessons: scenarios, steps, partners and the step tracker
+  trials.js             Tactical Trials, Battle Gauntlets, their objectives, records and rewards
+  sandbox.js            the Battlefield Sandbox: editing, templates, share codes, the Ability Laboratory
+  odds.js               exact opening-hand odds
+  labsim.js             deck-testing simulations: matchups, seats and confidence intervals
   rng.js                seeded randomness
 server/server.js        static files, identity, friends, lobbies, matchmaking, matches
-tests/                  node:test suites, simulate.js and fuzz.js
+tests/                  node:test suites, simulate.js, fuzz.js and trials-sim.js
 docs/RULES.md           the rules reference (the game shows it in matches and checks its version)
 ```
 
@@ -361,7 +389,9 @@ Everything below is data or a single file, so you can replace it without touchin
 | Audiobooks and podcast | Their text is in `shared/radio.js` |
 | Rules numbers (hand size, costs, timers, deck limits) | `shared/constants.js` |
 | Custom Game options and presets | `shared/variants.js` |
-| Currency names, prices, rewards, XP, quests, Awards, unlockables | `shared/constants.js` (`CURRENCY`) and `shared/progression.js` |
+| Currency names, prices, rewards, XP, quests, Awards, unlockables | `shared/progression.js` (`CURRENCY`) |
+| Tactical Trials and Battle Gauntlets | `shared/trials.js`. Run `npm test` and `npm run trials` after changing one. |
+| Sandbox templates | `shared/sandbox.js` |
 | Starter deck and practice decks | `shared/decks.js` |
 | Computer opponent names, portraits and difficulty | `shared/opponents.js` |
 | Introduction script | `client/js/battle/tutorial.js` and `shared/tutorial.js` |

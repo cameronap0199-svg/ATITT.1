@@ -450,7 +450,8 @@ export function candidates(E, sp, ctx, prior = []) {
       if (sp.kind && sp.kind !== 'any' && it.kind !== sp.kind && !(sp.kind === 'card' && (it.kind === 'card'))) return;
       if (sp.cardType && (!it.cardId || E.def(it.cardId).type !== sp.cardType)) return;
       if (sp.side === 'enemy' && !E.foes(it.p, p)) return;
-      if (sp.vsAlly && !(it.kind === 'attack' && E.entityRef(it.target) && E.allied(E.entityRef(it.target).owner, p))) return;
+      // "An attack against an Identity on your side" (Parry, Smoke Puffball): not a Structure.
+      if (sp.vsAlly) { const t = it.kind === 'attack' && E.entityRef(it.target); if (!t || t.kind !== 'unit' || !E.allied(t.owner, p)) return; }
       out.push({ stack: i });
     });
   }

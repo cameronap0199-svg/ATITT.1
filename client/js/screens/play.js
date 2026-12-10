@@ -15,6 +15,10 @@ import { startQueue, cancelQueue, queueState, onQueue, buildAiSetup } from '../m
 import { startTutorial, resumeTutorial } from '../battle/tutorial.js';
 import { skipIntro } from '../shell.js';
 import { LESSONS, lessonSetup, lessonDone } from '../battle/lessons.js';
+import { trialsTab } from './practiceTrials.js';
+import { LAB_TABS } from './lab.js';
+import { TRIALS } from '../../../shared/trials.js';
+import { trialCleared } from '../battle/trials.js';
 import { QUICK, CONTEXT } from '../rulesRef.js';
 import * as net from '../net.js';
 import { sfx } from '../sfx.js';
@@ -224,17 +228,21 @@ function browse({ state, go, refresh }) {
   return el('div', el('div.row', back, el('h3', 'Browse Games')), filters, list);
 }
 
-// Practice (GDD 6 / 19.7): computer opponents, the standalone lessons and the rules.
+// Practice (GDD 6 / 19.7 / 13.5): computer opponents, the standalone lessons, the Tactical
+// Trials and Battle Gauntlets, and the rules.
 function practice(ctx) {
   const { state, refresh } = ctx;
   state.ptab = state.ptab || ctx.params.ptab || 'match';
   const done = LESSONS.filter((L) => lessonDone(L.id)).length;
+  const trialsDone = TRIALS.filter((T) => trialCleared(T.id)).length;
   const t = tabs([
     { id: 'match', label: 'Against the computer', icon: '🤖' },
     { id: 'lessons', label: 'Lessons', icon: '🎓', badge: done < LESSONS.length ? `${done}/${LESSONS.length}` : '✔' },
+    { id: 'trials', label: 'Trials', icon: '🎯', badge: trialsDone < TRIALS.length ? `${trialsDone}/${TRIALS.length}` : '✔' },
+    { id: 'testing', label: 'Deck testing', icon: '🔬' },
     { id: 'rules', label: 'Rules', icon: '📘' },
   ], state.ptab, (id) => { state.ptab = id; refresh(); });
-  const body = state.ptab === 'lessons' ? lessons(ctx) : state.ptab === 'rules' ? rulesTab(ctx) : practiceMatch(ctx);
+  const body = state.ptab === 'lessons' ? lessons(ctx) : state.ptab === 'trials' ? trialsTab(ctx) : state.ptab === 'testing' ? testingTab(ctx) : state.ptab === 'rules' ? rulesTab(ctx) : practiceMatch(ctx);
   return el('div.col', { style: { gap: '10px' } },
     el('div.row', el('button.btn.small.ghost', { onclick: () => { state.sub = 'home'; refresh(); } }, '← Custom Game'), el('h3', '🧪 Practice')),
     t.node, body);
@@ -252,6 +260,25 @@ function lessons({ go }) {
         el('div.row', el('button.btn.tiny.ghost', { onclick: () => go('rules', { section: L.topic }), 'data-tip': `Rules section ${L.topic}` }, '📘 Rules'), el('span.grow'),
           el('button.btn.small' + (d ? '' : '.gold'), { 'data-act': 'lesson-' + L.id, onclick: () => go('battle', { setup: lessonSetup(L.id) }) }, d ? '↺ Play again' : '▶ Start')));
     })));
+}
+// Deck testing (GDD 7.4): each tool opens the testing screen with the chosen deck.
+const LAB_TEXT = {
+  practice: 'Full matches against computer opponents, with Retry this turn.',
+  hands: 'Exact opening-hand odds, chosen combinations and a draw simulator.',
+  matchup: 'Set your deck beside another, then play, watch or simulate the matchup.',
+  sim: 'The computer plays a matchup many times; results with their sample size and limits.',
+  sandbox: 'Build any battlefield, including a disadvantaged one for recovery testing, save it, share it and play it.',
+  ability: 'Isolate one card and try its effects on a small test board, against another card if you like.',
+};
+function testingTab({ state, go, refresh }) {
+  const deck = store.getDeck(state.deckId) || store.activeDeck();
+  return el('div.col', { style: { gap: '12px' } },
+    el('p.small.muted', { style: { margin: 0 } }, 'Private tests for a deck. They may use cards you do not own, and never grant cards, rewards, progression, rating or Codex discoveries. The 🧪 Test button in Decks and the Deck Builder opens the same tools.'),
+    el('div.panel', deckSelector({ selected: deck && deck.id, onSelect: (d) => { state.deckId = d.id; refresh(); }, go, title: 'Deck to test' })),
+    el('div.lesson-grid', LAB_TABS.map((t) => el('div.lesson-card', { 'data-lab': t.id },
+      el('div.lesson-top', el('span.lesson-icon', emoji(t.icon)), el('b.grow', t.label)),
+      el('p.small', LAB_TEXT[t.id]),
+      el('div.row', el('span.grow'), el('button.btn.small.gold', { 'data-act': 'lab-' + t.id, disabled: !deck, onclick: () => go('lab', { deckId: deck.id, tab: t.id }) }, 'Open')))))) ;
 }
 function rulesTab({ go }) {
   const q = el('input.field', { type: 'search', placeholder: 'Search the rules…', 'aria-label': 'Search the rules', style: { flex: '1 1 220px' }, onkeydown: (e) => { if (e.key === 'Enter') open(); } });

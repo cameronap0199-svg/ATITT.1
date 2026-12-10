@@ -51,8 +51,8 @@ export class LocalHost extends Emitter {
     this.G = new Game(state);
     // Offline matches are recorded for their replay; a resumed match continues its recording
     // (or, saved before recordings existed, starts one where it resumed). The introduction,
-    // lessons and watched computer matches are not recorded.
-    if (!S.tutorial && !S.lesson && !this.script && !this.spectator) this.rec = recordGame(this.G, { start: args, rec: extra.rec || null });
+    // lessons, trials, the sandbox and watched computer matches are not recorded.
+    if (!S.tutorial && !S.lesson && !S.trial && !S.sandbox && !this.script && !this.spectator) this.rec = recordGame(this.G, { start: args, rec: extra.rec || null });
     this.chron = Array.isArray(extra.chron) ? extra.chron : [];
     noteLog(this, this.G.s.log, this.rec ? this.rec.cmds.length : null);
     this.startedAt = savedState && S.startedAt ? S.startedAt : Date.now();
@@ -60,6 +60,7 @@ export class LocalHost extends Emitter {
     if (!this.script) try { this.worker = new Worker(new URL('./aiWorker.js', import.meta.url), { type: 'module' }); this.worker.onmessage = (e) => { const w = this.waiting.get(e.data.id); if (w) { this.waiting.delete(e.data.id); w(e.data.cmd); } }; this.worker.onerror = () => { this.worker = null; }; } catch { this.worker = null; }
     // Hand the screen the opening state, then let computer seats act.
     this.G.takeEvents();
+    this.snapshot();
     if (!savedState && !S.tutorial) this.save();
     queueMicrotask(() => { this.emit('view', this.view()); this.armTimer(); this.pump(); });
   }
@@ -83,6 +84,7 @@ export class LocalHost extends Emitter {
     noteLog(this, this.G.s.log, this.rec ? this.rec.cmds.length : null);
     const evs = this.G.takeEvents();
     if (!evs.length) return;
+    this.snapshot();
     this.emit('events', redactEvents(evs, this.me, this.spectator), this.view());
     if (evs.some((e) => e.t === 'turn')) this.save();
     if (this.G.s.over) { this.clearSave(); clearTimeout(this.timer); this.deadline = null; this.emit('over', this.G.s.result); }
@@ -158,6 +160,33 @@ export class LocalHost extends Emitter {
     try { localStorage.setItem(SAVE_KEY, JSON.stringify({ ...base, rec: this.rec, chron: this.chron })); } catch {
       try { localStorage.setItem(SAVE_KEY, JSON.stringify(base)); } catch { /* storage full */ }
     }
+  }
+  // Practice and the sandbox: "Retry this turn" (GDD 6, scenario reset) goes back to the start of
+  // the player's current turn: the state, the recording and the log as they were then.
+  rewindable() { const S = this.setup; return S.mode === 'practice' && !S.tutorial && !S.lesson && !S.trial && !S.gauntlet && !this.spectator; }
+  snapshot() {
+    if (!this.rewindable()) return;
+    const d = this.G.decision();
+    if (!d || d.p !== this.me || d.kind !== 'turn' || this.G.s.over) return;
+    if (this.snap && this.snap.turn === this.G.s.turn) return; // the first moment of each of the player's turns
+    this.snap = { state: JSON.stringify(this.G.s), turn: this.G.s.turn, rec: this.rec ? this.rec.cmds.length : 0, chron: this.chron.length };
+  }
+  canRewind() {
+    if (!this.snap || this.dead || this.pumping || this.G.s.over) return false;
+    const d = this.G.decision();
+    return !!(d && d.p === this.me && d.kind === 'turn' && this.G.s.turn === this.snap.turn);
+  }
+  rewind() {
+    if (!this.canRewind()) return false;
+    const snap = this.snap;
+    this.G = new Game(JSON.parse(snap.state));
+    if (this.rec) { this.rec.cmds.length = snap.rec; this.rec = recordGame(this.G, { rec: this.rec }); }
+    this.chron.length = snap.chron;
+    this.G.takeEvents();
+    this.save();
+    this.emit('view', this.view());
+    this.armTimer();
+    return true;
   }
   // The finished (or left) match's recording, sealed with the state it must reproduce.
   recording() { return this.rec ? sealRecording(this.rec, this.G) : null; }

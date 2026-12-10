@@ -889,6 +889,7 @@ export class Game {
       if (P.hand.length >= this.handSize()) break; // ordinary draw beyond capacity stops (GDD 18.27)
       if (!P.deck.length) {
         if (!P.discard.length) break; // both empty: draw what you can; no deck-out loss
+        if (this.s.rules && this.s.rules.limitedDeck) break; // scenarios: the listed cards are all there is
         P.deck = this.shuffled(P.discard);
         P.discard = [];
         for (const x of P.deck) this.setZone(x, 'deck');

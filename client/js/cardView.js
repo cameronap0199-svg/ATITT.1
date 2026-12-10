@@ -113,7 +113,7 @@ export function cardEl(cardOrId, opts = {}) {
     else for (const line of cardText(c)) tx.appendChild(el('p', line.head ? el('b', line.head + ' — ') : null, kwText(line.text)));
     face.appendChild(tx);
   }
-  face.appendChild(el('div.c-foot', el('span', c.id), opts.level ? el('span.c-lvl', { 'data-tip': 'Card level' }, 'Lv ' + opts.level) : null));
+  face.appendChild(el('div.c-foot', el('span', raw(c.id)), opts.level ? el('span.c-lvl', { 'data-tip': 'Card level' }, 'Lv ' + opts.level) : null));
   node.appendChild(face);
   if (opts.count != null) node.appendChild(el('div.c-count' + (opts.count === 0 ? '.zero' : ''), '×' + opts.count));
   if (opts.badge) node.appendChild(el('div.c-badge', opts.badge));

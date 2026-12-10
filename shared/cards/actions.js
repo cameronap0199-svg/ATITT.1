@@ -165,7 +165,7 @@ export const ACTIONS = [
     text: 'Response: damage dealt to a friendly Identity and each friendly Identity adjacent to it is reduced by 150 until your next turn.',
     fl: 'Everybody grab onto something!' },
   { n: 'Parry', c: 'Reaction', r: 'Silver', e: '🤺',
-    play: react([stackItem({ kind: 'attack', vsAlly: true, side: 'enemy', label: 'Choose an enemy attack against your side' })], [negate()]),
+    play: react([stackItem({ kind: 'attack', vsAlly: true, side: 'enemy', label: 'Choose an enemy attack against an Identity on your side' })], [negate()]),
     text: 'Response: cancel an enemy attack against an Identity on your side. The attacker\'s MP stays spent.',
     fl: 'Clang. And then a very awkward silence.' },
   { n: 'Spoil', c: 'Reaction', r: 'Silver', e: '🥀',
