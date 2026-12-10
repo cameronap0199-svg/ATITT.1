@@ -111,7 +111,7 @@ function emit(m) {
 export function request(m, replyType, timeout = 6000) {
   return new Promise((resolve, reject) => {
     const off1 = on(replyType, (r) => { done(); resolve(r); });
-    const off2 = on('error', (r) => { if (r.re === m.t) { done(); reject(new Error(r.msg)); } });
+    const off2 = on('error', (r) => { if (r.re === m.t) { done(); const e = new Error(r.msg); e.code = r.code || null; reject(e); } });
     const timer = setTimeout(() => { done(); reject(new Error('The server did not answer')); }, timeout);
     const done = () => { off1(); off2(); clearTimeout(timer); };
     if (!send(m)) { done(); reject(new Error('Not connected')); }

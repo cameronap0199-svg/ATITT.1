@@ -35,6 +35,7 @@ import * as router from '../router.js';
 import { openSettingsOverlay } from '../screens/settings.js';
 import { hidePreview } from '../preview.js';
 import { t as tx } from '../i18n.js';
+import { ruleLines } from '../../../shared/variants.js';
 
 const PHASE_ICON = { draw: '🂠', zone: '🗺️', build: '🏗️', summon: '✨', equip: '🛡️', combat: '⚔️', end: '⏹' };
 const REVEAL = new Set(['summon', 'zone', 'capture', 'build', 'attach', 'cardDeclare', 'consumeDeclare', 'trigger']);
@@ -584,9 +585,12 @@ class Battle {
       const idx = C.PHASES.indexOf(ph), cur = C.PHASES.indexOf(s.phase);
       return el('span.ph' + (ph === s.phase ? '.on' : idx < cur ? '.past' : ''), { 'data-tip': `<b>${C.PHASE_NAMES[ph]}</b>` }, PHASE_ICON[ph], ' ', C.PHASE_NAMES[ph].replace(' Phase', '').replace('Movement & ', ''));
     }));
-    const who = s.over ? 'Match over' : `${s.active === this.me ? 'Your turn' : s.players[s.active].name + '’s turn'} · Round ${s.round} · Turn ${s.turn}`;
+    const lim = V.custom.rounds;
+    const who = s.over ? 'Match over' : `${s.active === this.me ? 'Your turn' : s.players[s.active].name + '’s turn'} · Round ${s.round}${lim ? ` of ${lim}` : ''} · Turn ${s.turn}`;
+    const custom = s.rules && (s.rules.custom || s.rules.restrict) ? ruleLines(s.rules.custom, s.rules.restrict, s.format) : [];
     this.timerEl = el('span.b-timer');
-    append(clear(this.top), [el('div.b-players', players), el('div.b-center', el('div.b-turn', who, this.setup.lesson ? el('span.pill.tear.small', '📘 Lesson') : this.setup.mode === 'practice' ? el('span.pill.small', '🧪 Practice') : null, this.setup.tutorial ? el('span.pill.tear.small', '🎓 Introduction') : null, this.replay ? el('span.pill.tear.small', '🎬 Replay') : this.spectator ? el('span.pill.small', '👁 Spectating') : null, this.timerEl), phases, eventChips(this)),
+    append(clear(this.top), [el('div.b-players', players), el('div.b-center', el('div.b-turn', who, this.setup.lesson ? el('span.pill.tear.small', '📘 Lesson') : this.setup.mode === 'practice' ? el('span.pill.small', '🧪 Practice') : null, this.setup.tutorial ? el('span.pill.tear.small', '🎓 Introduction') : null, this.replay ? el('span.pill.tear.small', '🎬 Replay') : this.spectator ? el('span.pill.small', '👁 Spectating') : null,
+        custom.length ? el('button.pill.tear.small.b-custom', { 'data-tip': custom.join('<br>'), 'aria-label': 'Custom rules', onclick: () => modal({ title: 'Custom rules', body: el('div', el('p.small.muted', 'This match differs from the standard rules:'), el('ul.rule-lines', custom.map((l) => el('li', l)))) }) }, '⚙ Custom rules') : null, this.timerEl), phases, eventChips(this)),
       this.spectator && !this.replay ? el('div.row.small', 'Speed', [0.5, 1, 2, 4].map((x) => el('button.btn.tiny' + (this.speed === x ? '.gold' : '.ghost'), { onclick: () => { this.speed = x; this.view.speed = x; this.renderTop(); } }, x + '×')), el('button.btn.tiny.ghost', { onclick: () => { this.host.paused = !this.host.paused; this.renderTop(); } }, this.host.paused ? '▶' : '⏸')) : null]);
     this.renderTimer();
   }
@@ -623,7 +627,8 @@ class Battle {
     }
     if (sel && sel.mode === 'discard') {
       const ready = V.unitsOf(p).filter((u) => u.actState === 'ready' && !V.hasMod(u, 'stun') && (V.curMp(u) >= C.ATTACK_COST || V.apLeft(u) > 0));
-      line(el('b', `End turn: select cards to discard (optional). Your hand refills to ${C.HAND_SIZE} at your next Draw Phase.`),
+      const refill = V.custom.draw ? `Your next Draw Phase draws ${V.custom.draw === 1 ? 'one card' : 'two cards'}, up to ${V.handSize()}.` : `Your hand refills to ${V.handSize()} at your next Draw Phase.`;
+      line(el('b', `End turn: select cards to discard (optional). ${refill}`),
         el('button.btn.small.gold', { 'data-act': 'confirm-end', onclick: () => { const dis = [...this.discard]; this.discard.clear(); this.sel = null; this.act({ t: 'endTurn', discard: dis }); } }, this.discard.size ? `Discard ${this.discard.size} & end turn` : 'End turn'),
         el('button.btn.small.ghost', { onclick: () => { this.discard.clear(); this.sel = null; this.render(); } }, 'Cancel'));
       // End-turn warnings (Settings → Gameplay). Doing nothing at all is critical and always shown.
@@ -1239,6 +1244,7 @@ class Battle {
       result: out.result || s.result || null, won: !!out.won, draw: !!out.draw, noContest: !!out.noContest, placement: out.placement || null,
       rounds: s.round, turns: s.turn, duration: out.duration,
       players: s.players.map((P) => ({ idx: P.idx, name: P.name, ai: !!P.ai, team: P.team, side: P.side, avatar: P.avatar || null, alive: P.alive, place: at(P).place || P.place || null, playing: !!at(P).playing, stats: pub(s.stats[P.idx]) })),
+      custom: s.rules && (s.rules.custom || s.rules.restrict) ? { rules: s.rules.custom || {}, restrict: s.rules.restrict || {} } : null,
       deckName: (H.local ? st.deckName : remoteSummary && remoteSummary.deckName) || 'Deck',
       deckList: (H.local ? st.players && st.players[this.me] && st.players[this.me].deck : remoteSummary && remoteSummary.deckList) || null,
       log: H.chron || [],
@@ -1308,7 +1314,11 @@ class Battle {
     const duration = (remoteSummary && remoteSummary.duration) || Math.round((Date.now() - (st.startedAt || Date.now())) / 1000);
     const V = this.V;
     const localId = `local-${st.seed}-${st.startedAt || 0}`;
-    const out = { mode: st.mode, format: V.s.format, result, players: V.s.players.map((P) => ({ name: P.name, ai: !!P.ai, team: P.team, place: P.place, alive: P.alive, idx: P.idx, avatar: P.avatar })), me: this.me, discoveries: [...this.found], rounds: V.s.round, turns: V.s.turn, duration, tutorial: !!st.tutorial, spectate: this.spectator };
+    const out = { mode: st.mode, format: V.s.format, result, players: V.s.players.map((P) => ({ name: P.name, ai: !!P.ai, team: P.team, place: P.place, alive: P.alive, idx: P.idx, avatar: P.avatar, surrendered: !!P.surrendered })), me: this.me, discoveries: [...this.found], rounds: V.s.round, turns: V.s.turn, duration, tutorial: !!st.tutorial, spectate: this.spectator };
+    // Custom Games: the rules the match was played under, and the way back to its lobby.
+    const R = V.s.rules || {};
+    if (R.custom || R.restrict) out.ruleLines = ruleLines(R.custom, R.restrict, V.s.format);
+    if (st.mode === 'custom' && !this.spectator) { if (st.lobby) out.lobby = st.lobby; else if (st.lobbyCode) out.lobbyCode = st.lobbyCode; }
     if (result && result.partial) {
       // Left after going out: places for those already out follow the order of elimination.
       const order = V.s.players.map((x) => ({ i: x.idx, t: x.alive ? Infinity : x.elimTurn || 0 })).sort((a, b) => b.t - a.t);

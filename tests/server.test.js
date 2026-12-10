@@ -228,10 +228,116 @@ test('invitations reach online friends and let them into a friends-only lobby', 
   b.send({ t: 'lobby.join', code: inv.lobby });
   const L2 = (await b.wait('lobby')).lobby;
   assert.equal(L2.slots[1].id, b.welcome.id);
-  // The host leaving closes the lobby for everyone.
+  // The host leaving passes the lobby to the player still in it; the last one out closes it.
   a.send({ t: 'lobby.leave' });
-  assert.match((await b.wait('lobby.closed')).reason, /closed/);
+  const after = await b.wait((m) => m.t === 'lobby' && m.lobby.host === b.welcome.id);
+  assert.equal(after.lobby.slots[0].kind, 'open');
+  assert.equal((await b.wait('lobby.notice')).text, 'Inviter left. Friend is now the host.');
+  b.send({ t: 'lobby.leave' });
+  await new Promise((r) => setTimeout(r, 50));
+  outsider.send({ t: 'lobby.join', code: L.code });
+  assert.match((await outsider.wait('error')).msg, /No lobby/);
   for (const p of [a, b, outsider]) p.close();
+});
+
+test('Custom Game lobbies: rules, passwords, teams, host transfer, reconnection and rematch', async () => {
+  const a = await player('Ash', 'KW-800001');
+  const b = await player('Birch', 'KW-800002');
+  const c = await player('Cedar', 'KW-800003');
+  a.send({ t: 'lobby.create', name: 'Variants', format: '2v2', visibility: 'invite', password: 'hazel-42', teams: 'manual', rules: { custom: { handSize: 5, nonsense: 1 }, restrict: { copies: 1 }, timers: 'relaxed' }, slots: [{ kind: 'me' }, { kind: 'open' }, { kind: 'open' }, { kind: 'ai', skill: 0.3 }] });
+  let L = (await a.wait('lobby')).lobby;
+  assert.deepEqual(L.rules, { custom: { handSize: 5, sure: 1 }, restrict: { copies: 1 }, first: 'random', timers: 'relaxed' }, 'cleaned, with the forced sure opening');
+  assert.equal(L.password, true);
+  assert.ok(!JSON.stringify(L).includes('hazel-42'), 'the password never leaves the server');
+  // Passwords: asked for, refused when wrong, accepted when right.
+  b.send({ t: 'lobby.join', code: L.code });
+  let e = await b.wait('error');
+  assert.equal(e.code, 'password');
+  assert.match(e.msg, /needs a password/);
+  b.send({ t: 'lobby.join', code: L.code, password: 'oak' });
+  e = await b.wait('error');
+  assert.equal(e.code, 'password');
+  assert.match(e.msg, /not right/);
+  b.send({ t: 'lobby.join', code: L.code, password: 'hazel-42' });
+  L = (await b.wait('lobby')).lobby;
+  assert.equal(L.slots[1].id, b.welcome.id);
+  // Browse Games lists public lobbies with their rule differences.
+  a.send({ t: 'lobby.update', visibility: 'public' });
+  await a.wait((m) => m.t === 'lobby' && m.lobby.visibility === 'public');
+  c.send({ t: 'lobby.list' });
+  const row = (await c.wait('lobbies')).list.find((x) => x.code === L.code);
+  assert.equal(row.rules, 'modified');
+  assert.equal(row.password, true);
+  assert.ok(row.lines.includes('Hand size: 5 cards') && row.lines.includes('Copies of a card: One of each') && row.lines.includes('Turn timers: relaxed (doubled)'));
+  // Decks are checked against the restrictions.
+  b.send({ t: 'lobby.ready', ready: true, deck: DECK, deckName: 'Starter' });
+  assert.match((await b.wait('error')).msg, /one copy only/);
+  a.send({ t: 'lobby.update', rules: { custom: { handSize: 5 } } });
+  await a.wait((m) => m.t === 'lobby' && !m.lobby.rules.restrict.copies);
+  b.send({ t: 'lobby.ready', ready: true, deck: DECK, deckName: 'Starter' });
+  await b.wait((m) => m.t === 'lobby' && m.lobby.slots[1].ready);
+  // A material change clears readiness and says why; renaming does not.
+  a.send({ t: 'lobby.update', name: 'Renamed' });
+  L = (await b.wait((m) => m.t === 'lobby' && m.lobby.name === 'Renamed')).lobby;
+  assert.equal(L.slots[1].ready, true);
+  a.send({ t: 'lobby.update', rules: { custom: { handSize: 6 } } });
+  L = (await b.wait((m) => m.t === 'lobby' && m.lobby.rules.custom.handSize === 6)).lobby;
+  assert.equal(L.slots[1].ready, false);
+  assert.match((await b.wait('lobby.notice')).text, /changed the format, teams or rules/);
+  // Team moves: the host swaps seats; only the host may.
+  b.send({ t: 'lobby.move', i: 1, j: 2 });
+  assert.match((await b.wait('error')).msg, /Only the host/);
+  a.send({ t: 'lobby.move', i: 1, j: 2 });
+  L = (await a.wait((m) => m.t === 'lobby' && m.lobby.slots[2].id === b.welcome.id)).lobby;
+  assert.equal(L.slots[1].kind, 'open');
+  // A format the players do not fit in is refused; the host role can be handed over.
+  c.send({ t: 'lobby.join', code: L.code, password: 'hazel-42' });
+  await c.wait('lobby');
+  a.send({ t: 'lobby.update', format: '1v1' });
+  assert.match((await a.wait('error')).msg, /2 seats and 3 players/);
+  a.send({ t: 'lobby.host', i: 2 });
+  L = (await b.wait((m) => m.t === 'lobby' && m.lobby.host === b.welcome.id)).lobby;
+  a.send({ t: 'lobby.update', name: 'Mine' });
+  assert.match((await a.wait('error')).msg, /Only the host/);
+  // A dropped host connection passes the role on at once and keeps the seat for a while.
+  b.close();
+  L = (await a.wait((m) => m.t === 'lobby' && m.lobby.slots[2].away)).lobby;
+  assert.equal(L.host, a.welcome.id, 'the player who waited longest hosts next');
+  assert.equal(L.slots[2].id, b.welcome.id, 'the seat is kept');
+  // Reconnecting takes the seat back, without the password.
+  const b2 = await player('Birch', 'KW-800002', 'acct-Birch', { token: b.welcome.token });
+  assert.equal(b2.welcome.id, b.welcome.id, 'the same player');
+  b2.send({ t: 'lobby.join', code: L.code });
+  L = (await b2.wait((m) => m.t === 'lobby' && m.lobby.slots[2].id === b.welcome.id && !m.lobby.slots[2].away)).lobby;
+  assert.equal(L.host, a.welcome.id);
+  for (const p of [a, b2, c]) p.send({ t: 'lobby.leave' });
+
+  // Rematch: the lobby reopens under its code with its settings after the match.
+  const d = await player('Dogwood', 'KW-800004');
+  d.send({ t: 'lobby.create', name: 'Again', format: '1v1', visibility: 'invite', rules: { custom: { rounds: 8 }, restrict: { rarity: 'Gold' } }, slots: [{ kind: 'me' }, { kind: 'ai', skill: 0.2 }] });
+  const D = (await d.wait('lobby')).lobby;
+  d.send({ t: 'lobby.ready', ready: true, deck: DECK, deckName: 'Starter' });
+  await d.wait((m) => m.t === 'lobby' && m.lobby.canStart);
+  d.send({ t: 'lobby.start' });
+  const st = await d.wait('match.start');
+  assert.equal(st.lobby, D.code);
+  d.send({ t: 'match.resume', matchId: st.matchId });
+  const s0 = await d.wait('match.state');
+  assert.deepEqual(s0.view.rules.custom, { rounds: 8 }, 'the match plays the lobby’s rules');
+  assert.deepEqual(s0.view.rules.restrict, { rarity: 'Gold' });
+  d.send({ t: 'act', matchId: st.matchId, cmd: { t: 'surrender', id: 's' } });
+  await d.wait((m) => m.t === 'match.events' && m.view.over);
+  c.send({ t: 'lobby.rematch', code: D.code });
+  assert.match((await c.wait('error')).msg, /closed|code/);
+  d.send({ t: 'lobby.rematch', code: D.code });
+  const R = (await d.wait('lobby')).lobby;
+  assert.equal(R.code, D.code);
+  assert.equal(R.host, d.welcome.id);
+  assert.deepEqual(R.rules.custom, { rounds: 8 });
+  assert.equal(R.slots[1].kind, 'ai');
+  assert.equal(R.slots[1].name, D.slots[1].name, 'the same computer opponent');
+  assert.equal(R.slots[0].ready, false);
+  for (const p of [a, b2, c, d]) p.close();
 });
 
 // Wait until a later message arrives, so anything relayed before it has arrived too.

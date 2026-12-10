@@ -10,7 +10,7 @@ import { buildDeck, deckToList } from '../shared/decks.js';
 import { makeRng } from '../shared/rng.js';
 import * as C from '../shared/constants.js';
 
-export function playAiMatch(seed, { format = '1v1', skills = null, personas = null, verbose = false, turnCap = 160, mirror = false } = {}) {
+export function playAiMatch(seed, { format = '1v1', skills = null, personas = null, verbose = false, turnCap = 160, mirror = false, custom = null, restrict = null } = {}) {
   const rand = makeRng(seed * 7 + 3);
   const n = C.FORMATS[format].players;
   const cfgs = [];
@@ -20,11 +20,11 @@ export function playAiMatch(seed, { format = '1v1', skills = null, personas = nu
     const persona = mirror && shared ? shared.persona : personas ? personas[i] : PERSONALITY_NAMES[Math.floor(rand() * PERSONALITY_NAMES.length)];
     const skill = skills ? skills[i] : 0.5;
     cfgs.push({ skill, persona, seed: seed * 31 + i });
-    const deck = mirror && shared ? shared.deck : deckToList(buildDeck(rand, { personality: persona, skill: mirror ? 0.6 : skill }));
+    const deck = mirror && shared ? shared.deck : deckToList(buildDeck(rand, { personality: persona, skill: mirror ? 0.6 : skill, restrict }));
     if (mirror && !shared) shared = { persona, deck };
     players.push({ name: `${persona}-${i}`, deck, ai: { persona, skill } });
   }
-  const s = createMatch({ seed, format, players, rules: { fixedSeats: true } });
+  const s = createMatch({ seed, format, players, rules: custom ? { fixedSeats: true, custom } : { fixedSeats: true } });
   const G = new Game(s);
   let decisions = 0, ms = 0, worst = 0;
   while (!s.over && s.turn < turnCap) {

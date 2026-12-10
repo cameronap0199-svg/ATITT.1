@@ -21,10 +21,21 @@ function outcome(R) {
   const names = (ids) => (ids || []).map((i) => (R.players.find((P) => P.idx === i) || {}).name).filter(Boolean).join(' & ');
   if (R.spectate) return { icon: '👁', title: 'Match over', cls: 'gold-text', sub: R.result && R.result.winners && R.result.winners.length ? `${names(R.result.winners)} won.` : R.result && R.result.draw ? 'The match ended in a draw.' : '' };
   if (R.noContest) return { icon: '⚠️', title: 'No contest', cls: 'warn', sub: (R.result && R.result.reason) || 'The match could not be completed. Nothing was recorded against you.' };
-  if (R.draw) return { icon: '🤝', title: 'Draw', cls: 'gold-text', sub: 'Every remaining participant was eliminated at the same time.' };
-  if (R.format === 'ffa4' && R.placement) return { icon: R.placement === 1 ? '🏆' : R.placement === 2 ? '🥈' : R.placement === 3 ? '🥉' : '🍂', title: `${ORD(R.placement)} place`, cls: R.placement === 1 ? 'gold-text' : '', sub: R.placement === 1 ? 'Last one standing in the Free-for-All.' : R.result && R.result.partial ? 'You were out, so your placement was already decided. The others played on without you.' : 'Placements follow the order of elimination.' };
-  if (R.won) return { icon: '🏆', title: 'Victory', cls: 'gold-text', sub: R.format === '2v2' ? 'Your team holds the Trinity.' : 'Your opponent has no Identities and no Structures left.' };
-  return { icon: '🍂', title: 'Defeat', cls: 'bad', sub: R.format === '2v2' ? 'Your team was eliminated.' : 'Every Identity and Structure you controlled was lost.' };
+  // Custom Games can also end by territory or a round limit (shared/variants.js).
+  const why = R.result && R.result.reason;
+  const team = R.format === '2v2';
+  // A surrender ends the match by elimination; say so rather than describe a lost board.
+  const meP = (R.players || []).find((P) => P.idx === R.me);
+  const foes = meP ? R.players.filter((P) => P.team !== meP.team) : [];
+  const conceded = foes.length > 0 && foes.every((P) => P.surrendered);
+  if (R.draw) return { icon: '🤝', title: 'Draw', cls: 'gold-text', sub: why === 'round limit' ? 'The round limit was reached with the sides level on Lanes and BP.' : 'Every remaining participant was eliminated at the same time.' };
+  if (R.format === 'ffa4' && R.placement) {
+    const ranked = why === 'territory' || why === 'round limit';
+    const first = why === 'territory' ? 'You held enough Lanes for a Territory victory.' : why === 'round limit' ? 'You led when the round limit was reached.' : 'Last one standing in the Free-for-All.';
+    return { icon: R.placement === 1 ? '🏆' : R.placement === 2 ? '🥈' : R.placement === 3 ? '🥉' : '🍂', title: `${ORD(R.placement)} place`, cls: R.placement === 1 ? 'gold-text' : '', sub: R.placement === 1 ? first : R.result && R.result.partial ? 'You were out, so your placement was already decided. The others played on without you.' : ranked ? 'Players out of the match rank by the order of elimination; those still in rank by the Lanes they hold, then their BP.' : 'Placements follow the order of elimination.' };
+  }
+  if (R.won) return { icon: '🏆', title: 'Victory', cls: 'gold-text', sub: why === 'territory' ? (team ? 'Your team held enough Lanes for a Territory victory.' : 'You held enough Lanes for a Territory victory.') : why === 'round limit' ? (team ? 'Your team led when the round limit was reached.' : 'You led when the round limit was reached.') : conceded ? (team ? 'The other team surrendered.' : 'Your opponent surrendered.') : team ? 'Your team holds the Trinity.' : 'Your opponent has no Identities and no Structures left.' };
+  return { icon: '🍂', title: 'Defeat', cls: 'bad', sub: why === 'territory' ? (team ? 'The other team held enough Lanes for a Territory victory.' : 'Your opponent held enough Lanes for a Territory victory.') : why === 'round limit' ? (team ? 'The other team led when the round limit was reached.' : 'Your opponent led when the round limit was reached.') : meP && meP.surrendered ? 'You surrendered.' : team ? 'Your team was eliminated.' : 'Every Identity and Structure you controlled was lost.' };
 }
 
 export default {
@@ -50,7 +61,8 @@ export default {
 
     const facts = el('div.row.small.muted', { style: { justifyContent: 'center' } },
       el('span.pill', `${C.FORMATS[R.format] ? C.FORMATS[R.format].name : R.format}`), el('span.pill', mode),
-      R.rounds ? el('span.pill', `Round ${R.rounds}`) : null, R.duration ? el('span.pill', `⏱ ${fmtDuration(R.duration)}`) : null);
+      R.rounds ? el('span.pill', `Round ${R.rounds}`) : null, R.duration ? el('span.pill', `⏱ ${fmtDuration(R.duration)}`) : null,
+      R.ruleLines && R.ruleLines.length ? el('span.pill.tear', { tabindex: 0, 'data-tip': R.ruleLines.join('<br>') }, '⚙ Custom rules') : null);
 
     // progression ----------------------------------------------------------------
     const prog = el('div.panel', el('div.panel-title', '📈 Progression'));
@@ -97,9 +109,12 @@ export default {
     }
 
     // actions ---------------------------------------------------------------------------
-    const again = !R.tutorial && !R.spectate && R.mode !== 'custom'
-      ? el('button.btn', { onclick: () => go('play', R.mode === 'practice' ? { tab: 'custom', sub: 'practice' } : { tab: R.mode === 'competitive' ? 'competitive' : 'quick' }, { replace: true }) }, R.mode === 'practice' ? '↻ Practice again' : '↻ Play again')
-      : null;
+    // Custom Games go back to their lobby with the same settings (GDD 6.4): offline at once,
+    // on a server by rejoining it under the same code.
+    const again = R.tutorial || R.spectate ? null
+      : R.mode === 'custom' ? (R.lobby ? el('button.btn', { 'data-act': 'rematch', onclick: () => go('lobby', { rematch: R.lobby }, { replace: true }) }, '↻ Rematch')
+        : R.lobbyCode ? el('button.btn', { 'data-act': 'rematch', onclick: () => go('lobby', { rematchCode: R.lobbyCode }, { replace: true }) }, '↻ Back to the lobby') : null)
+      : el('button.btn', { onclick: () => go('play', R.mode === 'practice' ? { tab: 'custom', sub: 'practice' } : { tab: R.mode === 'competitive' ? 'competitive' : 'quick' }, { replace: true }) }, R.mode === 'practice' ? '↻ Practice again' : '↻ Play again');
     const actions = el('div.row', { style: { justifyContent: 'center', marginTop: '6px' } },
       found.length ? el('button.btn.tear', { onclick: () => go('codex', { tab: 'cards', highlight: found }) }, '📖 View in Codex') : null,
       again,

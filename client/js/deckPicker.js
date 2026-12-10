@@ -5,18 +5,25 @@ import * as store from './store.js';
 import * as C from '../../shared/constants.js';
 import { getCard } from '../../shared/cards/index.js';
 import { validateDeck, deckFactions, deckSize } from '../../shared/decks.js';
+import { deckRules } from '../../shared/variants.js';
 import { cardArt } from './art.js';
 import { sfx } from './sfx.js';
 
 // Three separate conditions: legality, collection availability, strategy (never blocks).
-export function readiness(d) {
+// restrict: a Custom Game's deck restrictions (shared/variants.js); none means the standard rules.
+// custom: its rules. The opening estimate assumes the standard opening, so rules that change
+// the opening (hands, drawing, starting territory, protection) leave it out.
+const OPENING_RULES = ['handSize', 'draw', 'sure', 'startZone', 'opening'];
+export function readiness(d, restrict = null, custom = null) {
   const A = store.acct();
-  const legal = validateDeck(d.cards);
-  const owned = validateDeck(d.cards, A.collection);
+  const legal = validateDeck(d.cards, null, restrict);
+  if (custom && OPENING_RULES.some((k) => k in custom)) legal.warnings = legal.warnings.filter((w) => !w.startsWith('Infrastructure:'));
+  const owned = validateDeck(d.cards, A.collection, restrict);
   const size = legal.size;
   const missing = missingCards(d);
   const base = { legal, owned, missing, size, warnings: legal.warnings };
-  if (size < C.DECK_MIN) return { ...base, ok: false, code: 'incomplete', label: `Incomplete · ${size}/${C.DECK_MIN}`, cls: 'warn', icon: '✎' };
+  const min = deckRules(restrict).min;
+  if (size < min) return { ...base, ok: false, code: 'incomplete', label: `Incomplete · ${size}/${min}`, cls: 'warn', icon: '✎' };
   if (!legal.ok) return { ...base, ok: false, code: 'illegal', label: 'Illegal', cls: 'bad', icon: '⛔' };
   if (missing.length) return { ...base, ok: false, code: 'missing', label: `Missing ${missing.reduce((a, m) => a + m.need - m.have, 0)} cards`, cls: 'warn', icon: '🧩' };
   return { ...base, ok: true, code: 'ready', label: 'Ready', cls: 'good', icon: '✓' };
@@ -39,8 +46,8 @@ export function factionIcons(cards, max = 4) {
   const f = Object.entries(deckFactions(cards)).sort((a, b) => b[1] - a[1]).slice(0, max);
   return el('span.f-icons', { 'data-tip': f.map(([k, n]) => `${C.FACTION_INFO[k].icon} ${k} ×${n}`).join('<br>') || 'No Identities' }, f.map(([k]) => emoji(C.FACTION_INFO[k].icon)));
 }
-export function deckTile(d, { on = false, onClick = null } = {}) {
-  const r = readiness(d);
+export function deckTile(d, { on = false, onClick = null, restrict = null } = {}) {
+  const r = readiness(d, restrict);
   const st = d.stats || { matches: 0, wins: 0 };
   return el('div.deck-tile' + (on ? '.on' : '') + (r.ok ? '' : '.illegal'), { role: 'button', tabindex: 0, 'data-deck': d.id, onclick: () => { sfx('select'); onClick && onClick(d); }, onkeydown: (e) => { if (e.key === 'Enter') onClick && onClick(d); } },
     el('div.dt-cover', { html: coverSvg(d) }),
@@ -56,7 +63,7 @@ export function explain(r) {
 }
 
 // A selector strip with search and sorting. opts: { selected, onSelect, go, filter }
-export function deckSelector({ selected, onSelect, go, title = 'Deck' }) {
+export function deckSelector({ selected, onSelect, go, title = 'Deck', restrict = null, custom = null }) {
   const A = store.acct();
   const wrap = el('div.deck-selector');
   let q = '';
@@ -66,13 +73,13 @@ export function deckSelector({ selected, onSelect, go, title = 'Deck' }) {
     if (q) list = list.filter((d) => d.name.toLowerCase().includes(q.toLowerCase()));
     const ord = { recent: (a, b) => (b.lastPlayed || b.updated) - (a.lastPlayed || a.updated), name: (a, b) => a.name.localeCompare(b.name), wins: (a, b) => (b.stats.wins || 0) - (a.stats.wins || 0) };
     list.sort((a, b) => (b.favorite - a.favorite) || ord[sort](a, b));
-    strip.replaceChildren(...list.map((d) => deckTile(d, { on: d.id === selected, onClick: (x) => { selected = x.id; onSelect(x); draw(); } })),
+    strip.replaceChildren(...list.map((d) => deckTile(d, { on: d.id === selected, restrict, onClick: (x) => { selected = x.id; onSelect(x); draw(); } })),
       el('div.deck-tile', { role: 'button', tabindex: 0, onclick: () => go('builder', { fresh: true }), style: { placeItems: 'center', justifyContent: 'center', borderStyle: 'dashed' } }, el('div', { style: { fontSize: '32px', textAlign: 'center' } }, '＋'), el('div.small.center', 'Create a deck')));
     const cur = A.decks.find((d) => d.id === selected);
     info.replaceChildren();
     if (!list.length) info.appendChild(el('p.small.warn', 'You have no saved decks. Claim the starter deck in your Mailbox, buy a starter deck in the Shop, or build one.'));
     if (cur) {
-      const r = readiness(cur);
+      const r = readiness(cur, restrict, custom);
       info.append(el('div.row.small', el('b', cur.name), el('span.pill.' + r.cls, r.icon + ' ' + r.label), el('span.grow'),
         el('button.btn.tiny.ghost', { onclick: () => go('decks', { deck: cur.id }) }, 'Overview'),
         el('button.btn.tiny', { onclick: () => go('builder', { deckId: cur.id }) }, 'Edit')));

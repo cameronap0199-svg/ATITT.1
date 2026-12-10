@@ -5,6 +5,7 @@
 import { allCards, getCard, cardsOfType } from './cards/index.js';
 import * as C from './constants.js';
 import { makeRng } from './rng.js';
+import { deckRules, cardRefusal } from './variants.js';
 
 export function deckSize(deck) { return Object.values(deck || {}).reduce((a, b) => a + b, 0); }
 export function deckTypeCounts(deck) {
@@ -36,16 +37,20 @@ export function deckHousing(deck) {
 // Legality: 60-120 cards, at most three copies of a mechanical card, owned copies when a
 // collection is given. No mandatory type/faction ratios exist (GDD 7.x); functional
 // problems are reported as warnings only.
-export function validateDeck(deck, collection = null) {
+// restrict: a Custom Game's deck restrictions (shared/variants.js); none means the standard rules.
+export function validateDeck(deck, collection = null, restrict = null) {
   const errors = [];
   const warnings = [];
   const size = deckSize(deck);
-  if (size < C.DECK_MIN) errors.push(`A deck needs at least ${C.DECK_MIN} cards (this one has ${size}).`);
-  if (size > C.DECK_MAX) errors.push(`A deck can hold at most ${C.DECK_MAX} cards (this one has ${size}).`);
+  const R = deckRules(restrict);
+  if (size < R.min) errors.push(`A deck needs at least ${R.min} cards (this one has ${size}).`);
+  if (size > R.max) errors.push(`A deck can hold at most ${R.max} cards (this one has ${size}).`);
   for (const [id, n] of Object.entries(deck || {})) {
     const c = getCard(id);
     if (!c || c.token) { errors.push(`Unknown card ${id}.`); continue; }
-    if (n > C.COPY_LIMIT) errors.push(`${c.name}: at most ${C.COPY_LIMIT} copies.`);
+    if (n > R.copies) errors.push(R.copies === 1 ? `${c.name}: one copy only.` : `${c.name}: at most ${R.copies} copies.`);
+    const why = restrict ? cardRefusal(c, restrict) : null;
+    if (why) errors.push(`${c.name}: ${why}`);
     if (collection) {
       const owned = collection[id] ? collection[id].n : 0;
       if (n > owned) errors.push(`${c.name}: you own ${owned}.`);
@@ -224,10 +229,15 @@ export const PERSONALITY_DECK = {
 };
 export const PERSONALITIES = Object.keys(PERSONALITY_DECK);
 
-export function buildDeck(rand, { personality = 'Generalist', skill = 0.5, factions = null, size = 60 } = {}) {
+// restrict: a Custom Game's deck restrictions (shared/variants.js), which the deck follows.
+export function buildDeck(rand, { personality = 'Generalist', skill = 0.5, factions = null, size = 60, restrict = null } = {}) {
   const P = PERSONALITY_DECK[personality] || PERSONALITY_DECK.Generalist;
+  const R = deckRules(restrict);
+  size = restrict ? R.min : Math.min(R.max, Math.max(R.min, size)); // restricted decks use the smallest legal size
   const scale = size / 60;
   const shape = Object.fromEntries(Object.entries(P.shape).map(([k, v]) => [k, Math.round(v * scale)]));
+  // Card types left out give their places to Identities.
+  for (const t of R.noTypes) { shape.Identity += shape[t] || 0; shape[t] = 0; }
   const diff = size - Object.values(shape).reduce((a, b) => a + b, 0);
   shape.Identity += diff;
   // Rarity access grows with skill (a stronger computer opponent owns a deeper collection).
@@ -240,37 +250,38 @@ export function buildDeck(rand, { personality = 'Generalist', skill = 0.5, facti
   const typeBias = { Identity: P.cls, Structure: P.st, Equipment: P.eq, Consumable: P.cons, Action: P.act, Event: P.ev, Zone: P.zone };
   for (const [type, want] of Object.entries(shape)) {
     const bias = typeBias[type] || {};
-    const pool = cardsOfType(type);
+    const pool = cardsOfType(type).filter(R.allow);
     fillType(rand, deck, pool, want, (c) => {
-      let w = rw[c.rarity] || 0;
+      // A rarity cap leaves weights of zero; any allowed card may still be picked.
+      let w = rw[c.rarity] || 0.05;
       w *= bias[c.cls] || 1;
       if (focusF && c.faction && focusF.includes(c.faction)) w *= 1 + skill * 1.5;
       return w;
-    }, C.COPY_LIMIT, (c) => 1 + Math.floor(rand() * (1 + skill * 2)));
+    }, R.copies, (c) => 1 + Math.floor(rand() * (1 + skill * 2)));
   }
   // Top up if a pool ran dry.
   let n = deckSize(deck);
-  const all = allCards();
-  while (n < C.DECK_MIN) {
+  const all = allCards().filter((c) => !c.token && R.allow(c));
+  for (let guard = 0; n < size && guard < 5000; guard++) {
     const c = all[Math.floor(rand() * all.length)];
-    if ((deck[c.id] || 0) >= C.COPY_LIMIT) continue;
+    if ((deck[c.id] || 0) >= R.copies) continue;
     deck[c.id] = (deck[c.id] || 0) + 1;
     n++;
   }
   // Deck construction is a competence dimension (GDD 20.9): stronger opponents build decks
   // that establish reliably. Swap support cards for Zones/Structures until the opening risk
   // is under a skill-dependent target (about 14% at skill 0, 4% at skill 1).
-  tuneInfrastructure(rand, deck, 0.14 - 0.1 * skill, rw);
+  tuneInfrastructure(rand, deck, 0.14 - 0.1 * skill, rw, R);
   return deck;
 }
 
-function tuneInfrastructure(rand, deck, target, rw) {
+function tuneInfrastructure(rand, deck, target, rw, R = deckRules(null)) {
   for (let guard = 0; guard < 24 && openingRisk(deck) > target; guard++) {
     const t = deckTypeCounts(deck);
     // add whichever of Zone/Structure lowers the risk more
     const n = deckSize(deck);
     const addType = openingRiskFor(n, t.Zone + 1, t.Structure) <= openingRiskFor(n, t.Zone, t.Structure + 1) ? 'Zone' : 'Structure';
-    const pool = cardsOfType(addType).filter((c) => (deck[c.id] || 0) < C.COPY_LIMIT);
+    const pool = cardsOfType(addType).filter((c) => R.allow(c) && (deck[c.id] || 0) < R.copies);
     if (!pool.length) break;
     // trim whichever other type has the most cards above its floor, so the deck keeps its
     // personality's proportions

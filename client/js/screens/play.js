@@ -2,7 +2,7 @@
 // and Find Match on one screen. AI participation is disclosed at queue entry and the
 // saved consent / human-only preference is honoured (6.7, 20.19). The first-launch
 // guided 1v1 lives here during onboarding (A.1.2 / 19).
-import { el, emoji, fmt, tabs, toast, modal, confirmBox, promptBox, pct } from '../ui.js';
+import { el, raw, emoji, fmt, tabs, toast, modal, confirmBox, promptBox, alertBox, pct } from '../ui.js';
 import * as store from '../store.js';
 import * as C from '../../../shared/constants.js';
 import * as PG from '../../../shared/progression.js';
@@ -187,19 +187,41 @@ async function joinByCode(go) {
   if (!net.connected()) { toast('Joining another player’s lobby needs a game server connection (Settings → Account & Social).', 'bad', 5); return; }
   go('lobby', { join: code.trim().toUpperCase() });
 }
+// Browse Games (GDD 6.4): public lobbies and friends' lobbies, filtered by format, open
+// seats, Friends and rules. A lobby's rule differences can be read before joining.
 function browse({ state, go, refresh }) {
   const back = el('button.btn.small.ghost', { onclick: () => { state.sub = 'home'; refresh(); } }, '← Custom Game');
+  const f = state.bf || (state.bf = { format: 'any', open: true, friends: false, rules: 'any', q: '' });
   const list = el('div.col', { style: { gap: '8px' } });
+  const fetchList = () => {
+    state.blist = null;
+    net.request({ t: 'lobby.list' }, 'lobbies', 5000).then((m) => { state.blist = m.list; state.bwhen = Date.now(); refresh(); }).catch(() => { state.blist = 'error'; refresh(); });
+  };
+  const filters = el('div.row.small', { style: { flexWrap: 'wrap', gap: '8px', margin: '8px 0' } },
+    el('select.field', { 'aria-label': 'Format', onchange: (e) => { f.format = e.target.value; refresh(); } }, [['any', 'Any format'], ...C.FORMAT_IDS.map((x) => [x, C.FORMATS[x].name])].map(([v, l]) => el('option', { value: v, selected: f.format === v }, l))),
+    el('select.field', { 'aria-label': 'Rules', onchange: (e) => { f.rules = e.target.value; refresh(); } }, [['any', 'Any rules'], ['standard', 'Standard rules'], ['modified', 'Modified rules']].map(([v, l]) => el('option', { value: v, selected: f.rules === v }, l))),
+    el('label.row', el('input', { type: 'checkbox', checked: f.open, onchange: (e) => { f.open = e.target.checked; refresh(); } }), 'Open seats only'),
+    el('label.row', el('input', { type: 'checkbox', checked: f.friends, onchange: (e) => { f.friends = e.target.checked; refresh(); } }), 'Friends’ lobbies'),
+    el('input.field', { placeholder: 'Search by name or host', value: f.q, style: { width: '180px' }, 'aria-label': 'Search lobbies', onchange: (e) => { f.q = e.target.value; refresh(); } }),
+    el('span.grow'),
+    net.connected() ? el('button.btn.tiny.ghost', { onclick: fetchList }, '↻ Refresh') : null);
   if (!net.connected()) list.appendChild(el('div.empty', el('span.big', '📡'), 'Public lobbies come from a game server. You are offline.', el('div.row', el('button.btn', { onclick: () => go('settings', { group: 'social' }) }, 'Server settings'), el('button.btn.gold', { onclick: () => go('lobby', { create: true }) }, 'Create Game'))));
+  else if (state.blist === 'error') list.appendChild(el('div.empty', 'Could not load lobbies.', el('button.btn', { onclick: fetchList }, 'Try again')));
+  else if (!state.blist) { list.appendChild(el('div.loading', el('div.ring'))); if (!state.bfetching) { state.bfetching = true; setTimeout(() => { state.bfetching = false; fetchList(); }, 0); } }
   else {
-    list.appendChild(el('div.loading', el('div.ring')));
-    net.request({ t: 'lobby.list' }, 'lobbies', 5000).then((m) => {
-      list.replaceChildren();
-      if (!m.list.length) list.appendChild(el('div.empty', 'No public lobbies right now.', el('button.btn.gold', { onclick: () => go('lobby', { create: true }) }, 'Create Game')));
-      for (const l of m.list) list.appendChild(el('div.slot', el('b', l.name), el('span.small.muted', `${C.FORMATS[l.format].name} · host ${l.host} · ${l.filled}/${l.capacity} · ${l.rules === 'standard' ? 'Standard rules' : 'Modified rules'}`), el('span.grow'), l.password ? emoji('🔒') : null, el('button.btn.small', { disabled: l.filled >= l.capacity, onclick: () => go('lobby', { join: l.code }) }, 'Join')));
-    }).catch(() => { list.replaceChildren(el('div.empty', 'Could not load lobbies.')); });
+    const q = f.q.trim().toLowerCase();
+    const rows = state.blist.filter((l) => (f.format === 'any' || l.format === f.format) && (!f.open || l.filled < l.capacity) && (!f.friends || l.friends) && (f.rules === 'any' || l.rules === f.rules) && (!q || l.name.toLowerCase().includes(q) || l.host.toLowerCase().includes(q)));
+    if (!state.blist.length) list.appendChild(el('div.empty', 'No public lobbies right now.', el('button.btn.gold', { onclick: () => go('lobby', { create: true }) }, 'Create Game')));
+    else if (!rows.length) list.appendChild(el('div.empty', 'No lobby matches these filters.'));
+    for (const l of rows) {
+      list.appendChild(el('div.slot', { 'data-lobby': l.code },
+        el('div.grow', el('b', raw(l.name)), el('div.small.muted', `${C.FORMATS[l.format].name} · host `, raw(l.host), ` · ${l.filled}/${l.capacity}${l.friends ? ' · friend' : ''}`)),
+        el('button.pill' + (l.rules === 'standard' ? '' : '.tear'), { 'data-tip': l.lines.length ? l.lines.join('<br>') : 'The standard rules.', onclick: () => alertBox(el('div', l.lines.length ? el('ul.rule-lines', l.lines.map((x) => el('li', x))) : el('p', 'The standard rules.')), { title: `Rules · ${l.name}` }) }, l.rules === 'standard' ? 'Standard rules' : l.preset || 'Modified rules'),
+        l.password ? el('span', { 'data-tip': 'Password required', 'aria-label': 'Password required' }, emoji('🔒')) : null,
+        el('button.btn.small', { disabled: l.filled >= l.capacity, onclick: () => go('lobby', { join: l.code }) }, l.filled >= l.capacity ? 'Full' : 'Join')));
+    }
   }
-  return el('div', el('div.row', back, el('h3', 'Browse Games')), list);
+  return el('div', el('div.row', back, el('h3', 'Browse Games')), filters, list);
 }
 
 // Practice (GDD 6 / 19.7): computer opponents, the standalone lessons and the rules.

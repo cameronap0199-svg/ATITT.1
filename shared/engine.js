@@ -8,8 +8,10 @@ import { nextRandom } from './rng.js';
 import { topology, cheb, tileKey, keyXY, reachable, pathTo, validRoute, canStep, DIRS8 } from './board.js';
 import { getCard, sharedFor } from './cards/index.js';
 import * as FX from './effects.js';
+import { territoryGoal, cleanRules, cleanRestrict } from './variants.js';
 
 const PHASE_INDEX = Object.fromEntries(C.PHASES.map((p, i) => [p, i]));
+const NO_CUSTOM = Object.freeze({});
 const roundHalfAway = (v) => (v < 0 ? -Math.round(-v) : Math.round(v));
 const ok = (extra = {}) => ({ ok: true, ...extra });
 const no = (code, msg) => ({ ok: false, code, msg });
@@ -31,7 +33,7 @@ export function createMatch({ seed = 1, format = '1v1', players, rules = {} }) {
     players: [], inst: {}, nextId: 1, seq: 0, lanes: {}, units: {}, structs: {}, events: [],
     stack: [], prio: null, pending: null, activeUnit: null, over: false, result: null,
     log: [], ev: [], evSeq: 0, limits: {}, flags: {}, trigQ: [], cmdSeen: [], actionSeq: 0,
-    rules: { ...rules }, stats: [],
+    rules: rules.custom || rules.restrict ? { ...rules, custom: cleanRules(rules.custom), restrict: cleanRestrict(rules.restrict) } : { ...rules }, stats: [],
   };
   const g = new Game(s);
   // Random seating (GDD 18.26): shuffle participants onto the format's sides.
@@ -67,7 +69,9 @@ export function createMatch({ seed = 1, format = '1v1', players, rules = {} }) {
         if (i >= 0) { const [x] = P.deck.splice(i, 1); P.deck.push(x); }
       }
     }
-    g.draw(P.idx, C.HAND_SIZE);
+    if (g.custom.startZone) g.placeStart(P.idx);
+    if (g.custom.sure) g.sureOpening(P.idx);
+    g.draw(P.idx, g.handSize());
   });
   const first = rules.firstSlot != null ? s.players.findIndex((P) => P.slot === rules.firstSlot) : Math.floor(nextRandom(s) * s.players.length);
   s.first = first;
@@ -167,6 +171,111 @@ export class Game {
   laneOf(e) { return e && e.x != null ? this.topo.laneAt(e.x, e.y) : null; }
   laneIds() { return this.topo.lanes.map((l) => l.id); }
   laneName(id) { return this.topo.laneById[id] ? this.topo.laneById[id].name + ' Lane' : 'the Void'; }
+
+  // ---- Custom Game rules (shared/variants.js, GDD 6.4). An absent value is the standard rule. ----
+  get custom() { return this.s.rules.custom || NO_CUSTOM; }
+  handSize() { return this.custom.handSize || C.HAND_SIZE; }
+  openingTurns() { const o = this.custom.opening; return o == null ? C.OPENING_PROTECTION_TURNS : o; }
+  // Starting territory: the Zone nearest the top of the deck goes into the centre Home Lane,
+  // and with startZone 2 the Structure nearest the top is built at the back of that Lane.
+  placeStart(p) {
+    const s = this.s, P = s.players[p];
+    const lane = s.lanes[P.side + '1'];
+    if (!lane || lane.zone) return;
+    const zone = this.takeFromDeck(p, 'Zone');
+    if (zone == null) return;
+    const cardId = s.inst[zone].cardId;
+    lane.zone = { iid: zone, cardId, owner: p, placedTurn: 0, buildOpp: false };
+    lane.everStruct = false;
+    this.setZone(zone, 'field');
+    let text = `${P.name} begins holding the ${this.laneName(lane.id)} with ${this.def(cardId).name}`;
+    const iid = this.custom.startZone === 2 ? this.takeFromDeck(p, 'Structure') : null;
+    if (iid != null) {
+      const mid = (C.SIZE - 1) / 2, c = this.laneCenter(lane.id);
+      const depth = (t) => Math.max(Math.abs(t.x - mid), Math.abs(t.y - mid));
+      const tile = this.topo.laneTiles(lane.id).filter((t) => !this.occupied(t.x, t.y))
+        .reduce((b, t) => { const v = depth(t) * 2 - Math.abs(t.x - c.x) - Math.abs(t.y - c.y); return !b || v > b.v ? { t, v } : b; }, null).t;
+      const id = s.inst[iid].cardId;
+      s.structs[iid] = { kind: 'struct', iid, cardId: id, owner: p, x: tile.x, y: tile.y, lane: lane.id, dmg: 0, mods: [], builtSeq: ++s.seq, builtTurn: 0 };
+      this.setZone(iid, 'field');
+      lane.struct = iid;
+      lane.everStruct = true;
+      P.established = true;
+      text += `, and ${this.def(id).name} built there`;
+    }
+    this.log(text + '.', 'territory', { hl: 'claim', p });
+  }
+  // Take the card of a type nearest the top of a player's deck (null when there is none).
+  takeFromDeck(p, type) {
+    const P = this.s.players[p];
+    for (let i = P.deck.length - 1; i >= 0; i--) if (this.def(this.s.inst[P.deck[i]].cardId).type === type) return P.deck.splice(i, 1)[0];
+    return null;
+  }
+  // Sure opening: the cards about to be dealt include a Zone and a Structure whenever the deck
+  // holds them. A missing type swaps with a card of another type, keeping the rest in order.
+  sureOpening(p) {
+    const s = this.s, P = s.players[p], d = P.deck, n = Math.min(this.handSize(), d.length);
+    const type = (i) => this.def(s.inst[d[i]].cardId).type;
+    const top = () => Array.from({ length: n }, (_, k) => d.length - 1 - k);
+    for (const need of ['Zone', 'Structure']) {
+      if (top().some((i) => type(i) === need)) continue;
+      let k = -1;
+      for (let i = d.length - 1 - n; i >= 0 && k < 0; i--) if (type(i) === need) k = i;
+      if (k < 0) continue;
+      const win = top().reverse(); // the last card dealt first
+      const j = win.find((i) => type(i) !== 'Zone' && type(i) !== 'Structure') ?? win.find((i) => win.filter((x) => type(x) === type(i)).length > 1);
+      if (j == null) continue;
+      [d[k], d[j]] = [d[j], d[k]];
+    }
+  }
+  // Territory victory: a side holding enough Lanes at the start of one of its turns wins.
+  lanesHeld(team) { return Object.values(this.s.lanes).filter((l) => l.zone && this.s.players[l.zone.owner].team === team).length; }
+  territoryWin(p) {
+    const s = this.s;
+    if (this.custom.victory !== 'territory' || s.over) return false;
+    const team = s.players[p].team, held = this.lanesHeld(team), goal = territoryGoal(s.format);
+    if (held < goal) return false;
+    this.finish(team, 'territory', `${this.teamName(team)} ${this.teamSize(team) > 1 ? 'hold' : 'holds'} ${held} Lanes: a Territory victory!`);
+    return true;
+  }
+  // Round limit: after the last round the side holding the most Lanes wins, then the side
+  // with the most BP on the battlefield; a tie on both is a draw.
+  roundLimitReached() {
+    const s = this.s;
+    const score = (team) => {
+      const members = s.players.filter((P) => P.team === team && P.alive).map((P) => P.idx);
+      let bp = 0;
+      for (const p of members) { for (const u of this.unitsOf(p)) bp += this.curBp(u); for (const st of this.structsOf(p)) bp += this.curBp(st); }
+      return { team, lanes: this.lanesHeld(team), bp };
+    };
+    const teams = [...new Set(s.players.filter((P) => P.alive).map((P) => P.team))].map(score).sort((a, b) => b.lanes - a.lanes || b.bp - a.bp);
+    s.roundScores = teams;
+    const [a, b] = teams;
+    if (a && (!b || a.lanes > b.lanes || a.bp > b.bp)) {
+      this.finish(a.team, 'round limit', `Round limit reached. ${this.teamName(a.team)} ${a.lanes > (b ? b.lanes : -1) ? `${this.teamSize(a.team) > 1 ? 'hold' : 'holds'} the most Lanes (${a.lanes})` : `${this.teamSize(a.team) > 1 ? 'have' : 'has'} the most BP on the battlefield (${a.bp})`} and ${this.teamSize(a.team) > 1 ? 'win' : 'wins'}.`);
+    } else {
+      s.over = true;
+      s.phase = 'over';
+      const tied = teams.filter((t) => t.lanes === a.lanes && t.bp === a.bp).map((t) => t.team);
+      s.result = { draw: true, team: null, winners: [], drawWith: s.players.filter((P) => P.alive && tied.includes(P.team)).map((P) => P.idx), reason: 'round limit' };
+      this.log('Round limit reached with the sides level on Lanes and BP: the match ends in a draw.', 'over', { hl: 'over' });
+      this.placements();
+      this.dirty();
+      this.emit({ t: 'over', result: s.result });
+    }
+  }
+  teamSize(team) { return this.s.players.filter((P) => P.team === team).length; }
+  teamName(team) { return this.s.players.filter((P) => P.team === team).map((P) => P.name).join(' & '); }
+  finish(team, reason, text) {
+    const s = this.s;
+    s.over = true;
+    s.phase = 'over';
+    s.result = { draw: false, team, winners: s.players.filter((P) => P.team === team).map((P) => P.idx), reason };
+    this.log(text, 'over', { hl: 'over' });
+    this.placements();
+    this.dirty();
+    this.emit({ t: 'over', result: s.result });
+  }
   isVoid(x, y) { return this.topo.isVoid(x, y); }
   laneTeamOwner(id) { const l = id && this.s.lanes[id]; return l && l.zone ? l.zone.owner : null; }
   laneTeam(id) { const o = this.laneTeamOwner(id); return o == null ? null : this.team(o); }
@@ -236,6 +345,8 @@ export class Game {
       if (fx.min != null) lo = Math.max(lo == null ? -Infinity : lo, fx.min);
       if (fx.max != null) hi = Math.min(hi == null ? Infinity : hi, fx.max);
     }
+    const rv = this.custom[k];
+    if (rv && this.def(e.cardId).type === 'Identity') { if (k === 'sp' || k === 'bp') pct += rv; else flat += rv; }
     // printed -> base replacement -> flat -> combined % -> min/max -> round once
     let v = (set != null ? set : this.printed(e, k)) + flat;
     v *= 1 + pct / 100;
@@ -255,6 +366,8 @@ export class Game {
       if (fx.unique) { if (seen.has(fx.unique)) continue; seen.add(fx.unique); }
       out.push({ label: this.def(src.cardId).name, n: fx.n || 0, pct: fx.pct || 0 });
     }
+    const rv = this.custom[k];
+    if (rv && this.def(e.cardId).type === 'Identity') out.push({ label: 'Custom rules', n: k === 'sp' || k === 'bp' ? 0 : rv, pct: k === 'sp' || k === 'bp' ? rv : 0 });
     return out;
   }
   maxBp(e) { return this.stat(e, 'bp'); }
@@ -264,7 +377,7 @@ export class Game {
   doomed(e) { return !this.gone(e) && this.curBp(e) <= 0; }
   hasMod(e, k) { return !!(e && e.mods && e.mods.some((m) => m.k === k)); }
   capacity(st) {
-    let n = this.def(st.cardId).housing || 0;
+    let n = (this.def(st.cardId).housing || 0) + (this.custom.housing || 0);
     for (const m of st.mods) if (m.k === 'housing') n += m.n;
     const seen = new Set();
     for (const { fx, src } of this.staticFx('housing')) {
@@ -773,7 +886,7 @@ export class Game {
     const P = this.s.players[p];
     let drawn = 0;
     for (let i = 0; i < n; i++) {
-      if (P.hand.length >= C.HAND_SIZE) break; // ordinary draw beyond capacity stops (GDD 18.27)
+      if (P.hand.length >= this.handSize()) break; // ordinary draw beyond capacity stops (GDD 18.27)
       if (!P.deck.length) {
         if (!P.discard.length) break; // both empty: draw what you can; no deck-out loss
         P.deck = this.shuffled(P.discard);
@@ -807,7 +920,7 @@ export class Game {
     const P = this.s.players[p];
     let got = 0;
     for (let i = P.discard.length - 1; i >= 0 && got < n; i--) {
-      if (P.hand.length >= C.HAND_SIZE) break;
+      if (P.hand.length >= this.handSize()) break;
       const iid = P.discard[i];
       if (type && this.def(this.s.inst[iid].cardId).type !== type) continue;
       P.discard.splice(i, 1);
@@ -898,7 +1011,7 @@ export class Game {
     if (how === 'hand') {
       const P = this.s.players[u.owner];
       if (u.token) delete this.s.inst[u.iid];
-      else if (P.hand.length < C.HAND_SIZE) { P.hand.push(u.iid); this.setZone(u.iid, 'hand'); } else this.toDiscard(u.iid);
+      else if (P.hand.length < this.handSize()) { P.hand.push(u.iid); this.setZone(u.iid, 'hand'); } else this.toDiscard(u.iid);
     } else if (how === 'discard') this.toDiscard(u.iid);
     else if (u.token) delete this.s.inst[u.iid];
     else this.setZone(u.iid, 'removed');
@@ -1227,11 +1340,13 @@ export class Game {
   startTurn(p) {
     const s = this.s;
     const P = s.players[p];
-    s.turn++;
     // A round is one pass around the table from the first seat. Counting by position (not
     // by the first player's own turns) keeps rounds advancing after that player is out.
     const n = s.players.length, pos = (q) => (q - s.first + n) % n;
-    if (s.round === 0 || s.active == null || pos(p) <= pos(s.active)) s.round++;
+    const newRound = s.round === 0 || s.active == null || pos(p) <= pos(s.active);
+    if (newRound && this.custom.rounds && s.round >= this.custom.rounds) { this.roundLimitReached(); return; }
+    s.turn++;
+    if (newRound) s.round++;
     s.active = p;
     s.phase = 'draw';
     s.activeUnit = null;
@@ -1260,7 +1375,8 @@ export class Game {
     this.checkpoint();
     if (s.over) return;
     if (!P.alive) { this.startTurn(this.nextAlive(p)); return; }
-    const need = C.HAND_SIZE - P.hand.length;
+    if (this.territoryWin(p)) return;
+    const need = Math.min(this.handSize() - P.hand.length, this.custom.draw || Infinity);
     if (need > 0) this.draw(p, need);
     s.phase = 'zone';
     this.emit({ t: 'phase', phase: 'zone', p });
@@ -1342,7 +1458,7 @@ export class Game {
     const P = this.s.players[p];
     if (this.unitsOf(p).length || this.structsOf(p).length) return true;
     if (P.survival.length) return true; // an Event keeps this player active
-    if (!P.established && P.turnsCompleted < C.OPENING_PROTECTION_TURNS) return true; // opening protection
+    if (!P.established && P.turnsCompleted < this.openingTurns()) return true; // opening protection
     return false;
   }
   checkpoint() {
@@ -1411,10 +1527,16 @@ export class Game {
   }
   placements() {
     const s = this.s;
+    // Players still in at the end (a Territory victory or the round limit) rank by the Lanes
+    // they hold, then the BP they have on the battlefield.
+    const lanes = (p) => Object.values(s.lanes).filter((l) => l.zone && l.zone.owner === p).length;
+    const bp = (p) => this.unitsOf(p).reduce((t, u) => t + this.curBp(u), 0) + this.structsOf(p).reduce((t, st) => t + this.curBp(st), 0);
     const ranked = [...s.players].sort((a, b) => {
       const aw = s.result.winners.includes(a.idx) ? 1 : 0, bw = s.result.winners.includes(b.idx) ? 1 : 0;
       if (aw !== bw) return bw - aw;
-      return (b.elimTurn || 1e9) - (a.elimTurn || 1e9);
+      if ((b.elimTurn || 1e9) !== (a.elimTurn || 1e9)) return (b.elimTurn || 1e9) - (a.elimTurn || 1e9);
+      if (!a.alive || !b.alive) return 0;
+      return lanes(b.idx) - lanes(a.idx) || bp(b.idx) - bp(a.idx);
     });
     ranked.forEach((P, i) => { P.place = i + 1; });
   }

@@ -13,6 +13,7 @@ import { cardEl, inspectCard } from '../cardView.js';
 import { portraitIcon } from '../art.js';
 import * as archive from '../archive.js';
 import * as net from '../net.js';
+import { ruleLines } from '../../../shared/variants.js';
 
 const MODES = { quick: 'Quick Play', competitive: 'Competitive', custom: 'Custom Game', practice: 'Practice' };
 const ORD = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
@@ -110,6 +111,7 @@ function draw(ctx, root, got, hist) {
     el('div.grow',
       el('h1.' + (o.cls || 'gold-text'), { style: { margin: 0 } }, o.label),
       el('div.small.muted', [MODES[R.mode] || R.mode, C.FORMATS[R.format] ? C.FORMATS[R.format].name : R.format, R.rounds ? `${R.rounds} rounds` : null, R.duration ? fmtDuration(R.duration) : null, when ? `${fmtDateTime(when)} (${timeAgo(when)})` : null].filter(Boolean).join(' · ')),
+      R.custom ? el('details.small', { style: { marginTop: '4px' } }, el('summary', '⚙ Custom rules'), el('ul.rule-lines', ruleLines(R.custom.rules, R.custom.restrict, R.format).map((l) => el('li', l)))) : null,
       replay),
     el('div.row', { style: { alignSelf: 'flex-start' } },
       el('button.btn.ghost', { 'aria-pressed': saved, 'data-tip': 'Bookmarked matches keep their report and replay beyond the usual limits.', onclick: toggleSave }, saved ? '★ Bookmarked' : '☆ Bookmark'),

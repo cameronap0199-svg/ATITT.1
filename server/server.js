@@ -30,6 +30,7 @@ import { makeRng, randomSeed } from '../shared/rng.js';
 import { summarizeMatch } from '../shared/progression.js';
 import { recordGame, sealRecording, Replay, replayView, replayEvents, replayInfo } from '../shared/replay.js';
 import * as C from '../shared/constants.js';
+import { cleanLobbyRules, lobbyLines, isStandard, presetOf } from '../shared/variants.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CFG = {
@@ -124,7 +125,7 @@ function newClient() {
   return c;
 }
 function send(c, m) { if (c && c.ws && c.ws.readyState === 1) { try { c.ws.send(JSON.stringify(m)); } catch { /* closing */ } } }
-function error(c, re, msg) { send(c, { t: 'error', re, msg }); }
+function error(c, re, msg, code = null) { send(c, code ? { t: 'error', re, msg, code } : { t: 'error', re, msg }); }
 function allow(bucket, max, windowMs) {
   const now = Date.now();
   if (now - bucket.t > windowMs) { bucket.t = now; bucket.n = 0; }
@@ -198,7 +199,7 @@ function onClose(ws) {
   c.last = Date.now();
   leaveQueue(c, 'You disconnected.');
   if (c.found) foundFail(c.found, [c.id], 'A player disconnected.');
-  if (c.lobby) leaveLobby(c, 'left');
+  if (c.lobby) awayFromLobby(c);
   for (const M of matches.values()) {
     const i = M.seats.findIndex((S) => S.kind === 'human' && S.cid === c.id);
     if (i >= 0 && !M.over) dropped(M, i);
@@ -376,7 +377,13 @@ const HANDLERS = {
   'lobby.list'(c) {
     const list = [...lobbies.values()].filter((L) => L.visibility === 'public' || (L.visibility === 'friends' && friendOfHost(L, c))).map((L) => {
       const host = clients.get(L.host);
-      return { code: L.code, name: L.name, format: L.format, host: host ? host.profile.name : '?', filled: L.slots.filter((s) => s.kind !== 'open').length, capacity: L.slots.length, rules: L.rules.timers === 'standard' ? 'standard' : 'modified', password: false };
+      const std = isStandard(L.rules.custom, L.rules.restrict);
+      const p = presetOf(L.rules.custom, L.rules.restrict);
+      return {
+        code: L.code, name: L.name, format: L.format, host: host ? host.profile.name : '?', filled: L.slots.filter((s) => s.kind !== 'open').length, capacity: L.slots.length,
+        rules: std && L.rules.timers === 'standard' && L.rules.first === 'random' ? 'standard' : 'modified', preset: std ? null : p ? p.name : null, lines: lobbyLines(L.rules, L.format),
+        password: !!L.password, friends: friendOfHost(L, c), visibility: L.visibility, teams: L.teams,
+      };
     });
     send(c, { t: 'lobbies', list });
   },
@@ -394,9 +401,9 @@ const HANDLERS = {
     const L = {
       code: lobbyCode(), name: str(m.name, 32) || `${c.profile.name}'s game`, format: m.format,
       visibility: ['invite', 'friends', 'public'].includes(m.visibility) ? m.visibility : 'invite',
-      rules: { first: m.rules && m.rules.first === 'host' ? 'host' : 'random', timers: m.rules && ['standard', 'relaxed', 'off'].includes(m.rules.timers) ? m.rules.timers : 'standard' },
-      host: c.id, invited: new Set(), created: Date.now(),
-      slots: kinds.map((s, i) => (i === hostSeat ? { kind: 'human', id: c.id, ready: false } : s && s.kind === 'ai' ? aiSlot(rand, used, s.skill, s.persona) : { kind: 'open' })),
+      password: str(m.password, 24) || '', teams: m.teams === 'random' ? 'random' : 'manual',
+      rules: cleanLobbyRules(m.rules), host: c.id, invited: new Set(), members: new Set([c.id]), created: Date.now(),
+      slots: kinds.map((s, i) => (i === hostSeat ? humanSlot(c) : s && s.kind === 'ai' ? aiSlot(rand, used, s.skill, s.persona) : { kind: 'open' })),
     };
     lobbies.set(L.code, L);
     c.lobby = L.code;
@@ -405,25 +412,95 @@ const HANDLERS = {
   'lobby.join'(c, m) {
     const L = typeof m.code === 'string' ? lobbies.get(m.code.trim().toUpperCase()) : null;
     if (!L) return error(c, m.t, 'No lobby with that code is open.');
-    if (L.slots.some((s) => s.kind === 'human' && s.id === c.id)) { c.lobby = L.code; send(c, { t: 'lobby', lobby: publicLobby(L) }); return; }
+    if (rejoin(c, L)) return;
     const host = clients.get(L.host);
     if (host && c.code && host.blocked.has(c.code)) return error(c, m.t, 'You cannot join this lobby.');
     if (L.visibility === 'friends' && !friendOfHost(L, c)) return error(c, m.t, 'This lobby is for the host’s friends.');
-    const i = L.slots.findIndex((s) => s.kind === 'open');
-    if (i < 0) return error(c, m.t, 'The lobby is full.');
+    // Invited friends never need the password.
+    if (L.password && !(c.code && L.invited.has(c.code))) {
+      if (!allow(c.pwRate || (c.pwRate = { t: 0, n: 0 }), 6, 60000)) return error(c, m.t, 'Too many attempts. Wait a minute, then try again.');
+      if (typeof m.password !== 'string' || !m.password) return error(c, m.t, 'This lobby needs a password.', 'password');
+      if (!samePassword(m.password, L.password)) return error(c, m.t, 'That password is not right.', 'password');
+    }
+    takeSeat(c, L, m.t);
+  },
+  // Back to a lobby after its match (GDD 6.4 rematch): the lobby reopens under its code with
+  // its settings and computer opponents; the first participant back hosts it.
+  'lobby.rematch'(c, m) {
+    const code = typeof m.code === 'string' ? m.code.trim().toUpperCase() : '';
+    const R = rematches.get(code);
+    const L = lobbies.get(code);
+    if (L) {
+      if (rejoin(c, L)) return;
+      if (!(R && R.members.has(c.id)) && !L.members.has(c.id)) return error(c, m.t, 'Join this lobby with its code instead.');
+      return takeSeat(c, L, m.t);
+    }
+    if (!R || !R.members.has(c.id) || R.until < Date.now()) return error(c, m.t, 'That lobby has closed. Create a new game to play again.');
     if (c.lobby) leaveLobby(c, 'left');
     leaveQueue(c);
-    L.slots[i] = { kind: 'human', id: c.id, ready: false };
-    c.lobby = L.code;
-    broadcastLobby(L);
+    const rand = makeRng(randomSeed());
+    const N = {
+      ...R.cfg, code, host: c.id, invited: new Set(R.invited), members: new Set(R.members), created: Date.now(),
+      slots: R.cfg.slots.map((s) => (s.kind === 'ai' ? aiSlot(rand, new Set(), s.skill, s.persona, s) : { kind: 'open', was: s.was || null })),
+    };
+    lobbies.set(code, N);
+    rematches.delete(code);
+    takeSeat(c, N, m.t);
   },
   'lobby.leave'(c) { if (c.lobby) leaveLobby(c, 'left'); },
+  'lobby.update'(c, m) {
+    const L = hostedLobby(c, m.t);
+    if (!L) return;
+    let material = false;
+    if (typeof m.name === 'string') L.name = str(m.name, 32) || L.name;
+    if (['invite', 'friends', 'public'].includes(m.visibility)) L.visibility = m.visibility;
+    if (typeof m.password === 'string') L.password = str(m.password, 24) || '';
+    if ((m.teams === 'random' || m.teams === 'manual') && m.teams !== L.teams) { L.teams = m.teams; material = true; }
+    if (m.rules && typeof m.rules === 'object') {
+      const next = cleanLobbyRules(m.rules);
+      if (JSON.stringify(next) !== JSON.stringify(L.rules)) { L.rules = next; material = true; }
+    }
+    if (typeof m.format === 'string' && m.format !== L.format) {
+      const fmt = C.FORMATS[m.format];
+      if (!fmt) return error(c, m.t, 'Unknown format.');
+      const humans = L.slots.filter((s) => s.kind === 'human');
+      if (humans.length > fmt.players) return error(c, m.t, `${fmt.name} has ${fmt.players} seats and ${humans.length} players are here.`);
+      const slots = [...humans];
+      for (const s of L.slots) if (s.kind === 'ai' && slots.length < fmt.players) slots.push(s);
+      while (slots.length < fmt.players) slots.push({ kind: 'open' });
+      L.slots = slots;
+      L.format = m.format;
+      material = true;
+    }
+    if (material) unready(L, null, 'The host changed the format, teams or rules. Check them, then ready again.');
+    broadcastLobby(L);
+  },
   'lobby.slot'(c, m) {
     const L = hostedLobby(c, m.t);
     if (!L) return;
     const s = L.slots[m.i];
     if (!s || s.kind === 'human') return error(c, m.t, 'That seat is taken by a player.');
     L.slots[m.i] = m.kind === 'ai' ? aiSlot(makeRng(randomSeed()), new Set(L.slots.map((x) => x.name)), m.skill, m.persona) : { kind: 'open' };
+    broadcastLobby(L);
+  },
+  // Team assignment: the host swaps two seats; players who move must ready again.
+  'lobby.move'(c, m) {
+    const L = hostedLobby(c, m.t);
+    if (!L) return;
+    const i = m.i, j = m.j;
+    if (!Number.isInteger(i) || !Number.isInteger(j) || i === j || !L.slots[i] || !L.slots[j]) return error(c, m.t, 'Those seats cannot be swapped.');
+    [L.slots[i], L.slots[j]] = [L.slots[j], L.slots[i]];
+    unready(L, [L.slots[i], L.slots[j]], 'The host moved you to another seat. Ready again when you are set.');
+    broadcastLobby(L);
+  },
+  'lobby.host'(c, m) {
+    const L = hostedLobby(c, m.t);
+    if (!L) return;
+    const s = L.slots[m.i];
+    if (!s || s.kind !== 'human' || s.id === c.id || s.away) return error(c, m.t, 'Choose a player who is here.');
+    L.host = s.id;
+    const o = clients.get(s.id);
+    notice(L, `${o ? o.profile.name : 'A player'} is now the host.`);
     broadcastLobby(L);
   },
   'lobby.kick'(c, m) {
@@ -433,6 +510,7 @@ const HANDLERS = {
     if (!s || s.kind !== 'human' || s.id === c.id) return;
     const o = clients.get(s.id);
     L.slots[m.i] = { kind: 'open' };
+    L.members.delete(s.id);
     if (o) { o.lobby = null; send(o, { t: 'lobby.closed', reason: 'The host removed you from the lobby.' }); }
     broadcastLobby(L);
   },
@@ -441,7 +519,7 @@ const HANDLERS = {
     const s = L && L.slots.find((x) => x.kind === 'human' && x.id === c.id);
     if (!s) return error(c, m.t, 'You are not in a lobby.');
     if (m.ready) {
-      const deck = deckFrom(m.deck);
+      const deck = deckFrom(m.deck, L.rules.restrict);
       if (!deck.ok) return error(c, m.t, deck.msg);
       s.deck = deck.list;
       s.deckName = str(m.deckName, 40) || 'Deck';
@@ -554,9 +632,9 @@ function relay(M, from, msg, teamOnly) {
 // Decks: legality is checked here (60-120 cards, at most three copies). Ownership lives on
 // each player's device, so the client checks it before readying or queueing.
 // ---------------------------------------------------------------------------
-function deckFrom(list) {
+function deckFrom(list, restrict = null) {
   if (!Array.isArray(list) || list.length > C.DECK_MAX || list.some((x) => typeof x !== 'string')) return { ok: false, msg: 'That deck could not be read.' };
-  const v = validateDeck(listToDeck(list));
+  const v = validateDeck(listToDeck(list), null, restrict);
   return v.ok ? { ok: true, list: [...list] } : { ok: false, msg: v.errors[0] || 'That deck is not legal.' };
 }
 
@@ -655,10 +733,11 @@ const lobbies = new Map();
 function lobbyCode() {
   for (;;) { const c = Array.from({ length: 5 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[crypto.randomInt(32)]).join(''); if (!lobbies.has(c)) return c; }
 }
-function aiSlot(rand, used, skill, persona) {
-  const p = makeProfile(rand, used);
+function aiSlot(rand, used, skill, persona, keep = null) {
+  const p = keep && keep.name ? { name: keep.name, portrait: keep.avatar } : makeProfile(rand, used);
   return { kind: 'ai', name: p.name, avatar: p.portrait, skill: Number.isFinite(+skill) ? Math.max(0, Math.min(1, +skill)) : 0.5, persona: PERSONALITIES.includes(persona) ? persona : PERSONALITIES[Math.floor(rand() * PERSONALITIES.length)] };
 }
+const humanSlot = (c) => ({ kind: 'human', id: c.id, ready: false, since: Date.now() });
 function friendOfHost(L, c) { const h = clients.get(L.host); return !!(c.code && (L.invited.has(c.code) || (h && h.watch.has(c.code) && !h.blocked.has(c.code)))); }
 function hostedLobby(c, re) {
   const L = c.lobby ? lobbies.get(c.lobby) : null;
@@ -666,12 +745,46 @@ function hostedLobby(c, re) {
   if (L.host !== c.id) { error(c, re, 'Only the host can do that.'); return null; }
   return L;
 }
-const canStart = (L) => L.slots.every((s) => s.kind === 'ai' || (s.kind === 'human' && s.ready && s.deck));
+function samePassword(a, b) {
+  const h = (x) => crypto.createHash('sha256').update(String(x)).digest();
+  return crypto.timingSafeEqual(h(a), h(b));
+}
+// A player already seated (back after a dropped connection) is simply shown the lobby again.
+function rejoin(c, L) {
+  const s = L.slots.find((x) => x.kind === 'human' && x.id === c.id);
+  if (!s) return false;
+  c.lobby = L.code;
+  if (s.away) { s.away = null; clearTimeout(s.awayTimer); }
+  broadcastLobby(L);
+  return true;
+}
+function takeSeat(c, L, re) {
+  // A returning participant takes their old seat when it is free.
+  let i = L.slots.findIndex((s) => s.kind === 'open' && s.was === c.id);
+  if (i < 0) i = L.slots.findIndex((s) => s.kind === 'open');
+  if (i < 0) return error(c, re, 'The lobby is full.');
+  if (c.lobby && c.lobby !== L.code) leaveLobby(c, 'left');
+  leaveQueue(c);
+  L.slots[i] = humanSlot(c);
+  L.members.add(c.id);
+  c.lobby = L.code;
+  broadcastLobby(L);
+}
+// Readiness is cleared by material changes: everyone (seats = null) or the seats given.
+function unready(L, seats, text) {
+  for (const s of seats || L.slots) {
+    if (!s || s.kind !== 'human' || !s.ready) continue;
+    s.ready = false;
+    if (s.id !== L.host) send(clients.get(s.id), { t: 'lobby.notice', text, kind: 'warn' });
+  }
+}
+function notice(L, text) { for (const s of L.slots) if (s.kind === 'human') send(clients.get(s.id), { t: 'lobby.notice', text }); }
+const canStart = (L) => L.slots.every((s) => s.kind === 'ai' || (s.kind === 'human' && s.ready && s.deck && !s.away));
 function publicLobby(L) {
   return {
-    code: L.code, name: L.name, format: L.format, visibility: L.visibility, rules: L.rules, host: L.host, canStart: canStart(L),
+    code: L.code, name: L.name, format: L.format, visibility: L.visibility, rules: L.rules, teams: L.teams, password: !!L.password, host: L.host, canStart: canStart(L),
     slots: L.slots.map((s) => {
-      if (s.kind === 'human') { const o = clients.get(s.id); return { kind: 'human', id: s.id, ready: !!s.ready, name: o ? o.profile.name : 'Player', avatar: o ? o.profile.avatar : null, title: o ? o.profile.title : null, frame: o ? o.profile.frame : null, code: o ? o.code : null }; }
+      if (s.kind === 'human') { const o = clients.get(s.id); return { kind: 'human', id: s.id, ready: !!s.ready, away: !!s.away, name: o ? o.profile.name : 'Player', avatar: o ? o.profile.avatar : null, title: o ? o.profile.title : null, frame: o ? o.profile.frame : null, code: o ? o.code : null }; }
       if (s.kind === 'ai') return { kind: 'ai', name: s.name, avatar: s.avatar, skill: s.skill, persona: s.persona };
       return { kind: 'open' };
     }),
@@ -681,30 +794,67 @@ function broadcastLobby(L) {
   const msg = { t: 'lobby', lobby: publicLobby(L) };
   for (const s of L.slots) if (s.kind === 'human') send(clients.get(s.id), msg);
 }
+// Host departure (GDD 6.4): the player who has waited longest, and is here, hosts next.
+function passHost(L, why) {
+  const next = L.slots.filter((s) => s.kind === 'human' && s.id !== L.host).sort((a, b) => !!a.away - !!b.away || a.since - b.since)[0];
+  if (!next) return false;
+  L.host = next.id;
+  const o = clients.get(next.id);
+  notice(L, `${why} ${o ? o.profile.name : 'Another player'} is now the host.`);
+  return true;
+}
 function leaveLobby(c, why) {
   const L = lobbies.get(c.lobby);
   c.lobby = null;
   if (!L) return;
-  if (L.host === c.id) {
-    lobbies.delete(L.code);
-    for (const s of L.slots) if (s.kind === 'human' && s.id !== c.id) { const o = clients.get(s.id); if (o) { o.lobby = null; send(o, { t: 'lobby.closed', reason: why === 'left' ? 'The host closed the lobby.' : 'The lobby closed.' }); } }
-    return;
-  }
   const i = L.slots.findIndex((s) => s.kind === 'human' && s.id === c.id);
-  if (i >= 0) L.slots[i] = { kind: 'open' };
+  if (i >= 0) { clearTimeout(L.slots[i].awayTimer); L.slots[i] = { kind: 'open', was: c.id }; }
+  if (!L.slots.some((s) => s.kind === 'human')) { lobbies.delete(L.code); return; }
+  if (L.host === c.id) passHost(L, why === 'disconnected' ? `${c.profile.name} lost their connection.` : `${c.profile.name} left.`);
   broadcastLobby(L);
+}
+// A dropped connection keeps the seat for a while; the host role passes on at once.
+const LOBBY_GRACE = 60 * 1000;
+function awayFromLobby(c) {
+  const L = lobbies.get(c.lobby);
+  const s = L && L.slots.find((x) => x.kind === 'human' && x.id === c.id);
+  if (!s) { c.lobby = null; return; }
+  s.away = Date.now();
+  s.ready = false;
+  if (L.host === c.id) passHost(L, `${c.profile.name} lost their connection.`);
+  clearTimeout(s.awayTimer);
+  s.awayTimer = setTimeout(() => { if (s.away && !c.ws && c.lobby === L.code) leaveLobby(c, 'disconnected'); }, LOBBY_GRACE);
+  if (s.awayTimer.unref) s.awayTimer.unref();
+  broadcastLobby(L);
+}
+// Lobbies whose match is under way, kept so their players can return to them afterwards.
+const rematches = new Map();
+const REMATCH_KEEP = 30 * 60 * 1000;
+function shuffled(list, rand) {
+  const a = [...list];
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
 }
 function startLobby(L) {
   lobbies.delete(L.code);
   const rand = makeRng(randomSeed());
-  const seats = L.slots.map((s) => {
-    if (s.kind === 'ai') return aiSeat(rand, new Set(), s.skill, s.persona, s);
+  rematches.set(L.code, {
+    until: Date.now() + REMATCH_KEEP, members: new Set(L.slots.filter((s) => s.kind === 'human').map((s) => s.id)), invited: [...L.invited],
+    cfg: { name: L.name, format: L.format, visibility: L.visibility, password: L.password, teams: L.teams, rules: L.rules, slots: L.slots.map((s) => (s.kind === 'ai' ? { kind: 'ai', name: s.name, avatar: s.avatar, skill: s.skill, persona: s.persona } : { kind: 'open', was: s.kind === 'human' ? s.id : null })) },
+  });
+  // Random teams draw every seat (GDD 6.4); otherwise seats stay as the host arranged them.
+  const order = L.format === '2v2' && L.teams === 'random' ? shuffled(L.slots, rand) : L.slots;
+  const restrict = L.rules.restrict;
+  const seats = order.map((s) => {
+    if (s.kind === 'ai') return aiSeat(rand, new Set(), s.skill, s.persona, s, restrict);
     const c = clients.get(s.id);
     c.lobby = null;
     return humanSeat(c, s.deck, s.deckName, null);
   });
-  const hostSeat = L.slots.findIndex((s) => s.kind === 'human' && s.id === L.host);
-  startMatch({ mode: 'custom', format: L.format, eligible: false, seats, rules: L.rules.first === 'host' && hostSeat >= 0 ? { firstSlot: hostSeat } : {}, timers: L.rules.timers, lobby: L.code });
+  const hostSeat = order.findIndex((s) => s.kind === 'human' && s.id === L.host);
+  const rules = L.rules.first === 'host' && hostSeat >= 0 ? { firstSlot: hostSeat } : {};
+  if (!isStandard(L.rules.custom, restrict)) { rules.custom = L.rules.custom; rules.restrict = restrict; }
+  startMatch({ mode: 'custom', format: L.format, eligible: false, seats, rules, timers: L.rules.timers, lobby: L.code });
 }
 
 // ---------------------------------------------------------------------------
@@ -715,11 +865,11 @@ const TIMER_SCALE = { standard: 1, relaxed: 2, off: 0 };
 function humanSeat(c, deck, deckName, rating) {
   return { kind: 'human', cid: c.id, acct: c.accountId || null, name: c.profile.name, avatar: c.profile.avatar, title: c.profile.title, banner: c.profile.banner, frame: c.profile.frame, card: c.profile.card || null, privacy: { ...c.privacy }, code: c.code, deck, deckName, rating };
 }
-function aiSeat(rand, used, skill, persona, preset = null) {
+function aiSeat(rand, used, skill, persona, preset = null, restrict = null) {
   const p = preset || aiSlot(rand, used, skill, persona);
   const seed = Math.floor(rand() * 2 ** 31);
   const cfg = { skill: p.skill, persona: p.persona, seed };
-  return { kind: 'ai', name: p.name, avatar: p.avatar, title: 'Computer-controlled', ai: cfg, deck: deckToList(buildDeck(makeRng(seed), { personality: p.persona, skill: p.skill })), deckName: `${p.persona} deck`, rating: 1000 + Math.round((p.skill - 0.35) * 600) };
+  return { kind: 'ai', name: p.name, avatar: p.avatar, title: 'Computer-controlled', ai: cfg, deck: deckToList(buildDeck(makeRng(seed), { personality: p.persona, skill: p.skill, restrict })), deckName: `${p.persona} deck`, rating: 1000 + Math.round((p.skill - 0.35) * 600) };
 }
 function startMatch({ mode, format, eligible, seats, rules, timers, lobby = null }) {
   const id = 'm-' + rid(8);
@@ -955,7 +1105,8 @@ function sweep() {
     tokens.delete(c.token);
     if (c.code && byCode.get(c.code) === c.id) byCode.delete(c.code);
   }
-  for (const L of [...lobbies.values()]) if (!clients.get(L.host) || !clients.get(L.host).ws) lobbies.delete(L.code);
+  for (const L of [...lobbies.values()]) if (!L.slots.some((s) => s.kind === 'human' && clients.get(s.id))) lobbies.delete(L.code);
+  for (const [code, R] of [...rematches]) if (R.until < now) rematches.delete(code);
 }
 
 export function startServer({ port = CFG.port, host = CFG.host } = {}) {
