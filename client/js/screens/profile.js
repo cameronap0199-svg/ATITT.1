@@ -1,7 +1,7 @@
 // Player Profile (GDD 02): Overview, Customize, Statistics, History and Awards.
 // Statistics report what the authoritative match summaries recorded; Customize only
 // changes cosmetics; nothing here affects gameplay.
-import { el, emoji, fmt, pct, fmtDuration, tabs, timeAgo, toast, modal, promptBox, confirmBox, copyText, closeAllModals } from '../ui.js';
+import { el, emoji, fmt, pct, fmtDuration, tabs, timeAgo, toast, modal, promptBox, confirmBox, copyText, closeAllModals, fmtDate, fmtDateTime } from '../ui.js';
 import * as router from '../router.js';
 import * as archive from '../archive.js';
 import * as net from '../net.js';
@@ -61,7 +61,7 @@ function playerCard(A, ctx, preview = null) {
       el('div.gold-text', titleName(eq.title)),
       el('div.row.small', { style: { marginTop: '4px' } }, emblem(L.level), el('span', `Level ${L.level}`),
         el('div.bar', { style: { width: '170px' } }, el('i', { style: { width: Math.round((L.into / L.need) * 100) + '%' } })), el('span.tiny', `${L.into}/${L.need} XP`)),
-      el('div.tiny', { style: { opacity: 0.8 } }, `Member since ${new Date(A.created).toLocaleDateString()} · Friend code ${A.friendCode}`)),
+      el('div.tiny', { style: { opacity: 0.8 } }, `Member since ${fmtDate(A.created)}`, ' · ', `Friend code ${A.friendCode}`)),
     el('div.col', { style: { gap: '6px', alignItems: 'flex-end' } },
       rk ? el('span.pill.gold', { style: { fontSize: '14px', padding: '4px 12px' } }, `🏆 ${rk.rank} ${rk.div}`.trim()) : el('span.pill', 'Unranked'),
       el('span.tiny', `${C.FORMATS[f].name} · rating ${fmt(R ? R.r : 1000)}`)));
@@ -414,7 +414,7 @@ function awardTile(a, A, ctx, meter, compact = false) {
       el('div.tiny.muted', secret ? 'Keep playing to discover this one.' : PG.awardDesc(a, Math.min(S.tier, a.tiers.length - 1))),
       !secret && !maxed && S.counts && S.tier < S.open ? [el('div.bar', el('i', { style: { width: I.ratio * 100 + '%' } })), el('div.tiny.muted', `${fmt(Math.min(I.v, I.next))} / ${fmt(I.next)}`)] : null,
       !S.tier && STATE_TEXT[S.state] ? el('div.tiny.warn-text', STATE_TEXT[S.state]) : null,
-      S.tier ? el('div.tiny.good', `Earned ${new Date(S.st.at[S.st.at.length - 1]).toLocaleDateString()}${maxed && a.tiers.length > 1 ? ' · all tiers complete' : ''}`) : null,
+      S.tier ? el('div.tiny.good', `Earned ${fmtDate(S.st.at[S.st.at.length - 1])}${maxed && a.tiers.length > 1 ? ' · all tiers complete' : ''}`) : null,
       !compact && !secret ? el('div.tiny', 'Next reward: ', rewardLine(a, Math.min(S.tier + 1, a.tiers.length))) : null,
       !compact ? el('div.row', { style: { gap: '4px', marginTop: '3px' } },
         !maxed && !secret && S.counts ? el('button.btn.tiny' + (tracked ? '.gold' : '.ghost'), { onclick: stop(() => toggleTrack(a)) }, tracked ? '🎯 Tracking' : 'Track') : null,
@@ -438,13 +438,13 @@ async function awardDetails(a, ctx) {
       el('div.small', PG.awardDesc(a, i)),
       !got && open ? [el('div.bar', el('i', { style: { width: Math.min(100, (I.v / n) * 100) + '%' } })), el('div.tiny.muted', `Progress: ${fmt(Math.min(I.v, n))} / ${fmt(n)}`)] : null,
       el('div.tiny', 'Reward: ', rewardLine(a, t)),
-      got ? el('div.tiny.good', `Earned ${new Date(at).toLocaleString()}`, h ? el('button.btn.tiny.ghost', { style: { marginLeft: '6px' }, onclick: () => { closeAllModals(); ctx.go('report', { id: h.id, at: h.at }); } }, '📜 The match that earned it') : null) : null);
+      got ? el('div.tiny.good', `Earned ${fmtDateTime(at)}`, h ? el('button.btn.tiny.ghost', { style: { marginLeft: '6px' }, onclick: () => { closeAllModals(); ctx.go('report', { id: h.id, at: h.at }); } }, '📜 The match that earned it') : null) : null);
   }));
   const tracked = A.tracked.includes(a.id), shown = (A.equipped.showcase || []).includes(a.id);
   const v = await modal({ title: `${CAT_ICON[a.cat] || '🏅'} ${a.name}`, cls: 'wide', body: el('div.col',
     el('div.row.small.muted', el('span.pill', `${CAT_ICON[a.cat] || ''} ${a.cat}`), a.hidden ? el('span.pill.tear', 'Secret Award') : null, el('span', `${S.tier} of ${a.tiers.length} ${a.tiers.length === 1 ? 'tier' : 'tiers'} earned`)),
     a.note ? el('p.small.muted', a.note) : null,
-    ev ? el('p.small', `✨ ${ev.name}: ${new Date(ev.from).toLocaleDateString()} – ${new Date(ev.to).toLocaleDateString()}${S.state === 'expired' ? ' (ended)' : S.state === 'upcoming' ? ' (upcoming)' : ''}. Missing an event never blocks completion.`) : a.event ? el('p.small', '✨ Earned during a future event. Missing one never blocks completion.') : null,
+    ev ? el('p.small', `✨ ${ev.name}: ${fmtDate(ev.from)} – ${fmtDate(ev.to)}${S.state === 'expired' ? ' (ended)' : S.state === 'upcoming' ? ' (upcoming)' : ''}. Missing an event never blocks completion.`) : a.event ? el('p.small', '✨ Earned during a future event. Missing one never blocks completion.') : null,
     S.state === 'unavailable' ? el('p.small.warn-text', STATE_TEXT.unavailable + ' It does not count against your completion until it can be earned.') : null,
     tiers),
   actions: [

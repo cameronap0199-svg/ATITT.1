@@ -1,0 +1,155 @@
+// Client modules that run without a browser: the translation layer and the Spanish
+// dictionary (GDD 4.2), the strong-language filter (GDD 4.9) and key bindings (GDD 4.5).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+// The settings store expects a browser; give it storage and an empty page.
+const mem = new Map();
+globalThis.localStorage = { getItem: (k) => (mem.has(k) ? mem.get(k) : null), setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
+globalThis.window = { addEventListener() {}, removeEventListener() {} };
+globalThis.document = { body: null, hidden: false, documentElement: { style: { setProperty() {} }, dataset: {} }, addEventListener() {}, removeEventListener() {} };
+
+const I = await import('../client/js/i18n.js');
+const ES = (await import('../client/js/i18n/es.js')).default;
+const store = await import('../client/js/store.js');
+store.loadAll();
+const P = await import('../client/js/profanity.js');
+const K = await import('../client/js/keys.js');
+
+// ---- translation layer -------------------------------------------------------------------
+test('placeholders: {#n} takes numbers only, {~x} is itself translated, {x} is kept as written', () => {
+  I.install({
+    exact: { Settings: 'Ajustes', Back: 'Atrás', Lanes: 'Carriles' },
+    patterns: [['{#n} cards', '{n} cartas'], ['Choose {~x}', 'Elige {x}'], ['Hello {name}', 'Hola {name}']],
+  }, 'es');
+  assert.equal(I.t('280 cards'), '280 cartas');
+  assert.equal(I.t('Some cards'), 'Some cards', 'a word is not a number');
+  assert.equal(I.t('Choose Lanes'), 'Elige Carriles');
+  assert.equal(I.t('Hello Lanes'), 'Hola Lanes');
+});
+
+test('a leading icon and a trailing colon are kept around the translated words', () => {
+  I.install({ exact: { Settings: 'Ajustes', Capture: 'Captura' }, patterns: [] }, 'es');
+  assert.equal(I.t('⚙️ Settings'), '⚙️ Ajustes');
+  assert.equal(I.t('Capture:'), 'Captura:');
+  assert.equal(I.t('42'), '42', 'text without letters is left alone');
+  // An emoji is set aside before any rule is tried, so a broad rule cannot take the whole line.
+  I.install({ exact: {}, patterns: [['{#n} new finds: {~l}', '{n} hallazgos: {l}'], ['{a} and {#n} more', '{a} y {n} más']] }, 'es');
+  assert.equal(I.t('📖 7 new finds: Moss and 4 more'), '📖 7 hallazgos: Moss y 4 más');
+});
+
+test('a plain placeholder stops at a " · " separator, which the last rule splits', () => {
+  I.install({ exact: {}, patterns: [['Member since {d}', 'Miembro desde {d}'], ['Friend code {c}', 'Código de amigo {c}'], ['{~a} · {~b}', '{a} · {b}']] }, 'es');
+  assert.equal(I.t('Member since 1/2/2026 · Friend code KW-1'), 'Miembro desde 1/2/2026 · Código de amigo KW-1');
+});
+
+test('text marked to stay in English is never rewritten by a pattern', () => {
+  I.install({ exact: {}, patterns: [['Play {name}', 'Jugar {name}']] }, 'es');
+  assert.equal(I.t('Play Dead'), 'Jugar Dead');
+  I.keepEnglish(['Play Dead']);
+  assert.equal(I.t('Play Dead'), 'Play Dead');
+});
+
+test('HTML is translated whole when it can be, otherwise between its tags', () => {
+  I.install({ exact: { Settings: 'Ajustes', Back: 'Atrás', '<b>Rules</b> first': '<b>Reglas</b> primero' }, patterns: [] }, 'es');
+  assert.equal(I.tHtml('<b>Rules</b> first'), '<b>Reglas</b> primero');
+  assert.equal(I.tHtml('<b>Settings</b><br>Back'), '<b>Ajustes</b><br>Atrás');
+});
+
+test('English needs no dictionary and changes nothing', async () => {
+  assert.equal(await I.setLanguage('en'), 'en');
+  assert.equal(I.t('Settings'), 'Settings');
+  assert.equal(I.lang(), 'en');
+});
+
+// ---- the Spanish dictionary ----------------------------------------------------------------
+// The keys of `exact` as written in the file, so a key written twice (which JavaScript would
+// silently collapse) is caught.
+function writtenKeys() {
+  const src = readFileSync(new URL('../client/js/i18n/es.js', import.meta.url), 'utf8');
+  const start = src.indexOf('const exact = {'), end = src.indexOf('const patterns = [');
+  const body = src.slice(start + 'const exact = {'.length, end);
+  const strs = [];
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === '/' && body[i + 1] === '/') { i = body.indexOf('\n', i); if (i < 0) break; continue; }
+    if (ch !== "'" && ch !== '"') continue;
+    let s = '';
+    for (i++; i < body.length && body[i] !== ch; i++) { if (body[i] === '\\') { i++; s += body[i] === 'u' ? (i += 4, String.fromCharCode(parseInt(body.slice(i - 3, i + 1), 16))) : body[i]; } else s += body[i]; }
+    strs.push(s);
+  }
+  return strs.filter((_, i) => i % 2 === 0);
+}
+
+test('Spanish: every key is written once and every entry has a translation', () => {
+  const keys = writtenKeys();
+  const seen = new Set(), twice = [];
+  for (const k of keys) { if (seen.has(k)) twice.push(k); seen.add(k); }
+  assert.deepEqual(twice, []);
+  assert.equal(keys.length, Object.keys(ES.exact).length);
+  for (const [k, v] of Object.entries(ES.exact)) assert.ok(typeof v === 'string' && v.trim(), `no translation for “${k}”`);
+  assert.ok(keys.length > 1500, 'the menus, the match and the Awards are covered');
+});
+
+test('Spanish: patterns keep their placeholders, and none is hidden behind an earlier one', () => {
+  const pats = ES.patterns.map(I.compile);
+  const names = (s) => [...s.matchAll(/\{[~#]?(\w+)\}/g)].map((m) => m[1]).sort();
+  for (const p of pats) assert.deepEqual(names(p.out), names(p.src), `placeholders differ in “${p.src}”`);
+  // A sample line for each pattern must be taken by that pattern (or one that says the same).
+  const sample = (src) => src.replace(/\{#\w+\}/g, '7').replace(/\{~?\w+\}/g, 'Zq');
+  const hidden = [];
+  pats.forEach((p, i) => {
+    const s = sample(p.src);
+    const first = pats.findIndex((q) => q.re.test(s));
+    if (first !== i && pats[first].out !== p.out) hidden.push(`${p.src}  ←  ${pats[first].src}`);
+  });
+  assert.deepEqual(hidden, []);
+  assert.equal(ES.patterns.at(-1)[0], '{~a} · {~b}', 'the separator rule comes last');
+});
+
+test('Spanish: sample lines from the menus, the match and the Awards', () => {
+  I.install(ES, 'es');
+  const cases = {
+    'Settings': 'Ajustes', 'End turn': 'Terminar turno', 'Your turn': 'Tu turno',
+    'Round 2 · Turn 3': 'Ronda 2 · Turno 3', '280 cards': '280 cartas', '1 card': '1 carta',
+    'Member since 10/12/2026': 'Miembro desde 10/12/2026', '1 changed': '1 cambiado', '3 changed': '3 cambiados',
+    'Own every Feathered Identity': 'Ten todas las Identidades Feathered',
+  };
+  for (const [en, es] of Object.entries(cases)) assert.equal(I.t(en), es);
+});
+
+// ---- strong-language filter ----------------------------------------------------------------
+test('the strong-language filter masks whole words, disguised or not, in English and Spanish', () => {
+  assert.equal(P.mask('what the fuck'), 'what the f•••');
+  assert.equal(P.mask('sh1t happens'), 's••• happens');
+  assert.equal(P.mask('¡Mierda!'), '¡M•••••!');
+  assert.equal(P.mask('Scunthorpe and Essex are places'), 'Scunthorpe and Essex are places');
+  assert.equal(P.mask('A classic pass'), 'A classic pass');
+  store.setSetting('social', 'profanityFilter', true);
+  assert.equal(P.clean('oh shit'), 'oh s•••');
+  store.setSetting('social', 'profanityFilter', false);
+  assert.equal(P.clean('oh shit'), 'oh shit');
+});
+
+// ---- key bindings -----------------------------------------------------------------------------
+test('key bindings: conflicts are found within a context, never across match and replay', () => {
+  store.setSetting('controls', 'keys', {});
+  assert.equal(K.keyFor('endTurn'), 'e');
+  assert.equal(K.conflict('endTurn', 'l').id, 'log');
+  assert.equal(K.conflict('endTurn', 'e'), null, 'its own key');
+  assert.equal(K.conflict('replayToggle', 'e'), null, 'replay keys mean nothing in a live match');
+  assert.equal(K.conflict('pass', ' '), null);
+  assert.equal(K.conflict('replayNext', ' ').id, 'replayToggle');
+  for (const k of ['escape', 'tab', 'f5']) assert.ok(K.RESERVED.has(k));
+});
+
+test('key bindings: a rebound key takes over, and an alternate key steps aside for it', () => {
+  store.setSetting('controls', 'keys', { endTurn: 'w' });
+  assert.equal(K.keyFor('endTurn'), 'w');
+  assert.deepEqual(K.keysFor('panUp'), ['arrowup'], 'W now ends the turn');
+  assert.ok(K.matches({ key: 'W' }, 'endTurn'));
+  assert.ok(!K.matches({ key: 'w', ctrlKey: true }, 'endTurn'), 'combinations belong to the browser');
+  store.setSetting('controls', 'keys', {});
+  assert.deepEqual(K.keysFor('panUp'), ['arrowup', 'w']);
+});

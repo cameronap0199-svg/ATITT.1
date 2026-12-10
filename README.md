@@ -35,6 +35,8 @@ Then open http://localhost:8000.
 
 Progress is saved in the browser (local storage). To move it to another browser, use Settings → Account & Social → Export account, then Import account.
 
+The first launch plays a short opening; click or press any key to skip it. Settings → General decides whether it plays again, and which language the game uses.
+
 ## What's in the game
 
 ### Matches
@@ -149,12 +151,34 @@ With the game server running and connected (Settings → Account & Social):
 
 ### Settings
 
-There are eight groups: General, Gameplay, Interface, Graphics, Audio, Controls, Accessibility, and Account & Social.
+Settings has eight groups. Changes apply and save at once, and a gold dot marks anything changed from the default. There is a search box, and you can reset one group or all of them. In a match, the match menu opens the same settings.
 
-- **Audio:** eight volume channels.
-- **Accessibility:** reduced motion, reduced flashing, high contrast, patterns as well as colours, and a speed setting for spoken Radio.
+- **General:**
+  - Language: English or Español. Automatic follows the browser.
+  - The first screen after the title, and whether the opening cinematic plays (every launch, the first launch only, or never).
+  - A summary at startup of the rewards, quests and messages waiting.
+  - Confirm before leaving a match, sound while the game is in the background, and a frame limit for the background.
+  - Which notifications appear, and Do Not Disturb during matches.
+- **Gameplay:** passing response windows automatically, end-of-turn warnings, how much is confirmed, highlight and tutorial help, the computer's speed, damage previews and response timers.
+- **Interface:** text and interface scale, card preview size and delay, tooltips, how much ability text shows, the minimap, coordinates and the first-visit notes.
+- **Graphics:** quality presets, render scale, frame rate, shadows, effects, particles and camera shake. Display changes go back after ten seconds unless you keep them.
+- **Audio:** a master volume and eight channels (music, audiobooks, podcast, effects, interface, ambience, announcer, emotes), lowering music under speech, and the Radio during matches.
+- **Controls:** every match key can be rebound. Choosing a key that is already in use offers to swap the two. Also edge panning, zoom direction and speed, and mouse, keyboard or both.
+- **Accessibility:**
+  - Reduced motion, reduced flashing and high contrast.
+  - Patterns as well as colours, and colour-vision modes.
+  - The speed of spoken Radio and captions for it.
+  - Written captions for the sounds that matter (your turn, decisions, results).
+- **Account & Social:**
+  - The game server connection.
+  - Who may send you friend requests, invitations and messages.
+  - Who sees your Player Card and your statistics. The server enforces these choices.
+  - The strong-language filter, and which match chat, pings and emotes you receive.
+  - Exporting and importing your account.
 
-Settings has a search box, and you can reset one group or all of them.
+#### Languages
+
+The menus, the match and the Awards' requirements can be shown in Spanish (Español). Card names and rules text, Award and unlockable names, the rules reference, lessons, first-visit notes and the Radio stay in English for now. The translation layer is `client/js/i18n.js` and the Spanish text is `client/js/i18n/es.js`. To add a language, copy `es.js`, translate it and list it in `LANGS` in `i18n.js`.
 
 ## Controls
 
@@ -206,6 +230,8 @@ npm start
 | `AI_DELAY_MS` | 650 | Pause between computer actions, so people can follow them |
 | `REPLAY_HOURS` | 24 | Hours a finished match's replay is kept; bookmarking it extends that to 7 days |
 | `REPLAY_MAX` | 300 | The most replays held at once; the oldest go first |
+| `NEWCOMER_SECONDS` | 12 | Seconds Quick Play keeps new players among themselves before matching them with anyone |
+| `ANNOUNCEMENT` | unset | A short message (up to 280 characters) shown to every player who connects |
 | `QUIET` | unset | Set it to silence the server log |
 
 `npm run dev` restarts the server whenever its files change. `GET /health` reports how many players are online and how many matches, lobbies and queued players there are.
@@ -218,16 +244,17 @@ The server only serves `index.html`, `favicon.svg`, `client/`, `shared/` and `do
 npm test
 ```
 
-This runs 55 tests:
+This runs 93 tests:
 - the rules engine
 - cards
 - the nine lessons, each played through step by step, and the scenario builder
 - computer opponents
 - packs
-- progression
-- the server, over real WebSockets
+- progression and Awards
+- the server, over real WebSockets, including the privacy choices it enforces
+- the translation layer and the Spanish dictionary, the strong-language filter and key bindings
 
-The engine tests take about a minute.
+The whole run takes under a minute.
 
 ```bash
 npm run sim -- 20 1v1 0.8 0.3
@@ -258,6 +285,14 @@ client/
     keys.js             key bindings: semantic actions and the player's own choices
     markdown.js rulesRef.js  the rules reference (renders docs/RULES.md in the game)
     help.js             first-visit notes, the ? button and the returning-player refresher
+    i18n.js i18n/       the translation layer and the Spanish dictionary
+    notify.js alerts.js notifications and where they come from
+    captions.js         captions for spoken Radio and for the sounds that matter
+    cinematic.js        the opening title presentation
+    palette.js          team and highlight colours for each colour-vision setting
+    preview.js          enlarged card previews on hover
+    profanity.js        the strong-language filter
+    archive.js          the match archive on this device: reports, timelines and replays
     router.js shell.js  screens, top bar, navigation guards
     store.js            account and settings (local storage)
     ui.js cardView.js   interface helpers, card rendering and inspection

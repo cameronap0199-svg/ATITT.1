@@ -2,6 +2,7 @@
 // object, the camera viewport, recent significant combat and team pings, all from the
 // player's own authorised view. Selecting a location moves the camera and nothing else.
 import * as C from '../../../shared/constants.js';
+import { t as tx } from '../i18n.js';
 
 const MARK_MS = 6000;
 
@@ -14,7 +15,7 @@ export class Minimap {
     this.cv = document.createElement('canvas');
     this.cv.className = 'minimap';
     this.cv.setAttribute('role', 'img');
-    this.cv.setAttribute('aria-label', 'Minimap. Select a location to move the camera there.');
+    this.cv.setAttribute('aria-label', tx('Minimap. Select a location to move the camera there.'));
     this.g = this.cv.getContext('2d');
     this.layout();
     let down = false;

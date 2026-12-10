@@ -3,7 +3,7 @@
 // except display changes, which revert unless confirmed. The same page opens over a match
 // (openSettingsOverlay), where options that cannot change mid-match are disabled with the
 // reason. Only options that work in this build are listed; voice chat arrives with parties.
-import { el, toast, confirmBox, promptBox, download, alertBox, modal, copyText, fmt, timeAgo } from '../ui.js';
+import { el, toast, confirmBox, promptBox, download, alertBox, modal, copyText, fmt, timeAgo, fmtDate, fmtDateTime } from '../ui.js';
 import * as store from '../store.js';
 import * as net from '../net.js';
 import * as S from '../social.js';
@@ -12,7 +12,7 @@ import { renderTopbar, applyGuide } from '../shell.js';
 import { sfx, outputSupported, listOutputs } from '../sfx.js';
 import * as K from '../keys.js';
 import { resetTips } from '../help.js';
-import { LANGS, resolve, setLanguage } from '../i18n.js';
+import { LANGS, resolve, setLanguage, t as tx } from '../i18n.js';
 import { KINDS } from '../notify.js';
 import { CURRENCY } from '../../../shared/progression.js';
 import { GAME_TITLE, SET, RULES_VERSION } from '../../../shared/constants.js';
@@ -194,7 +194,7 @@ export async function confirmDisplay(apply, revert) {
   let left = 10;
   const note = el('p', { style: { margin: '4px 0 0' } }, `Keep these display settings? They revert in ${left} seconds.`);
   const p = modal({ title: 'Display settings', body: note, actions: [{ label: 'Revert', value: false, cls: 'ghost' }, { label: 'Keep', value: true, cls: 'gold' }] });
-  const timer = setInterval(() => { left--; note.textContent = `Keep these display settings? They revert in ${left} seconds.`; if (left <= 0) p.api.close(false); }, 1000);
+  const timer = setInterval(() => { left--; note.textContent = tx(`Keep these display settings? They revert in ${left} seconds.`); if (left <= 0) p.api.close(false); }, 1000);
   const keep = await p;
   clearInterval(timer);
   if (!keep) { await revert(); toast('Display settings restored'); }
@@ -287,7 +287,7 @@ function row(g, r, refresh, mod, inMatch) {
   else if (r.type === 'select') input = el('select.field', { 'aria-label': r.label, disabled: dis, onchange: async (e) => { await commit(r.num ? +e.target.value : e.target.value); refresh(); } }, optList(r).map(([val, l]) => el('option', { value: val, selected: String(v) === String(val) }, l)));
   else if (r.type === 'range') {
     const out = el('span.small', { style: { minWidth: '48px', textAlign: 'right' } }, r.fmt(v));
-    input = el('div.row.nowrap', { style: { gap: '8px' } }, el('input', { type: 'range', disabled: dis, style: { width: '200px' }, min: r.min, max: r.max, step: r.step, value: v, 'aria-label': r.label, 'aria-valuetext': r.fmt(v), oninput: (e) => { out.textContent = r.fmt(+e.target.value); store.setSetting(groupOf(g, r), r.k, +e.target.value); }, onchange: async (e) => { if (r.test) sfx(r.test); if (r.after) await r.after(+e.target.value); refresh(); } }), out);
+    input = el('div.row.nowrap', { style: { gap: '8px' } }, el('input', { type: 'range', disabled: dis, style: { width: '200px' }, min: r.min, max: r.max, step: r.step, value: v, 'aria-label': r.label, 'aria-valuetext': r.fmt(v), oninput: (e) => { out.textContent = tx(String(r.fmt(+e.target.value))); store.setSetting(groupOf(g, r), r.k, +e.target.value); }, onchange: async (e) => { if (r.test) sfx(r.test); if (r.after) await r.after(+e.target.value); refresh(); } }), out);
   }
   return el('div.set-row' + (dis ? '.off' : ''),
     el('div.grow', { style: { minWidth: '200px' } }, el('div', mod ? el('span', { style: { color: 'var(--gold)' }, 'data-tip': 'Changed from the default' }, '● ') : null, r.label), r.desc ? el('div.tiny.muted', r.desc) : null, why ? el('div.tiny.warn-text', why) : null, r.preview ? r.preview() : null),
@@ -350,9 +350,9 @@ function keyEditor(refresh, only) {
         e.preventDefault(); e.stopPropagation();
         const k = K.normKey(e);
         if (k === 'escape') { res(null); return; }
-        if (e.ctrlKey || e.metaKey || e.altKey) { msg.textContent = 'Combinations with Ctrl, Alt or ⌘ belong to the browser and the Radio. Choose a single key.'; return; }
+        if (e.ctrlKey || e.metaKey || e.altKey) { msg.textContent = tx('Combinations with Ctrl, Alt or ⌘ belong to the browser and the Radio. Choose a single key.'); return; }
         if (k === 'backspace' || k === 'delete') { res(''); return; }
-        if (K.RESERVED.has(k)) { msg.textContent = `${K.keyName(k)} is reserved for the browser or for navigation. Choose another key.`; return; }
+        if (K.RESERVED.has(k)) { msg.textContent = tx(`${K.keyName(k)} is reserved for the browser or for navigation. Choose another key.`); return; }
         res(k);
       };
       addEventListener('keydown', onKey, { capture: true });
@@ -440,7 +440,7 @@ function social(refresh, inMatch) {
         inMatch ? null : st === 'online' ? el('button.btn', { onclick: () => { net.disconnect(); refresh(); } }, 'Disconnect') : el('button.btn.gold', { disabled: st === 'connecting', onclick: connect }, st === 'connecting' ? 'Connecting…' : 'Connect'),
         el('span.pill' + (st === 'online' ? '.good' : ''), st === 'online' ? [`● Online · ${net.serverName()}`, ping] : st === 'connecting' ? 'Connecting…' : 'Offline'))),
     el('div', el('div.small', { style: { fontWeight: 700 } }, 'Account'),
-      el('div.tiny.muted', `${A.name} · ${A.id} · created ${new Date(A.created).toLocaleDateString()} · friend code ${A.friendCode}. Your account is stored in this browser.`),
+      el('div.tiny.muted', `${A.name} · ${A.id} · created ${fmtDate(A.created)} · friend code ${A.friendCode}. Your account is stored in this browser.`),
       el('div.row', { style: { marginTop: '6px' } },
         el('button.btn.small', { onclick: async () => { const n = await promptBox('Choose a display name (2–20 characters).', { title: 'Change name', value: A.name, max: 20 }); if (n == null) return; if (store.rename(n)) { renderTopbar(); toast('Name changed'); refresh(); } else toast('Names need 2–20 characters', 'bad'); } }, '✎ Change name'),
         el('button.btn.small', { onclick: () => purchaseHistory() }, '🧾 Purchase history'),
@@ -466,7 +466,7 @@ function priceText(price) {
 function purchaseHistory() {
   const list = store.acct().purchases || [];
   alertBox(el('div', list.length
-    ? el('table.list-table', el('tr', el('th', 'When'), el('th', 'Item'), el('th', 'Price')), list.slice(0, 200).map((p) => el('tr', { style: { cursor: 'default' } }, el('td.tiny', new Date(p.at).toLocaleString()), el('td.small', p.what), el('td.small', priceText(p.price)))))
+    ? el('table.list-table', el('tr', el('th', 'When'), el('th', 'Item'), el('th', 'Price')), list.slice(0, 200).map((p) => el('tr', { style: { cursor: 'default' } }, el('td.tiny', fmtDateTime(p.at)), el('td.small', p.what), el('td.small', priceText(p.price)))))
     : el('p.muted', 'Nothing bought yet.'),
   el('p.tiny.muted', 'Purchases use in-game currency only. Redeemed codes and rewards appear in the Mailbox.')), { title: '🧾 Purchase history', ok: 'Close' });
 }

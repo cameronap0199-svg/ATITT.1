@@ -1,6 +1,7 @@
 // Persistent chrome: top bar (five destinations + utilities, currencies, Mailbox badge,
 // queue indicator), animated menu background, and onboarding highlights (GDD 01, A.1.1, 19.1).
 import { el, emoji, clear, fmt, $ } from './ui.js';
+import { tHtml } from './i18n.js';
 import * as store from './store.js';
 import * as router from './router.js';
 import { CURRENCY, playerLevel } from '../../shared/progression.js';
@@ -81,7 +82,7 @@ export function applyGuide() {
     if (!t || tipNode) return;
     t.classList.add('guide-glow');
     const r = t.getBoundingClientRect();
-    tipNode = el('div.guide-tip', { html: text });
+    tipNode = el('div.guide-tip', { html: tHtml(text) });
     if (st !== 'welcome') tipNode.appendChild(el('div.row', el('button.btn.tiny.ghost', { onclick: skipIntro }, 'Skip Introduction')));
     document.body.appendChild(tipNode);
     const w = tipNode.offsetWidth;

@@ -143,7 +143,7 @@ function compare(d, v) {
   const all = new Set([...Object.keys(d.cards), ...Object.keys(v.cards)]);
   const rows = [];
   for (const id of all) { const a = v.cards[id] || 0, b = d.cards[id] || 0; if (a !== b) rows.push({ id, a, b }); }
-  modal({ title: 'Revision comparison', body: rows.length ? el('table.list-table', el('tr', el('th', 'Card'), el('th', 'Then'), el('th', 'Now'), el('th', 'Change')), rows.map((r) => el('tr', el('td', getCard(r.id).name), el('td', r.a), el('td', r.b), el('td', { className: r.b > r.a ? 'good' : 'bad' }, (r.b > r.a ? '+' : '') + (r.b - r.a))))) : el('p', 'No mechanical differences.') });
+  modal({ title: 'Revision comparison', body: rows.length ? el('table.list-table', el('tr', el('th', 'Card'), el('th', 'Then'), el('th', 'Now'), el('th', 'Difference')), rows.map((r) => el('tr', el('td', getCard(r.id).name), el('td', r.a), el('td', r.b), el('td', { className: r.b > r.a ? 'good' : 'bad' }, (r.b > r.a ? '+' : '') + (r.b - r.a))))) : el('p', 'No mechanical differences.') });
 }
 
 function deckStats(d) {

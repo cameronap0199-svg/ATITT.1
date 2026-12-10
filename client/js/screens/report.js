@@ -3,7 +3,7 @@
 // participant played (opposing decks are never shown). Timeline: the highlights and the
 // complete round-by-round log, with the replay where one is kept. A match whose full
 // report has expired falls back to the summary kept in History.
-import { el, emoji, fmt, fmtDuration, tabs, toast, clear, append, timeAgo } from '../ui.js';
+import { el, emoji, fmt, fmtDuration, tabs, toast, clear, append, timeAgo, fmtDateTime } from '../ui.js';
 import * as store from '../store.js';
 import * as C from '../../../shared/constants.js';
 import { HIGHLIGHTS } from '../../../shared/engine.js';
@@ -109,7 +109,7 @@ function draw(ctx, root, got, hist) {
     el('div.rep-icon', o.icon),
     el('div.grow',
       el('h1.' + (o.cls || 'gold-text'), { style: { margin: 0 } }, o.label),
-      el('div.small.muted', [MODES[R.mode] || R.mode, C.FORMATS[R.format] ? C.FORMATS[R.format].name : R.format, R.rounds ? `${R.rounds} rounds` : null, R.duration ? fmtDuration(R.duration) : null, when ? `${new Date(when).toLocaleString()} (${timeAgo(when)})` : null].filter(Boolean).join(' · ')),
+      el('div.small.muted', [MODES[R.mode] || R.mode, C.FORMATS[R.format] ? C.FORMATS[R.format].name : R.format, R.rounds ? `${R.rounds} rounds` : null, R.duration ? fmtDuration(R.duration) : null, when ? `${fmtDateTime(when)} (${timeAgo(when)})` : null].filter(Boolean).join(' · ')),
       replay),
     el('div.row', { style: { alignSelf: 'flex-start' } },
       el('button.btn.ghost', { 'aria-pressed': saved, 'data-tip': 'Bookmarked matches keep their report and replay beyond the usual limits.', onclick: toggleSave }, saved ? '★ Bookmarked' : '☆ Bookmark'),

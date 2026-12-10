@@ -49,9 +49,9 @@ body.in-battle #toast-root { top: auto; bottom: 236px; }
 .b-side .statrow, .b-side .stats { justify-content: flex-start; }
 
 /* ---------- left edge: coach, utility drawer, minimap + tabs (GDD 17.13 / 17.18) ---------- */
-.b-left { position: absolute; left: 8px; top: var(--hud-top, 92px); bottom: 228px; width: min(380px, 62vw); display: flex; flex-direction: column; gap: 8px; pointer-events: none; z-index: 8; }
-.b-left > * { pointer-events: auto; }
-.b-left > .b-coach { position: static; flex: none; max-height: 45%; overflow: auto; }
+.battle .b-left { position: absolute; left: 8px; top: var(--hud-top, 92px); bottom: 228px; width: min(380px, 62vw); display: flex; flex-direction: column; gap: 8px; pointer-events: none; z-index: 8; }
+.battle .b-left > * { pointer-events: auto; }
+.battle .b-left > .b-coach { position: static; flex: none; max-height: 45%; overflow: auto; }
 .b-util { flex: 0 1 auto; min-height: 140px; display: flex; flex-direction: column; border-radius: 14px; background: rgba(8, 15, 11, .95); border: 1px solid var(--edge); box-shadow: var(--shadow); font-size: 12.5px; overflow: hidden; }
 .b-util[hidden] { display: none; }
 .b-util-head { padding: 8px 10px 6px 12px; border-bottom: 1px solid rgba(255,255,255,.06); }
@@ -217,7 +217,7 @@ body.card-dragging, body.card-dragging * { cursor: grabbing !important; }
   .b-top { flex-direction: column; align-items: stretch; }
   .b-center { margin: 0; }
   .b-phases .ph { padding: 3px 5px; font-size: 10.5px; }
-  .b-left { bottom: 186px; width: min(340px, 70vw); }
+  .battle .b-left { bottom: 186px; width: min(340px, 70vw); }
   .b-side { max-height: calc(100% - var(--hud-top, 170px) - 246px); }
   body.in-battle #toast-root { bottom: 192px; }
   .b-bottom { height: 180px; }
@@ -241,7 +241,7 @@ body.card-dragging, body.card-dragging * { cursor: grabbing !important; }
 .b-coach.help-note { border-color: var(--gold); background: linear-gradient(180deg, rgba(40, 36, 22, .96), rgba(20, 26, 20, .96)); }
 .b-coach .help-points { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; }
 body.in-battle:has(#overlay-root .modal-back) #toast-root { top: 14px; bottom: auto; }
-.b-left > .b-coach.help-note { max-height: 70%; }
+.battle .b-left > .b-coach.help-note { max-height: 70%; }
 
 /* Replays (GDD 2.4): the controls take the place of the action buttons; the hand of the
    chosen perspective (if any) sits above them. */

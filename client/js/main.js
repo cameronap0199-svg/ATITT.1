@@ -29,7 +29,8 @@ import results from './screens/results.js';
 import report from './screens/report.js';
 import rules from './screens/rules.js';
 import * as help from './help.js';
-import { setLanguage } from './i18n.js';
+import { setLanguage, keepEnglish } from './i18n.js';
+import { allCards, cardText } from '../../shared/cards/index.js';
 import { initCaptions } from './captions.js';
 import { initPreview } from './preview.js';
 import { releaseHeld } from './notify.js';
@@ -40,6 +41,8 @@ const SCREENS = { title, home, play, lobby, decks, builder, shop, codex, radio: 
 
 async function boot() {
   store.loadAll();
+  // Card names, rules text, flavour and lore stay in English in every language for now.
+  keepEnglish(allCards().flatMap((c) => [c.name, c.flavor, ...cardText(c).flatMap((l) => [l.text, l.head, l.name]), ...Object.values(c.lore || {})]));
   // The chosen language loads before the first screen draws (GDD 4.2).
   try { await setLanguage(store.settings().general.lang); } catch (e) { console.warn('Language unavailable', e); }
   let away = help.noteVisit(); // days since the last visit, if long enough for a refresher

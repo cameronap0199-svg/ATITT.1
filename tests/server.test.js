@@ -292,6 +292,47 @@ test('in-match chat, team pings and emotes are relayed by the rules; Player Card
   for (const p of [a, b, c, outsider]) p.close();
 });
 
+test('privacy: messages and invitations follow each player\'s choice; Player Cards show only what is shared', async () => {
+  const card = { level: 20, featured: 'KF-002', faction: 'Feathered', showcase: [], rating: { '1v1': 1200 } };
+  const a = await player('Asker', 'KW-700001');
+  const q = await player('Quiet', 'KW-700002', 'acct-quiet', { card, privacy: { dms: 'nobody', invites: 'favorites', card: 'friends', stats: 'private', requests: 'everyone' } });
+  const s = await player('Stranger', 'KW-700003');
+  a.send({ t: 'friends.watch', codes: ['KW-700002'], blocked: [] });
+  q.send({ t: 'friends.watch', codes: ['KW-700001'], blocked: [] });
+  await a.wait('presence.list'); await q.wait('presence.list');
+  // Messages: nobody, then favourites only.
+  a.send({ t: 'dm', to: 'KW-700002', text: 'hello?' });
+  assert.match((await a.wait((m) => m.t === 'error' && m.re === 'dm')).msg, /not accepting messages/);
+  // Invitations: favourites only, and the asker is not one yet.
+  a.send({ t: 'lobby.create', name: 'Private', format: '2v2', visibility: 'invite', rules: {}, slots: [{ kind: 'me' }, { kind: 'open' }, { kind: 'open' }, { kind: 'ai', skill: 0.3 }] });
+  const L = (await a.wait('lobby')).lobby;
+  a.send({ t: 'invite', to: 'KW-700002', lobby: L.code, format: '2v2' });
+  assert.match((await a.wait((m) => m.t === 'error' && m.re === 'invite')).msg, /not accepting invitations/);
+  q.send({ t: 'friends.watch', codes: ['KW-700001'], blocked: [], favs: ['KW-700001'] }); await q.wait('presence.list');
+  q.send({ t: 'profile', name: 'Quiet', avatar: 'p-acorn', card, privacy: { dms: 'favorites', invites: 'favorites', card: 'friends', stats: 'private', requests: 'everyone' } });
+  a.send({ t: 'invite', to: 'KW-700002', lobby: L.code, format: '2v2' });
+  assert.equal((await q.wait('invite')).lobby, L.code);
+  a.send({ t: 'dm', to: 'KW-700002', text: 'now?' });
+  await a.wait('dm.ok');
+  assert.equal((await q.wait('dm')).text, 'now?');
+  // In the match, a friend sees the card without ratings; a stranger sees none of it.
+  q.send({ t: 'lobby.join', code: L.code }); await q.wait('lobby');
+  s.send({ t: 'lobby.join', code: L.code }); await s.wait('lobby');
+  for (const p of [a, q, s]) p.send({ t: 'lobby.ready', ready: true, deck: DECK, deckName: 'Starter' });
+  await a.wait((m) => m.t === 'lobby' && m.lobby.canStart);
+  a.send({ t: 'lobby.start' });
+  const [sa, sq, ss] = await Promise.all([a.wait('match.start'), q.wait('match.start'), s.wait('match.start')]);
+  const id = sa.matchId, qs = sq.seat;
+  for (const p of [a, q, s]) p.send({ t: 'match.resume', matchId: id });
+  const [va, vq, vs] = await Promise.all([a.wait('match.state'), q.wait('match.state'), s.wait('match.state')]);
+  assert.deepEqual(vq.view.players[qs].card.rating, { '1v1': 1200 }, 'a player always sees their own card');
+  assert.deepEqual(va.view.players[qs].card, { ...card, rating: {} }, 'a friend: the card, but stats are private');
+  assert.deepEqual(vs.view.players[qs].card, { level: null, featured: null, faction: null, showcase: [], rating: {} }, 'a stranger: nothing');
+  assert.equal(ss.seat !== qs, true);
+  a.send({ t: 'act', matchId: id, cmd: { t: 'surrender', id: 's1' } });
+  for (const p of [a, q, s]) p.close();
+});
+
 test('competitive matches allow team chat only and no emotes', async () => {
   const a = await player('Duelist', 'KW-700001');
   const b = await player('Opponent', 'KW-700002');

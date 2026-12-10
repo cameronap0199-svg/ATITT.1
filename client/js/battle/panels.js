@@ -2,7 +2,7 @@
 // match log, chat, Activity (quests and Awards), the rules reference and the condensed
 // Player Card. Each panel reads the player's own authorised view. Nothing here acts on
 // the match: selecting from a panel only selects, and never commits an action.
-import { el, fmt, toast, confirmBox, clear, append, timeAgo, raw } from '../ui.js';
+import { el, fmt, toast, confirmBox, clear, append, timeAgo, raw, fmtTime } from '../ui.js';
 import { clean } from '../profanity.js';
 import * as store from '../store.js';
 import * as C from '../../../shared/constants.js';
@@ -14,6 +14,7 @@ import * as social from '../social.js';
 import * as net from '../net.js';
 import * as K from '../keys.js';
 import { loadRules, loadedRules, searchRules, CONTEXT, QUICK } from '../rulesRef.js';
+import { t as tx } from '../i18n.js';
 
 export const TABS = [
   { id: 'roster', icon: '🧍', label: 'Roster', key: 'roster' },
@@ -268,18 +269,19 @@ export function makeChat(B) {
     const can = !!st.channel;
     append(clear(chan), chans.length > 1 ? chans.map((c) => el('button.chip' + (st.channel === c ? '.on' : ''), { onclick: () => { st.channel = c; update(); input.focus(); } }, c === 'team' ? '👥 Team' : '🌐 All')) : []);
     input.disabled = !can; sendBtn.disabled = !can;
-    input.placeholder = can ? (st.channel === 'team' ? 'Message your team…' : 'Message everyone…') : 'Chat is not available in this match';
+    input.placeholder = tx(can ? (st.channel === 'team' ? 'Message your team…' : 'Message everyone…') : 'Chat is not available in this match');
     append(clear(quick), can ? QUICK_CHAT.map((t) => el('button.chip', { onclick: () => send(t) }, t)) : []);
     const S = store.settings().social;
-    note.textContent = B.spectator ? 'Spectators do not take part in the match chat.'
-      : B.host.local ? 'Computer-controlled players do not read chat. Online matches deliver messages to the other players; pings and emotes appear here.'
-        : `${B.setup.mode === 'competitive' ? 'Competitive matches allow team chat only. ' : ''}Messages are not stored. Mute a player from their Player Card (select their portrait).${S.matchChat !== 'all' ? ` Incoming chat: ${S.matchChat === 'team' ? 'team only' : 'off'} (Settings → Social).` : ''}`;
+    note.textContent = (B.spectator ? ['Spectators do not take part in the match chat.']
+      : B.host.local ? ['Computer-controlled players do not read chat. Online matches deliver messages to the other players; pings and emotes appear here.']
+        : [B.setup.mode === 'competitive' ? 'Competitive matches allow team chat only.' : '', 'Messages are not stored. Mute a player from their Player Card (select their portrait).',
+          S.matchChat !== 'all' ? `Incoming chat: ${S.matchChat === 'team' ? 'team only' : 'off'} (Settings → Social).` : '']).filter(Boolean).map((x) => tx(x)).join(' ');
     const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 30;
     const V = B.V;
     append(clear(list), B.chat.length ? B.chat.map((m) => {
-      if (m.system) return el('div.chat-line.sys', el('span.tiny.muted', new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' '), m.text);
+      if (m.system) return el('div.chat-line.sys', el('span.tiny.muted', fmtTime(m.at) + ' '), m.text);
       const P = V && V.s.players[m.from];
-      return el('div.chat-line' + (m.from === B.me ? '.me' : ''), el('span.tiny.muted', new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' '),
+      return el('div.chat-line' + (m.from === B.me ? '.me' : ''), el('span.tiny.muted', fmtTime(m.at) + ' '),
         m.channel === 'team' ? el('span.pill.small', 'Team') : null, ' ',
         el('b', { style: { color: B.view.colorOf(m.from) } }, P ? raw(P.name) : 'Player'), ': ', el('span', raw(m.from === B.me ? m.text : clean(m.text))));
     }) : [el('div.tiny.muted', { style: { padding: '6px 2px' } }, 'No messages yet.')]);

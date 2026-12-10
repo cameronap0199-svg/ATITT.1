@@ -34,6 +34,7 @@ import * as radio from '../radio/engine.js';
 import * as router from '../router.js';
 import { openSettingsOverlay } from '../screens/settings.js';
 import { hidePreview } from '../preview.js';
+import { t as tx } from '../i18n.js';
 
 const PHASE_ICON = { draw: '🂠', zone: '🗺️', build: '🏗️', summon: '✨', equip: '🛡️', combat: '⚔️', end: '⏹' };
 const REVEAL = new Set(['summon', 'zone', 'capture', 'build', 'attach', 'cardDeclare', 'consumeDeclare', 'trigger']);
@@ -674,7 +675,7 @@ class Battle {
         if (!mv && V.apLeft(u) > 0) bits.push(`move up to ${V.apLeft(u)} tiles (green)`);
         if (V.curMp(u) >= C.ATTACK_COST && !V.combatReady(u)) bits.push(`attack within ${V.stat(u, 'rp')} tiles for ${C.ATTACK_COST} MP (red rings)`);
         if (u.steps > 0) bits.push(`take ${u.steps} free step${u.steps > 1 ? 's' : ''} (blue)`);
-        line(el('b', V.cname(u)), ': ', bits.length ? bits.join(', ') + '.' : 'nothing more this turn.', this.attackNote ? el('span.small.muted', ' ' + this.attackNote) : null);
+        line(el('b', V.cname(u)), ': ', ...(bits.length ? [...bits.flatMap((b, i) => (i ? [', ', b] : [b])), '.'] : ['nothing more this turn.']), this.attackNote ? el('span.small.muted', ' ' + this.attackNote) : null);
         this.attackNote = null;
       }
     }
@@ -726,7 +727,7 @@ class Battle {
       if (this.drag && this.drag.iid === iid) node.classList.add('dragging');
       if (selected) node.classList.add('selected');
       if (disc) node.classList.add('discarding');
-      if (why && !discarding) { node.classList.add('unplayable'); node.dataset.tip = `<b>${d.name}</b><br>${why}`; }
+      if (why && !discarding) { node.classList.add('unplayable'); node.dataset.tip = `<b>${d.name}</b><br>${tx(why)}`; }
       const coach = this.tutor || this.lesson;
       if (coach && coach.glowType() === d.type && !why) node.classList.add('coach-glow');
       node.style.setProperty('--i', i);
@@ -1030,7 +1031,7 @@ class Battle {
     if (!this.util.tab) return;
     const t = TABS.find((x) => x.id === this.util.tab);
     const p = this.panel(this.util.tab);
-    if (full || this.drawerBody.firstChild !== p.el) { this.drawerTitle.textContent = `${t.icon} ${t.label}`; clear(this.drawerBody).appendChild(p.el); }
+    if (full || this.drawerBody.firstChild !== p.el) { this.drawerTitle.textContent = `${t.icon} ${tx(t.label)}`; clear(this.drawerBody).appendChild(p.el); }
     if (this.util.tab !== 'reference') p.update();
   }
   applyMinimap() {
@@ -1258,7 +1259,7 @@ class Battle {
     const where = (st) => (st.over ? 'Match over' : `Round ${st.round} · Turn ${st.turn}`);
     const pos = el('span.small.rp-pos', `${where({ ...info, over: H.step >= len && this.V && this.V.s.over })} · ${H.step}/${len}`);
     const scrub = el('input.rp-scrub', { type: 'range', min: 0, max: len, step: 1, value: H.step, 'aria-label': 'Replay position', 'aria-valuetext': where(info),
-      oninput: (e) => { pos.textContent = `${where(H.info(+e.target.value))} · ${e.target.value}/${len}`; },
+      oninput: (e) => { pos.textContent = tx(`${where(H.info(+e.target.value))} · ${e.target.value}/${len}`); },
       onchange: (e) => H.jump(+e.target.value) });
     const marks = el('div.rp-marks', { 'aria-hidden': 'true' }, H.marks.map((m) => el('button.rp-mark.hl-' + m.hl, { tabindex: -1, style: { left: `${len ? (m.step / len) * 100 : 0}%` }, 'data-tip': `<b>${HIGHLIGHTS[m.hl] || 'Highlight'}</b> · round ${m.round}<br>${esc(m.text)}`, onclick: () => H.moment(m.step) })));
     const jump = el('select.field.small.rp-jump', { 'aria-label': 'Jump to a highlight', onchange: (e) => { if (e.target.value !== '') H.moment(+e.target.value); } },

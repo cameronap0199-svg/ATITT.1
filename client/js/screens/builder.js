@@ -3,7 +3,7 @@
 // and revision tools are expandable panels. Drafts autosave and are recoverable; leaving
 // with unsaved changes asks first. Theorycrafting with unowned cards is allowed and is
 // clearly distinguished from legality.
-import { el, emoji, fmt, toast, modal, confirmBox, promptBox, pct, debounce, copyText } from '../ui.js';
+import { el, emoji, fmt, toast, modal, confirmBox, promptBox, pct, debounce, copyText, fmtDateTime } from '../ui.js';
 import * as store from '../store.js';
 import * as C from '../../../shared/constants.js';
 import * as PG from '../../../shared/progression.js';
@@ -12,6 +12,7 @@ import { deckSize, deckTypeCounts, deckFactions, deckHousing, validateDeck, open
 import { cardEl, inspectCard, miniLine } from '../cardView.js';
 import { readiness } from '../deckPicker.js';
 import { sfx } from '../sfx.js';
+import { t as tx } from '../i18n.js';
 
 const DRAFT_KEY = 'atitt.draft.v1';
 const TYPE_COLOR = { Identity: '#c98d5a', Zone: '#5fb38a', Structure: '#a08060', Equipment: '#7f8fa6', Consumable: '#b06fd1', Action: '#e07a5f', Event: '#4ea8de' };
@@ -43,7 +44,7 @@ export default {
       state.f = { q: '', types: [], rarities: [], faction: '', cls: '', own: 'all', sort: 'num', fav: false };
       if (draft && draft.cards && (draft.deckId || null) === (state.w.id || null) && JSON.stringify(draft.cards) !== JSON.stringify(state.w.cards) && Object.keys(draft.cards).length) {
         setTimeout(async () => {
-          if (await confirmBox(`Recover unsaved changes to “${draft.name}” from ${new Date(draft.at).toLocaleString()}?`, { yes: 'Recover', no: 'Discard draft', title: 'Unsaved draft found' })) {
+          if (await confirmBox(`Recover unsaved changes to “${draft.name}” from ${fmtDateTime(draft.at)}?`, { yes: 'Recover', no: 'Discard draft', title: 'Unsaved draft found' })) {
             state.w.cards = { ...draft.cards }; state.w.name = draft.name; drawAll();
           } else clearDraft();
         }, 50);
@@ -133,7 +134,7 @@ export default {
       shown = 0;
       tiles.clear();
       poolGrid.replaceChildren();
-      resultCount.textContent = `${filtered.length} cards`;
+      resultCount.textContent = tx(`${filtered.length} card${filtered.length === 1 ? '' : 's'}`);
       showMore();
     }
     function showMore() {
@@ -239,11 +240,11 @@ export default {
       const hand = el('div.hand-sim');
       const handNote = el('div.small.muted');
       const deal = () => {
-        if (size < C.HAND_SIZE) { handNote.textContent = 'Add at least seven cards to deal a sample opening.'; return; }
+        if (size < C.HAND_SIZE) { handNote.textContent = tx('Add at least seven cards to deal a sample opening.'); return; }
         const h = sampleOpening(cards);
         hand.replaceChildren(...h.map((id) => cardEl(id, { size: 'mini', onClick: () => inspectCard(id, { mode: 'owned' }) })));
         const z = h.some((id) => getCard(id).type === 'Zone'), s = h.some((id) => getCard(id).type === 'Structure'), i = h.some((id) => getCard(id).type === 'Identity');
-        handNote.textContent = z && s ? (i ? 'Establishes on turn one: Zone, Structure and an Identity to summon.' : 'Zone and Structure in hand: territory on turn one.') : !z ? 'No Zone: this hand cannot claim a Lane yet.' : 'No Structure: a Lane but nowhere to summon yet.';
+        handNote.textContent = tx(z && s ? (i ? 'Establishes on turn one: Zone, Structure and an Identity to summon.' : 'Zone and Structure in hand: territory on turn one.') : !z ? 'No Zone: this hand cannot claim a Lane yet.' : 'No Structure: a Lane but nowhere to summon yet.');
         sfx('flip');
       };
       const box = el('details.panel', { open: state.anaOpen !== false, ontoggle: (e) => { state.anaOpen = e.target.open; } },

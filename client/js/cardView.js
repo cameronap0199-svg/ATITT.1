@@ -3,7 +3,7 @@
 import * as C from '../../shared/constants.js';
 import { getCard, cardText, allCards } from '../../shared/cards/index.js';
 import { cardLevel, cardStamp, CARD_XP_TOTAL, bump } from '../../shared/progression.js';
-import { el, emoji, modal, fmt, esc, toast, raw } from './ui.js';
+import { el, emoji, modal, fmt, esc, toast, raw, fmtDate } from './ui.js';
 import { cardArt } from './art.js';
 import * as store from './store.js';
 import { sfx } from './sfx.js';
@@ -205,7 +205,7 @@ export function inspectCard(id, { mode = 'codex', list = null, extra = null, act
       const u = (A.stats.cards[id] || {});
       right.appendChild(el('div.mastery', el('div.row', el('b', `Mastery · Level ${L.level}`), stamp ? el('span.pill.gold', `🏵 Stamp ${stamp}`) : null, el('span.grow'), el('span.small.muted', `${fmt(xp)} / ${fmt(CARD_XP_TOTAL)} XP`)),
         el('div.bar', el('i', { style: { width: (L.max ? 100 : (L.into / L.need) * 100) + '%' } })),
-        el('div.small.muted', `Owned ×${own.n}${own.foil ? ` (${own.foil} foil)` : ''}${own.protect ? ` · ${own.protect} protected` : ''} · used in ${u.matches || 0} matches${u.wins ? `, ${u.wins} wins` : ''} · acquired ${new Date(own.acquired).toLocaleDateString()}`)));
+        el('div.small.muted', `Owned ×${own.n}${own.foil ? ` (${own.foil} foil)` : ''}${own.protect ? ` · ${own.protect} protected` : ''} · used in ${u.matches || 0} matches${u.wins ? `, ${u.wins} wins` : ''} · acquired ${fmtDate(own.acquired)}`)));
     }
     if (extra) right.appendChild(extra(c));
     const row = el('div.row.insp-actions');

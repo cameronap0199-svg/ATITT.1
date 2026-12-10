@@ -4,6 +4,7 @@
 import * as radio from './radio/engine.js';
 import * as store from './store.js';
 import { onCue } from './sfx.js';
+import { t as tx } from './i18n.js';
 
 const END = /[.!?…:;]["”’)]?$/;
 const CUES = { turn: 'Chime: your turn', alert: 'Alert', victory: 'Fanfare: victory', loss: 'Low tones: defeat', match: 'Chime: match found' };
@@ -57,7 +58,7 @@ function showCue(name, text) {
   n.className = 'sound-cue';
   n.dataset.label = label;
   n.dataset.at = Date.now();
-  n.textContent = `[${label}]`;
+  n.textContent = `[${tx(label)}]`;
   cues.appendChild(n);
   while (cues.children.length > 3) cues.firstChild.remove();
   setTimeout(() => n.remove(), 3200);

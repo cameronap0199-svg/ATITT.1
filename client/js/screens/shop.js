@@ -14,6 +14,7 @@ import { cardEl, inspectCard } from '../cardView.js';
 import { cardBack, bannerCss, portraitIcon } from '../art.js';
 import { sfx } from '../sfx.js';
 import * as radio from '../radio/engine.js';
+import { t as tx } from '../i18n.js';
 
 const priceEl = (p) => el('span.price', p.lesser ? [emoji(PG.CURRENCY.lesser.icon), fmt(p.lesser)] : null, p.primary ? [emoji(PG.CURRENCY.primary.icon), fmt(p.primary)] : null);
 const priceText = (p) => [p.lesser ? `${fmt(p.lesser)} ${PG.CURRENCY.lesser.name}` : null, p.primary ? `${fmt(p.primary)} ${PG.CURRENCY.primary.name}` : null].filter(Boolean).join(' + ');
@@ -147,10 +148,10 @@ async function openFlow(key, refresh) {
         if (shown.has(i)) return;
         shown.add(i);
         t.classList.add('open');
-        t.setAttribute('aria-label', `${d.name}, ${c.rarity} ${d.type}${c.isNew ? ', new' : ''}`);
+        t.setAttribute('aria-label', [d.name, tx(d.type), tx(c.rarity), c.isNew ? tx('New') : ''].filter(Boolean).join(', '));
         const tag = t.querySelector('.rv-tag'); if (tag) tag.hidden = false;
         sfx(order[c.rarity] >= 5 ? 'legend' : order[c.rarity] === 4 ? 'epic' : order[c.rarity] === 3 ? 'rare' : 'flip');
-        if (shown.size === pulls.length) doneBtn.textContent = 'Continue';
+        if (shown.size === pulls.length) doneBtn.textContent = tx('Continue');
       };
       t.addEventListener('click', (e) => { if (!shown.has(i)) { e.stopPropagation(); flip(); } });
       t.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } });

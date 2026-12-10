@@ -69,7 +69,7 @@ export function modal({ title, body, actions = [{ label: 'OK', value: true, cls:
       box.appendChild(t);
     }
     const bodyEl = el('div.modal-body');
-    if (typeof body === 'string') bodyEl.innerHTML = body; else if (body) append(bodyEl, body);
+    if (typeof body === 'string') bodyEl.innerHTML = tHtml(body); else if (body) append(bodyEl, body);
     box.appendChild(bodyEl);
     const back = el('div.modal-back', box);
     const close = (v) => {
@@ -208,7 +208,7 @@ export function floatText(x, y, text, cls = '') {
   n.className = (isNum ? 'float-num ' : 'float-text ') + parts.filter((p) => p !== 'num').join(' ');
   n.style.left = x + 'px';
   n.style.top = y + 'px';
-  n.textContent = text;
+  n.textContent = t(text);
   layer.appendChild(n);
   setTimeout(() => n.remove(), 2000);
   return n;
@@ -227,8 +227,12 @@ export function timeAgo(t) {
   if (d < 3600) return Math.floor(d / 60) + ' min ago';
   if (d < 86400) return Math.floor(d / 3600) + ' h ago';
   if (d < 86400 * 30) return Math.floor(d / 86400) + ' d ago';
-  return new Date(t).toLocaleDateString();
+  return fmtDate(t);
 }
+// Dates and times in the game's language (Settings → General → Language).
+export const fmtDate = (t) => new Date(t).toLocaleDateString(locale());
+export const fmtDateTime = (t) => new Date(t).toLocaleString(locale());
+export const fmtTime = (t) => new Date(t).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
 export function untilText(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));
   const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);

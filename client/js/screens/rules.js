@@ -7,6 +7,7 @@ import { loadRules, loadedRules, searchRules, QUICK } from '../rulesRef.js';
 import { GLOSSARY } from '../cardView.js';
 import * as C from '../../../shared/constants.js';
 import { LESSONS, lessonSetup, lessonDone } from '../battle/lessons.js';
+import { t as tx } from '../i18n.js';
 
 const lessonsFor = (n) => (n == null ? [] : LESSONS.filter((L) => L.topic === n));
 const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -66,7 +67,7 @@ export default {
         doc.replaceChildren(el('h2', 'The essentials'), quickSummary(), el('p.small.muted', state.failed ? 'The full rules document could not be loaded. The essentials above cover how to play.' : 'Loading the full rules…'));
         return;
       }
-      ver.textContent = `Rules version ${R.version || '?'} · ${R.matches ? 'matches this build' : `this build plays rules ${C.RULES_VERSION}`}`;
+      ver.textContent = tx(`Rules version ${R.version || '?'} · ${R.matches ? 'matches this build' : `this build plays rules ${C.RULES_VERSION}`}`);
       const q = state.q.trim();
       const found = searchRules(q);
       // (replaceChildren would print a null as text, so the lists are filtered)

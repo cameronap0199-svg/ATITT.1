@@ -1,6 +1,6 @@
 // Mailbox (GDD Appendix A.8 / 13.5): delivered rewards are claimed here; quests show
 // precise progress, rewards and reset timers, with one free daily replacement.
-import { el, emoji, fmt, tabs, toast, timeAgo, untilText, modal, confirmBox } from '../ui.js';
+import { el, emoji, fmt, tabs, toast, timeAgo, untilText, modal, confirmBox, fmtDateTime } from '../ui.js';
 import * as store from '../store.js';
 import * as PG from '../../../shared/progression.js';
 import { mediaById } from '../../../shared/radio.js';
@@ -53,7 +53,7 @@ function mailTab(A, state, refresh, go) {
   if (m) {
     const starter = m.rewards.some((r) => r.kind === 'starter');
     view.append(
-      el('div.row', el('span.emoji', { style: { fontSize: '30px' } }, FROM_ICON[m.from] || '✉️'), el('div', el('h2', m.subject), el('div.small.muted', `From ${m.from} · ${new Date(m.at).toLocaleString()}`))),
+      el('div.row', el('span.emoji', { style: { fontSize: '30px' } }, FROM_ICON[m.from] || '✉️'), el('div', el('h2', m.subject), el('div.small.muted', `From ${m.from} · ${fmtDateTime(m.at)}`))),
       el('p', { style: { lineHeight: 1.6 } }, m.body),
       m.rewards.length ? el('div', el('div.small.muted', 'Rewards'), el('div.reward-list', m.rewards.flatMap(rewardChips))) : null,
       el('div.row',
