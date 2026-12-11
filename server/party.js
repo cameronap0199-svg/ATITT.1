@@ -190,11 +190,14 @@ export function installParties(X) {
       const text = str(typeof m.text === 'string' ? m.text.replace(/\s+/g, ' ') : '', 300);
       if (!text) return;
       if (!allow(c.partyChatRate || (c.partyChatRate = { t: 0, n: 0 }), 8, 10000)) return error(c, m.t, 'You are sending messages too quickly.');
+      // Like party voice, party chat pauses for a member playing a match with people outside
+      // the party's own team, so nobody can pass on what they see (GDD 5.7).
+      if (X.partyPaused(c)) return error(c, m.t, 'Party chat pauses while you play a match with players outside your party.');
       const msg = { t: 'party.chat', from: c.id, name: c.profile.name, text, at: Date.now() };
       for (const id of P.members) {
         if (id === c.id) continue;
         const o = clients.get(id);
-        if (o && !(c.code && o.blocked.has(c.code))) send(o, msg);
+        if (o && !(c.code && o.blocked.has(c.code)) && !X.partyPaused(o)) send(o, msg);
       }
     },
 

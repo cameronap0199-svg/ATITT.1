@@ -200,12 +200,16 @@ export function dropSavedMatch() { try { localStorage.removeItem(SAVE_KEY); } ca
 // Server-simulated match. The server sends this seat's authorised view with each batch.
 // ---------------------------------------------------------------------------
 export class RemoteHost extends Emitter {
-  constructor({ matchId, seat, mode, eligible, lobby = null }) {
+  constructor({ matchId, seat, mode, eligible, lobby = null, spectate = false, delay = 0 }) {
     super();
     this.matchId = matchId;
     this.me = seat;
     this.spectator = seat == null;
-    this.setup = { mode: mode || 'quick', eligible: !!eligible, remote: true, lobbyCode: lobby };
+    // Watching someone else's match (GDD 5.7): the public view, a little behind the players.
+    this.watching = !!spectate && seat == null;
+    this.delay = delay || 0;
+    this.watchers = { n: 0, friends: [] };
+    this.setup = { mode: mode || 'quick', eligible: !!eligible, remote: true, lobbyCode: lobby, watching: this.watching };
     this.local = false;
     this.deadline = null;
     this.pace = async () => {};
@@ -222,10 +226,16 @@ export class RemoteHost extends Emitter {
       net.on('match.ping', (m) => { if (m.matchId === this.matchId) this.emit('ping', m); }),
       net.on('match.emote', (m) => { if (m.matchId === this.matchId) this.emit('emote', m); }),
       net.on('match.chat.fail', (m) => { if (m.matchId === this.matchId) this.emit('chatFail', m.msg); }),
-      net.on('reconnected', () => net.send({ t: 'match.resume', matchId: this.matchId })),
+      // Players: how many are watching, and which of their friends.
+      net.on('match.watchers', (m) => { if (m.matchId !== this.matchId) return; this.watchers = { n: m.n || 0, friends: Array.isArray(m.friends) ? m.friends : [] }; this.emit('watchers', this.watchers); }),
+      // Spectators: their own chat, and the end of their view (a player chose Nobody, or the match closed).
+      net.on('spectate.chat', (m) => { if (m.matchId === this.matchId && m.from) this.emit('chat', { spect: true, name: m.from.name, code: m.from.code, text: m.text, at: m.at || Date.now() }); }),
+      net.on('spectate.end', (m) => { if (m.matchId === this.matchId) this.emit('spectateEnd', m.reason || 'You are no longer watching this match.'); }),
+      net.on('error', (m) => { if (this.watching && m.re === 'spectate.join') this.emit('spectateEnd', m.msg); }),
+      net.on('reconnected', () => net.send(this.watching ? { t: 'spectate.join', matchId: this.matchId } : { t: 'match.resume', matchId: this.matchId })),
       net.on('disconnected', () => this.emit('connection', false)),
     ];
-    net.send({ t: 'match.resume', matchId: this.matchId });
+    net.send(this.watching ? { t: 'spectate.join', matchId: this.matchId } : { t: 'match.resume', matchId: this.matchId });
   }
   apply(m) {
     this.V = m.view;
@@ -235,7 +245,7 @@ export class RemoteHost extends Emitter {
     this.G = new Game(m.view);
     this.deadline = m.deadline ? { kind: m.deadline.kind, at: Date.now() + m.deadline.ms, total: m.deadline.total } : null;
   }
-  destroy() { for (const f of this.offs || []) f(); net.send({ t: 'match.leave', matchId: this.matchId }); if (!this.spectator) voice.setMatch(null); }
+  destroy() { for (const f of this.offs || []) f(); net.send({ t: this.watching ? 'spectate.leave' : 'match.leave', matchId: this.matchId }); if (!this.spectator) voice.setMatch(null); }
   view() { return this.V; }
   full() { return null; }
   isOver() { return !!(this.V && this.V.over); }
@@ -247,7 +257,11 @@ export class RemoteHost extends Emitter {
   }
   surrender() { net.send({ t: 'act', matchId: this.matchId, cmd: { t: 'surrender' } }); }
   // The server relays to the other players; the sender sees their own message at once.
-  chat(channel, text) { net.send({ t: 'match.chat', matchId: this.matchId, channel, text }); this.emit('chat', { from: this.me, channel, text, at: Date.now() }); }
+  // Spectators write to the other spectators only.
+  chat(channel, text) {
+    if (this.watching) { net.send({ t: 'spectate.chat', matchId: this.matchId, text }); this.emit('chat', { spect: true, mine: true, name: null, text, at: Date.now() }); return; }
+    net.send({ t: 'match.chat', matchId: this.matchId, channel, text }); this.emit('chat', { from: this.me, channel, text, at: Date.now() });
+  }
   ping(p) { net.send({ t: 'match.ping', matchId: this.matchId, kind: p.kind, x: p.x, y: p.y }); this.emit('ping', { kind: p.kind, x: p.x, y: p.y, from: this.me, at: Date.now() }); }
   emote(id) { net.send({ t: 'match.emote', matchId: this.matchId, emote: id }); this.emit('emote', { from: this.me, emote: id, at: Date.now() }); }
   save() {}

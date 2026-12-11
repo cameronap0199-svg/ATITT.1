@@ -32,7 +32,7 @@ const MODE_ACTIVITY = { quick: 'In Quick Play', competitive: 'In Competitive', c
 const ROUTE_ACTIVITY = { home: 'In Main Menu', play: 'Choosing a match', lobby: 'In Custom Game', decks: 'Building a Deck', builder: 'Building a Deck', codex: 'Browsing Codex', shop: 'Browsing Shop', radio: 'Listening to Radio', results: 'Reviewing a match' };
 export function activity() {
   const name = router.currentName();
-  if (name === 'battle') { const p = (router.current() || {}).params || {}; const mode = (p.setup && p.setup.mode) || (p.remote && p.remote.mode); return (p.spectate ? 'Spectating' : MODE_ACTIVITY[mode]) || 'In a match'; }
+  if (name === 'battle') { const p = (router.current() || {}).params || {}; const mode = (p.setup && p.setup.mode) || (p.remote && p.remote.mode); return (p.spectate || (p.setup && p.setup.spectate) || (p.remote && p.remote.spectate) ? 'Spectating' : MODE_ACTIVITY[mode]) || 'In a match'; }
   if (store.settings().social.listeningStatus && radio.state().playing) { const m = radio.currentMeta(); return m ? `Listening to ${m.title}` : 'Listening to Radio'; }
   if (party.inParty() && (name === 'home' || name === 'friends')) return 'In Party';
   return ROUTE_ACTIVITY[name] || 'In Main Menu';
@@ -182,14 +182,17 @@ export function init() {
   party.onParty(() => { push(); notify(); });
   radio.onChange(() => { if (store.settings().social.listeningStatus) pushSoon(); });
   net.onStatus((s) => { lastPush = ''; lastWatch = ''; if (s === 'online') { push(); watch(); } else { presence.clear(); } notify(); });
+  // A friend's presence: status and activity, their open party (GDD 5.5) and the match
+  // their friends may watch (GDD 5.7).
+  const kept = (p) => ({ online: !!p.online, status: p.status, activity: p.activity, party: p.online && p.party ? p.party : null, watch: p.online && typeof p.watch === 'string' ? p.watch : null });
   net.on('presence', (m) => {
     const was = presence.get(m.code);
-    presence.set(m.code, { online: !!m.online, status: m.status, activity: m.activity });
+    presence.set(m.code, kept(m));
     const f = A().friends.find((x) => x.code === m.code);
     if (f && was && !was.online && m.online && !quiet()) alert('friends', `🟢 ${f.name} is online`);
     notify();
   });
-  net.on('presence.list', (m) => { for (const p of m.players || []) presence.set(p.code, { online: !!p.online, status: p.status, activity: p.activity }); notify(); });
+  net.on('presence.list', (m) => { for (const p of m.players || []) presence.set(p.code, kept(p)); notify(); });
   net.on('friend.requested', (m) => {
     const p = m.from || {};
     if (!CODE_RE.test(p.code || '') || isBlocked(p.code) || isFriend(p.code)) return;

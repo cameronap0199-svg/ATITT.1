@@ -190,6 +190,9 @@ class Battle {
     this.offs.push(H.on('ping', (m) => this.onPing(m)));
     this.offs.push(H.on('emote', (m) => this.onEmote(m)));
     this.offs.push(H.on('chatFail', (msg) => this.sysLine(`Not sent: ${msg}`)));
+    // Spectating (GDD 5.7): players see who is watching; a spectator's view can end early.
+    this.offs.push(H.on('watchers', (w) => this.onWatchers(w)));
+    this.offs.push(H.on('spectateEnd', (reason) => { if (this.finished || this.dead) return; this.finished = true; toast(reason, 'warn', 6); router.back({ force: true }); }));
     // AI pacing: wait for animations, then a readable pause (Settings → Gameplay → AI speed).
     H.pace = async () => { await this.view.idle(); const sp = this.spectator ? this.speed : (this.S.gameplay.aiSpeed || 1); await new Promise((r) => setTimeout(r, 420 / sp)); };
     if (this.replay) {
@@ -333,7 +336,7 @@ class Battle {
   noteDiscoveries(evs) {
     // Codex discovery (GDD 9.12): public reveals in eligible play only. Practice (lessons
     // included) and watching computer matches never count; the introduction does.
-    if (['practice', 'spectate', 'replay'].includes(this.setup.mode)) return;
+    if (['practice', 'spectate', 'replay'].includes(this.setup.mode) || this.spectator) return;
     const ids = [];
     for (const e of evs) {
       if (!REVEAL.has(e.t) || !e.cardId) continue;
@@ -601,9 +604,9 @@ class Battle {
     const who = s.over ? 'Match over' : `${s.active === this.me ? 'Your turn' : s.players[s.active].name + '’s turn'} · Round ${s.round}${lim ? ` of ${lim}` : ''} · Turn ${s.turn}`;
     const custom = s.rules && (s.rules.custom || s.rules.restrict) ? ruleLines(s.rules.custom, s.rules.restrict, s.format) : [];
     this.timerEl = el('span.b-timer');
-    append(clear(this.top), [el('div.b-players', players), el('div.b-center', el('div.b-turn', who, this.modePill(), this.setup.tutorial ? el('span.pill.tear.small', '🎓 Introduction') : null, this.replay ? el('span.pill.tear.small', '🎬 Replay') : this.spectator ? el('span.pill.small', '👁 Spectating') : null,
+    append(clear(this.top), [el('div.b-players', players), el('div.b-center', el('div.b-turn', who, this.modePill(), this.setup.tutorial ? el('span.pill.tear.small', '🎓 Introduction') : null, this.replay ? el('span.pill.tear.small', '🎬 Replay') : this.spectator ? el('span.pill.small', { tabindex: 0, 'data-tip': this.host.watching ? (this.host.delay >= 1000 ? `Hands and decks are hidden. You see the match about ${Math.round(this.host.delay / 1000)} s after the players.` : 'Hands and decks are hidden.') : null }, '👁 Spectating') : this.watchPill(),
         custom.length ? el('button.pill.tear.small.b-custom', { 'data-tip': custom.join('<br>'), 'aria-label': 'Custom rules', onclick: () => modal({ title: 'Custom rules', body: el('div', el('p.small.muted', 'This match differs from the standard rules:'), el('ul.rule-lines', custom.map((l) => el('li', l)))) }) }, '⚙ Custom rules') : null, this.timerEl), phases, eventChips(this)),
-      this.spectator && !this.replay ? el('div.row.small', 'Speed', [0.5, 1, 2, 4].map((x) => el('button.btn.tiny' + (this.speed === x ? '.gold' : '.ghost'), { onclick: () => { this.speed = x; this.view.speed = x; this.renderTop(); } }, x + '×')), el('button.btn.tiny.ghost', { onclick: () => { this.host.paused = !this.host.paused; this.renderTop(); } }, this.host.paused ? '▶' : '⏸')) : null]);
+      this.spectator && !this.replay && this.host.local ? el('div.row.small', 'Speed', [0.5, 1, 2, 4].map((x) => el('button.btn.tiny' + (this.speed === x ? '.gold' : '.ghost'), { onclick: () => { this.speed = x; this.view.speed = x; this.renderTop(); } }, x + '×')), el('button.btn.tiny.ghost', { onclick: () => { this.host.paused = !this.host.paused; this.renderTop(); } }, this.host.paused ? '▶' : '⏸')) : null]);
     this.renderTimer();
   }
   renderTimer() {
@@ -1019,6 +1022,13 @@ class Battle {
     if (v === 'sb-leave' && this.sandbox) this.sandbox.leave();
   }
   // The pill beside the turn: what kind of match this is.
+  // Players: how many people are watching (spectators see a few seconds behind, hands hidden).
+  watchPill() {
+    const w = this.host.watchers;
+    if (!w || !w.n) return null;
+    const lines = [w.n === 1 ? '1 spectator is watching this match.' : `${w.n} spectators are watching this match.`, w.friends.length ? `Friends watching: ${w.friends.join(', ')}` : '', 'Spectators see only public information, a few seconds behind, and cannot talk to players.'].filter(Boolean);
+    return el('span.pill.small', { tabindex: 0, 'data-tip': lines.join('<br>'), 'aria-label': lines[0] }, `👁 ${w.n}`);
+  }
   modePill() {
     const S = this.setup;
     if (S.lesson) return el('span.pill.tear.small', '📘 Lesson');
@@ -1185,6 +1195,13 @@ class Battle {
   }
   onChat(m) {
     if (!this.V || typeof m.text !== 'string') return;
+    if (m.spect) {
+      // Spectator chat: only spectators send and receive it (the server never gives it to players).
+      if (!m.mine && store.settings().social.matchChat === 'off') return;
+      this.pushChat({ spect: true, mine: !!m.mine, name: m.name, text: m.text.slice(0, 200), at: m.at || Date.now() });
+      if (!m.mine) { sfx('tap'); if (this.util.tab !== 'chat') { this.unread++; this.renderUtil(); } }
+      return;
+    }
     if (this.hidden(m.from)) return;
     const pref = store.settings().social.matchChat;
     if (m.from !== this.me && (pref === 'off' || (pref === 'team' && m.channel !== 'team'))) return;
@@ -1195,6 +1212,14 @@ class Battle {
     }
   }
   sysLine(text) { this.pushChat({ system: true, text, at: Date.now() }); }
+  // Friends who start watching are named once; everyone else is a count in the top bar.
+  onWatchers(w) {
+    const seen = this.watchSeen || (this.watchSeen = new Set());
+    const fresh = w.friends.filter((n) => !seen.has(n));
+    fresh.forEach((n) => seen.add(n));
+    if (fresh.length) this.sysLine(fresh.length === 1 ? `👁 ${fresh[0]} is watching this match.` : `👁 ${fresh.join(', ')} are watching this match.`);
+    if (this.V) this.renderTop();
+  }
   pushChat(line) {
     this.chat.push(line);
     if (this.chat.length > 200) this.chat.splice(0, this.chat.length - 200);

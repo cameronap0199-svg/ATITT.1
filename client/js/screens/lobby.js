@@ -15,6 +15,7 @@ import { portraitIcon } from '../art.js';
 import * as net from '../net.js';
 import * as party from '../party.js';
 import * as voice from '../voice.js';
+import * as SPEC from '../spectate.js';
 import { t } from '../i18n.js';
 import { sfx } from '../sfx.js';
 import { aiCard } from '../matchmaking.js';
@@ -33,7 +34,7 @@ export default {
     if (!state.L) {
       const prev = params.rematch;
       state.L = prev ? { ...JSON.parse(JSON.stringify(prev)), code: code5() }
-        : { name: t(`${A.name}'s game`), format: params.format || A.lastFormat || '1v1', visibility: 'invite', code: code5(), password: '', teams: 'manual', rules: blankRules(), slots: [] };
+        : { name: t(`${A.name}'s game`), format: params.format || A.lastFormat || '1v1', visibility: 'invite', code: code5(), password: '', teams: 'manual', spectators: 'friends', rules: blankRules(), slots: [] };
       if (!prev) setFormat(state.L, state.L.format);
       state.deckId = (prev && prev.deckId && store.getDeck(prev.deckId) ? prev.deckId : null) || (store.activeDeck() && store.activeDeck().id) || null;
       // A friend challenge (GDD 5.7) opens a private lobby with an open seat for them.
@@ -84,6 +85,7 @@ export default {
           el('div.panel.lobby-settings', el('div.panel-title', 'Lobby'),
             el('label.small.muted', 'Name'), el('input.field', { value: L.name, maxlength: 32, onchange: (e) => { L.name = e.target.value; } }),
             el('label.small.muted', 'Visibility'), el('select.field', { onchange: (e) => { L.visibility = e.target.value; } }, VISIBILITY.map(([v, l]) => el('option', { value: v, selected: L.visibility === v }, l))),
+            net.connected() ? [el('label.small.muted', 'Spectators'), el('select.field', { 'aria-label': 'Spectators', 'data-tip': 'Who may watch the match once it starts: a few seconds behind, with every hand hidden. A player who allows nobody keeps it unwatched.', onchange: (e) => { L.spectators = e.target.value; } }, SPEC.SPECTATOR_CHOICES.map(([v, l]) => el('option', { value: v, selected: (L.spectators || 'friends') === v }, l)))] : null,
             net.connected() ? [el('label.small.muted', 'Password (optional)'), el('input.field', { value: L.password || '', maxlength: 24, placeholder: 'No password', autocomplete: 'off', 'aria-label': 'Lobby password', onchange: (e) => { L.password = e.target.value.trim(); } }), el('p.tiny.muted', 'Players joining by code are asked for it. Friends you invite join without it.')] : null),
           el('div.panel',
             problems.length ? el('div.val-list', problems.map((p) => el('span.w', '⚠ ', p))) : el('div.val-list', el('span.ok', '✓ Everyone is ready')),
@@ -145,7 +147,7 @@ function start({ state, go }) {
   store.mutate((a) => { a.lastFormat = L.format; a.activeDeck = deck.id; });
   sfx('match');
   // The lobby as it was, so Rematch can bring everyone back to it.
-  const lobby = JSON.parse(JSON.stringify({ name: L.name, format: L.format, visibility: L.visibility, teams: L.teams, rules: cfg, slots: L.slots, deckId: deck.id }));
+  const lobby = JSON.parse(JSON.stringify({ name: L.name, format: L.format, visibility: L.visibility, teams: L.teams, spectators: L.spectators, rules: cfg, slots: L.slots, deckId: deck.id }));
   go('battle', { setup: { mode: 'custom', format: L.format, seed, players: seated, mySlot, rules, eligible: false, deckId: deck.id, deckName: deck.name, timers: cfg.timers, lobbyName: L.name, lobby } }, { force: true });
 }
 
@@ -155,7 +157,7 @@ function start({ state, go }) {
 async function hostOnline(ctx) {
   const L = ctx.state.L;
   try {
-    const m = await net.request({ t: 'lobby.create', name: L.name, format: L.format, visibility: L.visibility, password: L.password || '', teams: L.teams, rules: cleanCfg(L.rules), slots: L.slots.map((s) => (s.kind === 'ai' ? { kind: 'ai', skill: PRACTICE_DIFFICULTY[s.diff] ?? 0.5, persona: s.persona || null } : { kind: s.kind })) }, 'lobby');
+    const m = await net.request({ t: 'lobby.create', name: L.name, format: L.format, visibility: L.visibility, password: L.password || '', teams: L.teams, spectators: L.spectators || 'friends', rules: cleanCfg(L.rules), slots: L.slots.map((s) => (s.kind === 'ai' ? { kind: 'ai', skill: PRACTICE_DIFFICULTY[s.diff] ?? 0.5, persona: s.persona || null } : { kind: s.kind })) }, 'lobby');
     ctx.state.remote = m.lobby;
     if (ctx.params.invite) { net.send({ t: 'invite', to: ctx.params.invite, lobby: m.lobby.code, format: L.format }); toast('Invitation sent. Waiting for your friend to join…'); }
     if (ctx.params.party && party.isLeader()) { try { const n = await party.bring(); toast(n ? `Your party is invited (${n}).` : 'Nobody else in the party could be invited.'); } catch (e) { toast(e.message, 'bad'); } }
@@ -173,6 +175,11 @@ async function joinRemote(ctx, code, password = null) {
     if (e.code === 'password') {
       const pw = await promptBox(password == null ? 'This lobby has a password.' : 'That password is not right. Try again.', { title: `Password for ${code}`, placeholder: 'Password', max: 24 });
       if (pw) return joinRemote(ctx, code, pw);
+    } else if (e.code === 'started') {
+      // The match is under way: watch it instead, if its players allow that (GDD 6.4).
+      if (await confirmBox('This game has already started. Watch it as a spectator? You see it a few seconds behind the players, with every hand hidden.', { yes: '👁 Watch', title: 'Game in progress' })) {
+        try { await SPEC.watch({ lobby: code }, { replace: true }); return; } catch (e2) { toast(e2.message, 'bad', 5); }
+      }
     } else toast(e.message, 'bad', 4);
     go('play', { tab: 'custom' }, { replace: true, force: true });
   }
@@ -227,10 +234,11 @@ function remoteLobby(ctx) {
     ? el('div.panel.lobby-settings', el('div.panel-title', 'Lobby'),
       el('label.small.muted', 'Name'), el('input.field', { value: L.name, maxlength: 32, onchange: (e) => update({ name: e.target.value }) }),
       el('label.small.muted', 'Visibility'), el('select.field', { onchange: (e) => update({ visibility: e.target.value }) }, VISIBILITY.map(([v, l]) => el('option', { value: v, selected: L.visibility === v }, l))),
+      el('label.small.muted', 'Spectators'), el('select.field', { 'aria-label': 'Spectators', 'data-tip': 'Who may watch the match once it starts: a few seconds behind, with every hand hidden. A player who allows nobody keeps it unwatched.', onchange: (e) => update({ spectators: e.target.value }) }, SPEC.SPECTATOR_CHOICES.map(([v, l]) => el('option', { value: v, selected: (L.spectators || 'friends') === v }, l))),
       el('label.small.muted', 'Password'), el('div.row', el('span.small.grow', L.password ? '🔒 Password set' : 'No password'),
         el('button.btn.tiny.ghost', { onclick: async () => { const pw = await promptBox('Players joining by code will be asked for it. Leave it empty for no password.', { title: 'Lobby password', max: 24 }); if (pw !== null) update({ password: pw }); } }, L.password ? 'Change' : 'Set'),
         L.password ? el('button.btn.tiny.ghost', { onclick: () => update({ password: '' }) }, 'Remove') : null))
-    : el('div.panel', el('div.panel-title', 'Lobby'), el('p.small', `${(VISIBILITY.find(([v]) => v === L.visibility) || [])[1] || ''}${L.password ? ' · 🔒 password' : ''}`));
+    : el('div.panel', el('div.panel-title', 'Lobby'), el('p.small', `${(VISIBILITY.find(([v]) => v === L.visibility) || [])[1] || ''}${L.password ? ' · 🔒 password' : ''}`), el('p.small.muted', `Spectators: ${SPEC.spectatorLabel(L.spectators)}`));
   return el('div.play-wrap',
     el('div.screen-head', el('h1', raw(L.name)), el('span.crumb', `Hosted on ${net.serverName()}`), el('span.grow'), el('span.pill.tear', '🔑 ', raw(L.code)), el('button.btn.tiny.ghost', { onclick: () => copyText(L.code) }, 'Copy')),
     el('div.two-col',

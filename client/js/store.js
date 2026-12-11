@@ -38,7 +38,7 @@ export const DEFAULT_SETTINGS = {
   // Voice chat (GDD 4.7). Devices stay on this device; players maps friend codes to { mute, vol }.
   voice: { enabled: false, channel: 'party', mode: 'ptt', sensitivity: 0.5, micGain: 1, volParty: 1, volMatch: 1, volTeam: 1, input: '', output: '', noiseSuppression: true, echoCancellation: true, autoGain: true, duckRadio: true, muteOnBlur: false, players: {} },
   controls: { edgePan: false, invertZoom: false, panSpeed: 1, zoomSpeed: 1, interaction: 'both', utilityKeys: 'toggle', keys: {} },
-  social: { aiFill: null, humanOnly: false, listeningStatus: true, friendRequests: 'everyone', invites: 'friends', dms: 'friends', profanityFilter: true, profileVisibility: 'public', statsVisibility: 'public', server: '', autoConnect: false, activityVisible: true, matchChat: 'all', pings: true, emotes: 'all', beginnerMatch: 'auto', partyPrivacy: 'friends' },
+  social: { aiFill: null, humanOnly: false, listeningStatus: true, friendRequests: 'everyone', invites: 'friends', dms: 'friends', spectators: 'friends', profanityFilter: true, profileVisibility: 'public', statsVisibility: 'public', server: '', autoConnect: false, activityVisible: true, matchChat: 'all', pings: true, emotes: 'all', beginnerMatch: 'auto', partyPrivacy: 'friends' },
 };
 // Older saved settings: rename or reshape options that changed.
 function migrateSettings(S) {

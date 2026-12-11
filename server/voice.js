@@ -147,6 +147,8 @@ export function installVoice(X) {
     refresh,
     channels,
     has: inChannel,
+    // Is this member's party voice (and party chat) paused by the match they are playing?
+    paused(c) { const P = X.partyOf(c); return !!P && partyPaused(c, P); },
     // Blocks changed: everyone in this player's channels gets a fresh roster.
     touch(c) { for (const [ch, R] of channels) if (R.has(c.id)) roster(ch); },
     // A connection that closes leaves every channel.

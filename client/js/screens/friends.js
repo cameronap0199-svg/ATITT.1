@@ -8,6 +8,7 @@ import * as net from '../net.js';
 import * as S from '../social.js';
 import * as PT from '../party.js';
 import * as VC from '../voice.js';
+import * as SPEC from '../spectate.js';
 import { FORMATS } from '../../../shared/constants.js';
 import { portraitIcon, frameColor, titleName } from '../art.js';
 import { sfx } from '../sfx.js';
@@ -58,6 +59,7 @@ function playerRow(p, ctx, { right = null, sub = null } = {}) {
     el('div.avatar', { style: { borderColor: frameColor(p.frame) } }, portraitIcon(p.avatar)),
     el('div.grow', { style: { minWidth: 0 } }, el('b', p.fav ? '★ ' : '', p.name, p.muted ? ' 🔇' : ''), el('div.tiny.muted', sub || S.statusLabel(pr))),
     unread ? el('span.badge', { style: { position: 'static' } }, unread) : null,
+    pr.online && pr.watch ? el('span.small', { 'data-tip': 'In a match you can watch', 'aria-label': 'In a match you can watch' }, '👁') : null,
     el('span.presence' + (pr.online ? (pr.status === 'away' || pr.status === 'dnd' ? '.match' : '.online') : ''), { 'aria-label': S.statusLabel(pr) }),
     right);
 }
@@ -129,7 +131,7 @@ function detail(p, ctx) {
       el('div.row', { style: { marginTop: '10px', gap: '6px', flexWrap: 'wrap' } },
         friend ? act('⚔️ Challenge to Match', async () => { try { await S.challenge(p.code, '1v1'); } catch (e) { toast(e.message, 'bad', 4); } }, { disabled: !online, tip: why || 'Opens a private lobby and invites them', cls: '.gold' }) : null,
         friend ? partyAction(p, pr, online, why, act) : null,
-        friend ? act('👁 Spectate', null, { disabled: true, tip: 'Spectating friends is not available yet' }) : null,
+        friend ? act('👁 Spectate', () => SPEC.watch({ code: p.code }).catch((e) => toast(e.message, 'bad', 4)), { disabled: !online || !pr.watch, tip: why || (pr.watch ? 'Watch their match a few seconds behind the players, with every hand hidden' : `${p.name} is not in a match you can watch`) }) : null,
         !friend && !S.isBlocked(p.code) ? act('＋ Add Friend', async () => { try { await S.sendRequest(p.code); toast('Friend request sent'); } catch (e) { toast(e.message, 'bad', 4); } }, { disabled: !net.connected(), tip: net.connected() ? null : 'You are offline', cls: '.gold' }) : null,
         friend ? act(friend.fav ? '★ Pinned' : '☆ Pin', () => S.updateFriend(p.code, { fav: !friend.fav })) : null,
         friend ? act(friend.muted ? '🔇 Muted' : '🔈 Mute', () => { const was = friend.muted; S.updateFriend(p.code, { muted: !was }); toast(was ? 'Unmuted' : 'Muted: their messages are hidden'); }) : null,

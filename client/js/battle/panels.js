@@ -242,6 +242,7 @@ export function makeLog(B) {
 // pings and emotes. Offline the other seats are computer-controlled and do not read chat.
 // ---------------------------------------------------------------------------
 export function chatChannels(B) {
+  if (B.host.watching && !B.replay) return ['spectators']; // spectators talk among themselves only
   if (B.spectator || B.host.local) return [];
   const out = [];
   if (B.setup.mode !== 'competitive') out.push('all');
@@ -270,10 +271,11 @@ export function makeChat(B) {
     const can = !!st.channel;
     append(clear(chan), chans.length > 1 ? chans.map((c) => el('button.chip' + (st.channel === c ? '.on' : ''), { onclick: () => { st.channel = c; update(); input.focus(); } }, c === 'team' ? '👥 Team' : '🌐 All')) : []);
     input.disabled = !can; sendBtn.disabled = !can;
-    input.placeholder = tx(can ? (st.channel === 'team' ? 'Message your team…' : 'Message everyone…') : 'Chat is not available in this match');
+    input.placeholder = tx(can ? (st.channel === 'spectators' ? 'Message the other spectators…' : st.channel === 'team' ? 'Message your team…' : 'Message everyone…') : 'Chat is not available in this match');
     append(clear(quick), can ? QUICK_CHAT.map((t) => el('button.chip', { onclick: () => send(t) }, t)) : []);
     const S = store.settings().social;
-    note.textContent = (B.spectator ? ['Spectators do not take part in the match chat.']
+    note.textContent = (B.host.watching ? ['Spectators chat among themselves: players never see these messages, and nothing is stored.']
+      : B.spectator ? ['Spectators do not take part in the match chat.']
       : B.host.local ? ['Computer-controlled players do not read chat. Online matches deliver messages to the other players; pings and emotes appear here.']
         : [B.setup.mode === 'competitive' ? 'Competitive matches allow team chat only.' : '', 'Messages are not stored. Mute a player from their Player Card (select their portrait).',
           S.matchChat !== 'all' ? `Incoming chat: ${S.matchChat === 'team' ? 'team only' : 'off'} (Settings → Social).` : '']).filter(Boolean).map((x) => tx(x)).join(' ');
@@ -281,6 +283,7 @@ export function makeChat(B) {
     const V = B.V;
     append(clear(list), B.chat.length ? B.chat.map((m) => {
       if (m.system) return el('div.chat-line.sys', el('span.tiny.muted', fmtTime(m.at) + ' '), m.text);
+      if (m.spect) return el('div.chat-line' + (m.mine ? '.me' : ''), el('span.tiny.muted', fmtTime(m.at) + ' '), el('span.pill.small', '👁'), ' ', el('b', raw(m.mine ? store.acct().name : m.name || 'Spectator')), ': ', el('span', raw(m.mine ? m.text : clean(m.text))));
       const P = V && V.s.players[m.from];
       return el('div.chat-line' + (m.from === B.me ? '.me' : ''), el('span.tiny.muted', fmtTime(m.at) + ' '),
         m.channel === 'team' ? el('span.pill.small', 'Team') : null, ' ',

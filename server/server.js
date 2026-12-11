@@ -35,6 +35,7 @@ import { seasonKey } from '../shared/quests.js';
 import { campaignOf, campaignTargets, contribution } from '../shared/questSeason.js';
 import { installParties } from './party.js';
 import { installVoice } from './voice.js';
+import { installSpectating, SPECTATORS } from './spectate.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CFG = {
@@ -55,6 +56,9 @@ export const CFG = {
   partyGrace: 10 * 60 * 1000,                        // a disconnected member keeps their place in a party this long
   // Voice chat: ICE servers (STUN/TURN) handed to browsers, as JSON. None by default: players on
   // the same network connect directly; across the internet, configure your own.
+  // Spectating: how far behind the players spectators see the match, and how many may watch one.
+  spectateDelay: Math.max(0, +(process.env.SPECTATE_DELAY_MS ?? 3000)),
+  maxWatchers: Math.max(1, +(process.env.MAX_SPECTATORS ?? 16)),
   iceServers: (() => { try { const v = JSON.parse(process.env.ICE_SERVERS || '[]'); return Array.isArray(v) ? v.slice(0, 8) : []; } catch { return []; } })(),
   // A short message shown to players as they connect (Settings → General → Notifications → Announcements).
   announcement: String(process.env.ANNOUNCEMENT || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 280),
@@ -163,7 +167,7 @@ const SEE = ['public', 'friends', 'private'], WHO = ['friends', 'favorites', 'no
 function cleanPrivacy(p) {
   const o = p && typeof p === 'object' ? p : {};
   const pick = (v, list, d) => (list.includes(v) ? v : d);
-  return { card: pick(o.card, SEE, 'public'), stats: pick(o.stats, SEE, 'public'), invites: pick(o.invites, WHO, 'friends'), dms: pick(o.dms, WHO, 'friends'), requests: pick(o.requests, REQ, 'everyone') };
+  return { card: pick(o.card, SEE, 'public'), stats: pick(o.stats, SEE, 'public'), invites: pick(o.invites, WHO, 'friends'), dms: pick(o.dms, WHO, 'friends'), requests: pick(o.requests, REQ, 'everyone'), watch: pick(o.watch, WHO, 'friends') };
 }
 // May `from` reach `to` this way ('invites' or 'dms')? Friends only, favourites, or nobody.
 function reachable(to, from, kind) {
@@ -212,6 +216,7 @@ function onClose(ws) {
   if (c.lobby) awayFromLobby(c);
   PARTY.closed(c);
   VOICE.closed(c);
+  SPECT.closed(c);
   for (const M of matches.values()) {
     const i = M.seats.findIndex((S) => S.kind === 'human' && S.cid === c.id);
     if (i >= 0 && !M.over) dropped(M, i);
@@ -227,7 +232,8 @@ function onClose(ws) {
 const mutual = (a, b) => !!(a && b && a.code && b.code && a.watch.has(b.code) && b.watch.has(a.code) && !a.blocked.has(b.code) && !b.blocked.has(a.code));
 function presenceOf(c) {
   const online = !!(c.ws && c.status !== 'invisible');
-  return { code: c.code, online, status: online ? c.status : 'offline', activity: online ? c.activity : null, party: online ? PARTY.presence(c) : null };
+  // watch: the match this player's friends may spectate (each viewer is checked again on joining).
+  return { code: c.code, online, status: online ? c.status : 'offline', activity: online ? c.activity : null, party: online ? PARTY.presence(c) : null, watch: online ? SPECT.watchable(c) : null };
 }
 function announce(c) {
   if (!c.code) return;
@@ -299,6 +305,7 @@ const HANDLERS = {
     c.profile = cleanProfile(m);
     c.privacy = cleanPrivacy(m.privacy);
     PARTY.changed(c);
+    SPECT.privacyChanged(c);
   },
 
   presence(c, m) {
@@ -440,7 +447,7 @@ const HANDLERS = {
         password: !!L.password, friends: friendOfHost(L, c), visibility: L.visibility, teams: L.teams,
       };
     });
-    send(c, { t: 'lobbies', list });
+    send(c, { t: 'lobbies', list, live: SPECT.liveGames(c) });
   },
   'lobby.create'(c, m) {
     const fmt = C.FORMATS[m.format];
@@ -457,6 +464,7 @@ const HANDLERS = {
       code: lobbyCode(), name: str(m.name, 32) || `${c.profile.name}'s game`, format: m.format,
       visibility: ['invite', 'friends', 'public'].includes(m.visibility) ? m.visibility : 'invite',
       password: str(m.password, 24) || '', teams: m.teams === 'random' ? 'random' : 'manual',
+      spectators: SPECTATORS.includes(m.spectators) ? m.spectators : 'friends',
       rules: cleanLobbyRules(m.rules), host: c.id, invited: new Set(), members: new Set([c.id]), created: Date.now(),
       slots: kinds.map((s, i) => (i === hostSeat ? humanSlot(c) : s && s.kind === 'ai' ? aiSlot(rand, used, s.skill, s.persona) : { kind: 'open' })),
     };
@@ -466,7 +474,7 @@ const HANDLERS = {
   },
   'lobby.join'(c, m) {
     const L = typeof m.code === 'string' ? lobbies.get(m.code.trim().toUpperCase()) : null;
-    if (!L) return error(c, m.t, 'No lobby with that code is open.');
+    if (!L) return typeof m.code === 'string' && SPECT.byLobby(m.code.trim().toUpperCase()) ? error(c, m.t, 'That game has already started.', 'started') : error(c, m.t, 'No lobby with that code is open.');
     if (rejoin(c, L)) return;
     const host = clients.get(L.host);
     if (host && c.code && host.blocked.has(c.code)) return error(c, m.t, 'You cannot join this lobby.');
@@ -511,6 +519,7 @@ const HANDLERS = {
     if (typeof m.name === 'string') L.name = str(m.name, 32) || L.name;
     if (['invite', 'friends', 'public'].includes(m.visibility)) L.visibility = m.visibility;
     if (typeof m.password === 'string') L.password = str(m.password, 24) || '';
+    if (SPECTATORS.includes(m.spectators)) L.spectators = m.spectators;
     if ((m.teams === 'random' || m.teams === 'manual') && m.teams !== L.teams) { L.teams = m.teams; material = true; }
     if (m.rules && typeof m.rules === 'object') {
       const next = cleanLobbyRules(m.rules);
@@ -616,12 +625,15 @@ const HANDLERS = {
     if (S.dropTimer) { clearTimeout(S.dropTimer); S.dropTimer = null; }
     if (M.over) send(c, { t: 'match.events', matchId: M.id, events: [], view: seatView(M, seat), step: M.rec.cmds.length, deadline: null, summary: summaryFor(M, seat) });
     else send(c, { t: 'match.state', matchId: M.id, view: seatView(M, seat), step: M.rec.cmds.length, deadline: deadlineFor(M) });
+    SPECT.resumed(c, M);
   },
   'match.leave'(c, m) {
     const M = typeof m.matchId === 'string' ? matches.get(m.matchId) : null;
     if (!M) return;
     const S = M.seats.find((x) => x.kind === 'human' && x.cid === c.id);
-    if (S) { S.left = true; VOICE.refresh('match:' + M.id); VOICE.refresh('team:' + M.id); VOICE.refresh('party:'); }
+    if (!S) return SPECT.leave(c, M);
+    S.left = true; VOICE.refresh('match:' + M.id); VOICE.refresh('team:' + M.id); VOICE.refresh('party:');
+    announce(c);
     if (!M.over && nobodyNeedsTheRest(M)) closeMatch(M, 'Every player has a final result.');
   },
   // --- in-match communication (GDD 17.18) ---------------------------------------
@@ -661,7 +673,9 @@ const HANDLERS = {
     const now = Date.now();
     if (now - (c.emoteAt || 0) < 2500 || !allow(c.emoteRate || (c.emoteRate = { t: 0, n: 0 }), 4, 20000)) return;
     c.emoteAt = now;
-    relay(M, seat, { t: 'match.emote', matchId: M.id, from: seat, emote: m.emote, at: now }, false);
+    const msg = { t: 'match.emote', matchId: M.id, from: seat, emote: m.emote, at: now };
+    relay(M, seat, msg, false);
+    SPECT.emote(M, msg);
   },
 };
 const PING_KINDS = new Set(['attack', 'defend', 'capture', 'protect', 'move', 'support', 'danger', 'inspect', 'attention']);
@@ -924,7 +938,7 @@ function notice(L, text) { for (const s of L.slots) if (s.kind === 'human') send
 const canStart = (L) => L.slots.every((s) => s.kind === 'ai' || (s.kind === 'human' && s.ready && s.deck && !s.away));
 function publicLobby(L) {
   return {
-    code: L.code, name: L.name, format: L.format, visibility: L.visibility, rules: L.rules, teams: L.teams, password: !!L.password, host: L.host, canStart: canStart(L),
+    code: L.code, name: L.name, format: L.format, visibility: L.visibility, rules: L.rules, teams: L.teams, password: !!L.password, host: L.host, canStart: canStart(L), spectators: L.spectators || 'friends',
     slots: L.slots.map((s) => {
       if (s.kind === 'human') { const o = clients.get(s.id); return { kind: 'human', id: s.id, ready: !!s.ready, away: !!s.away, name: o ? o.profile.name : 'Player', avatar: o ? o.profile.avatar : null, title: o ? o.profile.title : null, frame: o ? o.profile.frame : null, code: o ? o.code : null }; }
       if (s.kind === 'ai') return { kind: 'ai', name: s.name, avatar: s.avatar, skill: s.skill, persona: s.persona };
@@ -983,7 +997,7 @@ function startLobby(L) {
   const rand = makeRng(randomSeed());
   rematches.set(L.code, {
     until: Date.now() + REMATCH_KEEP, members: new Set(L.slots.filter((s) => s.kind === 'human').map((s) => s.id)), invited: [...L.invited],
-    cfg: { name: L.name, format: L.format, visibility: L.visibility, password: L.password, teams: L.teams, rules: L.rules, slots: L.slots.map((s) => (s.kind === 'ai' ? { kind: 'ai', name: s.name, avatar: s.avatar, skill: s.skill, persona: s.persona } : { kind: 'open', was: s.kind === 'human' ? s.id : null })) },
+    cfg: { name: L.name, format: L.format, visibility: L.visibility, password: L.password, teams: L.teams, rules: L.rules, spectators: L.spectators, slots: L.slots.map((s) => (s.kind === 'ai' ? { kind: 'ai', name: s.name, avatar: s.avatar, skill: s.skill, persona: s.persona } : { kind: 'open', was: s.kind === 'human' ? s.id : null })) },
   });
   // Random teams draw every seat (GDD 6.4); otherwise seats stay as the host arranged them.
   const order = L.format === '2v2' && L.teams === 'random' ? shuffled(L.slots, rand) : L.slots;
@@ -997,7 +1011,7 @@ function startLobby(L) {
   const hostSeat = order.findIndex((s) => s.kind === 'human' && s.id === L.host);
   const rules = L.rules.first === 'host' && hostSeat >= 0 ? { firstSlot: hostSeat } : {};
   if (!isStandard(L.rules.custom, restrict)) { rules.custom = L.rules.custom; rules.restrict = restrict; }
-  startMatch({ mode: 'custom', format: L.format, eligible: false, seats, rules, timers: L.rules.timers, lobby: L.code });
+  startMatch({ mode: 'custom', format: L.format, eligible: false, seats, rules, timers: L.rules.timers, lobby: L.code, spectators: L.spectators, lobbyInfo: { code: L.code, name: L.name, visibility: L.visibility, host: L.host, invited: new Set(L.invited) } });
   VOICE.refresh('lobby:' + L.code);
 }
 
@@ -1015,7 +1029,7 @@ function aiSeat(rand, used, skill, persona, preset = null, restrict = null) {
   const cfg = { skill: p.skill, persona: p.persona, seed };
   return { kind: 'ai', name: p.name, avatar: p.avatar, title: 'Computer-controlled', ai: cfg, deck: deckToList(buildDeck(makeRng(seed), { personality: p.persona, skill: p.skill, restrict })), deckName: `${p.persona} deck`, rating: 1000 + Math.round((p.skill - 0.35) * 600) };
 }
-function startMatch({ mode, format, eligible, seats, rules, timers, lobby = null }) {
+function startMatch({ mode, format, eligible, seats, rules, timers, lobby = null, spectators = null, lobbyInfo = null }) {
   const id = 'm-' + rid(8);
   const start = {
     seed: randomSeed(), format, rules: { fixedSeats: true, ...rules },
@@ -1026,14 +1040,19 @@ function startMatch({ mode, format, eligible, seats, rules, timers, lobby = null
   // Every command the engine is handed is recorded, so the match can be replayed (GDD 2.4).
   M.rec = recordGame(M.G, { start });
   M.G.takeEvents();
+  M.lobbyInfo = lobbyInfo;
+  SPECT.begin(M, spectators);
   matches.set(id, M);
   seats.forEach((S, seat) => { if (S.kind === 'human') send(clients.get(S.cid), { t: 'match.start', matchId: id, seat, mode, format, eligible, lobby }); });
+  announcePlayers(M); // friends see the match they can watch
   log(`[server] match ${id}: ${mode} ${format} · ${seats.map((S) => S.name + (S.kind === 'ai' ? ' (computer)' : '')).join(', ')}`);
   armTimer(M);
   runAi(M);
   VOICE.refresh('party:');
   return M;
 }
+// Presence carries the match friends may watch, so it changes as matches start and end.
+function announcePlayers(M) { for (const S of M.seats) if (S.kind === 'human') { const o = clients.get(S.cid); if (o) announce(o); } }
 function deadlineFor(M) { return M.deadline ? { p: M.deadline.p, kind: M.deadline.kind, ms: Math.max(0, M.deadline.at - Date.now()), total: M.deadline.total } : null; }
 function armTimer(M) {
   clearTimeout(M.timer);
@@ -1127,12 +1146,14 @@ function flush(M) {
     if (over) { msg.summary = summaryFor(M, seat); contribute(M, seat, msg.summary); }
     send(clients.get(S.cid), msg);
   });
+  SPECT.flushed(M, evs);
   if (over) {
+    announcePlayers(M);
     const r = M.G.s.result || {};
     log(`[server] match ${M.id} over: ${r.noContest ? 'no contest' : r.draw ? 'draw' : (r.winners || []).map((i) => M.seats[i].name).join(' & ')}`);
     for (const S of M.seats) if (S.dropTimer) clearTimeout(S.dropTimer);
     keepReplay(M);
-    setTimeout(() => { matches.delete(M.id); VOICE.refresh('match:' + M.id); VOICE.refresh('team:' + M.id); }, CFG.finishedKeep).unref();
+    setTimeout(() => { matches.delete(M.id); SPECT.ended(M); VOICE.refresh('match:' + M.id); VOICE.refresh('team:' + M.id); }, CFG.finishedKeep).unref();
     return;
   }
   // Free-for-All: a player who is out already has a final placement, so it goes now.
@@ -1158,6 +1179,8 @@ function closeMatch(M, why) {
   for (const S of M.seats) if (S.dropTimer) clearTimeout(S.dropTimer);
   matches.delete(M.id);
   VOICE.refresh('match:' + M.id); VOICE.refresh('team:' + M.id); VOICE.refresh('party:');
+  SPECT.ended(M, `The match closed: ${why[0].toLowerCase()}${why.slice(1)}`);
+  announcePlayers(M);
   log(`[server] match ${M.id} closed: ${why}`);
 }
 // A disconnected player keeps the seat: timers keep running (two expired turns forfeit).
@@ -1249,7 +1272,7 @@ Object.assign(HANDLERS, {
 const inMatch = (c) => !!c && [...matches.values()].some((M) => !M.over && M.seats.some((S) => S.kind === 'human' && S.cid === c.id && !S.left));
 const X = {
   HANDLERS, CFG, clients, clientByCode, send, error, allow, str, rid, log, publicProfile, mutual, reachable, announce, deliver, matches, lobbies,
-  deckFrom, inMatch, queueParty, unqueueParty,
+  deckFrom, inMatch, queueParty, unqueueParty, scrubView, friendOfHost, announcePlayers,
   lobbyOf: (c) => (c.lobby ? lobbies.get(c.lobby) || null : null),
   inviteToLobby(L, o) { if (o.code) L.invited.add(o.code); (L.partyIds || (L.partyIds = new Set())).add(o.id); },
 };
@@ -1260,6 +1283,8 @@ const PARTY = installParties(X);
 X.partyOf = (c) => PARTY.partyOf(c);
 const VOICE = installVoice(X);
 X.voiceIn = (c, ch) => VOICE.has(c, ch);
+X.partyPaused = (c) => VOICE.paused(c);
+const SPECT = installSpectating(X);
 
 // ---------------------------------------------------------------------------
 function sweep() {

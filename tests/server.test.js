@@ -35,8 +35,9 @@ async function player(name, code, accountId = 'acct-' + name, extra = {}) {
       const f = typeof pred === 'string' ? (m) => m.t === pred : pred;
       const i = inbox.findIndex(f);
       if (i >= 0) return Promise.resolve(inbox.splice(i, 1)[0]);
+      const at = (new Error().stack.split('\n')[2] || '').trim(); // the line that waited, for the message
       return new Promise((res, rej) => {
-        const w = { pred: f, res, timer: setTimeout(() => { waiters.splice(waiters.indexOf(w), 1); rej(new Error(`${name}: timed out waiting (${typeof pred === 'string' ? pred : 'predicate'})`)); }, ms) };
+        const w = { pred: f, res, timer: setTimeout(() => { waiters.splice(waiters.indexOf(w), 1); rej(new Error(`${name}: timed out waiting (${typeof pred === 'string' ? pred : 'predicate'}) ${at}`)); }, ms) };
         waiters.push(w);
       });
     },
@@ -587,6 +588,8 @@ async function friends(a, b) {
   b.send({ t: 'friends.watch', codes: [...b.friends], blocked: [...b.blocks] });
   await a.wait('presence.list'); await b.wait('presence.list');
 }
+// Forget unread messages of one kind, so a later wait sees only new ones.
+const drop = (P, t) => { for (let i = P.inbox.length - 1; i >= 0; i--) if (P.inbox[i].t === t) P.inbox.splice(i, 1); };
 async function named(name, code) { const p = await player(name, code); p.code = code; p.friends = new Set(); p.blocks = new Set(); return p; }
 
 test('parties: invitations, joining by privacy, chat, leadership, removal and blocks', async () => {
@@ -810,6 +813,9 @@ test('voice: party, lobby and match channels; set-up stays inside a channel; blo
   const mch = 'match:' + sa.matchId;
   const paused = await a.wait(roster(pch, (P) => P.every((p) => p.note === 'paused')));
   assert.ok(paused.peers.every((p) => !p.talk && !p.listen));
+  // Party chat pauses the same way.
+  a.send({ t: 'party.chat', text: 'psst' });
+  assert.match((await a.wait((m) => m.t === 'error' && m.re === 'party.chat')).msg, /pauses while you play/);
   // ...and nothing is set up between paused members.
   a.send({ t: 'voice.signal', channel: pch, to: b.welcome.id, data: { sdp: { type: 'offer', sdp: 'v=0 paused' } } });
   for (const p of [a, b, c]) p.send({ t: 'voice.join', channel: mch });
@@ -844,4 +850,116 @@ test('voice: party, lobby and match channels; set-up stays inside a channel; blo
   e.send({ t: 'act', matchId: sd.matchId, cmd: { t: 'surrender', id: 's' } });
   await d.wait((m) => m.t === 'match.events' && m.view.over);
   d.close(); e.close();
+});
+
+test('spectating: friends watch the public view a little behind, chat among themselves; blocks, privacy, lobby codes and Competitive', async () => {
+  const delay = CFG.spectateDelay;
+  CFG.spectateDelay = 300;
+  const a = await named('Ash', 'KW-850001');
+  const b = await named('Birch', 'KW-850002');
+  const c = await named('Cedar', 'KW-850003');
+  const d = await named('Dune', 'KW-850004');
+  const e = await named('Elm', 'KW-850005');
+  const f = await named('Fir', 'KW-850006');
+  await friends(a, c); await friends(b, e); await friends(a, f);
+  // A public Custom Game: spectators default to the players' friends.
+  a.send({ t: 'lobby.create', name: 'Watch me', format: '1v1', visibility: 'public', rules: {}, slots: [{ kind: 'me' }, { kind: 'open' }] });
+  const L = (await a.wait('lobby')).lobby;
+  assert.equal(L.spectators, 'friends');
+  b.send({ t: 'lobby.join', code: L.code });
+  await b.wait((m) => m.t === 'lobby' && m.lobby.slots.some((s) => s.id === b.welcome.id));
+  for (const p of [a, b]) p.send({ t: 'lobby.ready', ready: true, deck: DECK, deckName: 'Starter' });
+  await a.wait((m) => m.t === 'lobby' && m.lobby.canStart);
+  a.send({ t: 'lobby.start' });
+  const [st] = await Promise.all([a.wait('match.start'), b.wait('match.start')]);
+  const id = st.matchId;
+  // Friends see the match they may watch in presence.
+  await c.wait((m) => m.t === 'presence' && m.code === a.code && m.watch === id);
+  // Strangers may not watch a friends-only match, and its code no longer opens a lobby.
+  d.send({ t: 'spectate.check', lobby: L.code });
+  assert.match((await d.wait('error')).msg, /Only friends of its players/);
+  d.send({ t: 'lobby.join', code: L.code });
+  assert.equal((await d.wait('error')).code, 'started');
+  d.send({ t: 'lobby.list' });
+  assert.ok(!(await d.wait('lobbies')).live.some((g) => g.lobby === L.code));
+  c.send({ t: 'lobby.list' });
+  assert.ok((await c.wait('lobbies')).live.some((g) => g.lobby === L.code && g.matchId === id));
+  // Players cannot watch their own match; a friend checks, then joins.
+  a.send({ t: 'spectate.check', matchId: id });
+  assert.match((await a.wait('error')).msg, /playing in this match/);
+  c.send({ t: 'spectate.check', code: a.code });
+  const ok = await c.wait('spectate.ok');
+  assert.deepEqual([ok.matchId, ok.mode, ok.lobby, ok.players.map((p) => p.name)], [id, 'custom', L.code, ['Ash', 'Birch']]);
+  const t0 = Date.now();
+  c.send({ t: 'spectate.join', matchId: id });
+  assert.equal((await c.wait('spectate.joined')).matchId, id);
+  const sv = await c.wait((m) => m.t === 'match.state' && m.matchId === id);
+  assert.ok(Date.now() - t0 >= 250, 'spectators see the match a little behind the players');
+  assert.equal(sv.spectate, true);
+  assert.ok(sv.view.players.every((P) => P.hand.every((x) => x === null) && P.deck.every((x) => x === null)), 'no hands and no deck order');
+  assert.equal(sv.view.rng, 0);
+  assert.deepEqual(await a.wait('match.watchers').then((m) => [m.n, m.friends]), [1, ['Cedar']]);
+  assert.deepEqual(await b.wait('match.watchers').then((m) => [m.n, m.friends]), [1, []]);
+  // Birch's friend joins by Birch's code; spectators chat among themselves only.
+  e.send({ t: 'spectate.join', code: b.code });
+  await e.wait((m) => m.t === 'match.state' && m.matchId === id);
+  assert.deepEqual(await b.wait((m) => m.t === 'match.watchers' && m.n === 2).then((m) => m.friends), ['Elm']);
+  c.send({ t: 'spectate.chat', matchId: id, text: '  nice   move ' });
+  const sc = await e.wait('spectate.chat');
+  assert.deepEqual([sc.from.name, sc.text], ['Cedar', 'nice move']);
+  a.send({ t: 'spectate.chat', matchId: id, text: 'can I talk to you?' });
+  // Emotes are public: players see them at once, spectators after the delay.
+  a.send({ t: 'match.emote', matchId: id, emote: 'emote-wave' });
+  const t1 = Date.now();
+  await b.wait('match.emote');
+  await c.wait('match.emote');
+  assert.ok(Date.now() - t1 >= 250);
+  // Blocks win: a friend of Ash whom Birch blocked cannot watch.
+  b.blocks.add(f.code);
+  b.send({ t: 'friends.watch', codes: [...b.friends], blocked: [...b.blocks] });
+  await b.wait('presence.list');
+  f.send({ t: 'spectate.check', code: a.code });
+  assert.equal((await f.wait('error')).msg, 'You cannot watch this match.');
+  // A player who chooses Nobody ends every spectator's view at once.
+  drop(c, 'presence');
+  b.send({ t: 'profile', name: 'Birch', privacy: { watch: 'nobody' } });
+  for (const p of [c, e]) assert.match((await p.wait('spectate.end')).reason, /no longer allows spectators/);
+  await c.wait((m) => m.t === 'presence' && m.code === a.code && m.watch === null);
+  c.send({ t: 'spectate.join', matchId: id });
+  assert.match((await c.wait('error')).msg, /does not allow spectators/);
+  b.send({ t: 'profile', name: 'Birch', privacy: { watch: 'friends' } });
+  await c.wait((m) => m.t === 'presence' && m.code === a.code && m.watch === id);
+  c.send({ t: 'spectate.join', matchId: id });
+  await c.wait((m) => m.t === 'match.state' && m.matchId === id);
+  // The end reaches spectators too, after the players.
+  b.send({ t: 'act', matchId: id, cmd: { t: 'surrender', id: 'sp1' } });
+  await a.wait((m) => m.t === 'match.events' && m.view.over);
+  const t2 = Date.now();
+  const end = await c.wait((m) => m.t === 'match.events' && m.matchId === id && m.view.over);
+  assert.ok(Date.now() - t2 >= 250);
+  assert.equal(end.spectate, true);
+  assert.ok(end.view.result && end.view.result.winners.length);
+  // Players and spectators never saw what the other side wrote.
+  none(a, (m) => m.t === 'spectate.chat'); none(b, (m) => m.t === 'spectate.chat'); none(e, (m) => m.t === 'spectate.chat' && m.from.name === 'Ash');
+  none(c, (m) => m.t === 'match.chat');
+  c.send({ t: 'spectate.check', code: a.code });
+  assert.match((await c.wait('error')).msg, /not in a match you can watch/);
+  for (const p of [a, b, d, e, f]) p.close();
+  // Live Competitive matches are never shown.
+  const g = await named('Gale', 'KW-850007');
+  const h = await named('Holly', 'KW-850008');
+  await friends(c, g);
+  for (const p of [g, h]) p.send({ t: 'queue', mode: 'competitive', formats: ['1v1'], deck: DECK, aiFill: false, ratings: { '1v1': 1000 } });
+  const [fg, fh] = await Promise.all([g.wait('match.found'), h.wait('match.found')]);
+  g.send({ t: 'match.accept', id: fg.id, accept: true });
+  h.send({ t: 'match.accept', id: fh.id, accept: true });
+  const [sg] = await Promise.all([g.wait('match.start'), h.wait('match.start')]);
+  c.send({ t: 'spectate.check', code: g.code });
+  assert.match((await c.wait('error')).msg, /Competitive/);
+  c.send({ t: 'spectate.join', matchId: sg.matchId });
+  assert.match((await c.wait('error')).msg, /Competitive/);
+  h.send({ t: 'act', matchId: sg.matchId, cmd: { t: 'surrender', id: 'sp2' } });
+  await g.wait((m) => m.t === 'match.events' && m.view.over);
+  for (const p of [c, g, h]) p.close();
+  CFG.spectateDelay = delay;
 });

@@ -22,6 +22,8 @@ import { trialCleared } from '../battle/trials.js';
 import { QUICK, CONTEXT } from '../rulesRef.js';
 import * as net from '../net.js';
 import * as party from '../party.js';
+import * as SPEC from '../spectate.js';
+import * as social from '../social.js';
 import { sfx } from '../sfx.js';
 import * as Q from '../../../shared/quests.js';
 import { questBattleView, experimentView, experimentTeaser, questTracker } from '../questUi.js';
@@ -241,7 +243,7 @@ function custom(ctx) {
       tile('🔎', 'Browse Games', 'Find public lobbies by format, open slots and rules.', () => { state.sub = 'browse'; refresh(); }),
       tile('🔑', 'Join by Code', 'Enter an invitation code from a host.', () => joinByCode(go)),
       tile('🧪', 'Practice', 'Train against computer opponents, test decks, take the standalone lessons and read the rules. No rewards or ownership.', () => { state.sub = 'practice'; refresh(); }, { 'data-custom': 'practice' }),
-      tile('👁️', 'Spectate', 'Watch computer opponents play a full match with every hand hidden.', () => { state.sub = 'spectate'; refresh(); })),
+      tile('👁️', 'Spectate', 'Watch friends’ matches and Custom Games in progress, or computer players, with every hand hidden.', () => { state.sub = 'spectate'; refresh(); }, { 'data-custom': 'spectate' })),
     el('p.small.muted', 'Custom Games keep their own statistics and history. They grant no competitive rating and, by default, no ordinary mastery or gameplay Awards.'));
 }
 async function joinByCode(go) {
@@ -258,7 +260,7 @@ function browse({ state, go, refresh }) {
   const list = el('div.col', { style: { gap: '8px' } });
   const fetchList = () => {
     state.blist = null;
-    net.request({ t: 'lobby.list' }, 'lobbies', 5000).then((m) => { state.blist = m.list; state.bwhen = Date.now(); refresh(); }).catch(() => { state.blist = 'error'; refresh(); });
+    net.request({ t: 'lobby.list' }, 'lobbies', 5000).then((m) => { state.blist = m.list; state.blive = m.live || []; state.bwhen = Date.now(); refresh(); }).catch(() => { state.blist = 'error'; refresh(); });
   };
   const filters = el('div.row.small', { style: { flexWrap: 'wrap', gap: '8px', margin: '8px 0' } },
     el('select.field', { 'aria-label': 'Format', onchange: (e) => { f.format = e.target.value; refresh(); } }, [['any', 'Any format'], ...C.FORMAT_IDS.map((x) => [x, C.FORMATS[x].name])].map(([v, l]) => el('option', { value: v, selected: f.format === v }, l))),
@@ -284,7 +286,16 @@ function browse({ state, go, refresh }) {
         el('button.btn.small', { disabled: l.filled >= l.capacity, onclick: () => go('lobby', { join: l.code }) }, l.filled >= l.capacity ? 'Full' : 'Join')));
     }
   }
-  return el('div', el('div.row', back, el('h3', 'Browse Games')), filters, list);
+  // Games already under way that this player may watch (GDD 6.4: authorized Spectate).
+  const live = Array.isArray(state.blist) && state.blive ? state.blive.filter((g) => (f.format === 'any' || g.format === f.format) && (!f.q.trim() || (g.name || '').toLowerCase().includes(f.q.trim().toLowerCase()))) : [];
+  return el('div', el('div.row', back, el('h3', 'Browse Games')), filters, list,
+    live.length ? el('div', el('h3', { style: { marginTop: '14px' } }, '👁 In progress'), el('div.col', { style: { gap: '8px' } }, live.map(liveRow))) : null);
+}
+// A Custom Game in progress, with a way to watch it.
+function liveRow(g) {
+  return el('div.slot', { 'data-live': g.lobby },
+    el('div.grow', el('b', raw(g.name || g.lobby)), el('div.small.muted', raw(C.FORMATS[g.format].name), ' · ', raw(g.players.map((p) => p.name).join(', ')), ' · ', `Round ${g.round}`, g.watchers ? ` · 👁 ${g.watchers}` : '')),
+    el('button.btn.small', { 'data-act': 'watch', onclick: () => SPEC.watch({ matchId: g.matchId }).catch((e) => toast(e.message, 'bad', 4)) }, '👁 Watch'));
 }
 
 // Practice (GDD 6 / 19.7 / 13.5): computer opponents, the standalone lessons, the Tactical
@@ -374,8 +385,26 @@ function practiceMatch({ state, go, refresh }) {
 function spectate({ state, go, refresh }) {
   state.format = state.format || '1v1';
   state.diff = state.diff || 'Normal';
+  // Friends whose match can be watched (presence says so; the server checks again on joining),
+  // and Custom Games in progress from Browse Games.
+  const A = store.acct();
+  const friends = net.connected() ? A.friends.filter((f) => { const p = social.presenceOf(f.code); return p.online && p.watch; }) : [];
+  if (net.connected() && state.slive === undefined) {
+    state.slive = null;
+    net.request({ t: 'lobby.list' }, 'lobbies', 5000).then((m) => { state.slive = m.live || []; refresh(); }).catch(() => { state.slive = []; refresh(); });
+  }
+  const online = net.connected()
+    ? el('div.panel', el('div.panel-title', 'Friends and Custom Games', el('span.grow'), el('button.btn.tiny.ghost', { onclick: () => { state.slive = undefined; refresh(); } }, '↻ Refresh')),
+      friends.length ? el('div.col', { style: { gap: '8px' } }, friends.map((f) => el('div.slot', { 'data-friend-watch': f.code },
+        el('div.grow', el('b', raw(f.name)), el('div.small.muted', social.statusLabel(social.presenceOf(f.code)))),
+        el('button.btn.small', { 'data-act': 'watch', onclick: () => SPEC.watch({ code: f.code }).catch((e) => toast(e.message, 'bad', 4)) }, '👁 Watch')))) : el('p.small.muted', 'No friend is in a match you can watch right now.'),
+      state.slive === null ? el('div.loading', el('div.ring')) : state.slive && state.slive.length ? el('div.col', { style: { gap: '8px', marginTop: '10px' } }, state.slive.map(liveRow)) : null,
+      el('p.tiny.muted', 'Spectators see a match a few seconds behind the players, with every hand hidden, and chat only with other spectators. Live Competitive matches are never shown.'))
+    : el('div.panel', el('p.small.muted', 'Watching friends and Custom Games needs a game server connection.'), el('button.btn.small', { onclick: () => go('settings', { group: 'social' }) }, 'Server settings'));
   return el('div.col', { style: { gap: '14px' } },
     el('div.row', el('button.btn.small.ghost', { onclick: () => { state.sub = 'home'; refresh(); } }, '← Custom Game'), el('h3', '👁️ Spectate')),
+    online,
+    el('h3', { style: { margin: '6px 0 0' } }, 'Computer players'),
     el('div.panel', el('div.panel-title', 'Format'), formatPicker(state, { multi: false, onChange: refresh })),
     el('div.panel', el('div.panel-title', 'Skill of the computer players'), el('div.chipset', Object.keys(PRACTICE_DIFFICULTY).map((d) => el('span.chip' + (state.diff === d ? '.on' : ''), { onclick: () => { state.diff = d; refresh(); } }, d)))),
     el('p.small.muted', 'Spectators never see hands or deck order, and watching does not count as Codex discovery. Control the pace with the speed buttons during the match.'),
