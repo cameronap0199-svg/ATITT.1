@@ -31,6 +31,7 @@ import rules from './screens/rules.js';
 import lab from './screens/lab.js';
 import * as help from './help.js';
 import { setLanguage, keepEnglish } from './i18n.js';
+import { FOES } from '../../shared/quests.js';
 import { allCards, cardText } from '../../shared/cards/index.js';
 import { TRIALS, TRIAL_FOE, GAUNTLETS } from '../../shared/trials.js';
 import { LESSONS } from '../../shared/lessons.js';
@@ -48,12 +49,13 @@ async function boot() {
   // Card names, rules text, flavour and lore stay in English in every language for now.
   keepEnglish(allCards().flatMap((c) => [c.name, c.flavor, ...cardText(c).flatMap((l) => [l.text, l.head, l.name]), ...Object.values(c.lore || {})]));
   // So do the stories of lessons, Tactical Trials and Battle Gauntlets (titles, briefings, hints,
-  // published exceptions, opponents) and the names of the practice decks.
+  // published exceptions, opponents), the names of the practice decks and the quest opponents.
   keepEnglish([
     ...LESSONS.flatMap((L) => [L.title, L.summary]),
     ...TRIALS.flatMap((T) => [T.title, T.summary, T.brief, ...T.hints, ...T.exceptions]), TRIAL_FOE.name,
     ...GAUNTLETS.flatMap((g) => [g.title, g.summary, ...g.stages.flatMap((S) => [S.name, S.title, S.blurb])]),
     ...PRACTICE_DECKS.map((d) => d.name),
+    ...FOES.flatMap((f) => [f.name, f.title]), // the quest battles' curated opponents
   ]);
   // The chosen language loads before the first screen draws (GDD 4.2).
   try { await setLanguage(store.settings().general.lang); } catch (e) { console.warn('Language unavailable', e); }

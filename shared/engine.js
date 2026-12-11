@@ -84,7 +84,7 @@ function newStats() {
   return {
     summons: 0, zones: 0, captures: 0, builds: 0, structKills: 0, kills: 0, losses: 0, dmgDealt: 0, dmgTaken: 0,
     healed: 0, attacks: 0, retaliations: 0, abilities: 0, actions: 0, events: 0, consumables: 0, equips: 0, tiles: 0,
-    responses: 0, cardsUsed: {}, contrib: {},
+    responses: 0, cardsUsed: {}, contrib: {}, abil: {},
     // Award feats (GDD 2.5), counted where they happen. Matches saved before these existed
     // lack them, so they are always bumped through feat()/flag(), never with ++.
     retalKills: 0, manyKills: 0, reclaims: 0, maxLanes: 0, rehoused: 0, rebuilds: 0, structLost: 0, reshuffles: 0,
@@ -1249,6 +1249,8 @@ export class Game {
     this.emit({ t: 'abilityFx', unit: u.iid, name: ab.name, targets: it.targets, recipe: ab.recipe || null });
     FX.runOps(this, ab.ops || [], ctx);
     this.s.stats[it.p].abilities++;
+    const byCard = this.s.stats[it.p].abil || (this.s.stats[it.p].abil = {}); // per card, for quests (older states lack it)
+    byCard[u.cardId] = (byCard[u.cardId] || 0) + 1;
     this.contrib(it.p, u.cardId);
     this.fire('ability', { unit: u.iid, targets: it.targets, cost: it.cost, kind: 'ability' });
   }

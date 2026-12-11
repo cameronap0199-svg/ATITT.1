@@ -4,7 +4,8 @@ import { el, emoji, fmt, untilText, timeAgo, confirmBox } from '../ui.js';
 import { savedMatch } from '../battle/host.js';
 import * as store from '../store.js';
 import { PRIMARY } from '../shell.js';
-import { allQuests, playerLevel, PLAYER_XP_PER_LEVEL } from '../../../shared/progression.js';
+import { playerLevel, PLAYER_XP_PER_LEVEL } from '../../../shared/progression.js';
+import { questTracker } from '../questUi.js';
 import { ALBUMS, AUDIOBOOKS, PODCAST, mediaById } from '../../../shared/radio.js';
 import * as radio from '../radio/engine.js';
 import { portraitIcon, bannerCss, frameColor, titleName } from '../art.js';
@@ -22,7 +23,6 @@ export default {
   render({ go }) {
     const A = store.acct();
     const L = playerLevel(A.xp);
-    const quests = allQuests(A).filter((q) => !q.done).slice(0, 4);
     const tut = A.tutorial && !A.onboarding.tutorialDone;
     const owned = Object.values(A.collection).filter((e) => e.n > 0).length;
     const left = el('div.home-left',
@@ -43,7 +43,7 @@ export default {
           el('span.pill.tear', '🌀 Season of the Tear'),
           el('button.btn.small', { onclick: () => go('codex') }, 'Explore the Codex'))));
     const saved = !tut && savedMatch();
-    const MODE = { quick: 'Quick Play', competitive: 'Competitive', practice: 'Practice', custom: 'Custom Game' };
+    const MODE = { quick: 'Quick Play', competitive: 'Competitive', practice: 'Practice', custom: 'Custom Game', quest: 'Quest battle', experimental: 'Experiment' };
     const FMT = { '1v1': '1v1', '2v2': '2v2', ffa4: 'Free-for-All' };
     const cont = tut ? el('div.panel.home-resume', el('b', '⏸ Your introduction match is waiting.'), el('p.small.muted', 'Resume from the saved checkpoint.'), el('button.btn.gold', { onclick: () => go('play', { tab: 'quick' }) }, 'Resume'))
       : saved ? el('div.panel.home-resume',
@@ -53,8 +53,7 @@ export default {
           el('button.btn.gold', { onclick: () => go('battle', { resume: true }) }, '▶ Resume'),
           el('button.btn.small.ghost', { onclick: async () => { if (await confirmBox(saved.setup.eligible ? 'Abandon this match? It is resumed and surrendered, so it counts as a defeat.' : 'Abandon this match? It is resumed and surrendered.', { yes: 'Abandon', danger: true, title: 'Abandon match' })) go('battle', { resume: true, abandon: true }); } }, 'Abandon')))
         : null;
-    const qp = el('div.panel', el('div.panel-title', '📜 Quests', el('span.grow'), el('button.btn.tiny.ghost', { onclick: () => go('mailbox', { tab: 'quests' }) }, 'All quests')),
-      quests.length ? quests.map((q) => el('div.quest-mini', el('div.row.nowrap', el('span.small', q.text), el('span.grow'), el('span.tiny.muted', `${fmt(q.progress)}/${fmt(q.n)}`)), el('div.bar', el('i', { style: { width: Math.min(100, (q.progress / q.n) * 100) + '%' } })))) : el('p.small.muted', 'All current quests are complete. New daily quests arrive at 00:00 UTC.'));
+    const qp = questTracker({ go, max: 4 });
     const book = AUDIOBOOKS.find((b) => A.radio.progress[b.id]) || AUDIOBOOKS[0];
     const ep = PODCAST[PODCAST.length - 1];
     const rp = el('div.panel', el('div.panel-title', '📻 Radio'),

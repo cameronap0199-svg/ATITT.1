@@ -14,6 +14,7 @@ import { applyGuide } from '../shell.js';
 import { sfx } from '../sfx.js';
 
 const TYPE_COLOR = { Identity: '#c98d5a', Zone: '#5fb38a', Structure: '#a08060', Equipment: '#7f8fa6', Consumable: '#b06fd1', Action: '#e07a5f', Event: '#4ea8de' };
+import { questDecksGroup } from '../questUi.js';
 
 export default {
   autoRefresh: true,
@@ -63,7 +64,7 @@ function saved({ state, go, refresh }) {
   const trash = (A.deletedDecks || []).filter((d) => Date.now() - d.deleted < 7 * 864e5);
   const recov = trash.length ? el('div.panel.flat', { style: { marginTop: '16px' } }, el('div.panel-title', '🗑️ Recently deleted', el('span.grow'), el('span.small.muted', 'Recoverable for 7 days')),
     trash.map((d) => el('div.row', el('b', d.name), el('span.small.muted', `${deckSize(d.cards)} cards · deleted ${timeAgo(d.deleted)}`), el('span.grow'), el('button.btn.tiny', { onclick: () => { store.restoreDeck(d.id); toast('Deck restored.'); } }, 'Restore')))) : null;
-  return el('div', top, grid, recov);
+  return el('div', top, grid, state.tag === '📦' ? null : questDecksGroup({ go }), recov);
 
   async function importCode() {
     const code = await promptBox('Paste a deck code (ATITT1:…). Importing never grants cards; missing copies are listed so you can find them.', { title: 'Import deck', placeholder: 'ATITT1:My Deck:001x2.086x3…', max: 4000, multiline: true });

@@ -49,7 +49,7 @@ export function renderTopbar() {
       el('div.avatar.sm', { style: { borderColor: frameColor(A.equipped.frame) } }, portraitIcon(A.equipped.portrait)),
       el('div.who', el('b', A.name), el('span', `Lv ${L.level} · ${titleName(A.equipped.title)}`))),
   ));
-  if (onboarding) applyGuide();
+  if (onboarding || tipNode) applyGuide(); // a tip left from a stage that has since ended is removed too
 }
 function fmtSecs(s) { s = Math.floor(s); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
 

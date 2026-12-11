@@ -15,7 +15,7 @@ import { renderTopbar } from '../shell.js';
 import { BOARD_THEMES } from '../battle/render.js';
 import { sfx } from '../sfx.js';
 
-const MODES = { quick: 'Quick Play', competitive: 'Competitive', custom: 'Custom Game', practice: 'Practice' };
+const MODES = { quick: 'Quick Play', competitive: 'Competitive', custom: 'Custom Game', practice: 'Practice', quest: 'Quest battle', experimental: 'Experiment' };
 const PUBLIC = ['quick', 'competitive'];
 const CAT_ICON = { Career: '🏅', Gameplay: '⚔️', Competitive: '🏆', Collection: '📚', Special: '✨', Mastery: '🌳' };
 const MAX_SHOWCASE = 4, MAX_TRACKED = 3, MAX_EMOTES = 6;
@@ -253,7 +253,7 @@ function stats(ctx) {
   state.sv = state.sv || 'summary';
   const sel = (label, key, opts) => el('select.field', { 'aria-label': label, onchange: (e) => { f[key] = e.target.value; refresh(); } }, opts.map(([v, l]) => el('option', { value: v, selected: f[key] === v }, l)));
   const filters = el('div.filters',
-    sel('Mode', 'mode', [['public', 'Quick Play + Competitive'], ['quick', 'Quick Play'], ['competitive', 'Competitive'], ['custom', 'Custom Games'], ['practice', 'Practice']]),
+    sel('Mode', 'mode', [['public', 'Quick Play + Competitive'], ['quick', 'Quick Play'], ['competitive', 'Competitive'], ['custom', 'Custom Games'], ['practice', 'Practice'], ['quest', 'Quest battles'], ['experimental', 'Experiments']]),
     sel('Format', 'format', [['all', 'All formats'], ...C.FORMAT_IDS.map((x) => [x, C.FORMATS[x].name])]),
     sel('Period', 'period', [['all', 'Lifetime'], ['30', 'Last 30 days'], ['7', 'Last 7 days']]));
   const sub = tabs([{ id: 'summary', label: 'Summary' }, { id: 'competitive', label: 'Competitive' }, { id: 'gameplay', label: 'Gameplay' }, { id: 'decks', label: 'Decks' }, { id: 'cards', label: 'Cards' }], state.sv, (id) => { state.sv = id; refresh(); }, 'small');
@@ -292,7 +292,7 @@ function statSummary(ctx, A, list, f) {
       el('div.panel', el('div.panel-title', 'By format'), perFormat.length ? el('table.list-table', el('tr', el('th', 'Format'), el('th', 'Matches'), el('th', 'W–L–D'), el('th', 'Win rate')), perFormat.map(({ fm, t }) => el('tr', el('td', C.FORMATS[fm].name), el('td', fmt(t.matches)), el('td', `${t.wins}–${t.losses}–${t.draws}`), el('td', wr(t.wins, t.matches))))) : el('p.small.muted', 'No matches yet.'),
         el('p.tiny.muted', 'Team results follow the authoritative team outcome; formats are never combined without a label.')),
       el('div.panel', el('div.panel-title', 'Free-for-All placements'), ffa.length ? [1, 2, 3, 4].map((pl) => { const n = ffa.filter((h) => h.placement === pl).length; return el('div', el('div.row.small', el('span', ORD(pl)), el('span.grow'), `${n}`), el('div.bar', el('i', { style: { width: (n / ffa.length) * 100 + '%' } }))); }) : el('p.small.muted', 'No Free-for-All matches in this view.'))),
-    f.mode === 'custom' || f.mode === 'practice' ? el('p.tiny.muted', 'Custom Game and Practice records are kept separately and never inflate public career totals.') : null);
+    f.mode !== 'public' && !PUBLIC.includes(f.mode) ? el('p.tiny.muted', 'Custom Game, Practice, quest battle and experiment records are kept separately and never inflate public career totals.') : null);
 }
 function statCompetitive(ctx, A) {
   const comp = A.history.filter((h) => h.mode === 'competitive');

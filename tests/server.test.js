@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import { WebSocket } from 'ws';
 import { startServer, CFG } from '../server/server.js';
 import { starterDeck, deckToList } from '../shared/decks.js';
+import { seasonKey } from '../shared/quests.js';
+import { campaignOf, campaignTargets } from '../shared/questSeason.js';
 
 CFG.quiet = true;
 CFG.aiDelay = 5;
@@ -550,4 +552,29 @@ test('replays: only the match\'s own players may open them, one authorised view 
   again.send({ t: 'replay.open', matchId: 'm-nothing', q: 10 });
   assert.match((await again.wait((m) => m.t === 'replay.info' && m.q === 10)).msg, /no longer kept/);
   again.close(); other.close();
+});
+
+test('the Community Campaign reports its season, frozen targets and validated totals', async () => {
+  const a = await player('Camp', 'KW-300777');
+  a.send({ t: 'campaign.get' });
+  const k = await a.wait('campaign');
+  const K = campaignOf(seasonKey());
+  assert.equal(k.key, seasonKey());
+  assert.equal(k.id, K.id);
+  assert.deepEqual(k.targets, campaignTargets(K, CFG.campaignPop), 'targets scale to the population the season assumes');
+  assert.ok(Number.isInteger(k.total) && k.total >= 0 && Number.isInteger(k.participants));
+  // A match with no contribution adds nobody; the targets stay fixed.
+  a.send({ t: 'queue', mode: 'quick', formats: ['1v1'], deck: DECK, deckName: 'Starter', aiFill: true });
+  const f = await a.wait('match.found');
+  a.send({ t: 'match.accept', id: f.id, accept: true });
+  const st = await a.wait('match.start');
+  a.send({ t: 'act', matchId: st.matchId, cmd: { t: 'surrender', id: 'end' } });
+  const end = await a.wait((m) => m.t === 'match.events' && m.view.over, 15000);
+  assert.equal(end.summary.stats[K.stat] || 0, 0);
+  a.send({ t: 'campaign.get' });
+  const k2 = await a.wait('campaign');
+  assert.deepEqual(k2.targets, k.targets);
+  assert.equal(k2.total, k.total);
+  assert.equal(k2.participants, k.participants);
+  a.close();
 });

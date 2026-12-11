@@ -22,6 +22,8 @@ import { trialCleared } from '../battle/trials.js';
 import { QUICK, CONTEXT } from '../rulesRef.js';
 import * as net from '../net.js';
 import { sfx } from '../sfx.js';
+import * as Q from '../../../shared/quests.js';
+import { questBattleView, experimentView, experimentTeaser, questTracker } from '../questUi.js';
 
 const FORMAT_INFO = {
   '1v1': { icon: '⚔️', blurb: 'Two players on opposite arms. Eliminate your opponent.' },
@@ -36,6 +38,13 @@ export default {
     const A = store.acct();
     state.tab = state.tab || params.tab || 'quick';
     state.deckId = state.deckId || params.deckId || (store.activeDeck() && store.activeDeck().id) || null;
+    // Direct entry from a quest (GDD 13.5.8): format, quest battle or experiment preselected.
+    if (!state.entered) {
+      state.entered = true;
+      if (params.formats && params.formats.length) { state.formats = params.formats.filter((f) => C.FORMAT_IDS.includes(f)); state.format = state.formats[0]; }
+      if (params.quest) state.quest = params.quest;
+      if (params.experiment) state.experiment = true;
+    }
     const onboarding = ['welcome', 'claimed', 'inspected', 'tutorial'].includes(A.onboarding.stage) && !A.onboarding.tutorialDone;
     const unq = onQueue(() => { if (ctx.entry === undefined) return; });
     ctx.cleanup(unq);
@@ -85,6 +94,13 @@ function quick(ctx, onboarding) {
   const S = store.settings();
   const q = queueState();
   if (onboarding) return onboardingPanel(ctx);
+  if (state.quest) {
+    const qq = Q.findQuest(A, state.quest);
+    if (qq && !qq.done && (qq.expires == null || qq.expires > Date.now())) return questBattleView(ctx, qq);
+    toast(qq && qq.done ? 'That quest is already complete.' : 'That quest has ended.', 'warn');
+    state.quest = null;
+  }
+  if (state.experiment) return experimentView(ctx);
   const deck = store.getDeck(state.deckId);
   const r = deck ? readiness(deck) : null;
   const find = el('button.btn.gold.big', { 'data-act': 'find', disabled: !r || !r.ok || !!q, 'data-tip': !deck ? 'Select a deck' : !r.ok ? explain(r) : null, onclick: async () => {
@@ -105,7 +121,14 @@ function quick(ctx, onboarding) {
         el('label.check', el('input', { type: 'checkbox', checked: S.social.aiFill !== false && !S.social.humanOnly, onchange: (e) => { store.setSetting('social', 'aiFill', e.target.checked); store.setSetting('social', 'humanOnly', !e.target.checked); } }), ' Allow disclosed computer-controlled fill when humans are unavailable'),
         el('div.small.muted', net.connected() ? `Connected to ${net.serverName()}: human players are matched first.` : 'Offline: computer-controlled opponents complete the match after a short search. Connect to a server in Settings → Account & Social to meet people.'),
         el('div.small.muted', 'Quick Play grants player XP, card XP, quest progress and ordinary Awards. No rating changes.')),
-      q ? el('div.search-box', el('div.loading', el('div.ring')), el('b', q.label), el('span.small.muted', `${Math.floor(q.elapsed)} s elapsed`), el('button.btn.small.ghost', { onclick: () => { cancelQueue(); refresh(); } }, 'Cancel Search')) : find));
+      q ? el('div.search-box', el('div.loading', el('div.ring')), el('b', q.label), el('span.small.muted', `${Math.floor(q.elapsed)} s elapsed`), el('button.btn.small.ghost', { onclick: () => { cancelQueue(); refresh(); } }, 'Cancel Search')) : find),
+    questTracker({ go, max: 4, title: 'Quests', include: playable, empty: 'No quest needs a match right now. New daily quests arrive at 00:00 UTC.' }),
+    experimentTeaser(ctx));
+}
+// Quests a match or a Play entry can progress (the Codex and Radio ones live elsewhere).
+function playable(q) {
+  const Tp = Q.templateById(q.tpl);
+  return !Tp || !['codexReads', 'listens'].includes(Tp.activity);
 }
 
 function onboardingPanel({ state, go, refresh }) {

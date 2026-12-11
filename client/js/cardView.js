@@ -7,6 +7,7 @@ import { el, emoji, modal, fmt, esc, toast, raw, fmtDate } from './ui.js';
 import { cardArt } from './art.js';
 import * as store from './store.js';
 import { sfx } from './sfx.js';
+import { questNotice } from './questNotice.js';
 
 export const GLOSSARY = {
   BP: '<b>Body (BP)</b> — health. Damage persists until healed. At 0 the Identity is defeated.',
@@ -233,12 +234,13 @@ export function inspectCard(id, { mode = 'codex', list = null, extra = null, act
 }
 function toggleFav(id) { store.mutate((a) => { const i = a.favorites.indexOf(id); if (i >= 0) a.favorites.splice(i, 1); else a.favorites.push(id); }); }
 function toggleWish(id) { store.mutate((a) => { const i = a.wishlist.indexOf(id); if (i >= 0) a.wishlist.splice(i, 1); else { a.wishlist.push(id); toast('Added to your wishlist.'); } }); }
-// Reading Codex entries progresses the Codex quest once per card per day.
+// Reading a card's Codex entry counts toward Codex quests (once per card).
 const readToday = new Set();
 function noteCodexRead(id) {
   if (readToday.has(id)) return;
   readToday.add(id);
-  store.mutate((a) => { a.codexRead[id] = Date.now(); a.codexRecent = [id, ...a.codexRecent.filter((x) => x !== id)].slice(0, 20); bump(a, 'codexReads', 1); });
+  const rep = store.mutate((a) => { a.codexRead[id] = Date.now(); a.codexRecent = [id, ...a.codexRecent.filter((x) => x !== id)].slice(0, 20); return bump(a, 'codexReads', 1, Date.now(), { card: id }); });
+  questNotice(rep);
 }
 
 export function cardName(id) { const c = getCard(id); return c ? c.name : id; }

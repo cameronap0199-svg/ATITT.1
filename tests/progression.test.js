@@ -39,13 +39,18 @@ test('quest rotation is deterministic per day and completing one mails its rewar
   const t = Date.UTC(2026, 11, 6);
   const a = P.newAccount({ name: 'T', id: 'x', now: t });
   const b = P.newAccount({ name: 'T', id: 'x', now: t });
-  assert.deepEqual(a.quests.daily.map((q) => q.id), b.quests.daily.map((q) => q.id));
+  assert.deepEqual(a.quests.daily.map((q) => q.uid + q.text), b.quests.daily.map((q) => q.uid + q.text));
+  // A quest that ordinary play completes: seven matches.
   const q = a.quests.daily[0];
-  const before = a.mailbox.length;
-  P.bump(a, q.counter, q.n, t);
+  Object.assign(q, { tpl: 'play', req: { n: 7 }, n: 7, text: 'Complete 7 matches', family: 'participation', deck: null });
+  const sum = { mode: 'quick', format: '1v1', eligible: true, won: false, at: t + 3600e3, duration: 600, stats: {}, used: {}, deckList: [] };
+  const mails = () => a.mailbox.filter((m) => m.subject === 'Quest complete: Complete 7 matches');
+  for (let i = 0; i < 7; i++) P.questMatch(a, sum, [], t + 3600e3);
   assert.ok(q.done);
-  assert.equal(a.mailbox.length, before + 1);
-  const lines = P.claimMail(a, a.mailbox[0].id);
+  assert.equal(mails().length, 1);
+  P.questMatch(a, sum, [], t + 3600e3);
+  assert.equal(mails().length, 1, 'granted once');
+  const lines = P.claimMail(a, mails()[0].id);
   assert.ok(lines.length > 0);
 });
 

@@ -982,7 +982,7 @@ class Battle {
   async menu() {
     this.closePop();
     const v = await modal({ title: 'Match menu', body: el('div.col', { style: { gap: '6px' } },
-      el('p.small.muted', `${C.FORMATS[this.V.s.format].long} · ${this.replay ? 'Replay' : this.setup.mode === 'quick' ? 'Quick Play' : this.setup.mode === 'competitive' ? 'Competitive' : this.setup.mode === 'practice' ? 'Practice' : this.setup.mode === 'spectate' ? 'Spectating' : this.setup.tutorial ? 'Introduction' : 'Custom Game'} · rules ${C.RULES_VERSION}`),
+      el('p.small.muted', `${C.FORMATS[this.V.s.format].long} · ${this.replay ? 'Replay' : this.setup.mode === 'quick' ? 'Quick Play' : this.setup.mode === 'competitive' ? 'Competitive' : this.setup.mode === 'practice' ? 'Practice' : this.setup.mode === 'quest' ? 'Quest battle' : this.setup.mode === 'experimental' ? 'Experiment' : this.setup.mode === 'spectate' ? 'Spectating' : this.setup.tutorial ? 'Introduction' : 'Custom Game'} · rules ${C.RULES_VERSION}`),
       el('p.small', 'Participants: ', this.V.s.players.map((P) => `${P.name}${P.ai ? ' (computer-controlled)' : ''}`).join(', ')),
       this.setup.lesson ? el('p.tiny.muted', 'A standalone lesson: it grants nothing and can be restarted or left at any time.') : null,
       this.setup.trial ? el('p.tiny.muted', 'A Tactical Trial: retries are free, and only the first clear grants its reward.') : null,
@@ -1025,6 +1025,8 @@ class Battle {
     if (S.trial) return el('span.pill.tear.small', '🎯 Trial');
     if (S.sandbox) return el('span.pill.tear.small', '🧪 Sandbox');
     if (S.gauntlet) { const g = gauntletById(S.gauntlet.id); return el('span.pill.tear.small', { 'data-tip': g ? g.title : null }, `🏆 Gauntlet ${S.gauntlet.stage + 1}/${g ? g.stages.length : '?'}`); }
+    if (S.mode === 'quest') return el('span.pill.gold.small', { tabindex: 0, 'data-tip': S.questText || null }, '📜 Quest battle');
+    if (S.mode === 'experimental') return el('span.pill.tear.small', { tabindex: 0, 'data-tip': S.experimentName ? `This week’s experiment: ${S.experimentName}` : null }, '🧪 Experiment');
     return S.mode === 'practice' ? el('span.pill.small', '🧪 Practice') : null;
   }
   // Practice and the sandbox (GDD 6, scenario reset): back to the start of the player's current turn.
@@ -1383,7 +1385,7 @@ class Battle {
         out.lines = ['🎓 Introduction complete: the match reached its end.', 'Every menu is now open to you.'];
         out.conclusion = 'match'; out.witnesses = st.witnesses || [];
       } else if (H.local) {
-        const meta = { id: localId, replay: H.rec ? 'local' : null, mode: st.mode, eligible: !!st.eligible, deckName: st.deckName, deckList: st.players[this.me].deck, deckSize: st.players[this.me].deck.length, duration, opponents: V.s.players.filter((P) => P.idx !== this.me).map((P) => ({ name: P.name, ai: !!P.ai })), band: st.band, aiSkill: st.aiSkill };
+        const meta = { id: localId, replay: H.rec ? 'local' : null, mode: st.mode, eligible: !!st.eligible, deckName: st.deckName, deckList: st.players[this.me].deck, deckSize: st.players[this.me].deck.length, duration, opponents: V.s.players.filter((P) => P.idx !== this.me).map((P) => ({ name: P.name, ai: !!P.ai })), band: st.band, aiSkill: st.aiSkill, quest: st.quest || null, loan: !!st.loan, experiment: st.experiment || null };
         const sum = PG.summarizeMatch(H.full(), this.me, meta);
         const res = store.mutate((a) => {
           const r = PG.applyMatch(a, sum);
@@ -1397,7 +1399,9 @@ class Battle {
           }
           return r;
         });
-        out.lines = res.lines; out.cardLines = res.cardLines; out.xp = res.xp; out.ratingDelta = res.ratingDelta; out.rating = res.rating; out.eligible = !!st.eligible;
+        out.lines = res.lines; out.cardLines = res.cardLines; out.xp = res.xp; out.ratingDelta = res.ratingDelta; out.rating = res.rating; out.eligible = !!st.eligible; out.quests = res.quests;
+        if (st.quest) { out.quest = st.quest; out.loan = !!st.loan; }
+        if (st.experiment) out.experiment = st.experiment;
       } else if (remoteSummary) {
         recordRecent(V.s.players.filter((P) => P.idx !== this.me).map((P) => ({ code: P.code, name: P.name, avatar: P.avatar, title: P.title, frame: P.frame, ai: !!P.ai })), st.mode, V.s.format);
         const res = store.mutate((a) => {
@@ -1407,7 +1411,7 @@ class Battle {
           if (R && st.mode === 'competitive') { r.ratingDelta = PG.applyRating(a, R.format, R.outcome, R.opp); r.rating = a.rating[R.format].r; }
           return r;
         });
-        out.lines = res.lines; out.cardLines = res.cardLines; out.xp = res.xp; out.eligible = remoteSummary.eligible; out.ratingDelta = res.ratingDelta; out.rating = res.rating;
+        out.lines = res.lines; out.cardLines = res.cardLines; out.xp = res.xp; out.eligible = remoteSummary.eligible; out.ratingDelta = res.ratingDelta; out.rating = res.rating; out.quests = res.quests;
       }
     }
     // The Match Report (GDD 2.4): every participant's public statistics, the complete log and,

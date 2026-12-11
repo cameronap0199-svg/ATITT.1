@@ -7,6 +7,7 @@ import { clean } from '../profanity.js';
 import * as store from '../store.js';
 import * as C from '../../../shared/constants.js';
 import * as PG from '../../../shared/progression.js';
+import * as Q from '../../../shared/quests.js';
 import { getCard } from '../../../shared/cards/index.js';
 import { portraitIcon, frameColor } from '../art.js';
 import { GLOSSARY } from '../cardView.js';
@@ -306,6 +307,16 @@ export function pendingFor(B, counter) {
   if (STAT_OF[counter]) return { n: st[STAT_OF[counter]] || 0, note: 'pending' };
   return { n: 0, note: '' };
 }
+// The facts quests read from this match so far (shared/quests.js matchFacts).
+function liveFacts(B) {
+  const V = B.V;
+  if (!V || B.spectator || B.me == null || !V.s || !V.s.stats) return null;
+  try {
+    const st = B.setup;
+    const deckList = st.players && st.players[B.me] ? st.players[B.me].deck : null;
+    return Q.matchFacts(PG.summarizeMatch(V, B.me, { mode: st.mode, eligible: !!st.eligible, quest: st.quest || null, loan: !!st.loan, experiment: st.experiment || null, deckList }));
+  } catch { return null; }
+}
 export function makeActivity(B) {
   const root = el('div.util-activity');
   function bar(have, pend, need) {
@@ -314,22 +325,38 @@ export function makeActivity(B) {
   }
   function update() {
     const A = store.acct();
-    const pins = new Set(A.pinnedQuests || []);
-    const quests = PG.allQuests(A).filter((q) => !q.done).sort((a, b) => (pins.has(b.uid) - pins.has(a.uid)) || ['daily', 'weekly', 'seasonal'].indexOf(a.kind) - ['daily', 'weekly', 'seasonal'].indexOf(b.kind));
-    const doneToday = PG.allQuests(A).filter((q) => q.done).length;
+    const S = Q.ensureState(A);
+    const pins = new Set(S.pinned);
+    const F = liveFacts(B);
+    const board = S.boards.find((b) => b.key === S.weekKey);
+    const order = ['daily', 'weekly', 'seasonal', 'bingo', 'expedition', 'investigation', 'fragment', 'campaign'];
+    const routine = new Set(['daily', 'weekly', 'seasonal']);
+    // What this match would add if it ended now (13.5: precise progress, confirmed at the end).
+    // Bingo squares and the steps of the seasonal formats show when this match moves them or
+    // they are pinned.
+    const rows = [...S.daily, ...S.weekly, ...S.seasonal, ...(board ? board.squares : []), ...Q.seasonQuests(S)].filter((q) => !q.done)
+      .map((q) => ({ q, p: Q.templateById(q.tpl) ? (F ? Q.preview(q, F) : { n: 0, note: '' }) : pendingFor(B, q.counter) }))
+      .filter(({ q, p }) => routine.has(q.kind) || p.n > 0 || pins.has(q.uid))
+      .sort((a, b) => (pins.has(b.q.uid) - pins.has(a.q.uid)) || ((b.p.n > 0) - (a.p.n > 0)) || order.indexOf(a.q.kind) - order.indexOf(b.q.kind));
+    const doneCount = Q.listAll(S).filter((q) => q.done && q.kind !== 'bingo').length;
     const meter = PG.awardMeter(A);
     const tracked = (A.tracked || []).map(PG.awardById).filter(Boolean);
     const recent = Object.entries(A.awards || {}).flatMap(([id, s]) => (s.at || []).map((t, i) => ({ id, tier: i + 1, t }))).sort((a, b) => b.t - a.t).slice(0, 4);
     const eligible = B.setup.eligible && !B.spectator;
+    const mode = B.setup.mode;
+    const KIND = { daily: ['Daily', ''], weekly: ['Weekly', '.gold'], seasonal: ['Season', '.tear'], bingo: ['Bingo', '.tear'], expedition: ['Expedition', '.tear'], investigation: ['Hunt', '.tear'], fragment: ['Fragment', '.tear'], campaign: ['Campaign', '.tear'] };
     append(clear(root), [
-      el('p.tiny' + (eligible ? '.good-text' : '.muted'), eligible ? '✓ This match counts toward quests and Awards. Progress from it is confirmed when it ends.' : B.spectator ? 'Spectating: quest progress is not affected.' : 'This match does not count toward quests or Awards.'),
-      el('div.roster-group', `Quests${doneToday ? ` · ${doneToday} complete` : ''}`),
-      quests.length ? quests.map((q) => {
-        const p = pendingFor(B, q.counter);
+      el('p.tiny' + (eligible || (!B.spectator && (mode === 'quest' || mode === 'experimental')) ? '.good-text' : '.muted'),
+        B.spectator ? 'Spectating: quest progress is not affected.'
+          : mode === 'quest' ? '📜 This quest battle counts toward its own quest only. Progress from it is confirmed when it ends.'
+            : mode === 'experimental' ? '🧪 This experiment counts toward experiment quests only. Progress from it is confirmed when it ends.'
+              : eligible ? '✓ This match counts toward quests and Awards. Progress from it is confirmed when it ends.' : 'This match does not count toward quests or Awards.'),
+      el('div.roster-group', `Quests${doneCount ? ` · ${doneCount} complete` : ''}`),
+      rows.length ? rows.map(({ q, p }) => {
         const pend = q.absolute ? 0 : Math.min(p.n, q.n - q.progress);
-        return el('div.act-row',
-          el('div.row.nowrap', el('span.pill.small' + (q.kind === 'daily' ? '' : q.kind === 'weekly' ? '.gold' : '.tear'), q.kind === 'daily' ? 'Daily' : q.kind === 'weekly' ? 'Weekly' : 'Season'), el('span.small.grow', q.text),
-            el('button.icon-btn.tiny-icon', { 'aria-label': pins.has(q.uid) ? 'Unpin' : 'Pin', 'data-tip': pins.has(q.uid) ? 'Unpin' : 'Pin to the top', onclick: () => { store.mutate((a) => { const s = new Set(a.pinnedQuests || []); if (s.has(q.uid)) s.delete(q.uid); else s.add(q.uid); a.pinnedQuests = [...s].slice(-6); }); update(); } }, pins.has(q.uid) ? '★' : '☆')),
+        return el('div.act-row', { 'data-quest': q.uid },
+          el('div.row.nowrap', el('span.pill.small' + KIND[q.kind][1], KIND[q.kind][0]), el('span.small.grow', q.text),
+            el('button.icon-btn.tiny-icon', { 'aria-label': pins.has(q.uid) ? 'Unpin' : 'Pin', 'aria-pressed': pins.has(q.uid) ? 'true' : 'false', 'data-tip': pins.has(q.uid) ? 'Unpin' : 'Pin to the top', onclick: () => { store.mutate((a) => Q.togglePin(a, q.uid), 'quests'); update(); } }, pins.has(q.uid) ? '★' : '☆')),
           bar(q.progress, pend, q.n),
           el('div.tiny.muted', `${fmt(q.progress)} / ${fmt(q.n)} confirmed`, pend > 0 ? el('span.pend-text', ` · +${fmt(pend)} ${p.note}`) : null));
       }) : el('p.small.muted', 'Every current quest is complete. New ones arrive with the next rotation.'),

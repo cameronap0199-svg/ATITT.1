@@ -92,7 +92,11 @@ export class TrialCoach {
   }
   cleared() {
     const T = this.T, turns = T.objective.turns ? this.turnsTaken() : null;
-    const res = store.mutate((a) => recordTrialClear(a, T, { turns, hints: this.hints }, PG.grant), 'trials');
+    const res = store.mutate((a) => {
+      const r = recordTrialClear(a, T, { turns, hints: this.hints }, PG.grant);
+      r.quests = PG.bump(a, 'trialClear', 1, Date.now(), { trial: T.id }); // any clear counts toward trial quests
+      return r;
+    }, 'trials');
     sfx('victory');
     const next = TRIALS.slice(TRIALS.indexOf(T) + 1).find((x) => !trialCleared(x.id)) || null;
     setTimeout(() => {
@@ -101,6 +105,7 @@ export class TrialCoach {
         body: el('div.col', { style: { gap: '8px' } },
           el('p', turns != null ? `Objective met in ${turns} turn${turns === 1 ? '' : 's'}${this.hints ? `, with ${this.hints} hint${this.hints === 1 ? '' : 's'}` : ''}.` : `Objective met${this.hints ? `, with ${this.hints} hint${this.hints === 1 ? '' : 's'}` : ''}.`),
           res.first ? el('div.panel.tight', el('div.panel-title', '🎁 First clear'), res.lines.map((l) => el('div.small', l))) : el('p.small.muted', 'Cleared again. Repeat clears grant no reward.'),
+          res.quests && res.quests.completed.length ? el('div.panel.tight', el('div.panel-title', '📜 Quests'), res.quests.completed.map((q) => el('div.small', `✓ ${q.text}`)), el('div.tiny.muted', 'Rewards wait in the Mailbox.')) : null,
           el('p.tiny.muted', 'Other lines of play that meet the objective count just the same.')),
         actions: [{ label: '← Trials', value: 'leave', cls: 'ghost' }, { label: 'Look at the board', value: 'stay', cls: 'ghost' }, { label: '↺ Play again', value: 'again' }, ...(next ? [{ label: `Next: ${next.title}`, value: 'next', cls: 'gold' }] : [])] })
         .then((v) => { if (v === 'leave') this.leave(); else if (v === 'again') this.go(T.id); else if (v === 'next') this.go(next.id); });

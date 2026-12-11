@@ -95,7 +95,6 @@ function migrate(a) {
   a.tutorial = a.tutorial || null;
   a.lessons = a.lessons || {};
   a.helpSeen = a.helpSeen || {};
-  a.questSwaps = a.questSwaps || {};
   a.radio = a.radio || { owned: [], progress: {}, favorites: [], playlists: [], listened: [], recent: [], follow: true };
   a.radio.bookmarks = a.radio.bookmarks || {};
   a.radio.queue = a.radio.queue || [];
@@ -414,21 +413,17 @@ export function redeem(code) {
   return { ok: true, msg: `${c.label} added.` };
 }
 
-// One free daily quest replacement (GDD 13.5).
-export function replaceQuest(uid) {
-  const today = PG.dayKey();
-  if (A.questSwaps.day === today) return false;
-  const q = A.quests.daily.find((x) => x.uid === uid);
-  if (!q || q.done) return false;
-  const active = new Set(A.quests.daily.map((x) => x.id));
-  const pool = PG.QUEST_POOL.daily.filter((x) => !active.has(x.id));
-  if (!pool.length) return false;
-  const pick = pool[hashString(uid + today) % pool.length];
-  Object.assign(q, { uid: `daily:${today}:${pick.id}`, id: pick.id, text: pick.text.replace('{n}', pick.n.toLocaleString('en')), counter: pick.counter, n: pick.n, absolute: !!pick.absolute, progress: 0, done: false });
-  A.questSwaps.day = today;
-  save();
-  return true;
+// Quests (GDD 13.5): rotations, one free daily replacement, one Bingo square a board.
+export function refreshQuests() {
+  const S = A.quests || {};
+  const keys = [S.dayKey, S.weekKey, S.seasonKey].join('|');
+  PG.refreshQuests(A);
+  if ([A.quests.dayKey, A.quests.weekKey, A.quests.seasonKey].join('|') !== keys) save('quests');
 }
+export function replaceQuest(uid) { return !!mutate((a) => PG.replaceQuest(a, uid), 'quests'); }
+export function replaceBingoSquare(boardKey, idx) { return !!mutate((a) => PG.replaceBingoSquare(a, boardKey, idx), 'quests'); }
+// A step in a seasonal format (shared/questSeason.js): fn(acct, res, now). Returns { out, report }.
+export function seasonStep(fn) { return mutate((a) => PG.seasonStep(a, fn), 'quests'); }
 
 export function unreadMail() { return A.mailbox.filter((m) => !m.read || (!m.claimed && m.rewards.length)).length; }
 export function levelInfo() { return PG.playerLevel(A.xp); }

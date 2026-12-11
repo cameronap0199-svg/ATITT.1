@@ -11,7 +11,7 @@ import { cardEl, inspectCard } from '../cardView.js';
 import { cardBack, bannerCss, portraitIcon } from '../art.js';
 
 const PAGE = 60;
-const DEFAULT_F = () => ({ q: '', type: null, faction: null, rarity: null, disc: null, cls: null, sort: 'set', view: 'grid', fav: false, wish: false, fresh: false, only: null });
+const DEFAULT_F = () => ({ q: '', type: null, faction: null, rarity: null, disc: null, cls: null, archetype: null, sort: 'set', view: 'grid', fav: false, wish: false, fresh: false, only: null });
 const STATE_LABEL = { undiscovered: '🔒 Undiscovered', encountered: '👁 Encountered', obtained: '✓ Obtained' };
 
 export default {
@@ -20,6 +20,13 @@ export default {
     const { state, params, refresh } = ctx;
     state.tab = state.tab || params.tab || 'cards';
     if (params.highlight && !state.hlApplied) { state.hlApplied = true; state.f = { ...(state.f || {}), only: params.highlight }; }
+    // A quest's Find Eligible Cards (GDD 13.5.8): the Cards tab with its filters preselected.
+    if (params.filter && !state.filterApplied) {
+      state.filterApplied = true;
+      const pf = params.filter;
+      state.f = { ...DEFAULT_F(), type: C.CARD_TYPES.includes(pf.type) ? pf.type : null, faction: C.FACTIONS.includes(pf.faction) ? pf.faction : null, archetype: C.ARCHETYPES.includes(pf.archetype) ? pf.archetype : null, cls: pf.cls || null };
+      if (state.f.archetype || state.f.cls) state.f.type = 'Identity';
+    }
     const A = store.acct();
     const fresh = Object.keys(A.newCards).length;
     const t = tabs([{ id: 'cards', label: 'Cards', icon: '🃏', badge: fresh || null }, { id: 'progress', label: 'Progress', icon: '📈' }, { id: 'unlockables', label: 'Unlockables', icon: '🎁' }], state.tab, (id) => { state.tab = id; refresh(); });
@@ -43,6 +50,7 @@ function cards(ctx) {
   if (f.faction) list = list.filter((c) => c.faction === f.faction);
   if (f.rarity) list = list.filter((c) => c.rarity === f.rarity);
   if (f.cls) list = list.filter((c) => c.cls === f.cls);
+  if (f.archetype) list = list.filter((c) => c.archetype === f.archetype);
   if (f.disc) list = list.filter((c) => store.discoveryState(c.id) === f.disc);
   if (f.fav) list = list.filter((c) => A.favorites.includes(c.id));
   if (f.wish) list = list.filter((c) => A.wishlist.includes(c.id));
@@ -75,8 +83,9 @@ function cards(ctx) {
     el('button.btn.small.ghost', { onclick: () => { f.view = f.view === 'grid' ? 'list' : 'grid'; refresh(); }, 'aria-label': 'Toggle grid or list view' }, f.view === 'grid' ? '☰ List' : '▦ Grid'),
     Object.keys(A.newCards).length ? el('button.btn.small.ghost', { onclick: () => { store.markAllSeen(); refresh(); } }, 'Mark all as seen') : null);
   const filters = el('div.col', { style: { gap: '6px', marginBottom: '10px' } },
-    el('div.chipset', C.CARD_TYPES.map((t) => chip(`${C.TYPE_ICONS[t]} ${t}`, f.type === t, () => { f.cls = null; set('type', t); }))),
+    el('div.chipset', C.CARD_TYPES.map((t) => chip(`${C.TYPE_ICONS[t]} ${t}`, f.type === t, () => { f.cls = null; f.archetype = null; set('type', t); }))),
     f.type ? el('div.chipset', C.CLASSES[f.type].map((k) => chip(k, f.cls === k, () => set('cls', k)))) : null,
+    f.type === 'Identity' ? el('div.chipset', C.ARCHETYPES.map((a) => chip(`${C.ARCHETYPE_ICONS[a] || ''} ${a}`.trim(), f.archetype === a, () => set('archetype', a)))) : null,
     el('div.chipset', C.FACTIONS.map((x) => chip(`${C.FACTION_INFO[x].icon} ${x}`, f.faction === x, () => set('faction', x), C.FACTION_INFO[x].blurb))),
     el('div.chipset', C.RARITIES.map((r) => chip(r, f.rarity === r, () => set('rarity', r))),
       el('span', { style: { width: '12px' } }),

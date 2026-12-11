@@ -7,6 +7,8 @@ import { makeRng, hashString } from './rng.js';
 import { newAiRecord } from './opponents.js';
 import { RADIO_FREE, mediaUnlocksAtLevel, QUEST_MEDIA, mediaById } from './radio.js';
 import * as C from './constants.js';
+import * as Q from './quests.js';
+import * as QS from './questSeason.js';
 
 // ---------------------------------------------------------------------------
 // Currencies (GDD 13.6). Final names are open; these are placeholders.
@@ -336,80 +338,107 @@ export function awardStatus(a, acct, now = Date.now()) {
 }
 
 // ---------------------------------------------------------------------------
-// Quests (13.5). Deterministic rotation from day/week keys; auto-complete; rewards are
-// delivered to the Mailbox. Daily: three short objectives. Weekly: three larger ones.
+// Quests (13.5): generated in shared/quests.js; rewards are set here and delivered to the
+// Mailbox once each, under the quest's stable id.
 // ---------------------------------------------------------------------------
-const QD = (id, text, counter, n, extra = {}) => ({ id, text, counter, n, ...extra });
-export const QUEST_POOL = {
-  daily: [
-    QD('d-play', 'Complete {n} matches', 'matches', 2),
-    QD('d-win', 'Win a match', 'wins', 1),
-    QD('d-summon', 'Summon {n} Identities', 'summons', 6),
-    QD('d-build', 'Build {n} Structures', 'builds', 3),
-    QD('d-zone', 'Place {n} Zones', 'zones', 3),
-    QD('d-kill', 'Defeat {n} opposing Identities', 'kills', 5),
-    QD('d-dmg', 'Deal {n} damage', 'damage', 4000),
-    QD('d-heal', 'Restore {n} BP', 'healed', 800),
-    QD('d-action', 'Resolve {n} Action Cards', 'actions', 3),
-    QD('d-event', 'Resolve {n} Event Cards', 'events', 2),
-    QD('d-equip', 'Attach {n} Equipment Cards', 'equips', 3),
-    QD('d-cons', 'Use {n} Consumable Cards', 'consumables', 2),
-    QD('d-retal', 'Retaliate {n} times', 'retaliations', 3),
-    QD('d-tiles', 'Move Identities {n} tiles', 'tiles', 60),
-    QD('d-listen', 'Listen to a Radio track or chapter', 'listens', 1, { media: true }),
-    QD('d-codex', 'Read {n} Codex entries', 'codexReads', 3),
-  ],
-  weekly: [
-    QD('w-wins', 'Win {n} matches', 'wins', 5),
-    QD('w-play', 'Complete {n} matches', 'matches', 10),
-    QD('w-struct', 'Destroy {n} opposing Structures', 'structKills', 8),
-    QD('w-capture', 'Capture {n} opposing Lanes', 'captures', 3),
-    QD('w-abil', 'Resolve {n} Identity abilities', 'abilities', 60),
-    QD('w-2v2', 'Complete {n} 2v2 matches', 'matches_2v2', 2),
-    QD('w-ffa', 'Complete {n} Free-for-All matches', 'matches_ffa4', 2),
-    QD('w-kills', 'Defeat {n} opposing Identities', 'kills', 30),
-    QD('w-cards', 'Resolve {n} Action or Event Cards', 'tactics', 15),
-    QD('w-pack', 'Open {n} booster packs', 'packsOpened', 2),
-    QD('w-listen', 'Listen to {n} Radio items', 'listens', 4, { media: true }),
-  ],
-  seasonal: [
-    QD('s-wins', 'Season of the Tear: win {n} matches', 'wins', 40),
-    QD('s-bestiary', 'Season of the Tear: own {n} distinct Identities', 'distinctIdentities', 40, { absolute: true }),
-    QD('s-listen', 'Season of the Tear: finish the audiobook "The Lantern Road"', 'book-lantern-road', 1, { media: true }),
-  ],
-};
+import { dayKey, weekKey, seasonKey } from './quests.js';
+export { dayKey, weekKey, seasonKey };
+// The provisional recurring budget (13.5.3 / 13.5.9): a daily is 50 Acorns and 100 player XP; a
+// weekly reward (a weekly quest or a Bingo milestone, three a week) is 100 Acorns, 20
+// Tearstones and 500 player XP. Seasonal quests have their own capped budget.
 export const QUEST_REWARD = {
-  daily: { lesser: 150, xp: PLAYER_XP.daily },
-  weekly: { lesser: 400, primary: 30, xp: PLAYER_XP.weekly },
+  daily: { lesser: 50, xp: PLAYER_XP.daily },
+  weekly: { lesser: 100, primary: 20, xp: PLAYER_XP.weekly },
   seasonal: { primary: 120, xp: PLAYER_XP.seasonal },
 };
 // Occasional cosmetic rewards that only quests grant.
 const QUEST_COSMETICS = UNLOCKABLES.filter((u) => u.source.type === 'quest').map((u) => u.id);
-
-export function dayKey(t = Date.now()) { const d = new Date(t); return `${d.getUTCFullYear()}-${d.getUTCMonth() + 1}-${d.getUTCDate()}`; }
-export function weekKey(t = Date.now()) { const d = new Date(t); const start = Date.UTC(d.getUTCFullYear(), 0, 1); return `${d.getUTCFullYear()}-W${Math.floor((t - start) / (7 * 864e5))}`; }
-export function seasonKey(t = Date.now()) { const d = new Date(t); return `${d.getUTCFullYear()}-S${Math.floor(d.getUTCMonth() / 3) + 1}`; }
-
-function rollQuests(kind, key, n, salt) {
-  const rand = makeRng(hashString(`${kind}:${key}:${salt}`));
-  const pool = rand.shuffle([...QUEST_POOL[kind]]);
-  return pool.slice(0, n).map((q, i) => {
-    const reward = { ...QUEST_REWARD[kind] };
-    if (kind !== 'daily' && i === 0 && QUEST_COSMETICS.length) reward.unlock = QUEST_COSMETICS[Math.floor(rand() * QUEST_COSMETICS.length)];
-    if (kind !== 'daily' && i === 1 && QUEST_MEDIA.length) reward.audio = [QUEST_MEDIA[Math.floor(rand() * QUEST_MEDIA.length)]];
-    return { uid: `${kind}:${key}:${q.id}`, id: q.id, kind, text: q.text.replace('{n}', q.n.toLocaleString('en')), counter: q.counter, n: q.n, absolute: !!q.absolute, progress: 0, done: false, reward };
-  });
+function questReward(kind, slot, rand) {
+  const reward = { ...(QUEST_REWARD[kind] || QUEST_REWARD.daily) };
+  if ((kind === 'weekly' || kind === 'seasonal') && slot === 0 && QUEST_COSMETICS.length) reward.unlock = QUEST_COSMETICS[Math.floor(rand() * QUEST_COSMETICS.length)];
+  if (kind === 'weekly' && slot === 1 && QUEST_MEDIA.length) reward.audio = [QUEST_MEDIA[Math.floor(rand() * QUEST_MEDIA.length)]];
+  return reward;
+}
+// Quest Bingo milestones share the weekly budget: each is worth one weekly quest (13.5.9).
+function milestoneReward(id, rand) {
+  const reward = { ...QUEST_REWARD.weekly };
+  if (id === 'second' && QUEST_MEDIA.length) reward.audio = [QUEST_MEDIA[Math.floor(rand() * QUEST_MEDIA.length)]];
+  if (id === 'full' && QUEST_COSMETICS.length) reward.unlock = QUEST_COSMETICS[Math.floor(rand() * QUEST_COSMETICS.length)];
+  return reward;
+}
+// The seasonal formats (13.5.9: a separate capped seasonal budget, no currency): player XP,
+// quest cosmetics, a Radio item and the hunted creature itself in its Event variant. Each is
+// granted once a season (shared/questSeason.js).
+export const SEASON_REWARD = {
+  stage: { xp: 200 }, final: { xp: 400 }, hunt: { xp: 400 }, restore: { xp: 300 },
+  personal: [{ xp: 150 }, { xp: 250 }, { xp: 400 }], encounter: [{ xp: 150 }, { xp: 250 }],
+};
+const EVENT_VARIANT = C.VARIANTS.indexOf('Event');
+function seasonReward(acct) {
+  return (id, rand, info = {}) => {
+    const fresh = QUEST_COSMETICS.filter((u) => !(acct.unlocks || []).includes(u));
+    const pool = makeRng(hashString('season-cosmetics:' + info.key)).shuffle([...(fresh.length ? fresh : QUEST_COSMETICS)]);
+    const cosmetic = pool.length ? { unlock: pool[(info.k || 0) % pool.length] } : {};
+    switch (id) {
+      case 'stage': return { ...SEASON_REWARD.stage };
+      case 'final': return { ...SEASON_REWARD.final, ...cosmetic };
+      case 'restore': return { ...SEASON_REWARD.restore, ...cosmetic };
+      case 'hunt': return { ...SEASON_REWARD.hunt, ...(info.card ? { cards: [{ id: info.card, n: 1, variant: Math.max(0, EVENT_VARIANT) }] } : {}) };
+      case 'personal0': case 'personal1': case 'personal2': return { ...SEASON_REWARD.personal[+id.slice(-1)] };
+      case 'encounter0': case 'encounter1': return { ...SEASON_REWARD.encounter[+id.slice(-1)] };
+      case 'media': return QUEST_MEDIA.length ? { audio: [QUEST_MEDIA[hashString('season-media:' + info.key) % QUEST_MEDIA.length]] } : { xp: 200 };
+      case 'cosmetic': return { ...cosmetic };
+      default: return null;
+    }
+  };
+}
+export function questCtx(acct) {
+  return { owned: (id) => (acct.collection && acct.collection[id] ? acct.collection[id].n : 0), reward: questReward, milestoneReward, seasonReward: seasonReward(acct) };
 }
 // Refresh rotations; unfinished quests simply expire (no attendance requirement).
-export function refreshQuests(acct, t = Date.now()) {
-  const q = acct.quests;
-  const dk = dayKey(t), wk = weekKey(t), sk = seasonKey(t);
-  if (q.dayKey !== dk) { q.daily = rollQuests('daily', dk, 3, acct.id); q.dayKey = dk; }
-  if (q.weekKey !== wk) { q.weekly = rollQuests('weekly', wk, 3, acct.id); q.weekKey = wk; }
-  if (q.seasonKey !== sk) { q.seasonal = rollQuests('seasonal', sk, 3, acct.id); q.seasonKey = sk; }
-  return acct;
+export function refreshQuests(acct, t = Date.now()) { const ctx = questCtx(acct); Q.refresh(acct, t, ctx); QS.refreshSeason(acct, t, ctx); return acct; }
+export function allQuests(acct) { const S = Q.ensureState(acct); return [...S.daily, ...S.weekly, ...S.seasonal]; }
+// Deliver what a quest step granted, each grant once (13.5.3: idempotent grants).
+function deliverQuests(acct, res, now) {
+  const S = Q.ensureState(acct);
+  for (const g of res.grants) {
+    if (S.granted.includes(g.key)) continue;
+    S.granted.push(g.key);
+    if (g.reward) mail(acct, { from: 'Quests', subject: g.title, body: g.body, rewards: [g.reward], now });
+  }
+  if (S.granted.length > 400) S.granted = S.granted.slice(-300);
+  return res;
 }
-export function allQuests(acct) { return [...acct.quests.daily, ...acct.quests.weekly, ...acct.quests.seasonal]; }
+// What a step did, as plain data for the results screen.
+export function questReport(res) {
+  const pick = (q) => ({ uid: q.uid, kind: q.kind, icon: q.icon || '📜', text: q.text, progress: q.progress, n: q.n, done: q.done, unpaid: !!q.unpaid });
+  return { completed: res.completed.map(pick), progressed: res.progressed.filter((q) => !res.completed.includes(q)).map(pick), milestones: res.milestones.map((m) => ({ ...m })), season: (res.season || []).map((x) => ({ ...x })) };
+}
+export function questMatch(acct, sum, xpCards = [], now = Date.now()) {
+  refreshQuests(acct, now);
+  const F = Q.matchFacts(sum, { xpCards });
+  const res = Q.applyMatch(acct, F, now);
+  QS.seasonMatch(acct, F, res, now);
+  QS.settleSeason(acct, res, now);
+  return questReport(deliverQuests(acct, res, now));
+}
+export function questActivity(acct, ev, now = Date.now()) {
+  refreshQuests(acct, now);
+  const res = Q.applyActivity(acct, ev, now, { col: () => collectionCounters(acct) });
+  QS.settleSeason(acct, res, now);
+  return questReport(deliverQuests(acct, res, now));
+}
+// A player's own step in a seasonal format (choose a route, name a creature, place a fragment,
+// read the campaign totals). fn(acct, res, now) → what it did. Returns { out, report }.
+export function seasonStep(acct, fn, now = Date.now()) {
+  refreshQuests(acct, now);
+  const res = QS.blankSeasonResult();
+  const out = fn(acct, res, now);
+  QS.settleSeason(acct, res, now);
+  return { out, report: questReport(deliverQuests(acct, res, now)) };
+}
+export function replaceQuest(acct, uid, now = Date.now()) { refreshQuests(acct, now); return Q.replaceDaily(acct, uid, now, questCtx(acct)); }
+export function replaceBingoSquare(acct, boardKey, idx, now = Date.now()) { refreshQuests(acct, now); return Q.replaceSquare(acct, boardKey, idx, now, questCtx(acct)); }
 
 // ---------------------------------------------------------------------------
 // Account
@@ -430,7 +459,7 @@ export function newAccount({ name = 'Wanderer', id = null, now = Date.now() } = 
     awards: {},           // id -> { tier, at: [] }
     tracked: [],          // up to three tracked Awards
     counters: {},         // lifetime counters
-    quests: { daily: [], weekly: [], seasonal: [] },
+    quests: Q.blankState(),
     mailbox: [],
     history: [],
     discoveries: {},      // mechanical discovery from public encounters (09.12)
@@ -603,24 +632,12 @@ export function checkAwards(acct, now = Date.now(), ctx = {}) {
 }
 export function roman(n) { return ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII'][n] || String(n); }
 
-// Bump a lifetime counter and progress any quest tracking it.
-export function bump(acct, counter, n = 1, now = Date.now()) {
-  if (!n) return;
+// Bump a lifetime counter and progress any quest tracking it. subject: { card } or { trial }.
+// Count an activity; returns what it did to quests (questReport), for a notice.
+export function bump(acct, counter, n = 1, now = Date.now(), subject = null) {
+  if (!n) return null;
   acct.counters[counter] = (acct.counters[counter] || 0) + n;
-  progressQuests(acct, counter, n, now);
-}
-export function progressQuests(acct, counter, n, now = Date.now()) {
-  refreshQuests(acct, now);
-  const col = collectionCounters(acct);
-  for (const q of allQuests(acct)) {
-    if (q.done || q.counter !== counter) continue;
-    q.progress = q.absolute ? (col[counter] != null ? col[counter] : q.progress + n) : q.progress + n;
-    if (q.progress >= q.n) {
-      q.progress = q.n;
-      q.done = true;
-      mail(acct, { from: 'Quests', subject: `Quest complete: ${q.text}`, body: `${q.kind[0].toUpperCase() + q.kind.slice(1)} quest reward.`, rewards: [q.reward], now });
-    }
-  }
+  return questActivity(acct, { counter, n, ...(subject || {}) }, now);
 }
 
 export function claimMail(acct, id) {
@@ -697,7 +714,8 @@ export function summarizeMatch(G, seat, meta = {}) {
     rounds: s.round, turns: s.turn, duration: meta.duration || 0, rules: s.rulesVersion || C.RULES_VERSION,
     deckName: meta.deckName || 'Deck', deckList: meta.deckList || null, deckSize: meta.deckSize || null,
     opponents: meta.opponents || [], band: meta.band || null, aiSkill: meta.aiSkill,
-    stats: { ...st, cardsUsed: undefined, contrib: undefined, f: undefined, maxLanes: Math.max(st.maxLanes || 0, maxLanes) },
+    stats: { ...st, cardsUsed: undefined, contrib: undefined, abil: undefined, f: undefined, maxLanes: Math.max(st.maxLanes || 0, maxLanes) },
+    abil: { ...(st.abil || {}) }, quest: meta.quest || null, loan: !!meta.loan, experiment: meta.experiment || null,
     used, sevenTypes: types.size === 7, factions: factions.size, classes: classes.size, maxLanes: Math.max(st.maxLanes || 0, maxLanes), feats,
     replay: meta.replay || null,
   };
@@ -740,7 +758,8 @@ export function applyMatch(acct, sum, now = Date.now()) {
     const cs = acct.stats.cards[id] || (acct.stats.cards[id] = { used: 0, matches: 0, wins: 0 });
     cs.used += u.used; cs.matches++; if (sum.won) cs.wins++;
   }
-  if (!sum.eligible || sum.noContest) return { lines, cardLines, xp: 0 };
+  // Quests read every match; each objective decides which modes count (shared/quests.js).
+  if (!sum.eligible || sum.noContest) return { lines, cardLines, xp: 0, quests: questMatch(acct, sum, [], now) };
   // Player XP
   const xp = PLAYER_XP.match + (sum.won ? PLAYER_XP.win : 0);
   addPlayerXp(acct, xp, lines);
@@ -798,8 +817,9 @@ export function applyMatch(acct, sum, now = Date.now()) {
   for (const c of played) if (c.type === 'Identity') byFaction[c.faction] = (byFaction[c.faction] || 0) + 1;
   for (const [f, n] of Object.entries(byFaction)) if (n >= 2) add('faction_' + f, 1);
   if (played.length >= 3 && new Set(played.map((c) => c.type)).size >= 2) add('region_knotwood', 1);
+  const quests = questMatch(acct, sum, cardLines.filter((l) => l.gain > 0).map((l) => l.id), now);
   checkAwards(acct, now, { matchId: sum.id });
-  return { lines, cardLines, xp };
+  return { lines, cardLines, xp, quests };
 }
 
 // Competitive rating (placeholder Elo until Section 21 finalizes the model), with the

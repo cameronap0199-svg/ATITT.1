@@ -31,6 +31,8 @@ import { summarizeMatch } from '../shared/progression.js';
 import { recordGame, sealRecording, Replay, replayView, replayEvents, replayInfo } from '../shared/replay.js';
 import * as C from '../shared/constants.js';
 import { cleanLobbyRules, lobbyLines, isStandard, presetOf } from '../shared/variants.js';
+import { seasonKey } from '../shared/quests.js';
+import { campaignOf, campaignTargets, contribution } from '../shared/questSeason.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CFG = {
@@ -47,6 +49,7 @@ export const CFG = {
   replayBookmarked: 7 * 24 * 3600 * 1000,            // ...longer while one of its players has bookmarked it
   replayMax: +(process.env.REPLAY_MAX ?? 300),       // at most this many replays are held at once
   quiet: !!process.env.QUIET,
+  campaignPop: +(process.env.CAMPAIGN_POP ?? 25),     // the population a new Community Campaign's targets assume at least
   // A short message shown to players as they connect (Settings → General → Notifications → Announcements).
   announcement: String(process.env.ANNOUNCEMENT || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 280),
 };
@@ -239,8 +242,47 @@ function unqueueSocial(code, pred) {
 }
 const needCode = (c, re) => { if (c.code) return true; error(c, re, 'Friend features need a valid friend code on this server.'); return false; };
 
+// ---------------------------------------------------------------------------
+// Community Campaigns (GDD 13.5.1 / 13.5.5): the season's counter, from validated
+// contributions only, those of eligible Quick Play and Competitive matches this server ran,
+// each capped per match. The stage targets scale to participation and are frozen when the
+// season's campaign first opens here. Totals are kept in memory, like replays.
+// ---------------------------------------------------------------------------
+const campaigns = new Map(); // season key -> { key, id, total, people, targets, pop }
+let campaignPopSeen = 0;      // participants of the last campaign this server ran
+function campaignNow(now = Date.now()) {
+  const sk = seasonKey(now);
+  let K = campaigns.get(sk);
+  if (!K) {
+    for (const [k, old] of campaigns) if (k !== sk) { campaignPopSeen = Math.max(campaignPopSeen, old.people.size); campaigns.delete(k); }
+    const pop = Math.max(CFG.campaignPop, campaignPopSeen);
+    K = { key: sk, id: campaignOf(sk).id, total: 0, people: new Set(), targets: campaignTargets(campaignOf(sk), pop), pop };
+    campaigns.set(sk, K);
+  }
+  return K;
+}
+// One seat's final summary adds to the campaign once.
+function contribute(M, seat, sum) {
+  if (!M.contributed) M.contributed = new Set();
+  if (M.contributed.has(seat) || !sum) return;
+  M.contributed.add(seat);
+  const K = campaignNow();
+  const n = contribution(campaignOf(K.key), sum);
+  if (n <= 0) return;
+  const S = M.seats[seat];
+  K.total += n;
+  K.people.add(S.acct || S.cid);
+}
+const campaignView = (K) => ({ t: 'campaign', key: K.key, id: K.id, total: K.total, participants: K.people.size, targets: [...K.targets] });
+
 const HANDLERS = {
   ping(c, m) { send(c, { t: 'pong', at: Date.now(), q: typeof m.q === 'number' ? m.q : null }); },
+
+  // The season's Community Campaign totals (the quest screen asks while it is open).
+  'campaign.get'(c) {
+    if (!allow(c.campaignRate || (c.campaignRate = { t: 0, n: 0 }), 20, 10000)) return error(c, 'campaign.get', 'Too many requests: try again shortly.');
+    send(c, campaignView(campaignNow()));
+  },
 
   // A changed name, portrait, Player Card or privacy choice while connected.
   profile(c, m) {
@@ -977,7 +1019,7 @@ function flush(M) {
   M.seats.forEach((S, seat) => {
     if (S.kind !== 'human') return;
     const msg = { t: 'match.events', matchId: M.id, events: redactEvents(evs, seat, false), view: seatView(M, seat), step: M.rec.cmds.length, deadline: deadlineFor(M) };
-    if (over) msg.summary = summaryFor(M, seat);
+    if (over) { msg.summary = summaryFor(M, seat); contribute(M, seat, msg.summary); }
     send(clients.get(S.cid), msg);
   });
   if (over) {
@@ -993,7 +1035,9 @@ function flush(M) {
     M.seats.forEach((S, seat) => {
       if (S.kind !== 'human' || M.outSent.has(seat) || M.G.s.players[seat].alive) return;
       M.outSent.add(seat);
-      send(clients.get(S.cid), { t: 'match.out', matchId: M.id, summary: summaryFor(M, seat) });
+      const summary = summaryFor(M, seat);
+      contribute(M, seat, summary);
+      send(clients.get(S.cid), { t: 'match.out', matchId: M.id, summary });
     });
   }
   if (nobodyNeedsTheRest(M)) closeMatch(M, 'Every player has a final result.');

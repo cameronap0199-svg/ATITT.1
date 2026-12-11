@@ -42,6 +42,9 @@ export default {
       state.saved = JSON.stringify(state.w.cards) + state.w.name;
       state.undo = []; state.redo = [];
       state.f = { q: '', types: [], rarities: [], faction: '', cls: '', own: 'all', sort: 'num', fav: false };
+      // A quest's Open Deck Builder (GDD 13.5.8): matching cards filtered.
+      const pf = params.filter;
+      if (pf) Object.assign(state.f, { q: pf.q || '', types: pf.type ? [pf.type] : [], faction: pf.faction || '', cls: pf.cls || '' });
       if (draft && draft.cards && (draft.deckId || null) === (state.w.id || null) && JSON.stringify(draft.cards) !== JSON.stringify(state.w.cards) && Object.keys(draft.cards).length) {
         setTimeout(async () => {
           if (await confirmBox(`Recover unsaved changes to “${draft.name}” from ${fmtDateTime(draft.at)}?`, { yes: 'Recover', no: 'Discard draft', title: 'Unsaved draft found' })) {

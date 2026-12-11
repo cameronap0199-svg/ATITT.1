@@ -10,6 +10,8 @@ import { getCard } from '../../../shared/cards/index.js';
 import { cardEl, inspectCard } from '../cardView.js';
 import { portraitIcon } from '../art.js';
 import { applyGuide, renderTopbar } from '../shell.js';
+import { questResults } from '../questUi.js';
+import * as Q from '../../../shared/quests.js';
 
 const ORD = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
 
@@ -49,7 +51,7 @@ export default {
     if (R.tutorial) { applyGuide(); renderTopbar(); }
     const A = store.acct();
     const o = outcome(R);
-    const mode = { quick: 'Quick Play', competitive: 'Competitive', custom: 'Custom Game', practice: 'Practice', spectate: 'Spectating', tutorial: 'Introduction' }[R.mode] || 'Match';
+    const mode = { quick: 'Quick Play', competitive: 'Competitive', custom: 'Custom Game', practice: 'Practice', quest: 'Quest battle', experimental: 'Experiment', spectate: 'Spectating', tutorial: 'Introduction' }[R.mode] || 'Match';
 
     const players = el('div.res-players', [...R.players].sort((a, b) => (a.place || 99) - (b.place || 99)).map((P) => {
       const won = R.result && R.result.winners && R.result.winners.includes(P.idx);
@@ -71,7 +73,10 @@ export default {
     } else if (R.spectate) {
       prog.append(el('p.small.muted', 'Spectating earns no progression.'));
     } else if (!R.eligible) {
-      prog.append(el('p.small.muted', R.mode === 'practice' ? 'Practice grants no XP, card mastery or rating: it is for trying things out.' : 'Custom Games grant no XP, card mastery or rating. Statistics are still recorded under Custom.'));
+      prog.append(el('p.small.muted', R.mode === 'practice' ? 'Practice grants no XP, card mastery or rating: it is for trying things out.'
+        : R.mode === 'quest' ? 'Quest battles grant no XP, card mastery or rating. They count toward the quest that started them.'
+          : R.mode === 'experimental' ? 'Experiments grant no XP, card mastery or rating. They count toward this week’s experiment quests.'
+            : 'Custom Games grant no XP, card mastery or rating. Statistics are still recorded under Custom.'));
     } else {
       const lv = PG.playerLevel(A.xp);
       prog.append(
@@ -114,7 +119,9 @@ export default {
     const again = R.tutorial || R.spectate ? null
       : R.mode === 'custom' ? (R.lobby ? el('button.btn', { 'data-act': 'rematch', onclick: () => go('lobby', { rematch: R.lobby }, { replace: true }) }, '↻ Rematch')
         : R.lobbyCode ? el('button.btn', { 'data-act': 'rematch', onclick: () => go('lobby', { rematchCode: R.lobbyCode }, { replace: true }) }, '↻ Back to the lobby') : null)
-      : el('button.btn', { onclick: () => go('play', R.mode === 'practice' ? { tab: 'custom', sub: 'practice' } : { tab: R.mode === 'competitive' ? 'competitive' : 'quick' }, { replace: true }) }, R.mode === 'practice' ? '↻ Practice again' : '↻ Play again');
+      : R.mode === 'quest' ? questAgain(R, go)
+        : R.mode === 'experimental' ? el('button.btn', { onclick: () => go('play', { tab: 'quick', experiment: true }, { replace: true }) }, '↻ Play the experiment again')
+          : el('button.btn', { onclick: () => go('play', R.mode === 'practice' ? { tab: 'custom', sub: 'practice' } : { tab: R.mode === 'competitive' ? 'competitive' : 'quick' }, { replace: true }) }, R.mode === 'practice' ? '↻ Practice again' : '↻ Play again');
     const actions = el('div.row', { style: { justifyContent: 'center', marginTop: '6px' } },
       found.length ? el('button.btn.tear', { onclick: () => go('codex', { tab: 'cards', highlight: found }) }, '📖 View in Codex') : null,
       again,
@@ -123,7 +130,13 @@ export default {
 
     return el('div.results',
       el('div.res-hero', el('div.res-icon', o.icon), el('h1.' + (o.cls || 'gold-text'), o.title), o.sub ? el('p.muted', o.sub) : null, facts),
-      el('div.res-grid', el('div.col', players, prog, cards), el('div.col', disc)),
+      el('div.res-grid', el('div.col', players, prog, cards), el('div.col', questResults(R.quests, { go }), disc)),
       actions);
   },
 };
+// After a quest battle: another try while the quest is unfinished, otherwise the quest list.
+function questAgain(R, go) {
+  const q = R.quest ? Q.findQuest(store.acct(), R.quest) : null;
+  if (q && !q.done && (q.expires == null || q.expires > Date.now())) return el('button.btn', { onclick: () => go('play', { tab: 'quick', quest: q.uid, loan: !!R.loan }, { replace: true }) }, '↻ Try the quest again');
+  return el('button.btn', { onclick: () => go('mailbox', { tab: 'quests' }, { replace: true }) }, '📜 Quests');
+}

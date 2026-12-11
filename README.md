@@ -134,7 +134,7 @@ Each card has stats, abilities written in a shared effect language, flavour text
   - It checks legality and warns about opening risk.
   - It shows sample opening hands and can fill a deck for you.
 - **Codex:** every card, with its stats, lore, level and mastery.
-- **Progression:** player levels, daily, weekly and seasonal quests, Faction mastery tracks and a Mailbox for rewards.
+- **Progression:** player levels, quests (below), Faction mastery tracks and a Mailbox for rewards.
 - **92 Awards** (232 tiers) in six categories: Career, Gameplay, Competitive, Collection, Special and Mastery.
   - Profile → Awards shows your earned count, completion by category, recent unlocks and the Awards you are nearest to.
   - Filter by category, status or reward, or search.
@@ -143,6 +143,27 @@ Each card has stats, abilities written in a shared effect language, flavour text
 - **96 unlockables:** 20 portraits, 12 banners, 7 card backs, 17 frames, 24 titles, 5 battlefields, 5 menu backgrounds and 6 emotes.
 - **Currency:** Acorns are earned by playing; Tearstones are the scarce currency. Nothing here costs real money.
 - **Recycling:** extra copies can be recycled for Acorns. Copies of Gold rarity or higher are protected (favorited) when you get them.
+
+### Quests
+
+Quests are in Mailbox → Quests. They track eligible matches and activities on their own and send their rewards to the Mailbox. An unfinished quest simply expires: nothing is lost by missing a day.
+
+- **Daily:** three a day, mostly done in ordinary play. One free replacement a day swaps a quest for one from a different family, and up to two unfinished dailies carry over for one more day.
+- **Weekly and Quest Bingo:** three weekly quests, and a 3×3 Bingo board whose milestones are the first line, a second line and the full board. Arrow keys move between squares, and a list view shows the same objectives as cards. Weekly quests and Bingo milestones share a budget of three weekly rewards. Earlier boards of the season stay open for catch-up.
+- **Seasonal:** three long quests, and four optional activities on one theme that keep their progress all season:
+  - **Expedition:** a route of three stages, each with two paths that give the same reward, ending in a showdown. Every path keeps its progress, and paths left behind can be revisited.
+  - **Creature Hunt:** evidence from matches, the Codex and the Radio reveals clues to a hidden creature (its faction, class, rarity, archetype and a redacted field note), using only what every Codex entry shows. Rule out candidates (a hint can rule one out for you), name the creature (guesses are free), then win the quest battle it appears in. The creature's Event variant is the reward.
+  - **Reconstruction:** nine objectives each earn a fragment of an artwork. Place them on the frame by hand (pointer or keyboard; placing one on another swaps them) or assemble them automatically. Restored artworks stay in an archive.
+  - **Community Campaign:** a shared target, counted by the server from eligible matches and fixed when the season opens. Its stages unlock encounters, a Radio item and a cosmetic for contributors, and each stage also opens for you once your own contribution reaches your share. Personal milestones never depend on the community.
+
+  The seasonal activities give player XP, cosmetics, a Radio item and the creature's card, never currency.
+- **Objectives** come from twenty families: participation, combat, factions, archetypes, classes, card types, the region, deck construction, card mastery, strategy, Tactical Trials, Quest Decks, curated opponents, game modes, the weekly experiment, the Radio, the Codex and cooperative play. Each objective shows its exact requirement, where it counts, when it ends, its progress and its reward.
+- **Direct entry:** each quest offers the action that suits it: Play with the format selected, Play Quest, Inspect Deck, Find Eligible Cards (the Codex, filtered), Open Deck Builder (filtered the same way), Open Codex, Open Radio, Enter Trial or Play Experimental. Nothing starts until you confirm, and Back returns to the quest.
+- **Quest battles:** a curated computer opponent, shown with its strategy and difficulty before you begin, against one of your decks or a provided **Quest Deck**. Saved Decks → Quest Decks lists the decks current quests provide; Inspect Deck shows one in full, and its cards are never added to your collection.
+- **The weekly experiment:** one Custom Game preset each week, against computer opponents. Its rules are shown before you join, and a provided deck meets them.
+- **Trackers:** pin up to three quests to the Main Menu, Play and the match's Activity panel, which shows what the current match would add.
+
+Quest battles and experiments grant no XP, card mastery or rating; they count toward their own quests.
 
 ### The Radio
 
@@ -263,6 +284,7 @@ npm start
 | `REPLAY_MAX` | 300 | The most replays held at once; the oldest go first |
 | `NEWCOMER_SECONDS` | 12 | Seconds Quick Play keeps new players among themselves before matching them with anyone |
 | `ANNOUNCEMENT` | unset | A short message (up to 280 characters) shown to every player who connects |
+| `CAMPAIGN_POP` | 25 | The fewest players a season's Community Campaign targets assume. The targets also grow with the players the server has seen, and stay fixed for the season once set. |
 | `QUIET` | unset | Set it to silence the server log |
 
 `npm run dev` restarts the server whenever its files change. `GET /health` reports how many players are online and how many matches, lobbies and queued players there are.
@@ -275,7 +297,7 @@ The server only serves `index.html`, `favicon.svg`, `client/`, `shared/` and `do
 npm test
 ```
 
-This runs 129 tests:
+This runs 152 tests:
 - the rules engine
 - the Custom Game rules and deck restrictions, including whole computer matches under every preset
 - cards
@@ -285,7 +307,9 @@ This runs 129 tests:
 - computer opponents
 - packs
 - progression and Awards
-- the server, over real WebSockets, including the privacy choices it enforces and Custom Game lobbies (passwords, host transfer, reconnection and rematches)
+- quests: generation, every objective completed by the route it names, replacements and carry-over, Quest Bingo and the shared weekly budget, Quest Decks, quest battles and the weekly experiment
+- the seasonal activities: Expedition routes, the Creature Hunt's clues and guesses, Reconstruction and the Community Campaign
+- the server, over real WebSockets, including the privacy choices it enforces, Custom Game lobbies (passwords, host transfer, reconnection and rematches) and the Community Campaign's validated totals
 - the translation layer and the Spanish dictionary, the strong-language filter and key bindings
 
 The whole run takes about a minute.
@@ -343,13 +367,16 @@ client/
     matchmaking.js      queues, Match Found, computer fill
     deckPicker.js       deck selection
     rulesPanel.js       a lobby's rules: presets, Advanced Rules, deck restrictions, saved and shared presets
+    questUi.js          quest cards, rewards, pinned trackers and each quest's direct entry
+    questNotice.js      quest progress notices after matches and activities
     labWorker.js        runs deck-testing simulations off the main thread
     battle/             match screen, renderer, minimap, utility panels, local/remote hosts,
                         AI worker, tutorial, lesson coach, trial coach and gauntlets, sandbox bar
     radio/              Radio playback engine and the dock
     screens/            title, home, play, lobby, decks, builder, shop, codex,
                         profile, mailbox, friends, radio, results, settings, rules,
-                        practice trials, deck testing (lab), sandbox editor and Ability Laboratory
+                        practice trials, deck testing (lab), sandbox editor and Ability Laboratory,
+                        the Mailbox's Quests tab (mailQuests) and the seasonal activities (seasonQuests)
 shared/                 used by both the browser and the server
   constants.js          rules numbers, formats, card framework, currencies
   engine.js             the authoritative rules engine
@@ -361,7 +388,9 @@ shared/                 used by both the browser and the server
   decks.js              deck rules, starter and practice decks, opening risk
   variants.js           Custom Game rules, deck restrictions and presets
   packs.js              booster generation
-  progression.js        XP, quests, Awards, unlockables, economy, ratings
+  progression.js        XP, quest rewards, Awards, unlockables, economy, ratings
+  quests.js             quest templates, generation, Quest Bingo, Quest Decks, quest battles, the weekly experiment
+  questSeason.js        the seasonal activities: Expedition, Creature Hunt, Reconstruction, Community Campaign
   radio.js              the Radio catalog (tracks, albums, audiobooks, podcast)
   tutorial.js           data for the introduction scenario
   scenario.js           builds a match state from a description (lessons, scenarios)
@@ -389,7 +418,9 @@ Everything below is data or a single file, so you can replace it without touchin
 | Audiobooks and podcast | Their text is in `shared/radio.js` |
 | Rules numbers (hand size, costs, timers, deck limits) | `shared/constants.js` |
 | Custom Game options and presets | `shared/variants.js` |
-| Currency names, prices, rewards, XP, quests, Awards, unlockables | `shared/progression.js` (`CURRENCY`) |
+| Currency names, prices, rewards, XP, quests, Awards, unlockables | `shared/progression.js` (`CURRENCY`, `QUEST_REWARD`, `SEASON_REWARD`) |
+| Quest objectives, quest opponents and the weekly experiment | `shared/quests.js` (`TEMPLATES`, `FOES`, `EXPERIMENTS`) |
+| Seasonal activities (routes, clues, campaigns and their targets) | `shared/questSeason.js` |
 | Tactical Trials and Battle Gauntlets | `shared/trials.js`. Run `npm test` and `npm run trials` after changing one. |
 | Sandbox templates | `shared/sandbox.js` |
 | Starter deck and practice decks | `shared/decks.js` |

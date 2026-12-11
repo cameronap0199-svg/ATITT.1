@@ -1,37 +1,28 @@
-// Mailbox (GDD Appendix A.8 / 13.5): delivered rewards are claimed here; quests show
-// precise progress, rewards and reset timers, with one free daily replacement.
-import { el, emoji, fmt, tabs, toast, timeAgo, untilText, modal, confirmBox, fmtDateTime } from '../ui.js';
+// Mailbox (GDD Appendix A.8 / 13.5): delivered rewards are claimed here; the Quests tab
+// (screens/mailQuests.js) holds the daily, weekly and seasonal quests.
+import { el, emoji, tabs, toast, timeAgo, modal, confirmBox, fmtDateTime } from '../ui.js';
 import * as store from '../store.js';
 import * as PG from '../../../shared/progression.js';
-import { mediaById } from '../../../shared/radio.js';
 import { sfx } from '../sfx.js';
 import { applyGuide } from '../shell.js';
 import { cardEl } from '../cardView.js';
+import { rewardChips } from '../questUi.js';
+import { questsTab } from './mailQuests.js';
 
-export function rewardChips(r) {
-  const out = [];
-  if (!r) return out;
-  if (r.kind === 'starter') out.push(el('span.reward', emoji('🗂️'), 'Free 60-card starter deck'));
-  if (r.lesser) out.push(el('span.reward', emoji(PG.CURRENCY.lesser.icon), `${fmt(r.lesser)} ${PG.CURRENCY.lesser.name}`));
-  if (r.primary) out.push(el('span.reward', emoji(PG.CURRENCY.primary.icon), `${fmt(r.primary)} ${PG.CURRENCY.primary.name}`));
-  if (r.xp) out.push(el('span.reward', emoji('⭐'), `${fmt(r.xp)} player XP`));
-  for (const u of [r.unlock, r.unlock2, ...(r.unlocks || [])].filter(Boolean)) { const x = PG.unlockable(u); out.push(el('span.reward', emoji('✨'), x ? `${PG.UNLOCK_KINDS[x.kind] ? PG.UNLOCK_KINDS[x.kind].replace(/s$/, '') : 'Cosmetic'}: ${x.name}` : u)); }
-  for (const a of r.audio || []) { const m = mediaById(a); out.push(el('span.reward', emoji('📻'), m ? m.title : a)); }
-  for (const c of r.cards || []) out.push(el('span.reward', emoji('🃏'), c.id));
-  return out;
-}
+export { rewardChips };
 const FROM_ICON = { 'The Knotwood Post': '📮', Awards: '🏆', Quests: '📜', 'Redeem Code': '🎟️', Shop: '🛍️', Season: '🌀' };
 
 export default {
-  render({ state, params, refresh, go }) {
+  render(ctx) {
+    const { state, params, refresh, go } = ctx;
+    store.refreshQuests();
     const A = store.acct();
-    PG.refreshQuests(A);
     state.tab = state.tab || params.tab || 'mail';
     const root = el('div');
     const unclaimed = A.mailbox.filter((m) => !m.claimed && m.rewards.length).length;
     const t = tabs([{ id: 'mail', label: 'Mail', icon: '📬', badge: unclaimed || null }, { id: 'quests', label: 'Quests', icon: '📜' }], state.tab, (id) => { state.tab = id; refresh(); });
     root.append(el('div.screen-head', el('h1', 'Mailbox'), el('span.crumb', 'Rewards, quests and notices')), t.node);
-    root.appendChild(state.tab === 'mail' ? mailTab(A, state, refresh, go) : questTab(A, refresh, go));
+    root.appendChild(state.tab === 'mail' ? mailTab(A, state, refresh, go) : questsTab(ctx));
     return root;
   },
 };
@@ -83,29 +74,4 @@ function claimStarter(m, go) {
 function showLines(title, lines) {
   if (!lines || !lines.length) { toast('Claimed.'); return; }
   modal({ title, body: el('div.res-lines', lines.map((l) => el('div', l))) });
-}
-
-function questTab(A, refresh, go) {
-  const now = Date.now();
-  const next = (kind) => {
-    const d = new Date(now);
-    if (kind === 'daily') return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) - now;
-    if (kind === 'weekly') { const start = Date.UTC(d.getUTCFullYear(), 0, 1); const w = Math.floor((now - start) / (7 * 864e5)); return start + (w + 1) * 7 * 864e5 - now; }
-    const q = Math.floor(d.getUTCMonth() / 3); return Date.UTC(d.getUTCFullYear(), (q + 1) * 3, 1) - now;
-  };
-  const canSwap = A.questSwaps.day !== PG.dayKey(now);
-  const section = (kind, title) => el('div.panel', { style: { marginBottom: '14px' } },
-    el('div.panel-title', title, el('span.grow'), el('span.small.muted', `Resets in ${untilText(next(kind))}`)),
-    el('div.three-col', A.quests[kind].map((q) => el('div.quest' + (q.done ? '.done' : ''),
-      el('div.row.nowrap', el('b.grow', q.text), q.done ? el('span.pill.good', '✓ Done') : null),
-      el('div.bar' + (q.done ? '.good' : ''), el('i', { style: { width: Math.min(100, (q.progress / q.n) * 100) + '%' } })),
-      el('div.row.small', el('span.muted', `${fmt(q.progress)} / ${fmt(q.n)}`), el('span.grow'), ...rewardChips(q.reward).map((c) => { c.classList.add('small'); return c; })),
-      el('div.row',
-        q.counter === 'listens' || PG.QUEST_POOL.seasonal.some((x) => x.id === q.id && x.media) ? el('button.btn.tiny', { onclick: () => go('radio') }, 'Open Radio') : null,
-        q.counter === 'codexReads' ? el('button.btn.tiny', { onclick: () => go('codex') }, 'Open Codex') : null,
-        q.counter === 'packsOpened' ? el('button.btn.tiny', { onclick: () => go('shop') }, 'Open Shop') : null,
-        kind === 'daily' && !q.done ? el('button.btn.tiny.ghost', { disabled: !canSwap, 'data-tip': canSwap ? 'Replace this quest (one free replacement per day)' : 'Already replaced a quest today', onclick: () => { if (store.replaceQuest(q.uid)) { sfx('confirm'); toast('Quest replaced.'); } } }, '↻ Replace') : null)))));
-  return el('div',
-    el('p.small.muted', 'Quests track eligible matches and activities automatically. Rewards are delivered to Mail when a quest completes. Unfinished quests simply expire — there is no attendance requirement.'),
-    section('daily', '☀️ Daily'), section('weekly', '🗓️ Weekly'), section('seasonal', '🌀 Seasonal'));
 }
