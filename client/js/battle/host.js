@@ -7,6 +7,7 @@ import { aiCommand } from '../../../shared/ai.js';
 import { recordGame, sealRecording } from '../../../shared/replay.js';
 import * as C from '../../../shared/constants.js';
 import * as net from '../net.js';
+import * as voice from '../voice.js';
 
 const SAVE_KEY = 'atitt.match.v1';
 const TIMER_SCALE = { standard: 1, relaxed: 2, off: 0 };
@@ -228,11 +229,13 @@ export class RemoteHost extends Emitter {
   }
   apply(m) {
     this.V = m.view;
+    // Voice chat: this match's channels (match voice and, in 2v2, team voice) for players only.
+    if (!this.spectator && m.view && m.view.players && m.view.players[this.me]) voice.setMatch({ id: this.matchId, mode: this.setup.mode, format: m.view.format, team: m.view.players[this.me].team });
     noteLog(this, m.view.log, m.step);
     this.G = new Game(m.view);
     this.deadline = m.deadline ? { kind: m.deadline.kind, at: Date.now() + m.deadline.ms, total: m.deadline.total } : null;
   }
-  destroy() { for (const f of this.offs || []) f(); net.send({ t: 'match.leave', matchId: this.matchId }); }
+  destroy() { for (const f of this.offs || []) f(); net.send({ t: 'match.leave', matchId: this.matchId }); if (!this.spectator) voice.setMatch(null); }
   view() { return this.V; }
   full() { return null; }
   isOver() { return !!(this.V && this.V.over); }

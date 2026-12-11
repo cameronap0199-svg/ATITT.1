@@ -28,6 +28,10 @@ export const KEY_ACTIONS = [
   { id: 'panDown', group: 'Camera', label: 'Move the camera down', key: 'arrowdown', alt: ['s'] },
   { id: 'panLeft', group: 'Camera', label: 'Move the camera left', key: 'arrowleft', alt: ['a'] },
   { id: 'panRight', group: 'Camera', label: 'Move the camera right', key: 'arrowright', alt: ['d'] },
+  // Voice chat (GDD 4.8): in menus and matches alike, whenever you are in a voice channel.
+  { id: 'pushToTalk', group: 'Voice', label: 'Push-to-talk (hold)', key: 'b' },
+  { id: 'toggleMic', group: 'Voice', label: 'Mute or unmute your microphone', key: 'u' },
+  { id: 'voiceChannel', group: 'Voice', label: 'Switch voice channel', key: 'j' },
   // Replays only (GDD 2.4): these keys mean nothing during a live match.
   { id: 'replayToggle', group: 'Replay', label: 'Play or pause the replay', key: ' ' },
   { id: 'replayPrev', group: 'Replay', label: 'Previous action', key: ',' },

@@ -26,7 +26,7 @@ export function installParties(X) {
     const online = !!o.ws;
     return {
       id, code: o.code, name: o.profile.name, avatar: o.profile.avatar, title: o.profile.title, frame: o.profile.frame,
-      leader: P.leader === id, away: !online, activity: online && o.status !== 'invisible' ? o.activity : null, voice: o.voice ? { ...o.voice } : null,
+      leader: P.leader === id, away: !online, activity: online && o.status !== 'invisible' ? o.activity : null, voice: X.voiceIn && X.voiceIn(o, 'party:' + P.id) ? { mic: (o.voice && o.voice.mic) || 'off' } : null,
     };
   }
   function view(P) {
@@ -69,8 +69,8 @@ export function installParties(X) {
       o.party = null;
       send(o, { t: 'party', party: null, reason: kicked ? 'The leader removed you from the party.' : null });
       announce(o);
-      if (X.voiceLeft) X.voiceLeft(o, 'party:' + P.id);
     }
+    X.voiceRefresh('party:' + P.id);
     if (!P.members.length) { parties.delete(P.id); return; }
     if (P.leader === id) succeed(P);
     notice(P, why);
@@ -95,6 +95,7 @@ export function installParties(X) {
     notice(P, `${c.profile.name} joined the party.`);
     broadcast(P);
     announceAll(P);
+    X.voiceRefresh('party:' + P.id);
   }
 
   // --- the ready check before queueing together ---------------------------------

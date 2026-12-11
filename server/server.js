@@ -34,6 +34,7 @@ import { cleanLobbyRules, lobbyLines, isStandard, presetOf } from '../shared/var
 import { seasonKey } from '../shared/quests.js';
 import { campaignOf, campaignTargets, contribution } from '../shared/questSeason.js';
 import { installParties } from './party.js';
+import { installVoice } from './voice.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CFG = {
@@ -52,6 +53,9 @@ export const CFG = {
   quiet: !!process.env.QUIET,
   campaignPop: +(process.env.CAMPAIGN_POP ?? 25),     // the population a new Community Campaign's targets assume at least
   partyGrace: 10 * 60 * 1000,                        // a disconnected member keeps their place in a party this long
+  // Voice chat: ICE servers (STUN/TURN) handed to browsers, as JSON. None by default: players on
+  // the same network connect directly; across the internet, configure your own.
+  iceServers: (() => { try { const v = JSON.parse(process.env.ICE_SERVERS || '[]'); return Array.isArray(v) ? v.slice(0, 8) : []; } catch { return []; } })(),
   // A short message shown to players as they connect (Settings → General → Notifications → Announcements).
   announcement: String(process.env.ANNOUNCEMENT || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 280),
 };
@@ -207,6 +211,7 @@ function onClose(ws) {
   if (c.found) foundFail(c.found, [c.id], 'A player disconnected.');
   if (c.lobby) awayFromLobby(c);
   PARTY.closed(c);
+  VOICE.closed(c);
   for (const M of matches.values()) {
     const i = M.seats.findIndex((S) => S.kind === 'human' && S.cid === c.id);
     if (i >= 0 && !M.over) dropped(M, i);
@@ -313,6 +318,7 @@ const HANDLERS = {
     c.watch = new Set(codes);
     c.blocked = new Set(blocked);
     c.favs = new Set(favs);
+    VOICE.touch(c);
     send(c, { t: 'presence.list', players: codes.map((code) => { const o = clientByCode(code); return o && mutual(c, o) ? presenceOf(o) : { code, online: false, status: 'offline', activity: null }; }) });
     announce(c);
   },
@@ -606,7 +612,7 @@ const HANDLERS = {
     const seat = M.seats.findIndex((S) => S.kind === 'human' && S.cid === c.id);
     if (seat < 0) return error(c, m.t, 'You are not playing in this match.');
     const S = M.seats[seat];
-    S.left = false;
+    if (S.left) { S.left = false; VOICE.refresh('party:'); }
     if (S.dropTimer) { clearTimeout(S.dropTimer); S.dropTimer = null; }
     if (M.over) send(c, { t: 'match.events', matchId: M.id, events: [], view: seatView(M, seat), step: M.rec.cmds.length, deadline: null, summary: summaryFor(M, seat) });
     else send(c, { t: 'match.state', matchId: M.id, view: seatView(M, seat), step: M.rec.cmds.length, deadline: deadlineFor(M) });
@@ -615,7 +621,7 @@ const HANDLERS = {
     const M = typeof m.matchId === 'string' ? matches.get(m.matchId) : null;
     if (!M) return;
     const S = M.seats.find((x) => x.kind === 'human' && x.cid === c.id);
-    if (S) S.left = true;
+    if (S) { S.left = true; VOICE.refresh('match:' + M.id); VOICE.refresh('team:' + M.id); VOICE.refresh('party:'); }
     if (!M.over && nobodyNeedsTheRest(M)) closeMatch(M, 'Every player has a final result.');
   },
   // --- in-match communication (GDD 17.18) ---------------------------------------
@@ -929,6 +935,7 @@ function publicLobby(L) {
 function broadcastLobby(L) {
   const msg = { t: 'lobby', lobby: publicLobby(L) };
   for (const s of L.slots) if (s.kind === 'human') send(clients.get(s.id), msg);
+  VOICE.refresh('lobby:' + L.code);
 }
 // Host departure (GDD 6.4): the player who has waited longest, and is here, hosts next.
 function passHost(L, why) {
@@ -991,6 +998,7 @@ function startLobby(L) {
   const rules = L.rules.first === 'host' && hostSeat >= 0 ? { firstSlot: hostSeat } : {};
   if (!isStandard(L.rules.custom, restrict)) { rules.custom = L.rules.custom; rules.restrict = restrict; }
   startMatch({ mode: 'custom', format: L.format, eligible: false, seats, rules, timers: L.rules.timers, lobby: L.code });
+  VOICE.refresh('lobby:' + L.code);
 }
 
 // ---------------------------------------------------------------------------
@@ -1023,6 +1031,7 @@ function startMatch({ mode, format, eligible, seats, rules, timers, lobby = null
   log(`[server] match ${id}: ${mode} ${format} · ${seats.map((S) => S.name + (S.kind === 'ai' ? ' (computer)' : '')).join(', ')}`);
   armTimer(M);
   runAi(M);
+  VOICE.refresh('party:');
   return M;
 }
 function deadlineFor(M) { return M.deadline ? { p: M.deadline.p, kind: M.deadline.kind, ms: Math.max(0, M.deadline.at - Date.now()), total: M.deadline.total } : null; }
@@ -1110,6 +1119,8 @@ function flush(M) {
   if (!evs.length) return;
   const over = !!M.G.s.over;
   if (over && !M.over) { M.over = true; M.finishedAt = Date.now(); clearTimeout(M.timer); clearTimeout(M.aiTimer); M.aiTimer = null; M.deadline = null; }
+  // Voice rights follow the match: players who are out stop speaking; at the end, party voice resumes.
+  if (over || evs.some((e) => e.t === 'eliminate')) { VOICE.refresh('match:' + M.id); if (over) VOICE.refresh('party:'); }
   M.seats.forEach((S, seat) => {
     if (S.kind !== 'human') return;
     const msg = { t: 'match.events', matchId: M.id, events: redactEvents(evs, seat, false), view: seatView(M, seat), step: M.rec.cmds.length, deadline: deadlineFor(M) };
@@ -1121,7 +1132,7 @@ function flush(M) {
     log(`[server] match ${M.id} over: ${r.noContest ? 'no contest' : r.draw ? 'draw' : (r.winners || []).map((i) => M.seats[i].name).join(' & ')}`);
     for (const S of M.seats) if (S.dropTimer) clearTimeout(S.dropTimer);
     keepReplay(M);
-    setTimeout(() => matches.delete(M.id), CFG.finishedKeep).unref();
+    setTimeout(() => { matches.delete(M.id); VOICE.refresh('match:' + M.id); VOICE.refresh('team:' + M.id); }, CFG.finishedKeep).unref();
     return;
   }
   // Free-for-All: a player who is out already has a final placement, so it goes now.
@@ -1146,6 +1157,7 @@ function closeMatch(M, why) {
   clearTimeout(M.timer); clearTimeout(M.aiTimer);
   for (const S of M.seats) if (S.dropTimer) clearTimeout(S.dropTimer);
   matches.delete(M.id);
+  VOICE.refresh('match:' + M.id); VOICE.refresh('team:' + M.id); VOICE.refresh('party:');
   log(`[server] match ${M.id} closed: ${why}`);
 }
 // A disconnected player keeps the seat: timers keep running (two expired turns forfeit).
@@ -1236,12 +1248,18 @@ Object.assign(HANDLERS, {
 // ---------------------------------------------------------------------------
 const inMatch = (c) => !!c && [...matches.values()].some((M) => !M.over && M.seats.some((S) => S.kind === 'human' && S.cid === c.id && !S.left));
 const X = {
-  HANDLERS, CFG, clients, clientByCode, send, error, allow, str, rid, log, publicProfile, mutual, reachable, announce, deliver,
+  HANDLERS, CFG, clients, clientByCode, send, error, allow, str, rid, log, publicProfile, mutual, reachable, announce, deliver, matches, lobbies,
   deckFrom, inMatch, queueParty, unqueueParty,
   lobbyOf: (c) => (c.lobby ? lobbies.get(c.lobby) || null : null),
   inviteToLobby(L, o) { if (o.code) L.invited.add(o.code); (L.partyIds || (L.partyIds = new Set())).add(o.id); },
 };
+X.matchOf = (c) => [...matches.values()].find((M) => !M.over && M.seats.some((S) => S.kind === 'human' && S.cid === c.id && !S.left)) || null;
+X.partyChanged = (c) => PARTY.changed(c);
+X.voiceRefresh = (prefix) => VOICE.refresh(prefix);
 const PARTY = installParties(X);
+X.partyOf = (c) => PARTY.partyOf(c);
+const VOICE = installVoice(X);
+X.voiceIn = (c, ch) => VOICE.has(c, ch);
 
 // ---------------------------------------------------------------------------
 function sweep() {

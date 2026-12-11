@@ -14,6 +14,7 @@ import { rulesPanel, cleanCfg, blankRules, differences } from '../rulesPanel.js'
 import { portraitIcon } from '../art.js';
 import * as net from '../net.js';
 import * as party from '../party.js';
+import * as voice from '../voice.js';
 import { t } from '../i18n.js';
 import { sfx } from '../sfx.js';
 import { aiCard } from '../matchmaking.js';
@@ -38,7 +39,15 @@ export default {
       // A friend challenge (GDD 5.7) opens a private lobby with an open seat for them.
       if (params.invite) { state.L.visibility = 'friends'; const i = state.L.slots.findIndex((s) => s.kind !== 'me'); if (i >= 0) state.L.slots[i] = { kind: 'open' }; }
       // The party's lobby (GDD 6.8): a seat for every other member, invited when it opens.
-      if (params.party) { let k = party.size() - 1; for (const s of state.L.slots) if (s.kind !== 'me' && k > 0) { s.kind = 'open'; k--; } }
+      // Members sit on the leader's team first (2v2 teammates), then on the other seats.
+      if (params.party) {
+        const fm0 = C.FORMATS[state.L.format];
+        const mine = state.L.slots.findIndex((s) => s.kind === 'me');
+        const mate = (i) => (fm0.teams && fm0.teams[i] === fm0.teams[mine] ? 1 : 0);
+        const order = state.L.slots.map((s, i) => i).filter((i) => i !== mine).sort((a, b) => mate(b) - mate(a) || a - b);
+        let k = party.size() - 1;
+        for (const i of order) if (k > 0) { state.L.slots[i].kind = 'open'; k--; }
+      }
     }
     if ((params.invite || params.party) && net.connected() && !state.autoHosted) { state.autoHosted = true; setTimeout(() => hostOnline(ctx), 0); }
     const L = state.L;
@@ -187,11 +196,13 @@ function remoteLobby(ctx) {
       net.on('reconnected', () => { if (state.remote) net.send({ t: 'lobby.join', code: state.remote.code }); }),
       net.on('lobby.closed', (m) => { toast(m.reason || 'The lobby closed.', 'warn'); go('play', { tab: 'custom' }, { replace: true, force: true }); }),
       net.on('match.start', (m) => { if (m.mode && m.mode !== 'custom') return; go('battle', { remote: { matchId: m.matchId, seat: m.seat, mode: 'custom', eligible: false, lobby: m.lobby || null } }, { force: true }); }),
+      () => voice.setLobby(null),
     ];
     offs.forEach((f) => ctx.cleanup(() => { f(); state.listening = false; }));
   }
   guard(async () => { if (await confirmBox('Leave this lobby?', { yes: 'Leave Lobby', title: 'Leave Lobby' })) { net.send({ t: 'lobby.leave' }); return true; } return false; });
   const L = state.remote;
+  voice.setLobby(L.code); // lobby voice for the seated players
   const host = L.host === net.myId();
   const mine = L.slots.findIndex((s) => s.id === net.myId());
   const me = mine >= 0 ? L.slots[mine] : null;

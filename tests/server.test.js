@@ -745,3 +745,103 @@ test('a party leader brings the party into a Custom Game without its password', 
   }
   for (const p of [a, b, c]) p.close();
 });
+
+test('voice: party, lobby and match channels; set-up stays inside a channel; blocks, players who are out and Competitive', async () => {
+  const a = await named('Alder', 'KW-840001');
+  const b = await named('Beech', 'KW-840002');
+  const c = await named('Cherry', 'KW-840003');
+  await friends(a, b);
+  a.send({ t: 'party.invite', to: b.code });
+  const inv = await b.wait('party.invite');
+  b.send({ t: 'party.join', party: inv.party });
+  await a.wait((m) => m.t === 'party' && m.party && m.party.members.length === 2);
+  const pch = 'party:' + inv.party;
+  const roster = (ch, pred = () => true) => (m) => m.t === 'voice.roster' && m.channel === ch && pred(m.peers);
+  // Only members join the party channel; each gets the roster and the network servers.
+  c.send({ t: 'voice.join', channel: pch });
+  assert.match((await c.wait('error')).msg, /not in that party/);
+  c.send({ t: 'voice.join', channel: 'radio:1' });
+  assert.match((await c.wait('error')).msg, /Unknown voice channel/);
+  a.send({ t: 'voice.join', channel: pch });
+  assert.deepEqual((await a.wait(roster(pch))).peers.map((p) => p.name), ['Alder']);
+  b.send({ t: 'voice.join', channel: pch });
+  const r = await a.wait(roster(pch, (P) => P.length === 2));
+  assert.deepEqual(r.ice, [], 'no outside network servers unless the host configures some');
+  assert.deepEqual(r.peers.map((p) => [p.name, p.talk, p.listen, p.note]), [['Alder', true, true, null], ['Beech', true, true, null]]);
+  // Microphone state reaches the channel, and the party shows who is in voice.
+  b.send({ t: 'voice.state', mic: 'on' });
+  const ms = await a.wait('voice.state');
+  assert.deepEqual([ms.id, ms.mic, ms.channel], [b.welcome.id, 'on', pch]);
+  await a.wait((m) => m.t === 'party' && m.party.members.some((x) => x.name === 'Beech' && x.voice && x.voice.mic === 'on'));
+  // Set-up messages reach only members of the same channel, with nothing else attached.
+  a.send({ t: 'voice.signal', channel: pch, to: c.welcome.id, data: { sdp: { type: 'offer', sdp: 'v=0 nope' } } });
+  a.send({ t: 'voice.signal', channel: pch, to: b.welcome.id, data: { sdp: { type: 'offer', sdp: 'v=0 test' }, extra: 1 } });
+  const sg = await b.wait('voice.signal');
+  assert.deepEqual([sg.from, sg.channel, sg.data], [a.welcome.id, pch, { sdp: { type: 'offer', sdp: 'v=0 test' } }]);
+  b.send({ t: 'voice.signal', channel: pch, to: a.welcome.id, data: { cand: { candidate: 'candidate:1 1 udp 1 10.0.0.1 5000 typ host', sdpMid: '0', sdpMLineIndex: 0 } } });
+  assert.equal((await a.wait('voice.signal')).data.cand.sdpMid, '0');
+  // Lobby voice: seated players only.
+  a.send({ t: 'lobby.create', name: 'Voices', format: 'ffa4', visibility: 'invite', rules: {}, slots: [{ kind: 'me' }, { kind: 'open' }, { kind: 'open' }, { kind: 'ai', skill: 0.3 }] });
+  const L = (await a.wait('lobby')).lobby;
+  const lch = 'lobby:' + L.code;
+  c.send({ t: 'voice.join', channel: lch });
+  assert.match((await c.wait('error')).msg, /not in that lobby/);
+  for (const p of [b, c]) { p.send({ t: 'lobby.join', code: L.code }); await p.wait((m) => m.t === 'lobby' && m.lobby.slots.some((s) => s.id === p.welcome.id)); }
+  for (const p of [a, b, c]) p.send({ t: 'voice.join', channel: lch });
+  for (const p of [a, b, c]) await p.wait(roster(lch, (P) => P.length === 3));
+  for (const p of [a, b, c]) p.inbox.splice(0);
+  // Blocks: neither sees nor reaches the other in voice.
+  c.blocks.add(a.code);
+  c.send({ t: 'friends.watch', codes: [...c.friends], blocked: [...c.blocks] });
+  assert.deepEqual((await a.wait(roster(lch))).peers.map((p) => p.name), ['Alder', 'Beech']);
+  assert.deepEqual((await c.wait(roster(lch))).peers.map((p) => p.name), ['Beech', 'Cherry']);
+  a.send({ t: 'voice.signal', channel: lch, to: c.welcome.id, data: { sdp: { type: 'offer', sdp: 'v=0' } } });
+  c.send({ t: 'voice.signal', channel: lch, to: a.welcome.id, data: { sdp: { type: 'offer', sdp: 'v=0' } } });
+  c.blocks.delete(a.code);
+  c.send({ t: 'friends.watch', codes: [...c.friends], blocked: [] });
+  await a.wait(roster(lch, (P) => P.length === 3));
+  none(a, (m) => m.t === 'voice.signal');
+  none(c, (m) => m.t === 'voice.signal');
+  // The match: party voice pauses for party members who play against each other.
+  for (const p of [a, b, c]) p.send({ t: 'lobby.ready', ready: true, deck: DECK, deckName: 'Starter' });
+  await a.wait((m) => m.t === 'lobby' && m.lobby.canStart);
+  a.send({ t: 'lobby.start' });
+  const [sa] = await Promise.all([a, b, c].map((p) => p.wait('match.start')));
+  const mch = 'match:' + sa.matchId;
+  const paused = await a.wait(roster(pch, (P) => P.every((p) => p.note === 'paused')));
+  assert.ok(paused.peers.every((p) => !p.talk && !p.listen));
+  // ...and nothing is set up between paused members.
+  a.send({ t: 'voice.signal', channel: pch, to: b.welcome.id, data: { sdp: { type: 'offer', sdp: 'v=0 paused' } } });
+  for (const p of [a, b, c]) p.send({ t: 'voice.join', channel: mch });
+  await c.wait(roster(mch, (P) => P.length === 3));
+  a.send({ t: 'voice.join', channel: `team:${sa.matchId}:0` });
+  assert.match((await a.wait('error')).msg, /2v2/);
+  // A player who is out listens but no longer speaks.
+  c.send({ t: 'act', matchId: sa.matchId, cmd: { t: 'surrender', id: 's1' } });
+  const out = await a.wait(roster(mch, (P) => P.some((p) => p.name === 'Cherry' && !p.talk)));
+  assert.deepEqual(out.peers.filter((p) => p.name === 'Cherry').map((p) => [p.talk, p.listen, p.note]), [[false, true, 'out']]);
+  // Leaving the match leaves its voice; when the match ends, party voice resumes.
+  c.send({ t: 'match.leave', matchId: sa.matchId });
+  assert.match((await c.wait((m) => m.t === 'voice.left' && m.channel === mch)).reason, /not playing/);
+  for (const p of [a, b]) p.send({ t: 'act', matchId: sa.matchId, cmd: { t: 'surrender', id: 's2' + p.code } });
+  const back = await b.wait(roster(pch, (P) => P.length === 2 && P.every((p) => p.talk && p.listen)));
+  assert.deepEqual(back.peers.map((p) => p.note), [null, null]);
+  none(b, (m) => m.t === 'voice.signal' && m.data.sdp && m.data.sdp.sdp === 'v=0 paused');
+  for (const p of [a, b, c]) p.close();
+  // Competitive: no match voice and, outside 2v2, no team voice.
+  const d = await player('Duelist', 'KW-840004');
+  const e = await player('Rival', 'KW-840005');
+  d.send({ t: 'queue', mode: 'competitive', formats: ['1v1'], deck: DECK, aiFill: false, ratings: { '1v1': 1000 } });
+  e.send({ t: 'queue', mode: 'competitive', formats: ['1v1'], deck: DECK, aiFill: false, ratings: { '1v1': 1000 } });
+  const [fd, fe] = await Promise.all([d.wait('match.found'), e.wait('match.found')]);
+  d.send({ t: 'match.accept', id: fd.id, accept: true });
+  e.send({ t: 'match.accept', id: fe.id, accept: true });
+  const [sd] = await Promise.all([d.wait('match.start'), e.wait('match.start')]);
+  d.send({ t: 'voice.join', channel: 'match:' + sd.matchId });
+  assert.match((await d.wait('error')).msg, /team voice only/);
+  d.send({ t: 'voice.join', channel: `team:${sd.matchId}:0` });
+  assert.match((await d.wait('error')).msg, /2v2/);
+  e.send({ t: 'act', matchId: sd.matchId, cmd: { t: 'surrender', id: 's' } });
+  await d.wait((m) => m.t === 'match.events' && m.view.over);
+  d.close(); e.close();
+});

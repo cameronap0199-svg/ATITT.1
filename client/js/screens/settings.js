@@ -2,7 +2,7 @@
 // indicators, per-category reset and Restore Defaults. Changes apply and save at once,
 // except display changes, which revert unless confirmed. The same page opens over a match
 // (openSettingsOverlay), where options that cannot change mid-match are disabled with the
-// reason. Only options that work in this build are listed; voice chat arrives with parties.
+// reason. Only options that work in this build are listed.
 import { el, toast, confirmBox, promptBox, download, alertBox, modal, copyText, fmt, timeAgo, fmtDate, fmtDateTime } from '../ui.js';
 import * as store from '../store.js';
 import * as net from '../net.js';
@@ -11,6 +11,7 @@ import * as router from '../router.js';
 import { renderTopbar, applyGuide } from '../shell.js';
 import { sfx, outputSupported, listOutputs } from '../sfx.js';
 import * as K from '../keys.js';
+import * as V from '../voice.js';
 import { resetTips } from '../help.js';
 import { LANGS, resolve, setLanguage, t as tx } from '../i18n.js';
 import { KINDS } from '../notify.js';
@@ -113,7 +114,7 @@ const GROUPS = [
     { k: 'particles', label: 'Background particles', desc: 'Turn off to keep the menu background still.', type: 'toggle' },
     { k: 'shake', label: 'Screen shake', desc: 'Shakes the battlefield for heavy hits and destroyed Structures. Reduced motion turns it off.', type: 'range', ...pctOpts },
   ] },
-  { id: 'audio', title: 'Audio', icon: '🔊', output: true, rows: [
+  { id: 'audio', title: 'Audio', icon: '🔊', rows: [
     { k: 'master', label: 'Master volume', type: 'range', ...pctOpts },
     { k: 'music', label: 'Radio · music', type: 'range', ...pctOpts },
     { k: 'audiobooks', label: 'Radio · audiobooks', type: 'range', ...pctOpts },
@@ -129,7 +130,24 @@ const GROUPS = [
     { k: 'pauseSpokenInMatch', label: 'Pause audiobooks and podcasts in matches', desc: 'Spoken content pauses when a match starts and resumes afterwards.', type: 'toggle' },
     { k: 'radioAutoplay', label: 'Default soundtrack at startup', desc: 'Start Songs of the Canopy when the game opens. The Radio owns all music.', type: 'toggle' },
     { k: 'crossfade', label: 'Crossfade between tracks', type: 'toggle' },
-  ], note: 'Voice chat (devices, push-to-talk and channels) arrives with parties.' },
+    { custom: (refresh) => outputRow(refresh), label: 'Output device', desc: 'Where music and game sounds play.' },
+    // Voice chat (4.7): channels, devices, activation, volumes and processing.
+    { head: 'Voice chat', desc: 'Talk with your party, in Custom Game lobbies, in matches and with your 2v2 teammate. Voice goes directly between players and is never recorded.' },
+    { g: 'voice', k: 'enabled', label: 'Voice chat', desc: 'Join a voice channel whenever one is available. Your browser asks to use the microphone the first time.', type: 'toggle', when: () => (V.supported() ? null : 'This browser cannot use voice chat here.') },
+    { g: 'voice', k: 'channel', label: 'Preferred channel', desc: 'Used whenever it is available, otherwise the next one. Multiplayer means match voice and Custom Game lobbies; Competitive matches have team voice only.', type: 'select', opts: [['party', 'Party'], ['match', 'Multiplayer'], ['team', 'Team (2v2)'], ['none', 'None']] },
+    { custom: (refresh, inMatch) => voiceDevices(refresh, inMatch), label: 'Microphone and voice output', desc: 'Choose devices and test your microphone level.' },
+    { g: 'voice', k: 'mode', label: 'Microphone activation', desc: 'Push-to-talk sends your voice while you hold its key (see Controls). Open microphone sends it whenever you speak above the sensitivity.', type: 'select', opts: [['ptt', 'Push-to-talk'], ['open', 'Open microphone']] },
+    { g: 'voice', k: 'sensitivity', label: 'Open microphone sensitivity', desc: 'Higher picks up quieter speech; lower ignores more background noise.', type: 'range', ...pctOpts, when: () => (store.settings().voice.mode === 'open' ? null : 'Used with the open microphone.') },
+    { g: 'voice', k: 'micGain', label: 'Microphone volume', type: 'range', min: 0, max: 2, step: 0.05, fmt: (v) => Math.round(v * 100) + '%' },
+    { g: 'voice', k: 'volParty', label: 'Party voice volume', type: 'range', ...pctOpts },
+    { g: 'voice', k: 'volMatch', label: 'Multiplayer voice volume', desc: 'Match voice and Custom Game lobbies.', type: 'range', ...pctOpts },
+    { g: 'voice', k: 'volTeam', label: 'Team voice volume', type: 'range', ...pctOpts },
+    { g: 'voice', k: 'noiseSuppression', label: 'Noise suppression', type: 'toggle', after: () => V.restartMic() },
+    { g: 'voice', k: 'echoCancellation', label: 'Echo cancellation', type: 'toggle', after: () => V.restartMic() },
+    { g: 'voice', k: 'autoGain', label: 'Automatic microphone level', type: 'toggle', after: () => V.restartMic() },
+    { g: 'voice', k: 'duckRadio', label: 'Lower Radio music while someone speaks', type: 'toggle' },
+    { g: 'voice', k: 'muteOnBlur', label: 'Mute the microphone when the game is in the background', type: 'toggle' },
+  ] },
   { id: 'controls', title: 'Controls', icon: '🎮', keys: true, rows: [
     { k: 'panSpeed', label: 'Camera speed', desc: 'Arrow-key and edge-scrolling speed on the battlefield.', type: 'range', min: 0.5, max: 2.5, step: 0.1, fmt: (v) => v.toFixed(1) + '×' },
     { k: 'zoomSpeed', label: 'Zoom sensitivity', desc: 'How far each wheel step or zoom key zooms.', type: 'range', min: 0.5, max: 2, step: 0.1, fmt: (v) => v.toFixed(1) + '×' },
@@ -232,7 +250,7 @@ function renderPage(ctx, { inMatch }) {
   state.open = state.open || Object.fromEntries(GROUPS.map((g) => [g.id, true]));
   if (params.group && !state.jumped) { state.jumped = true; requestAnimationFrame(() => { const n = document.getElementById('set-' + params.group); if (n) n.scrollIntoView({ block: 'start' }); }); }
   const q = state.q.trim().toLowerCase();
-  const isRow = (r) => !r.head;
+  const isRow = (r) => !r.head && !r.custom;
   const modified = (g, r) => isRow(r) && JSON.stringify(getv(g, r)) !== JSON.stringify(defv(g, r));
   const visible = (r) => !q || (!r.head && (r.label + ' ' + (r.desc || '')).toLowerCase().includes(q));
   const keyHits = q ? K.KEY_ACTIONS.filter((a) => a.label.toLowerCase().includes(q) || 'key binding keyboard shortcut'.includes(q)) : [];
@@ -243,7 +261,7 @@ function renderPage(ctx, { inMatch }) {
   const sections = GROUPS.map((g) => {
     const rows = g.rows.filter(visible);
     const keyRows = g.keys && keyHits.length;
-    const extra = (g.social || g.keys || g.preset || g.help || g.display || g.output) && !q;
+    const extra = (g.social || g.keys || g.preset || g.help || g.display) && !q;
     if (!rows.length && !extra && !keyRows) return null;
     const n = g.rows.filter((r) => modified(g, r)).length;
     const open = state.open[g.id] || q;
@@ -254,8 +272,7 @@ function renderPage(ctx, { inMatch }) {
       open ? [
         g.preset && !q ? presets(refresh) : null,
         g.display && !q ? displayRows(refresh, inMatch) : null,
-        rows.map((r) => (r.head ? el('div.set-head', el('b', r.head), r.desc ? el('span.tiny.muted', ' ', r.desc) : null) : row(g, r, refresh, modified(g, r), inMatch))),
-        g.output && !q ? outputRow(refresh) : null,
+        rows.map((r) => (r.head ? el('div.set-head', el('b', r.head), r.desc ? el('span.tiny.muted', ' ', r.desc) : null) : r.custom ? r.custom(refresh, inMatch) : row(g, r, refresh, modified(g, r), inMatch))),
         g.note && !q ? el('p.tiny.muted', g.note) : null,
         g.keys && (!q || keyRows) ? keyEditor(refresh, q ? keyHits : null) : null,
         g.help && !q ? helpRow() : null,
@@ -324,6 +341,51 @@ function displayRows(refresh) {
       el('div.grow', { style: { minWidth: '200px' } }, el('div', `Recommended for this device: ${rec.q[0].toUpperCase() + rec.q.slice(1)}`), el('div.tiny.muted', `Based on ${rec.why}.`)),
       el('button.btn.small', { disabled: cur === rec.q, onclick: () => { applyQuality(rec.q); toast('Recommended graphics applied'); refresh(); } }, cur === rec.q ? '✓ In use' : 'Use recommended')),
   ];
+}
+// Voice chat devices and the microphone test (4.7): the meter shows the level the others
+// would hear; with the open microphone, the mark is where speech starts to be sent.
+let micTest = null;
+function voiceDevices(refresh) {
+  if (!V.supported()) return el('div.set-row', el('div.grow', el('div', 'Microphone and voice output'), el('div.tiny.muted', 'Voice chat needs microphone access and WebRTC, which this browser does not offer here.')));
+  const v = store.settings().voice;
+  const inSel = el('select.field', { 'aria-label': 'Microphone', onchange: (e) => { store.setSetting('voice', 'input', e.target.value); V.restartMic(); } }, el('option', { value: '' }, 'System default'));
+  const outSel = el('select.field', { 'aria-label': 'Voice output', onchange: (e) => store.setSetting('voice', 'output', e.target.value) }, el('option', { value: '' }, 'System default'));
+  V.devices().then(({ inputs, outputs }) => {
+    inputs.forEach((d, i) => inSel.append(el('option', { value: d.deviceId, selected: d.deviceId === v.input }, d.label || `Microphone ${i + 1}`)));
+    if (outputs) outputs.forEach((d, i) => outSel.append(el('option', { value: d.deviceId, selected: d.deviceId === v.output }, d.label || `Speaker ${i + 1}`)));
+    else outSel.replaceWith(el('span.tiny.muted', 'Plays through the system default'));
+  });
+  const threshold = 0.004 + (1 - v.sensitivity) * 0.06;
+  const pos = (lvl) => Math.min(100, Math.round(Math.sqrt(lvl) * 220));
+  const meter = el('div.mic-meter', { role: 'meter', 'aria-label': 'Microphone level', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': 0 }, el('i'), v.mode === 'open' ? el('b', { style: { left: pos(threshold) + '%' } }) : null);
+  const problem = V.micProblem();
+  const stop = () => { if (micTest) { micTest(); micTest = null; } };
+  const toggle = () => {
+    if (micTest) { stop(); refresh(); return; }
+    const started = Date.now();
+    micTest = V.testMic((lvl) => {
+      const m = document.querySelector('.mic-meter');
+      // The test ends after half a minute, or when Settings closes.
+      if (!m || Date.now() - started > 30000) { stop(); const b = document.querySelector('[data-mic-test]'); if (b) b.textContent = tx('🎙 Test microphone'); return; }
+      const p = pos(lvl);
+      m.firstChild.style.width = p + '%';
+      m.setAttribute('aria-valuenow', p);
+      m.classList.toggle('hot', lvl > threshold);
+    });
+    // Device names appear once the browser has allowed the microphone.
+    setTimeout(() => { if (micTest) refresh(); }, 1500);
+    refresh();
+  };
+  const custom = Object.keys(v.players || {}).length;
+  return el('div.set-row', { style: { flexWrap: 'wrap', gap: '8px' } },
+    el('div.grow', { style: { minWidth: '200px' } }, el('div', 'Microphone and voice output'),
+      el('div.tiny.muted', 'Speak to see your level. Nothing is sent while you test.'),
+      problem === 'denied' ? el('div.tiny.warn-text', 'Microphone access was refused. Allow it for this page in your browser’s site settings.') : problem === 'none' ? el('div.tiny.warn-text', 'No microphone was found.') : null,
+      custom ? el('div.tiny.muted', `You changed the volume or muted ${custom} player${custom === 1 ? '' : 's'}. `, el('button.btn.tiny.ghost', { onclick: () => { store.setSetting('voice', 'players', {}); toast('Player voice volumes restored'); refresh(); } }, 'Restore')) : null),
+    el('div.col', { style: { gap: '6px', alignItems: 'flex-end' } },
+      el('div.row.nowrap', { style: { gap: '6px' } }, el('span.tiny.muted', 'Microphone'), inSel),
+      el('div.row.nowrap', { style: { gap: '6px' } }, el('span.tiny.muted', 'Voice output'), outSel),
+      el('div.row.nowrap', { style: { gap: '8px' } }, meter, el('button.btn.small', { 'data-mic-test': '', onclick: toggle }, micTest ? '■ Stop test' : '🎙 Test microphone'))));
 }
 function outputRow(refresh) {
   if (!outputSupported()) return el('div.set-row', el('div.grow', el('div', 'Output device'), el('div.tiny.muted', 'This browser plays through the system’s default output. Choose another device in your operating system.')));

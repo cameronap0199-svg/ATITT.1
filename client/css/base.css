@@ -324,3 +324,29 @@ body[data-caption-bg="solid"] .caption-line { background: #000; text-shadow: non
 .help-banner p { margin: 0; }
 .help-banner .help-points { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 4px 22px; }
 .help-banner .help-actions { align-items: center; }
+
+/* Voice chat bar (GDD 4.7 / 4.11): shown in menus and matches while you are in voice. */
+.voice-bar { position: fixed; right: 14px; bottom: calc(var(--dock-h) + 14px); z-index: 65; width: max-content; max-width: min(440px, calc(100vw - 28px)); border-radius: 14px; background: rgba(12, 24, 18, .95); border: 1px solid var(--edge-strong); box-shadow: var(--shadow); font-size: 13px; }
+.voice-bar[hidden] { display: none; }
+.voice-bar.live { border-color: var(--bad); box-shadow: var(--shadow), 0 0 0 2px rgba(255, 96, 96, .35); }
+.vb-head { display: flex; align-items: center; gap: 6px; padding: 5px 6px 5px 10px; }
+.vb-chan { background: none; border: 0; color: inherit; font: inherit; font-weight: 700; cursor: pointer; padding: 2px 0; white-space: nowrap; }
+.vb-state { flex: 1; min-width: 0; max-width: 230px; color: var(--ink-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.voice-bar.live .vb-state { color: var(--ink); font-weight: 700; }
+.vb-btn { width: 30px; height: 30px; flex: none; border-radius: 50%; border: 1px solid var(--edge); background: rgba(255, 255, 255, .04); color: inherit; cursor: pointer; font-size: 15px; display: grid; place-items: center; font-family: var(--emoji), var(--font-body); }
+.vb-btn.on { border-color: var(--bad); background: rgba(255, 96, 96, .16); }
+.vb-join { padding: 8px 14px; border-radius: 14px; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
+.vb-panel { border-top: 1px solid var(--edge); padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow: auto; width: 380px; max-width: 100%; box-sizing: border-box; }
+/* In a match the bar sits at the top right, clear of the hand and the turn controls. */
+body.in-battle .voice-bar { top: calc(var(--hud-top, 92px) + 6px); bottom: auto; }
+.vb-people { display: flex; flex-direction: column; gap: 5px; }
+.vb-person { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.vb-name { font-weight: 600; min-width: 84px; }
+.vb-person .vb-vol { width: 96px; flex: none; }
+.vb-dot, .speak-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: rgba(255, 255, 255, .16); flex: none; transition: background .12s, box-shadow .12s; }
+.speaking > .vb-dot, .speaking .speak-dot { background: var(--good); box-shadow: 0 0 0 3px rgba(120, 220, 150, .3); }
+body.reduced-motion .vb-dot, body.reduced-motion .speak-dot { transition: none; }
+.mic-meter { position: relative; width: 200px; height: 10px; border-radius: 6px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.mic-meter > i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--gold); transition: width .08s linear; }
+.mic-meter.hot > i { background: var(--good); }
+.mic-meter > b { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); opacity: .75; }

@@ -7,6 +7,7 @@ import * as store from '../store.js';
 import * as net from '../net.js';
 import * as S from '../social.js';
 import * as PT from '../party.js';
+import * as VC from '../voice.js';
 import { FORMATS } from '../../../shared/constants.js';
 import { portraitIcon, frameColor, titleName } from '../art.js';
 import { sfx } from '../sfx.js';
@@ -19,6 +20,7 @@ export default {
     ctx.cleanup(S.onSocial(() => { if (!state.typing) refresh(); }));
     ctx.cleanup(net.onStatus(() => refresh()));
     ctx.cleanup(PT.onParty(() => { if (!state.typing) refresh(); }));
+    ctx.cleanup(VC.onChange(() => { if (!state.typing) refresh(); }));
     PT.readChat();
     const inc = A.requests.filter((r) => r.dir === 'in').length + S.pendingInvites().length + PT.pendingInvites().length;
     const t = tabs([{ id: 'friends', label: 'Friends', icon: '👥', badge: A.friends.filter((f) => S.presenceOf(f.code).online).length || null }, { id: 'requests', label: 'Requests', icon: '📨', badge: inc || null }, { id: 'recent', label: 'Recent', icon: '🕘' }], state.tab, (id) => { state.tab = id; refresh(); });
@@ -188,7 +190,7 @@ function partyPanel(ctx) {
   const rows = P.members.map((m) => el('div.friend.party-member', { 'data-member': m.id },
     el('div.avatar', { style: { borderColor: frameColor(m.frame) } }, portraitIcon(m.avatar)),
     el('div.grow', { style: { minWidth: 0 } },
-      el('b', m.leader ? el('span', { 'aria-label': 'Leader', title: 'Leader' }, '👑 ') : null, m.name, m.id === me ? ' (you)' : ''),
+      el('b', m.leader ? el('span', { 'aria-label': 'Leader', title: 'Leader' }, '👑 ') : null, m.name, m.id === me ? ' (you)' : '', voiceBadge(m)),
       el('div.tiny.muted', m.away ? 'Reconnecting…' : m.activity || 'Online')),
     el('span.presence' + (m.away ? '' : '.online'), { 'aria-hidden': 'true' }),
     lead && m.id !== me ? el('button.btn.tiny.ghost', { disabled: m.away, 'data-tip': m.away ? 'They are reconnecting' : null, onclick: () => PT.lead(m.id) }, 'Make leader') : null,
@@ -208,10 +210,25 @@ function partyPanel(ctx) {
       el('button.btn.small', { disabled: n >= P.max || P.privacy === 'closed', 'data-tip': n >= P.max ? 'The party is full' : P.privacy === 'closed' ? 'The party is closed' : null, onclick: () => invitePicker(ctx) }, '＋ Invite'),
       together,
       lead && n > 1 ? el('button.btn.small', { onclick: () => ctx.go('lobby', { party: true, format: n === 3 ? 'ffa4' : '2v2' }) }, '🛠️ Custom Game together') : null,
+      voiceButton(),
       el('span.grow'),
       el('button.btn.small.ghost', { onclick: async () => { if (await confirmBox('Leave the party?', { yes: 'Leave party' })) PT.leave(); } }, 'Leave')),
     el('p.tiny.muted', { style: { margin: '6px 0 0' } }, `${PT.PRIVACY[P.privacy]}: ${PT.PRIVACY_NOTE[P.privacy]}`),
     partyChat(ctx));
+}
+// Party voice (6.8): who is in it, their microphone and who is speaking now.
+function voiceBadge(m) {
+  if (!m.voice) return null;
+  const mic = m.voice.mic;
+  const what = mic === 'on' ? 'In party voice, microphone on' : mic === 'muted' ? 'In party voice, microphone muted' : 'In party voice, listening';
+  requestAnimationFrame(() => VC.indicators());
+  return el('span.tiny', { 'data-vid': m.id, title: what, 'aria-label': what, style: { marginLeft: '8px', fontWeight: 400 } }, el('span.speak-dot'), ' ', mic === 'on' ? '🎤' : mic === 'muted' ? '🔇' : '🎧');
+}
+function voiceButton() {
+  if (!VC.supported() || !net.connected()) return null;
+  return VC.inKind('party')
+    ? el('button.btn.small.ghost', { 'data-act': 'party-voice', onclick: () => VC.disable() }, '🎙 Leave party voice')
+    : el('button.btn.small', { 'data-act': 'party-voice', 'data-tip': 'Talk with the party. Your browser asks to use the microphone.', onclick: () => VC.enable('party') }, '🎙 Join party voice');
 }
 function partyChat(ctx) {
   const lines = PT.chatLines();
@@ -221,8 +238,8 @@ function partyChat(ctx) {
         m.me ? null : el('div.tiny.gold-text', m.name), el('div.small', raw(m.me ? m.text : clean(m.text))), el('div.tiny.muted', fmtTime(m.at)))))
       : el('p.tiny.muted', { style: { margin: 0 } }, 'Party chat is text, seen by the members only, and is not kept after you leave.'));
   requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
-  const input = el('input.field', { placeholder: 'Message the party…', maxlength: 300, 'aria-label': 'Party message', style: { flex: 1 }, onfocus: () => { ctx.state.typing = true; }, onblur: () => { ctx.state.typing = false; } });
-  const send = () => { if (PT.say(input.value)) { input.value = ''; ctx.state.typing = false; ctx.refresh(); requestAnimationFrame(() => { const i = document.querySelector('.party-panel input[aria-label="Party message"]'); if (i) i.focus(); }); } };
+  const input = el('input.field', { placeholder: 'Message the party…', maxlength: 300, 'aria-label': 'Party message', 'data-party-input': '', style: { flex: 1 }, onfocus: () => { ctx.state.typing = true; }, onblur: () => { ctx.state.typing = false; } });
+  const send = () => { if (PT.say(input.value)) { input.value = ''; ctx.state.typing = false; ctx.refresh(); requestAnimationFrame(() => { const i = document.querySelector('.party-panel [data-party-input]'); if (i) i.focus(); }); } };
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(); });
   return el('div', log, el('div.row', { style: { marginTop: '6px' } }, input, el('button.btn.small', { onclick: send }, 'Send')));
 }

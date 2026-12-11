@@ -11,6 +11,7 @@ let noiseBuf = null;
 const prefs = { duck: true, bgAudio: true, outputDevice: 'default' };
 let hiddenMute = false; // the page is in the background and background sound is off
 let duckLevel = 1;
+let voiceDuck = 1; // lowered while someone speaks in voice chat (GDD 4.7)
 
 export function audioCtx() {
   if (ctx) return ctx;
@@ -40,21 +41,28 @@ function applyVolumes() {
   if (!ctx) return;
   const t = ctx.currentTime;
   bus.master.gain.setTargetAtTime(muted || hiddenMute ? 0 : vol.master, t, 0.03);
-  for (const k of BUSES) bus[k].gain.setTargetAtTime(k === 'music' ? vol.music * duckLevel : vol[k], t, 0.03);
+  for (const k of BUSES) bus[k].gain.setTargetAtTime(k === 'music' ? vol.music * duckLevel * voiceDuck : vol[k], t, 0.03);
 }
 // Ducking for spoken content and critical alerts (GDD 10.5). Off in Settings keeps music level.
 export function duckMusic(on, amount = 0.35) {
   if (!audioCtx()) return;
   duckLevel = on && prefs.duck ? amount : 1;
-  bus.music.gain.setTargetAtTime(vol.music * duckLevel, ctx.currentTime, 0.25);
+  bus.music.gain.setTargetAtTime(vol.music * duckLevel * voiceDuck, ctx.currentTime, 0.25);
+}
+// Voice chat lowers Radio music while another player speaks (its own setting, 4.7).
+export function duckVoice(on) {
+  const v = on ? 0.4 : 1;
+  if (v === voiceDuck || !ctx) { voiceDuck = v; return; }
+  voiceDuck = v;
+  bus.music.gain.setTargetAtTime(vol.music * duckLevel * voiceDuck, ctx.currentTime, on ? 0.08 : 0.5);
 }
 // A short dip under announcer sounds: turn changes, alerts and results.
 let dipTimer = null;
 function dip() {
   if (!prefs.duck || !bus.music) return;
-  bus.music.gain.setTargetAtTime(vol.music * duckLevel * 0.35, ctx.currentTime, 0.06);
+  bus.music.gain.setTargetAtTime(vol.music * duckLevel * voiceDuck * 0.35, ctx.currentTime, 0.06);
   clearTimeout(dipTimer);
-  dipTimer = setTimeout(() => { if (ctx) bus.music.gain.setTargetAtTime(vol.music * duckLevel, ctx.currentTime, 0.4); }, 1300);
+  dipTimer = setTimeout(() => { if (ctx) bus.music.gain.setTargetAtTime(vol.music * duckLevel * voiceDuck, ctx.currentTime, 0.4); }, 1300);
 }
 // Output device (GDD 4.6): only where the browser can route Web Audio to a chosen device.
 export function outputSupported() {

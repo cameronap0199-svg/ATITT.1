@@ -116,7 +116,7 @@ export function block(code, name) {
 }
 // Reports go to the server's moderators (5.6 / 17.18). Offline they cannot be delivered.
 export async function report(p) {
-  const reasons = ['Offensive name or profile', 'Harassment in messages', 'Cheating or exploiting', 'Spam', 'Other'];
+  const reasons = ['Offensive name or profile', 'Harassment in messages', 'Abusive voice chat', 'Cheating or exploiting', 'Spam', 'Other'];
   const v = await modal({ title: `Report ${p.name}`, body: el('p.small', 'Reports go to the server’s moderators when you are connected. Thank you for keeping Knotwood kind.'), actions: [...reasons.map((r) => ({ label: r, value: r })), { label: 'Cancel', value: null, cls: 'ghost' }] });
   if (!v) return;
   if (net.connected()) net.send({ t: 'report', code: p.code, reason: v });

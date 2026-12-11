@@ -10,6 +10,7 @@ import * as radio from './radio/engine.js';
 import { renderDock } from './radio/dock.js';
 import * as social from './social.js';
 import * as party from './party.js';
+import * as voice from './voice.js';
 import * as net from './net.js';
 
 import title from './screens/title.js';
@@ -73,6 +74,7 @@ async function boot() {
   radio.init();
   social.init();
   party.init();
+  voice.init();
   social.onSocial(() => renderTopbar());
   party.onParty(() => renderTopbar());
   router.onRoute(() => {
