@@ -9,6 +9,7 @@ import { unlockAudio, sfx } from './sfx.js';
 import * as radio from './radio/engine.js';
 import { renderDock } from './radio/dock.js';
 import * as social from './social.js';
+import * as party from './party.js';
 import * as net from './net.js';
 
 import title from './screens/title.js';
@@ -71,7 +72,9 @@ async function boot() {
   startBackground();
   radio.init();
   social.init();
+  party.init();
   social.onSocial(() => renderTopbar());
+  party.onParty(() => renderTopbar());
   router.onRoute(() => {
     renderTopbar(); renderDock(); help.onRoute();
     // Alerts held during a match (Do Not Disturb) are summarised once it closes.

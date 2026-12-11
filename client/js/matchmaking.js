@@ -57,9 +57,20 @@ let wired = false;
 let foundDlg = null;
 function endSearch() { Q = null; clearInterval(tick); notify(); }
 function closeFound() { if (foundDlg && foundDlg.api) foundDlg.api.close(null); foundDlg = null; }
+// Parties (GDD 5.5): the server queues every member once all are ready, so the search can
+// begin here without this player pressing Find Match.
+export function initNetQueue(net) { wireNet(net); }
 function wireNet(net) {
   if (wired) return;
   wired = true;
+  net.on('queued', (m) => {
+    if (!m.party || (Q && Q.party === m.party)) return;
+    if (Q) clearInterval(tick); // a search of their own gives way to the party's
+    const fmtLabel = (m.formats || []).map((f) => (FORMATS[f] ? FORMATS[f].name : f)).join(' / ');
+    Q = { mode: m.mode, formats: m.formats || [], deckId: null, humanOnly: false, start: Date.now(), label: `🎉 Party · ${m.mode === 'competitive' ? 'Ranked' : 'Quick Play'} · ${fmtLabel}`, note: 'Searching as a party: you play on one team.', window: 0, net, party: m.party };
+    tick = setInterval(() => notify(), 1000);
+    notify();
+  });
   net.on('match.found', (m) => { if (Q && Q.net) netFound(net, m); });
   net.on('match.requeued', (m) => { closeFound(); if (Q && Q.net) { Q.note = 'Back in the queue with your place kept.'; notify(); toast(m.reason || 'A player did not accept. You are back in the queue.', 'warn', 4); } });
   net.on('queue.left', (m) => { closeFound(); if (Q && Q.net) { endSearch(); toast(m.reason || 'You left the queue.', 'warn', 4); } });
@@ -85,6 +96,7 @@ async function netFound(net, m) {
     el('h2', { style: { color: 'var(--gold)' } }, 'Match found'),
     el('p', `${m.mode === 'competitive' ? 'Ranked' : 'Quick Play'} · ${fmt.long}`),
     el('p.small.muted', m.ai ? `${m.humans} human player${m.humans === 1 ? '' : 's'} and ${m.ai} computer-controlled participant${m.ai === 1 ? '' : 's'} (disclosed in match details).` : 'Every participant is a human player.'),
+    m.party > 1 ? el('p.small', '🎉 Your party plays on one team. Every member accepts for themselves.') : null,
     el('p.small', 'Respond within ', counter, ' s'));
   const dlg = modal({ title: null, body, closable: false, actions: [{ label: 'Decline', value: false, cls: 'ghost' }, { label: 'Accept', value: true, cls: 'gold' }] });
   foundDlg = dlg;

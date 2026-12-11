@@ -578,3 +578,170 @@ test('the Community Campaign reports its season, frozen targets and validated to
   assert.equal(k2.participants, k.participants);
   a.close();
 });
+
+// Two players who list each other as friends (mutual friendship is what the server checks).
+// Each player's whole list is sent every time, as the client does.
+async function friends(a, b) {
+  a.friends.add(b.code); b.friends.add(a.code);
+  a.send({ t: 'friends.watch', codes: [...a.friends], blocked: [...a.blocks] });
+  b.send({ t: 'friends.watch', codes: [...b.friends], blocked: [...b.blocks] });
+  await a.wait('presence.list'); await b.wait('presence.list');
+}
+async function named(name, code) { const p = await player(name, code); p.code = code; p.friends = new Set(); p.blocks = new Set(); return p; }
+
+test('parties: invitations, joining by privacy, chat, leadership, removal and blocks', async () => {
+  const a = await named('Leader', 'KW-810001');
+  const b = await named('Member', 'KW-810002');
+  const c = await named('Third', 'KW-810003');
+  const d = await named('Stranger', 'KW-810004');
+  await friends(a, b); await friends(a, c);
+  // Inviting creates the party; the invitation reaches the friend.
+  a.send({ t: 'party.invite', to: b.code, privacy: 'invite' });
+  const p0 = (await a.wait('party')).party;
+  assert.equal(p0.leader, a.welcome.id);
+  assert.equal(p0.privacy, 'invite');
+  const inv = await b.wait('party.invite');
+  assert.equal(inv.from.code, a.code);
+  // Invite-only: a friend of the leader who was not invited cannot walk in.
+  c.send({ t: 'party.join', party: inv.party });
+  assert.match((await c.wait('error')).msg, /invite-only/);
+  b.send({ t: 'party.join', party: inv.party });
+  const p1 = (await b.wait((m) => m.t === 'party' && m.party && m.party.members.length === 2)).party;
+  assert.deepEqual(p1.members.map((x) => x.name), ['Leader', 'Member']);
+  assert.equal((await a.wait((m) => m.t === 'party.notice')).text, 'Member joined the party.');
+  // Friends see the party with the member's presence.
+  a.send({ t: 'party.privacy', privacy: 'friends' });
+  await a.wait((m) => m.t === 'party' && m.party.privacy === 'friends');
+  const pr = await c.wait((m) => m.t === 'presence' && m.code === a.code && m.party && m.party.size === 2 && m.party.open);
+  assert.deepEqual([pr.party.size, pr.party.open], [2, true]);
+  // Friends Only: the leader's friend may join; a stranger may not.
+  d.send({ t: 'party.join', party: inv.party });
+  assert.match((await d.wait('error')).msg, /friends/);
+  c.send({ t: 'party.join', party: inv.party });
+  await c.wait((m) => m.t === 'party' && m.party && m.party.members.length === 3);
+  // Chat goes to the other members only.
+  b.send({ t: 'party.chat', text: '  hello   party ' });
+  const ch = await a.wait('party.chat');
+  assert.deepEqual([ch.name, ch.text], ['Member', 'hello party']);
+  await c.wait('party.chat');
+  // A member who blocked the sender does not receive their messages.
+  c.blocks.add(b.code);
+  c.send({ t: 'friends.watch', codes: [...c.friends], blocked: [...c.blocks] }); await c.wait('presence.list');
+  b.send({ t: 'party.chat', text: 'second' });
+  await a.wait((m) => m.t === 'party.chat' && m.text === 'second');
+  await new Promise((r) => setTimeout(r, 80));
+  assert.ok(!c.inbox.some((m) => m.t === 'party.chat' && m.text === 'second'), 'the blocked sender is not delivered');
+  // Only the leader manages: a member cannot remove anyone.
+  b.send({ t: 'party.kick', id: c.welcome.id });
+  assert.match((await b.wait('error')).msg, /leader/);
+  // Leadership passes on; the new leader removes a member.
+  a.send({ t: 'party.lead', id: b.welcome.id });
+  await a.wait((m) => m.t === 'party' && m.party.leader === b.welcome.id);
+  b.send({ t: 'party.kick', id: c.welcome.id });
+  const out = await c.wait((m) => m.t === 'party' && m.party === null);
+  assert.match(out.reason, /removed you/);
+  // The leader leaving hands the party to the next member; the last one out ends it.
+  b.send({ t: 'party.leave' });
+  const left = await a.wait((m) => m.t === 'party' && m.party && m.party.members.length === 1);
+  assert.equal(left.party.leader, a.welcome.id);
+  // Closed parties take nobody new, even friends who were invited before.
+  a.send({ t: 'party.privacy', privacy: 'closed' });
+  await a.wait((m) => m.t === 'party' && m.party.privacy === 'closed');
+  a.send({ t: 'party.invite', to: c.code });
+  assert.match((await a.wait('error')).msg, /closed/);
+  c.send({ t: 'party.join', party: inv.party });
+  assert.match((await c.wait('error')).msg, /closed/);
+  a.send({ t: 'party.leave' });
+  await a.wait((m) => m.t === 'party' && m.party === null);
+  c.send({ t: 'party.join', party: inv.party });
+  assert.match((await c.wait('error')).msg, /broken up/);
+  for (const p of [a, b, c, d]) p.close();
+});
+
+test('parties queue only with every member ready, as one team, and leave the queue together', async () => {
+  const a = await named('Lead', 'KW-820001');
+  const b = await named('Mate', 'KW-820002');
+  await friends(a, b);
+  a.send({ t: 'party.invite', to: b.code });
+  const inv = await b.wait('party.invite');
+  b.send({ t: 'party.join', party: inv.party });
+  await a.wait((m) => m.t === 'party' && m.party && m.party.members.length === 2);
+  // Formats that would split the party are refused.
+  for (const format of ['1v1', 'ffa4']) {
+    a.send({ t: 'party.queue', mode: 'quick', format, deck: DECK });
+    assert.match((await a.wait('error')).msg, format === '1v1' ? /2v2/ : /Free-for-All/);
+  }
+  // Only the leader proposes; a member who is not ready stops the check.
+  b.send({ t: 'party.queue', mode: 'quick', format: '2v2', deck: DECK });
+  assert.match((await b.wait('error')).msg, /leader/);
+  a.send({ t: 'party.queue', mode: 'quick', format: '2v2', deck: DECK, deckName: 'Starter', aiFill: true });
+  let K = await b.wait('party.check');
+  assert.deepEqual([K.mode, K.format, K.by], ['quick', '2v2', 'Lead']);
+  b.send({ t: 'party.ready', id: K.id, yes: false });
+  assert.match((await a.wait('party.check.end')).reason, /Mate is not ready/);
+  // Both ready: the party queues once, and a member's cancel takes both out.
+  a.send({ t: 'party.queue', mode: 'quick', format: '2v2', deck: DECK, aiFill: false });
+  K = await b.wait('party.check');
+  b.send({ t: 'party.ready', id: K.id, yes: true, deck: DECK, deckName: 'Mine' });
+  const qa = await a.wait('queued');
+  const qb = await b.wait('queued');
+  assert.equal(qa.party, inv.party);
+  assert.deepEqual(qb.formats, ['2v2']);
+  b.send({ t: 'unqueue' });
+  assert.match((await a.wait('queue.left')).reason, /Mate cancelled/);
+  // Again, with computer fill: the match puts the party on one team.
+  a.send({ t: 'party.queue', mode: 'quick', format: '2v2', deck: DECK, aiFill: true });
+  K = await b.wait('party.check');
+  b.send({ t: 'party.ready', id: K.id, yes: true, deck: DECK });
+  const fa = await a.wait('match.found');
+  const fb = await b.wait('match.found');
+  assert.deepEqual([fa.humans, fa.ai, fa.party], [2, 2, 2]);
+  a.inbox.splice(0); // only what follows the answers matters below
+  a.send({ t: 'match.accept', id: fa.id, accept: true });
+  b.send({ t: 'match.accept', id: fb.id, accept: true });
+  const sa = await a.wait('match.start');
+  const sb = await b.wait('match.start');
+  assert.equal(sa.matchId, sb.matchId);
+  a.send({ t: 'match.resume', matchId: sa.matchId });
+  const v = (await a.wait('match.state')).view;
+  assert.equal(v.players[sa.seat].team, v.players[sb.seat].team, 'party members are teammates');
+  assert.notEqual(sa.seat, sb.seat);
+  // The party is no longer searching once its match has begun.
+  const after = await a.wait((m) => m.t === 'party' && m.party && !m.party.queued);
+  assert.equal(after.party.members.length, 2);
+  for (const p of [a, b]) p.send({ t: 'act', matchId: sa.matchId, cmd: { t: 'surrender', id: 'x' } });
+  for (const p of [a, b]) p.close();
+});
+
+test('a party leader brings the party into a Custom Game without its password', async () => {
+  const a = await named('Host', 'KW-830001');
+  const b = await named('Guest', 'KW-830002');
+  const c = await named('Guest2', 'KW-830003');
+  await friends(a, b); await friends(b, c);
+  a.send({ t: 'party.invite', to: b.code });
+  const inv = await b.wait('party.invite');
+  b.send({ t: 'party.join', party: inv.party });
+  await a.wait((m) => m.t === 'party' && m.party && m.party.members.length === 2);
+  // A member invites their own friend into an invite-only party (not the leader's friend).
+  a.send({ t: 'party.privacy', privacy: 'invite' });
+  await b.wait((m) => m.t === 'party' && m.party.privacy === 'invite');
+  b.send({ t: 'party.invite', to: c.code });
+  const inv2 = await c.wait('party.invite');
+  assert.equal(inv2.leader, 'Host');
+  c.send({ t: 'party.join', party: inv2.party });
+  await a.wait((m) => m.t === 'party' && m.party && m.party.members.length === 3);
+  // Three members cannot queue: they are pointed to a Custom Game.
+  a.send({ t: 'party.queue', mode: 'quick', format: '2v2', deck: DECK });
+  assert.match((await a.wait('error')).msg, /Custom Game/);
+  a.send({ t: 'lobby.create', name: 'Party night', format: 'ffa4', visibility: 'invite', password: 'secret', rules: {}, slots: [{ kind: 'me' }] });
+  const L = (await a.wait('lobby')).lobby;
+  a.send({ t: 'party.bring' });
+  assert.equal((await a.wait('party.bring.ok')).invited, 2);
+  for (const p of [b, c]) {
+    const i = await p.wait('invite');
+    assert.deepEqual([i.lobby, i.party], [L.code, inv.party]);
+    p.send({ t: 'lobby.join', code: i.lobby });
+    await p.wait((m) => m.t === 'lobby' && m.lobby.slots.some((s) => s.id === p.welcome.id));
+  }
+  for (const p of [a, b, c]) p.close();
+});

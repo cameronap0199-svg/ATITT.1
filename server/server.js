@@ -33,6 +33,7 @@ import * as C from '../shared/constants.js';
 import { cleanLobbyRules, lobbyLines, isStandard, presetOf } from '../shared/variants.js';
 import { seasonKey } from '../shared/quests.js';
 import { campaignOf, campaignTargets, contribution } from '../shared/questSeason.js';
+import { installParties } from './party.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CFG = {
@@ -50,6 +51,7 @@ export const CFG = {
   replayMax: +(process.env.REPLAY_MAX ?? 300),       // at most this many replays are held at once
   quiet: !!process.env.QUIET,
   campaignPop: +(process.env.CAMPAIGN_POP ?? 25),     // the population a new Community Campaign's targets assume at least
+  partyGrace: 10 * 60 * 1000,                        // a disconnected member keeps their place in a party this long
   // A short message shown to players as they connect (Settings → General → Notifications → Announcements).
   announcement: String(process.env.ANNOUNCEMENT || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 280),
 };
@@ -121,7 +123,7 @@ function newClient() {
     id: 'p-' + rid(6), token: rid(18), ws: null, accountId: null, code: null,
     profile: { name: 'Wanderer', avatar: null, title: null, banner: null, frame: null },
     status: 'online', activity: null, watch: new Set(), blocked: new Set(), favs: new Set(), privacy: cleanPrivacy(null),
-    lobby: null, entry: null, found: null, last: Date.now(), rate: { t: 0, n: 0 }, dmRate: { t: 0, n: 0 },
+    lobby: null, party: null, entry: null, found: null, last: Date.now(), rate: { t: 0, n: 0 }, dmRate: { t: 0, n: 0 },
   };
   clients.set(c.id, c);
   tokens.set(c.token, c.id);
@@ -192,6 +194,7 @@ function hello(ws, m) {
     if (q) { pendingSocial.delete(c.code); for (const msg of q) send(c, msg); }
     announce(c);
   }
+  PARTY.hello(c);
   log(`[server] ${c.profile.name} connected (${onlineCount()} online)`);
 }
 
@@ -200,9 +203,10 @@ function onClose(ws) {
   if (!c || c.ws !== ws) return;
   c.ws = null;
   c.last = Date.now();
-  leaveQueue(c, 'You disconnected.');
+  leaveQueue(c, 'You disconnected.', `${c.profile.name} disconnected, so your party left the queue.`);
   if (c.found) foundFail(c.found, [c.id], 'A player disconnected.');
   if (c.lobby) awayFromLobby(c);
+  PARTY.closed(c);
   for (const M of matches.values()) {
     const i = M.seats.findIndex((S) => S.kind === 'human' && S.cid === c.id);
     if (i >= 0 && !M.over) dropped(M, i);
@@ -218,7 +222,7 @@ function onClose(ws) {
 const mutual = (a, b) => !!(a && b && a.code && b.code && a.watch.has(b.code) && b.watch.has(a.code) && !a.blocked.has(b.code) && !b.blocked.has(a.code));
 function presenceOf(c) {
   const online = !!(c.ws && c.status !== 'invisible');
-  return { code: c.code, online, status: online ? c.status : 'offline', activity: online ? c.activity : null };
+  return { code: c.code, online, status: online ? c.status : 'offline', activity: online ? c.activity : null, party: online ? PARTY.presence(c) : null };
 }
 function announce(c) {
   if (!c.code) return;
@@ -289,6 +293,7 @@ const HANDLERS = {
     if (!allow(c.profileRate || (c.profileRate = { t: 0, n: 0 }), 10, 10000)) return;
     c.profile = cleanProfile(m);
     c.privacy = cleanPrivacy(m.privacy);
+    PARTY.changed(c);
   },
 
   presence(c, m) {
@@ -298,6 +303,7 @@ const HANDLERS = {
     c.status = status;
     c.activity = activity;
     announce(c);
+    PARTY.changed(c);
   },
 
   'friends.watch'(c, m) {
@@ -397,6 +403,7 @@ const HANDLERS = {
     if (!deck.ok) return error(c, m.t, deck.msg);
     if (c.lobby) leaveLobby(c, 'left');
     leaveQueue(c);
+    if (c.found) return error(c, m.t, 'A match was just found for you: answer it first.');
     const ratings = {};
     for (const f of formats) { const r = m.ratings && +m.ratings[f]; ratings[f] = Number.isFinite(r) ? Math.max(0, Math.min(4000, r)) : 1000; }
     c.entry = { cid: c.id, mode: m.mode, formats, deck: deck.list, deckName: str(m.deckName, 40) || 'Deck', aiFill: m.aiFill !== false, newcomer: m.mode === 'quick' && m.newcomer === true, ratings, since: Date.now() };
@@ -405,14 +412,14 @@ const HANDLERS = {
   },
   unqueue(c) {
     if (c.found) foundFail(c.found, [c.id], 'A player cancelled.');
-    leaveQueue(c);
+    leaveQueue(c, null, `${c.profile.name} cancelled the search, so your party left the queue.`);
   },
   'match.accept'(c, m) {
     const F = c.found;
     if (!F || F.id !== m.id) return;
     if (!m.accept) { foundFail(F, [c.id], 'A player declined.'); return; }
     F.accepted.add(c.id);
-    if (F.accepted.size === F.entries.length) startQueued(F);
+    if (F.accepted.size === F.humans) startQueued(F);
   },
 
   // --- Custom Game lobbies ---------------------------------------------------
@@ -457,9 +464,10 @@ const HANDLERS = {
     if (rejoin(c, L)) return;
     const host = clients.get(L.host);
     if (host && c.code && host.blocked.has(c.code)) return error(c, m.t, 'You cannot join this lobby.');
-    if (L.visibility === 'friends' && !friendOfHost(L, c)) return error(c, m.t, 'This lobby is for the host’s friends.');
-    // Invited friends never need the password.
-    if (L.password && !(c.code && L.invited.has(c.code))) {
+    const fromParty = !!(L.partyIds && L.partyIds.has(c.id));
+    if (L.visibility === 'friends' && !friendOfHost(L, c) && !fromParty) return error(c, m.t, 'This lobby is for the host’s friends.');
+    // Invited friends and party members never need the password.
+    if (L.password && !(c.code && L.invited.has(c.code)) && !fromParty) {
       if (!allow(c.pwRate || (c.pwRate = { t: 0, n: 0 }), 6, 60000)) return error(c, m.t, 'Too many attempts. Wait a minute, then try again.');
       if (typeof m.password !== 'string' || !m.password) return error(c, m.t, 'This lobby needs a password.', 'password');
       if (!samePassword(m.password, L.password)) return error(c, m.t, 'That password is not right.', 'password');
@@ -687,18 +695,43 @@ function deckFrom(list, restrict = null) {
 // ---------------------------------------------------------------------------
 let queue = [];
 const rating = (e, f) => e.ratings[f] ?? 1000;
-function leaveQueue(c, reason) {
-  if (!c.entry) return;
-  queue = queue.filter((e) => e !== c.entry);
-  c.entry = null;
-  if (reason) send(c, { t: 'queue.left', reason });
+// An entry is one player, or a party queueing together as one team (GDD 5.5 / 6.8).
+const membersOf = (e) => e.members || [e.cid];
+// Leaving ends the whole entry: a party's other members are told why (`others`).
+function leaveQueue(c, reason = null, others = null) {
+  const e = c.entry;
+  if (!e) return;
+  queue = queue.filter((x) => x !== e);
+  for (const id of membersOf(e)) {
+    const o = clients.get(id);
+    if (!o || o.entry !== e) continue;
+    o.entry = null;
+    const why = o === c ? reason : others || `${c.profile.name} left the search, so your party left the queue.`;
+    if (why) send(o, { t: 'queue.left', reason: why });
+  }
+  if (e.onLeave) e.onLeave();
 }
 function matchmake() {
   const now = Date.now();
+  const live = (e) => membersOf(e).every((id) => { const o = clients.get(id); return o && o.ws; });
+  const count = (list) => list.reduce((n, e) => n + membersOf(e).length, 0);
+  // Entries in order until the seats are full; a party never splits.
+  const take = (list, need) => {
+    const g = [];
+    let n = 0;
+    for (const e of list) {
+      const k = membersOf(e).length;
+      if (n + k > need) continue;
+      g.push(e);
+      n += k;
+      if (n === need) break;
+    }
+    return { g, n };
+  };
   for (const mode of ['quick', 'competitive']) {
     for (const format of C.FORMAT_IDS) {
       const need = C.FORMATS[format].players;
-      let pool = queue.filter((e) => e.mode === mode && e.formats.includes(format) && clients.get(e.cid) && clients.get(e.cid).ws).sort((a, b) => a.since - b.since);
+      let pool = queue.filter((e) => e.mode === mode && e.formats.includes(format) && live(e)).sort((a, b) => a.since - b.since);
       while (pool.length) {
         const anchor = pool[0];
         const wait = (now - anchor.since) / 1000;
@@ -708,13 +741,14 @@ function matchmake() {
         // and experienced players among themselves; after that, anyone (still humans first).
         if (mode === 'quick') {
           const own = fits.filter((e) => e.newcomer === anchor.newcomer);
-          if (own.length >= need || wait < CFG.newcomerFor) fits = own;
+          if (count(own) >= need || wait < CFG.newcomerFor) fits = own;
         }
         let group = null, ai = 0;
-        if (fits.length >= need) group = fits.slice(0, need);
+        const all = take(fits, need);
+        if (all.n === need && all.g.includes(anchor)) group = all.g;
         else if (anchor.aiFill && wait >= CFG.aiFillAfter) {
-          group = fits.filter((e) => e.aiFill && (now - e.since) / 1000 >= CFG.aiFillAfter).slice(0, need);
-          ai = need - group.length;
+          const t = take(fits.filter((e) => e.aiFill && (now - e.since) / 1000 >= CFG.aiFillAfter), need);
+          if (t.g.includes(anchor)) { group = t.g; ai = need - t.n; }
         }
         if (!group) { pool = pool.slice(1); continue; }
         found(group, mode, format, ai);
@@ -724,48 +758,108 @@ function matchmake() {
   }
 }
 function found(entries, mode, format, ai) {
-  const F = { id: 'f-' + rid(6), mode, format, entries, ai, accepted: new Set() };
-  F.timer = setTimeout(() => foundFail(F, entries.filter((e) => !F.accepted.has(e.cid)).map((e) => e.cid), 'Not every player accepted in time.'), (CFG.acceptSeconds + 1) * 1000);
+  const ids = entries.flatMap(membersOf);
+  const F = { id: 'f-' + rid(6), mode, format, entries, ai, humans: ids.length, accepted: new Set() };
+  F.timer = setTimeout(() => foundFail(F, ids.filter((id) => !F.accepted.has(id)), 'Not every player accepted in time.'), (CFG.acceptSeconds + 1) * 1000);
   queue = queue.filter((e) => !entries.includes(e));
   for (const e of entries) {
-    const c = clients.get(e.cid);
-    c.entry = null;
-    c.found = F;
-    send(c, { t: 'match.found', id: F.id, mode, format, humans: entries.length, ai, timeout: CFG.acceptSeconds });
+    for (const id of membersOf(e)) {
+      const c = clients.get(id);
+      c.entry = null;
+      c.found = F;
+      send(c, { t: 'match.found', id: F.id, mode, format, humans: ids.length, ai, timeout: CFG.acceptSeconds, party: e.members ? e.members.length : 0 });
+    }
   }
 }
-// Those who declined or did not answer leave the queue; everyone else goes back in with
-// their original place kept.
+// Those who declined or did not answer leave the queue, and so does their party; everyone
+// else goes back in with their original place kept.
 function foundFail(F, out, reason) {
   if (F.done) return;
   F.done = true;
   clearTimeout(F.timer);
   for (const e of F.entries) {
-    const c = clients.get(e.cid);
-    if (!c) continue;
-    c.found = null;
-    if (out.includes(e.cid)) { send(c, { t: 'queue.left', reason: F.accepted.has(e.cid) ? reason : 'The match was not accepted, so you left the queue.' }); continue; }
-    if (!c.ws) continue;
-    c.entry = e;
+    const ids = membersOf(e);
+    const gone = ids.some((id) => out.includes(id)) || !ids.every((id) => { const o = clients.get(id); return o && o.ws; });
+    for (const id of ids) {
+      const c = clients.get(id);
+      if (!c) continue;
+      c.found = null;
+      if (!gone) continue;
+      const why = !out.includes(id) ? 'A member of your party did not accept, so your party left the queue.' : F.accepted.has(id) ? reason : 'The match was not accepted, so you left the queue.';
+      send(c, { t: 'queue.left', reason: why });
+    }
+    if (gone) { if (e.onLeave) e.onLeave(); continue; }
+    for (const id of ids) {
+      const c = clients.get(id);
+      c.entry = e;
+      send(c, { t: 'match.requeued', reason: `${reason} You are back in the queue and keep your place.` });
+    }
     queue.push(e);
-    send(c, { t: 'match.requeued', reason: `${reason} You are back in the queue and keep your place.` });
   }
 }
 function startQueued(F) {
   if (F.done) return;
   F.done = true;
   clearTimeout(F.timer);
-  const humans = F.entries.map((e) => clients.get(e.cid)).filter((c) => c && c.ws);
-  if (humans.length !== F.entries.length) { F.done = false; foundFail(F, F.entries.filter((e) => !humans.some((c) => c.id === e.cid)).map((e) => e.cid), 'A player disconnected.'); return; }
+  const ids = F.entries.flatMap(membersOf);
+  const humans = ids.map((id) => clients.get(id)).filter((c) => c && c.ws);
+  if (humans.length !== ids.length) { F.done = false; foundFail(F, ids.filter((id) => !humans.some((c) => c.id === id)), 'A player disconnected.'); return; }
   for (const c of humans) c.found = null;
   const rand = makeRng(randomSeed());
   const used = new Set(humans.map((c) => c.profile.name));
-  const avg = F.entries.reduce((a, e) => a + rating(e, F.format), 0) / F.entries.length;
+  const avg = F.entries.reduce((a, e) => a + rating(e, F.format) * membersOf(e).length, 0) / ids.length;
   // Computer participants play near the group's level (Competitive) or at a solid default.
   const skill = F.mode === 'competitive' ? Math.max(0.1, Math.min(0.95, 0.35 + (avg - 1000) / 600)) : 0.45;
-  const seats = F.entries.map((e) => humanSeat(clients.get(e.cid), e.deck, e.deckName, rating(e, F.format)));
-  for (let i = 0; i < F.ai; i++) seats.push(aiSeat(rand, used, skill, null));
+  // A party takes the seats of one team; single players and then computer seats fill the rest.
+  const fmt = C.FORMATS[F.format];
+  const seats = new Array(fmt.players).fill(null);
+  for (const e of [...F.entries].sort((a, b) => membersOf(b).length - membersOf(a).length)) {
+    const mem = membersOf(e);
+    let free;
+    if (mem.length > 1) {
+      const team = [...new Set(fmt.teams)].find((tm) => fmt.teams.every((x, i) => x !== tm || seats[i] === null) && fmt.teams.filter((x) => x === tm).length >= mem.length);
+      free = fmt.teams.map((x, i) => (x === team ? i : -1)).filter((i) => i >= 0);
+    } else free = [seats.indexOf(null)];
+    mem.forEach((id, k) => {
+      const d = e.decks ? e.decks[id] : { deck: e.deck, deckName: e.deckName, rating: rating(e, F.format) };
+      seats[free[k]] = humanSeat(clients.get(id), d.deck, d.deckName, d.rating ?? rating(e, F.format));
+    });
+    if (e.onLeave) e.onLeave();
+  }
+  for (let i = 0; i < seats.length; i++) if (!seats[i]) seats[i] = aiSeat(rand, used, skill, null);
   startMatch({ mode: F.mode, format: F.format, eligible: true, seats, rules: {}, timers: 'standard' });
+}
+// A party enters the queue once every member is ready (party.js runs the ready check).
+function queueParty(P, K) {
+  const members = [...P.members];
+  const decks = Object.fromEntries(members.map((id) => [id, K.ready.get(id)]));
+  const avg = members.reduce((a, id) => a + (decks[id].rating ?? 1000), 0) / members.length;
+  const e = { cid: P.leader, party: P.id, members, decks, mode: K.mode, formats: [K.format], aiFill: K.aiFill, newcomer: false, ratings: { [K.format]: avg }, since: Date.now() };
+  e.onLeave = () => { if (P.queued && P.queued.entry === e) { P.queued = null; PARTY.broadcast(P); } };
+  for (const id of members) {
+    const o = clients.get(id);
+    if (o.lobby) leaveLobby(o, 'left');
+    if (o.entry) leaveQueue(o);
+    o.entry = e;
+  }
+  queue.push(e);
+  P.queued = { mode: e.mode, format: K.format, since: e.since, entry: e };
+  const ahead = queue.filter((x) => x !== e && x.mode === e.mode).length;
+  for (const id of members) send(clients.get(id), { t: 'queued', mode: e.mode, formats: e.formats, humansAhead: ahead, party: P.id });
+  log(`[server] party ${P.id} queued for ${K.mode} ${K.format}`);
+}
+function unqueueParty(P, why) {
+  const e = P.queued && P.queued.entry;
+  P.queued = null;
+  if (!e) return;
+  const F = e.members.map((id) => clients.get(id)).map((o) => o && o.found).find(Boolean);
+  if (F) { foundFail(F, e.members, why || 'Your party left the queue.'); return; }
+  queue = queue.filter((x) => x !== e);
+  for (const id of e.members) {
+    const o = clients.get(id);
+    if (o && o.entry === e) { o.entry = null; send(o, { t: 'queue.left', reason: why || 'Your party left the queue.' }); }
+  }
+  PARTY.broadcast(P);
 }
 
 // ---------------------------------------------------------------------------
@@ -1138,8 +1232,21 @@ Object.assign(HANDLERS, {
 // ---------------------------------------------------------------------------
 // Upkeep
 // ---------------------------------------------------------------------------
+// Modules: the services built on the connections above. Each adds its own message handlers.
+// ---------------------------------------------------------------------------
+const inMatch = (c) => !!c && [...matches.values()].some((M) => !M.over && M.seats.some((S) => S.kind === 'human' && S.cid === c.id && !S.left));
+const X = {
+  HANDLERS, CFG, clients, clientByCode, send, error, allow, str, rid, log, publicProfile, mutual, reachable, announce, deliver,
+  deckFrom, inMatch, queueParty, unqueueParty,
+  lobbyOf: (c) => (c.lobby ? lobbies.get(c.lobby) || null : null),
+  inviteToLobby(L, o) { if (o.code) L.invited.add(o.code); (L.partyIds || (L.partyIds = new Set())).add(o.id); },
+};
+const PARTY = installParties(X);
+
+// ---------------------------------------------------------------------------
 function sweep() {
   const now = Date.now();
+  PARTY.sweep(now);
   for (const R of [...replays.values()]) if (R.until < now) replays.delete(R.id);
   for (const c of clients.values()) if (c.replayCur && !replays.has(c.replayCur.id)) c.replayCur = null;
   for (const c of [...clients.values()]) {

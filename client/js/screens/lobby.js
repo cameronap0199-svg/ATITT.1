@@ -13,6 +13,7 @@ import { deckSelector, readiness, explainLines } from '../deckPicker.js';
 import { rulesPanel, cleanCfg, blankRules, differences } from '../rulesPanel.js';
 import { portraitIcon } from '../art.js';
 import * as net from '../net.js';
+import * as party from '../party.js';
 import { t } from '../i18n.js';
 import { sfx } from '../sfx.js';
 import { aiCard } from '../matchmaking.js';
@@ -36,8 +37,10 @@ export default {
       state.deckId = (prev && prev.deckId && store.getDeck(prev.deckId) ? prev.deckId : null) || (store.activeDeck() && store.activeDeck().id) || null;
       // A friend challenge (GDD 5.7) opens a private lobby with an open seat for them.
       if (params.invite) { state.L.visibility = 'friends'; const i = state.L.slots.findIndex((s) => s.kind !== 'me'); if (i >= 0) state.L.slots[i] = { kind: 'open' }; }
+      // The party's lobby (GDD 6.8): a seat for every other member, invited when it opens.
+      if (params.party) { let k = party.size() - 1; for (const s of state.L.slots) if (s.kind !== 'me' && k > 0) { s.kind = 'open'; k--; } }
     }
-    if (params.invite && net.connected() && !state.autoHosted) { state.autoHosted = true; setTimeout(() => hostOnline(ctx), 0); }
+    if ((params.invite || params.party) && net.connected() && !state.autoHosted) { state.autoHosted = true; setTimeout(() => hostOnline(ctx), 0); }
     const L = state.L;
     const cfg = cleanCfg(L.rules);
     guard(async () => confirmBox('Leave this lobby? It will close.', { yes: 'Leave lobby', title: 'Leave Lobby' }));
@@ -146,6 +149,7 @@ async function hostOnline(ctx) {
     const m = await net.request({ t: 'lobby.create', name: L.name, format: L.format, visibility: L.visibility, password: L.password || '', teams: L.teams, rules: cleanCfg(L.rules), slots: L.slots.map((s) => (s.kind === 'ai' ? { kind: 'ai', skill: PRACTICE_DIFFICULTY[s.diff] ?? 0.5, persona: s.persona || null } : { kind: s.kind })) }, 'lobby');
     ctx.state.remote = m.lobby;
     if (ctx.params.invite) { net.send({ t: 'invite', to: ctx.params.invite, lobby: m.lobby.code, format: L.format }); toast('Invitation sent. Waiting for your friend to join…'); }
+    if (ctx.params.party && party.isLeader()) { try { const n = await party.bring(); toast(n ? `Your party is invited (${n}).` : 'Nobody else in the party could be invited.'); } catch (e) { toast(e.message, 'bad'); } }
     ctx.refresh();
   } catch (e) { toast(e.message, 'bad'); }
 }

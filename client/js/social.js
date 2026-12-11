@@ -11,6 +11,8 @@ import { portraitIcon } from './art.js';
 import { sfx } from './sfx.js';
 import { notify as alert } from './notify.js';
 import { clean } from './profanity.js';
+import * as party from './party.js';
+import { FORMATS } from '../../shared/constants.js';
 
 export const STATUSES = { online: 'Online', away: 'Away', dnd: 'Do Not Disturb', invisible: 'Appear Offline' };
 export const CODE_RE = /^KW-\d{6}$/;
@@ -32,6 +34,7 @@ export function activity() {
   const name = router.currentName();
   if (name === 'battle') { const p = (router.current() || {}).params || {}; const mode = (p.setup && p.setup.mode) || (p.remote && p.remote.mode); return (p.spectate ? 'Spectating' : MODE_ACTIVITY[mode]) || 'In a match'; }
   if (store.settings().social.listeningStatus && radio.state().playing) { const m = radio.currentMeta(); return m ? `Listening to ${m.title}` : 'Listening to Radio'; }
+  if (party.inParty() && (name === 'home' || name === 'friends')) return 'In Party';
   return ROUTE_ACTIVITY[name] || 'In Main Menu';
 }
 export function statusLabel(p) {
@@ -137,7 +140,7 @@ export async function sendMessage(code, text) {
 }
 export function messages(code) { return (A().messages || {})[code] || []; }
 export function unread(code) { return ((A().unreadDm || {})[code]) || 0; }
-export function totalUnread() { const u = A().unreadDm || {}; return Object.values(u).reduce((n, x) => n + x, 0) + A().requests.filter((r) => r.dir === 'in').length + invites.length; }
+export function totalUnread() { const u = A().unreadDm || {}; return Object.values(u).reduce((n, x) => n + x, 0) + A().requests.filter((r) => r.dir === 'in').length + invites.length + party.pendingInvites().length + party.unreadChat(); }
 export function markRead(code) { if (unread(code)) { store.mutate((a) => { a.unreadDm[code] = 0; }, 'social'); notify(); } }
 function pushMsg(code, m) {
   store.mutate((a) => { a.messages = a.messages || {}; const l = (a.messages[code] = a.messages[code] || []); l.push(m); if (l.length > 100) l.splice(0, l.length - 100); }, 'social');
@@ -176,6 +179,7 @@ export function init() {
   if (started) return;
   started = true;
   router.onRoute(() => push());
+  party.onParty(() => { push(); notify(); });
   radio.onChange(() => { if (store.settings().social.listeningStatus) pushSoon(); });
   net.onStatus((s) => { lastPush = ''; lastWatch = ''; if (s === 'online') { push(); watch(); } else { presence.clear(); } notify(); });
   net.on('presence', (m) => {
@@ -228,17 +232,20 @@ export function init() {
   });
   net.on('invite', (m) => {
     const p = m.from || {};
-    if (!isFriend(p.code) || isBlocked(p.code) || !welcome('invites', A().friends.find((x) => x.code === p.code))) return;
-    const inv = { from: p, lobby: m.lobby, format: m.format || '1v1', at: Date.now() };
+    const P = party.current();
+    const fromParty = !!(m.party && P && P.id === m.party && P.members.some((x) => x.leader && x.code === p.code));
+    if (isBlocked(p.code) || (!fromParty && (!isFriend(p.code) || !welcome('invites', A().friends.find((x) => x.code === p.code))))) return;
+    const inv = { from: p, lobby: m.lobby, format: m.format || '1v1', at: Date.now(), party: fromParty };
     invites.unshift(inv);
     if (invites.length > 10) invites.length = 10;
     notify();
     if (quiet()) return; // queued silently
-    if (router.currentName() === 'battle') { alert('friends', `📨 ${p.name} invites you to a ${m.format || '1v1'} Custom Game. It waits in Friends until the match ends.`, { life: 5 }); return; }
+    const fmtName = FORMATS[m.format] ? FORMATS[m.format].name : '1v1';
+    if (router.currentName() === 'battle') { alert('friends', `📨 ${p.name} invites you to a ${fmtName} Custom Game. It waits in Friends until the match ends.`, { life: 5 }); return; }
     sfx('alert', { cue: 'Match invitation' });
     modal({
       title: 'Match invitation',
-      body: el('div.row', el('div.avatar.lg', portraitIcon(p.avatar)), el('div', el('b', p.name), el('p.small', `invites you to a ${m.format || '1v1'} Custom Game. Choose your deck in the lobby; nothing starts without your readiness.`))),
+      body: el('div.row', el('div.avatar.lg', portraitIcon(p.avatar)), el('div', el('b', p.name), el('p.small', `${fromParty ? 'invites the party' : 'invites you'} to a ${fmtName} Custom Game. Choose your deck in the lobby; nothing starts without your readiness.`))),
       actions: [{ label: 'Later', value: false, cls: 'ghost' }, { label: 'Join lobby', value: true, cls: 'gold' }],
     }).then((ok) => { if (ok) acceptInvite(inv); });
   });

@@ -21,6 +21,7 @@ import { TRIALS } from '../../../shared/trials.js';
 import { trialCleared } from '../battle/trials.js';
 import { QUICK, CONTEXT } from '../rulesRef.js';
 import * as net from '../net.js';
+import * as party from '../party.js';
 import { sfx } from '../sfx.js';
 import * as Q from '../../../shared/quests.js';
 import { questBattleView, experimentView, experimentTeaser, questTracker } from '../questUi.js';
@@ -48,6 +49,7 @@ export default {
     const onboarding = ['welcome', 'claimed', 'inspected', 'tutorial'].includes(A.onboarding.stage) && !A.onboarding.tutorialDone;
     const unq = onQueue(() => { if (ctx.entry === undefined) return; });
     ctx.cleanup(unq);
+    ctx.cleanup(party.onParty(() => refresh()));
     const t = tabs([{ id: 'quick', label: 'Quick Play', icon: '⚡' }, { id: 'competitive', label: 'Competitive', icon: '🏆' }, { id: 'custom', label: 'Custom Game', icon: '🛠️' }], state.tab, (id) => { state.tab = id; refresh(); });
     const body = state.tab === 'competitive' ? competitive(ctx) : state.tab === 'custom' ? custom(ctx) : quick(ctx, onboarding);
     return el('div.play-wrap',
@@ -114,6 +116,7 @@ function quick(ctx, onboarding) {
     refresh();
   } }, q ? 'Searching…' : '⚡ Find Match');
   return el('div.col', { style: { gap: '14px' } },
+    partyBar(ctx, 'quick'),
     el('div.panel', el('div.panel-title', 'Formats', el('span.grow'), el('span.small.muted', 'Select one or more — the search covers every selected format and never switches silently')), formatPicker(state, { multi: true, onChange: refresh })),
     el('div.panel', deckSelector({ selected: state.deckId, onSelect: (d) => { state.deckId = d.id; store.setActiveDeck(d.id); }, go })),
     el('div.panel.row', { style: { alignItems: 'center' } },
@@ -125,6 +128,38 @@ function quick(ctx, onboarding) {
     questTracker({ go, max: 4, title: 'Quests', include: playable, empty: 'No quest needs a match right now. New daily quests arrive at 00:00 UTC.' }),
     experimentTeaser(ctx));
 }
+// A party searches together (GDD 5.5 / 6.8): a pair queues for 2v2 as one team after a ready
+// check; larger parties play Custom Games together. Solo searches stay available.
+function partyBar(ctx, mode) {
+  if (!net.connected() || party.size() < 2) return null;
+  const P = party.current();
+  const n = P.members.length;
+  const lead = party.isLeader();
+  const names = P.members.map((m) => m.name).join(', ');
+  if (n > 2) {
+    return el('div.panel.party-bar', el('div.row', { style: { alignItems: 'center', gap: '10px' } },
+      el('span', { style: { fontSize: '24px' } }, '🎉'),
+      el('div.grow', el('b', `Party of ${n}`), el('div.small.muted', `${names}. Parties of three or four play together in a Custom Game.`)),
+      lead ? el('button.btn.small', { onclick: () => ctx.go('lobby', { party: true, format: n === 3 ? 'ffa4' : '2v2' }) }, '🛠️ Custom Game together') : null));
+  }
+  const q = queueState();
+  const deck = store.getDeck(ctx.state.deckId);
+  const r = deck ? readiness(deck) : null;
+  const status = P.check ? `⏳ Ready check: ${P.check.ready.length} of ${n} ready` : P.queued ? '🔎 Searching as a party' : null;
+  return el('div.panel.party-bar', el('div.row', { style: { alignItems: 'center', gap: '10px' } },
+    el('span', { style: { fontSize: '24px' } }, '🎉'),
+    el('div.grow', el('b', `Party: ${names}`),
+      el('div.small.muted', `Queue for ${mode === 'competitive' ? 'ranked ' : ''}2v2 as one team. Each of you answers a ready check with your own deck.`),
+      status ? el('div.small', status) : null),
+    P.check || P.queued ? el('button.btn.small.ghost', { onclick: () => party.cancelSearch() }, 'Cancel')
+      : lead ? el('button.btn.gold', { 'data-act': 'party-queue', disabled: !r || !r.ok || !!q, 'data-tip': !deck ? 'Select a deck' : !r.ok ? explain(r) : q ? 'Cancel your own search first' : null, onclick: async () => {
+        if (!(await ensureConsent())) return;
+        store.mutate((a) => { a.activeDeck = deck.id; });
+        try { await party.queueTogether({ mode, format: '2v2', deckId: deck.id }); sfx('confirm'); } catch (e) { toast(e.message, 'bad', 4); }
+      } }, '🎉 Queue together · 2v2')
+        : el('span.small.muted', `${party.leaderName()} starts the party’s search.`)));
+}
+
 // Quests a match or a Play entry can progress (the Codex and Radio ones live elsewhere).
 function playable(q) {
   const Tp = Q.templateById(q.tpl);
@@ -159,6 +194,7 @@ function competitive(ctx) {
   const q = queueState();
   const rankIcon = { Bronze: '🥉', Silver: '🥈', Gold: '🥇', Platinum: '💠', Diamond: '💎', Master: '🔮', Grandmaster: '👑', Champion: '🏆' };
   const left = el('div.col', { style: { gap: '14px' } },
+    familiar ? partyBar(ctx, 'competitive') : null,
     el('div.panel', el('div.panel-title', 'Ranked format'), formatPicker(state, { multi: false, onChange: refresh })),
     el('div.panel', deckSelector({ selected: state.deckId, onSelect: (d) => { state.deckId = d.id; store.setActiveDeck(d.id); }, go })),
     el('div.panel.row',

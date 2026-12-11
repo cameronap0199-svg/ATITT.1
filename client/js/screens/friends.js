@@ -6,6 +6,8 @@ import { clean } from '../profanity.js';
 import * as store from '../store.js';
 import * as net from '../net.js';
 import * as S from '../social.js';
+import * as PT from '../party.js';
+import { FORMATS } from '../../../shared/constants.js';
 import { portraitIcon, frameColor, titleName } from '../art.js';
 import { sfx } from '../sfx.js';
 
@@ -16,7 +18,9 @@ export default {
     state.tab = state.tab || 'friends';
     ctx.cleanup(S.onSocial(() => { if (!state.typing) refresh(); }));
     ctx.cleanup(net.onStatus(() => refresh()));
-    const inc = A.requests.filter((r) => r.dir === 'in').length + S.pendingInvites().length;
+    ctx.cleanup(PT.onParty(() => { if (!state.typing) refresh(); }));
+    PT.readChat();
+    const inc = A.requests.filter((r) => r.dir === 'in').length + S.pendingInvites().length + PT.pendingInvites().length;
     const t = tabs([{ id: 'friends', label: 'Friends', icon: '👥', badge: A.friends.filter((f) => S.presenceOf(f.code).online).length || null }, { id: 'requests', label: 'Requests', icon: '📨', badge: inc || null }, { id: 'recent', label: 'Recent', icon: '🕘' }], state.tab, (id) => { state.tab = id; refresh(); });
     const left = el('div.col', { style: { gap: '10px' } }, me(ctx), t.node, { friends: friendsList, requests, recent }[state.tab](ctx));
     const sel = A.friends.find((f) => f.code === state.sel) || A.recentPlayers.find((f) => f.code === state.sel) || null;
@@ -70,7 +74,7 @@ function friendsList(ctx) {
   const search = el('input.field', { type: 'search', placeholder: 'Filter friends…', value: ctx.state.q || '', oninput: (e) => { ctx.state.q = e.target.value; ctx.state.typing = true; clearTimeout(ctx.state.qt); ctx.state.qt = setTimeout(() => { ctx.state.typing = false; ctx.refresh(); requestAnimationFrame(() => { const s = document.querySelector('.friends-layout input[type=search]'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }); }, 250); } });
   return el('div.col', { style: { gap: '4px' } },
     A.friends.length ? search : null,
-    el('div.panel', { style: { padding: '8px 10px' } }, el('div.row.small', el('b', '🎉 Party'), el('span.grow'), el('span.tiny.muted', 'Persistent parties are planned. Challenge friends straight into a private lobby for now.'))),
+    partyPanel(ctx),
     group(ctx, 'fav', 'Favorites', list.filter((f) => f.fav)),
     group(ctx, 'on', 'Online', list.filter((f) => !f.fav && on(f))),
     group(ctx, 'off', 'Offline', list.filter((f) => !f.fav && !on(f))),
@@ -85,7 +89,8 @@ function requests(ctx) {
   const go = async () => { try { const r = await S.sendRequest(code.value); toast(r === 'accepted' ? 'Request accepted' : 'Friend request sent'); code.value = ''; } catch (e) { toast(e.message, 'bad', 4); } };
   return el('div.col', { style: { gap: '10px' } },
     el('div.panel', el('div.panel-title', 'Add Player'), el('div.row', code, el('button.btn.gold', { onclick: go }, 'Send')), el('p.tiny.muted', 'Both players must be connected to the same game server. Computer opponents cannot be added.')),
-    inv.length ? el('div.panel', el('div.panel-title', '🎟 Invitations'), inv.map((i) => playerRow(i.from, ctx, { sub: `Custom Game · ${i.format} · ${timeAgo(i.at)}`, right: el('div.row', { style: { gap: '4px' } }, el('button.btn.tiny.gold', { onclick: (e) => { e.stopPropagation(); S.acceptInvite(i); } }, 'Join'), el('button.btn.tiny.ghost', { onclick: (e) => { e.stopPropagation(); S.dismissInvite(i); } }, 'Dismiss')) }))) : null,
+    PT.pendingInvites().length ? el('div.panel', el('div.panel-title', '🎉 Party invitations'), PT.pendingInvites().map((i) => playerRow(i.from, ctx, { sub: `${i.leader && i.leader !== i.from.name ? `${i.leader}'s party` : 'Their party'} · ${i.size} of 4 · ${timeAgo(i.at)}`, right: el('div.row', { style: { gap: '4px' } }, el('button.btn.tiny.gold', { onclick: (e) => { e.stopPropagation(); PT.acceptInvite(i); } }, 'Join'), el('button.btn.tiny.ghost', { onclick: (e) => { e.stopPropagation(); PT.declineInvite(i); } }, 'Dismiss')) }))) : null,
+    inv.length ? el('div.panel', el('div.panel-title', '🎟 Invitations'), inv.map((i) => playerRow(i.from, ctx, { sub: `Custom Game · ${FORMATS[i.format] ? FORMATS[i.format].name : i.format} · ${timeAgo(i.at)}`, right: el('div.row', { style: { gap: '4px' } }, el('button.btn.tiny.gold', { onclick: (e) => { e.stopPropagation(); S.acceptInvite(i); } }, 'Join'), el('button.btn.tiny.ghost', { onclick: (e) => { e.stopPropagation(); S.dismissInvite(i); } }, 'Dismiss')) }))) : null,
     el('div.panel', el('div.panel-title', `Incoming (${inc.length})`), inc.length ? inc.map((r) => playerRow(r, ctx, { sub: `Sent ${timeAgo(r.at)}`, right: el('div.row', { style: { gap: '4px' } },
       el('button.btn.tiny.gold', { onclick: (e) => { e.stopPropagation(); S.respond(r.code, true); } }, 'Accept'),
       el('button.btn.tiny.ghost', { onclick: (e) => { e.stopPropagation(); S.respond(r.code, false); toast('Request declined'); } }, 'Decline'),
@@ -121,7 +126,7 @@ function detail(p, ctx) {
       el('div.grow', el('h2', { style: { margin: 0 } }, p.name), el('div.small.gold-text', titleName(p.title)), el('div.small.muted', `${p.code} · ${S.statusLabel(pr)}`), friend ? el('div.tiny.muted', `Friends since ${fmtDate(friend.since)}`) : null)),
       el('div.row', { style: { marginTop: '10px', gap: '6px', flexWrap: 'wrap' } },
         friend ? act('⚔️ Challenge to Match', async () => { try { await S.challenge(p.code, '1v1'); } catch (e) { toast(e.message, 'bad', 4); } }, { disabled: !online, tip: why || 'Opens a private lobby and invites them', cls: '.gold' }) : null,
-        friend ? act('🎉 Invite to Party', null, { disabled: true, tip: 'Persistent parties are planned but not available yet' }) : null,
+        friend ? partyAction(p, pr, online, why, act) : null,
         friend ? act('👁 Spectate', null, { disabled: true, tip: 'Spectating friends is not available yet' }) : null,
         !friend && !S.isBlocked(p.code) ? act('＋ Add Friend', async () => { try { await S.sendRequest(p.code); toast('Friend request sent'); } catch (e) { toast(e.message, 'bad', 4); } }, { disabled: !net.connected(), tip: net.connected() ? null : 'You are offline', cls: '.gold' }) : null,
         friend ? act(friend.fav ? '★ Pinned' : '☆ Pin', () => S.updateFriend(p.code, { fav: !friend.fav })) : null,
@@ -147,4 +152,92 @@ async function manage(ctx) {
     el('p.tiny.muted', 'Blocking prevents messages, friend requests and invitations. It does not change public matchmaking.'));
   const v = await modal({ title: 'Manage', body, actions: [{ label: '🔒 Privacy settings', value: 'privacy' }, { label: 'Close', value: null, cls: 'gold' }] });
   if (v === 'privacy') ctx.go('settings', { group: 'social' });
+}
+
+// ---------------------------------------------------------------------------
+// Party (GDD 5.1 / 5.5): pinned above the friends list while joined.
+// ---------------------------------------------------------------------------
+function partyAction(p, pr, online, why, act) {
+  const P = PT.current();
+  const inMine = P && P.members.some((m) => m.code === p.code);
+  if (inMine) return act('🎉 In your party', null, { disabled: true });
+  const theirs = pr.party;
+  if (theirs && theirs.open && (!P || P.id !== theirs.id)) {
+    return act(`🎉 Join Party (${theirs.size}/${theirs.max})`, () => PT.acceptInvite({ from: p, party: theirs.id, leader: theirs.leader, size: theirs.size }), { disabled: !online, tip: why || `Join ${theirs.leader}'s party` });
+  }
+  const full = P && P.members.length >= P.max;
+  const closed = P && P.privacy === 'closed';
+  return act('🎉 Invite to Party', async () => { try { await PT.invite(p.code); toast(`Party invitation sent to ${p.name}`); } catch (e) { toast(e.message, 'bad', 4); } },
+    { disabled: !online || full || closed, tip: why || (full ? 'Your party is full' : closed ? 'Your party is closed' : theirs ? `${p.name} is in another party` : P ? 'Invite them to your party' : 'Starts a party and invites them') });
+}
+function partyPanel(ctx) {
+  const P = PT.current();
+  if (!net.connected()) return el('div.panel', { style: { padding: '8px 10px' } }, el('div.row.small', el('b', '🎉 Party'), el('span.grow'), el('span.tiny.muted', 'Parties are hosted by a game server. Connect to start one.')));
+  const priv = store.settings().social.partyPrivacy || 'friends';
+  const privacy = (value, disabled) => el('select.field', { 'aria-label': 'Party privacy', disabled, style: { minHeight: '30px', padding: '3px 6px', fontSize: '13px', fontFamily: 'inherit' }, onchange: (e) => PT.setPrivacy(e.target.value) }, Object.entries(PT.PRIVACY).map(([v, l]) => el('option', { value: v, selected: v === value }, l)));
+  if (!P) {
+    return el('div.panel.party-panel',
+      el('div.panel-title', '🎉 Party'),
+      el('p.small.muted', { style: { margin: '0 0 8px' } }, 'Stay together across menus and matches: chat, queue as a team for 2v2, or play Custom Games together.'),
+      el('div.row', privacy(priv, false), el('span.grow'),
+        el('button.btn.small.gold', { 'data-act': 'party-create', onclick: async () => { try { await PT.create(); } catch (e) { toast(e.message, 'bad', 4); } } }, 'Create party')),
+      el('p.tiny.muted', { style: { margin: '6px 0 0' } }, PT.PRIVACY_NOTE[priv]));
+  }
+  const me = net.myId();
+  const lead = PT.isLeader();
+  const rows = P.members.map((m) => el('div.friend.party-member', { 'data-member': m.id },
+    el('div.avatar', { style: { borderColor: frameColor(m.frame) } }, portraitIcon(m.avatar)),
+    el('div.grow', { style: { minWidth: 0 } },
+      el('b', m.leader ? el('span', { 'aria-label': 'Leader', title: 'Leader' }, '👑 ') : null, m.name, m.id === me ? ' (you)' : ''),
+      el('div.tiny.muted', m.away ? 'Reconnecting…' : m.activity || 'Online')),
+    el('span.presence' + (m.away ? '' : '.online'), { 'aria-hidden': 'true' }),
+    lead && m.id !== me ? el('button.btn.tiny.ghost', { disabled: m.away, 'data-tip': m.away ? 'They are reconnecting' : null, onclick: () => PT.lead(m.id) }, 'Make leader') : null,
+    lead && m.id !== me ? el('button.btn.tiny.ghost', { onclick: async () => { if (await confirmBox(`Remove ${m.name} from the party?`, { yes: 'Remove', danger: true })) PT.kick(m.id); } }, 'Remove') : null));
+  const n = P.members.length;
+  const status = P.check
+    ? el('div.row.small', el('span.grow', `⏳ Ready check for ${P.check.mode === 'competitive' ? 'Competitive' : 'Quick Play'} · ${P.check.format}: ${P.check.ready.length} of ${n} ready`), el('button.btn.tiny.ghost', { onclick: () => PT.cancelSearch() }, 'Cancel'))
+    : P.queued ? el('div.row.small', el('span.grow', `🔎 Searching as a party: ${P.queued.mode === 'competitive' ? 'Competitive' : 'Quick Play'} · ${P.queued.format}`), el('button.btn.tiny.ghost', { onclick: () => PT.cancelSearch() }, 'Cancel Search')) : null;
+  const together = n === 2
+    ? el('button.btn.small', { disabled: !lead, 'data-tip': lead ? 'Choose decks and search for 2v2 as one team' : 'The party leader starts a search', onclick: () => ctx.go('play', { tab: 'quick' }) }, '⚡ Queue together (2v2)')
+    : n > 2 ? el('span.tiny.muted', 'Parties of three or four play together in a Custom Game.') : el('span.tiny.muted', 'Invite friends to play together.');
+  return el('div.panel.party-panel', { 'data-party': P.id },
+    el('div.panel-title', `🎉 Party (${n}/${P.max})`, el('span.grow'), privacy(P.privacy, !lead)),
+    el('div.col', { style: { gap: '2px' } }, rows),
+    status,
+    el('div.row', { style: { marginTop: '8px', gap: '6px', flexWrap: 'wrap' } },
+      el('button.btn.small', { disabled: n >= P.max || P.privacy === 'closed', 'data-tip': n >= P.max ? 'The party is full' : P.privacy === 'closed' ? 'The party is closed' : null, onclick: () => invitePicker(ctx) }, '＋ Invite'),
+      together,
+      lead && n > 1 ? el('button.btn.small', { onclick: () => ctx.go('lobby', { party: true, format: n === 3 ? 'ffa4' : '2v2' }) }, '🛠️ Custom Game together') : null,
+      el('span.grow'),
+      el('button.btn.small.ghost', { onclick: async () => { if (await confirmBox('Leave the party?', { yes: 'Leave party' })) PT.leave(); } }, 'Leave')),
+    el('p.tiny.muted', { style: { margin: '6px 0 0' } }, `${PT.PRIVACY[P.privacy]}: ${PT.PRIVACY_NOTE[P.privacy]}`),
+    partyChat(ctx));
+}
+function partyChat(ctx) {
+  const lines = PT.chatLines();
+  const log = el('div.col.party-chat', { style: { gap: '4px', maxHeight: '180px', overflow: 'auto', padding: '8px', marginTop: '8px', background: 'rgba(0,0,0,.22)', borderRadius: '10px' } },
+    lines.length ? lines.map((m) => (m.sys ? el('div.tiny.muted', { style: { textAlign: 'center' } }, m.text)
+      : el('div', { style: { alignSelf: m.me ? 'flex-end' : 'flex-start', maxWidth: '85%', padding: '5px 9px', borderRadius: '12px', background: m.me ? 'rgba(246,217,139,.16)' : 'rgba(255,255,255,.07)' } },
+        m.me ? null : el('div.tiny.gold-text', m.name), el('div.small', raw(m.me ? m.text : clean(m.text))), el('div.tiny.muted', fmtTime(m.at)))))
+      : el('p.tiny.muted', { style: { margin: 0 } }, 'Party chat is text, seen by the members only, and is not kept after you leave.'));
+  requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
+  const input = el('input.field', { placeholder: 'Message the party…', maxlength: 300, 'aria-label': 'Party message', style: { flex: 1 }, onfocus: () => { ctx.state.typing = true; }, onblur: () => { ctx.state.typing = false; } });
+  const send = () => { if (PT.say(input.value)) { input.value = ''; ctx.state.typing = false; ctx.refresh(); requestAnimationFrame(() => { const i = document.querySelector('.party-panel input[aria-label="Party message"]'); if (i) i.focus(); }); } };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(); });
+  return el('div', log, el('div.row', { style: { marginTop: '6px' } }, input, el('button.btn.small', { onclick: send }, 'Send')));
+}
+async function invitePicker(ctx) {
+  const A = store.acct();
+  const P = PT.current();
+  const inParty = new Set((P ? P.members : []).map((m) => m.code));
+  const list = A.friends.filter((f) => S.presenceOf(f.code).online && !inParty.has(f.code));
+  const body = el('div.col', { style: { gap: '4px', minWidth: '300px' } },
+    list.length ? list.map((f) => el('div.friend',
+      el('div.avatar', { style: { borderColor: frameColor(f.frame) } }, portraitIcon(f.avatar)),
+      el('div.grow', el('b', f.name), el('div.tiny.muted', S.statusLabel(S.presenceOf(f.code)))),
+      el('button.btn.tiny.gold', { onclick: async (e) => { const b = e.currentTarget; try { await PT.invite(f.code); b.textContent = 'Invited'; b.disabled = true; } catch (err) { toast(err.message, 'bad', 4); } } }, 'Invite')))
+      : el('p.small.muted', 'None of your friends are online right now.'),
+    el('p.tiny.muted', 'Invitations go to online friends who accept invitations (Settings → Account & Social → Privacy).'));
+  await modal({ title: '🎉 Invite to party', body, actions: [{ label: 'Done', value: true, cls: 'gold' }] });
+  ctx.refresh();
 }
