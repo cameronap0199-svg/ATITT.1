@@ -174,3 +174,19 @@ test('key bindings: a rebound key takes over, and an alternate key steps aside f
   store.setSetting('controls', 'keys', {});
   assert.deepEqual(K.keysFor('panUp'), ['arrowup', 'w']);
 });
+
+// ---- deck codes (GDD 7.5.2) -----------------------------------------------------------------
+test('deck codes: a damaged code is imported as a draft with every readable card, and the rest explained', () => {
+  const good = store.encodeDeck({ name: 'Lantern Road', cards: { 'KF-001': 2, 'KF-086': 3 } });
+  assert.deepEqual(store.decodeDeckLoose(good), { name: 'Lantern Road', cards: { 'KF-001': 2, 'KF-086': 3 }, problems: [] });
+  const r = store.decodeDeckLoose('ATITT1:Broken%20Deck:001x2.999x1.abc.086x5.007');
+  assert.equal(r.name, 'Broken Deck');
+  assert.deepEqual(r.cards, { 'KF-001': 2, 'KF-086': 3, 'KF-007': 1 }, 'copies beyond three are kept at three; a bare number is one copy');
+  assert.equal(r.problems.length, 3);
+  assert.ok(r.problems.some((x) => x.includes('KF-999')) && r.problems.some((x) => x.includes('“abc”')) && r.problems.some((x) => /5 copies in the code, 3 kept/.test(x)));
+  const bare = store.decodeDeckLoose('001x2 086x1');
+  assert.deepEqual(bare.cards, { 'KF-001': 2, 'KF-086': 1 });
+  assert.match(bare.problems[0], /does not start with ATITT1/);
+  assert.throws(() => store.decodeDeckLoose('hello there'), /not a deck code/);
+  assert.throws(() => store.decodeDeck('ATITT1:Broken:001x2.999x1'), /Unknown card/, 'the strict reader still refuses');
+});

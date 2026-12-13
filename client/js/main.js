@@ -13,6 +13,7 @@ import * as party from './party.js';
 import * as voice from './voice.js';
 import * as ladder from './ladder.js';
 import * as tourney from './tourney.js';
+import * as onlineDecks from './onlineDecks.js';
 import * as net from './net.js';
 
 import title from './screens/title.js';
@@ -34,20 +35,21 @@ import report from './screens/report.js';
 import rules from './screens/rules.js';
 import lab from './screens/lab.js';
 import { tournaments, tournament } from './screens/tournaments.js';
+import { onlineDeck } from './screens/onlineDecks.js';
 import * as help from './help.js';
 import { setLanguage, keepEnglish } from './i18n.js';
 import { FOES } from '../../shared/quests.js';
 import { allCards, cardText } from '../../shared/cards/index.js';
 import { TRIALS, TRIAL_FOE, GAUNTLETS } from '../../shared/trials.js';
 import { LESSONS } from '../../shared/lessons.js';
-import { PRACTICE_DECKS } from '../../shared/decks.js';
+import { PRACTICE_DECKS, EDITORIAL_DECKS } from '../../shared/decks.js';
 import { initCaptions } from './captions.js';
 import { initPreview } from './preview.js';
 import { releaseHeld } from './notify.js';
 import { initAlerts } from './alerts.js';
 import { playOpening } from './cinematic.js';
 
-const SCREENS = { title, home, play, lobby, decks, builder, shop, codex, radio: radioScreen, profile, mailbox, friends, settings, battle, results, report, rules, lab, tournaments, tournament };
+const SCREENS = { title, home, play, lobby, decks, builder, shop, codex, radio: radioScreen, profile, mailbox, friends, settings, battle, results, report, rules, lab, tournaments, tournament, 'decks-online': onlineDeck };
 
 async function boot() {
   store.loadAll();
@@ -59,7 +61,7 @@ async function boot() {
     ...LESSONS.flatMap((L) => [L.title, L.summary]),
     ...TRIALS.flatMap((T) => [T.title, T.summary, T.brief, ...T.hints, ...T.exceptions]), TRIAL_FOE.name,
     ...GAUNTLETS.flatMap((g) => [g.title, g.summary, ...g.stages.flatMap((S) => [S.name, S.title, S.blurb])]),
-    ...PRACTICE_DECKS.map((d) => d.name),
+    ...PRACTICE_DECKS.map((d) => d.name), ...EDITORIAL_DECKS.map((d) => d.name), 'The Knotwood Post', // the editorial lists' publisher
     ...FOES.flatMap((f) => [f.name, f.title]), // the quest battles' curated opponents
   ]);
   // The chosen language loads before the first screen draws (GDD 4.2).
@@ -80,6 +82,7 @@ async function boot() {
   voice.init();
   ladder.init();
   tourney.init();
+  onlineDecks.init();
   social.onSocial(() => renderTopbar());
   party.onParty(() => renderTopbar());
   router.onRoute(() => {

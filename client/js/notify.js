@@ -14,6 +14,7 @@ export const KINDS = {
   shop: 'Shop: the daily selection changes',
   codex: 'Codex: new discoveries',
   radio: 'Radio: new podcast episodes',
+  decks: 'Online Decks: new decks and updates from creators you follow',
   announcements: 'Announcements from the game server',
 };
 const held = [];

@@ -325,6 +325,33 @@ export function decodeDeck(code) {
   }
   return { name: decodeURIComponent(m[1] || 'Imported Deck').slice(0, 30), cards };
 }
+// Tolerant import (GDD 7.5.2): every part of a code that can be read becomes a draft, and the
+// rest is explained instead of discarding the deck.
+export function decodeDeckLoose(code) {
+  const s = String(code || '').trim();
+  const problems = [];
+  let name = 'Imported Deck', body = s;
+  const m = /^ATITT1:([^:]*):([\s\S]*)$/.exec(s);
+  if (m) {
+    try { name = decodeURIComponent(m[1]) || name; } catch { name = m[1] || name; problems.push('The deck name could not be read in full.'); }
+    body = m[2];
+  } else problems.push('The code does not start with ATITT1: and may be incomplete; every card that could be read was kept.');
+  const cards = {};
+  for (const part of body.split(/[\s.,;]+/).filter(Boolean)) {
+    const p = /^(?:KF-)?(\d{1,3})(?:x(\d{1,3}))?$/i.exec(part);
+    if (!p) { problems.push(`Could not read “${part.slice(0, 24)}”.`); continue; }
+    const id = 'KF-' + p[1].padStart(3, '0');
+    const c = getCard(id);
+    if (!c || c.token) { problems.push(`Unknown card ${id}.`); continue; }
+    const n = p[2] == null ? 1 : Number(p[2]);
+    if (!n) continue;
+    const total = (cards[id] || 0) + n;
+    if (total > C.COPY_LIMIT) problems.push(`${c.name}: ${total} copies in the code, ${C.COPY_LIMIT} kept.`);
+    cards[id] = Math.min(C.COPY_LIMIT, total);
+  }
+  if (!Object.keys(cards).length) throw new Error('That is not a deck code.');
+  return { name: name.slice(0, 30), cards, problems: [...new Set(problems)] };
+}
 
 // ---------------------------------------------------------------------------
 // Shop (GDD 8). Every purchase is a single transaction applied once.

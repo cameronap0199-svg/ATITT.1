@@ -38,6 +38,7 @@ import { installVoice } from './voice.js';
 import { installSpectating, SPECTATORS } from './spectate.js';
 import { installLadder, REGIONS } from './ladder.js';
 import { installTournaments } from './tournament.js';
+import { installOnlineDecks } from './onlineDecks.js';
 import { makeDataStore } from './data.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -76,6 +77,8 @@ export const CFG = {
   tourneyBreakMs: Math.max(0, +(process.env.TOURNEY_BREAK_SECONDS ?? 60)) * 1000,
   tourneyLeadMs: Math.max(0, +(process.env.TOURNEY_MIN_LEAD_MINUTES ?? 10)) * 60000,
   officialTournaments: !/^(off|no|false|0)$/i.test(process.env.OFFICIAL_TOURNAMENTS || ''),
+  // Online Decks: the friend codes of the players who moderate published decks and comments.
+  modCodes: new Set(String(process.env.MOD_CODES || '').toUpperCase().split(/[\s,;]+/).filter((x) => /^KW-\d{6}$/.test(x))),
   tourneyTick: 1000,
 };
 const log = (...a) => { if (!CFG.quiet) console.log(...a); };
@@ -224,6 +227,7 @@ function hello(ws, m) {
   PARTY.hello(c);
   LADDER.sync(c);
   TOURNEY.hello(c);
+  DECKS.touch(c);
   log(`[server] ${c.profile.name} connected (${onlineCount()} online)`);
 }
 
@@ -329,6 +333,7 @@ const HANDLERS = {
     PARTY.changed(c);
     SPECT.privacyChanged(c);
     LADDER.touch(c);
+    DECKS.touch(c);
   },
 
   presence(c, m) {
@@ -350,6 +355,7 @@ const HANDLERS = {
     c.favs = new Set(favs);
     VOICE.touch(c);
     LADDER.touch(c);
+    DECKS.touch(c);
     send(c, { t: 'presence.list', players: codes.map((code) => { const o = clientByCode(code); return o && mutual(c, o) ? presenceOf(o) : { code, online: false, status: 'offline', activity: null }; }) });
     announce(c);
   },
@@ -1168,6 +1174,7 @@ function flush(M) {
   if (over && !M.over) {
     M.over = true; M.finishedAt = Date.now(); clearTimeout(M.timer); clearTimeout(M.aiTimer); M.aiTimer = null; M.deadline = null;
     if (M.tourney) TOURNEY.matchOver(M);
+    DECKS.matchOver(M);
   }
   // Voice rights follow the match: players who are out stop speaking; at the end, party voice resumes.
   if (over || evs.some((e) => e.t === 'eliminate')) { VOICE.refresh('match:' + M.id); if (over) VOICE.refresh('party:'); }
@@ -1337,6 +1344,8 @@ X.clearElsewhere = (c, why) => {
   if (c.lobby) leaveLobby(c, 'left');
 };
 const TOURNEY = installTournaments(X);
+// Online Decks (onlineDecks.js): published compositions, verified by the matches run here.
+const DECKS = installOnlineDecks(X);
 const savedCodes = () => ({ v: 1, owners: [...codeOwner].filter(([, v]) => !v.startsWith('p-')) });
 let loaded = false;
 function loadData() {
@@ -1346,7 +1355,8 @@ function loadData() {
   if (codes && Array.isArray(codes.owners)) for (const [k, v] of codes.owners) if (CODE_RE.test(k) && typeof v === 'string' && !codeOwner.has(k)) codeOwner.set(k, v);
   const n = LADDER.load(DATA.read('ladder'));
   const t = TOURNEY.load(DATA.read('tournaments'));
-  log(`[server] data in ${CFG.dataDir}: ${n} Competitive record${n === 1 ? '' : 's'}, ${t} tournament${t === 1 ? '' : 's'}, ${codeOwner.size} friend code${codeOwner.size === 1 ? '' : 's'}`);
+  const d = DECKS.load(DATA.read('decks'));
+  log(`[server] data in ${CFG.dataDir}: ${n} Competitive record${n === 1 ? '' : 's'}, ${t} tournament${t === 1 ? '' : 's'}, ${d} published deck${d === 1 ? '' : 's'}, ${codeOwner.size} friend code${codeOwner.size === 1 ? '' : 's'}`);
 }
 
 // ---------------------------------------------------------------------------

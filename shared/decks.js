@@ -4,7 +4,7 @@
 
 import { allCards, getCard, cardsOfType } from './cards/index.js';
 import * as C from './constants.js';
-import { makeRng } from './rng.js';
+import { makeRng, hashString } from './rng.js';
 import { deckRules, cardRefusal } from './variants.js';
 
 export function deckSize(deck) { return Object.values(deck || {}).reduce((a, b) => a + b, 0); }
@@ -331,4 +331,36 @@ export function practiceDeck(id) {
   let h = 0;
   for (const ch of d.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return buildDeck(makeRng(h), d);
+}
+
+// The lists the Knotwood Post publishes in Online Decks (GDD 7.5): the practice decks and a
+// few community spotlights. Built the same way everywhere, so every copy matches.
+export const EDITORIAL_DECKS = [
+  ...PRACTICE_DECKS.map((p) => ({ id: 'KP-' + p.id.toUpperCase(), name: p.name, personality: p.personality, factions: p.factions, practice: p.id, tags: ['beginner'] })),
+  ...[['Lantern Road Rush', 'Aggressor', ['Feathered', 'Knot-Bot']], ['Mossback Wall', 'Guardian', ['Scaled', 'Character']], ['Rootweb Sprawl', 'Expansionist', ['Artho', 'Ghoul']], ['Hollow Tricks', 'Opportunist', ['Unnatural', 'Pelted']]]
+    .map(([name, personality, factions]) => ({ id: 'KP-' + name.split(' ')[0].toUpperCase(), name, personality, factions, practice: null, tags: ['spotlight'] })),
+].map((e) => ({ ...e, desc: `${e.personality} deck built around ${e.factions.join(' and ')}.`, tags: [e.personality.toLowerCase(), ...e.factions.map((f) => f.toLowerCase()), ...e.tags] }));
+// Owned cards that could stand in for a missing one (GDD 7.5.2): the same card type, closest
+// first by class, faction, archetype and tier, with a copy to spare beyond the deck's own.
+export function replacementsFor(id, collection, deck = {}, n = 6) {
+  const c = getCard(id);
+  if (!c) return [];
+  const have = (x) => (collection && collection[x] ? collection[x].n : 0);
+  return allCards()
+    .filter((o) => o.id !== id && !o.token && o.type === c.type && have(o.id) > (deck[o.id] || 0) && (deck[o.id] || 0) < C.COPY_LIMIT)
+    .map((o) => {
+      const why = [];
+      if (o.cls === c.cls) why.push('class');
+      if (c.faction && o.faction === c.faction) why.push('faction');
+      if (c.archetype && o.archetype === c.archetype) why.push('archetype');
+      return { id: o.id, have: have(o.id), why, score: (why.includes('class') ? 4 : 0) + (why.includes('faction') ? 3 : 0) + (why.includes('archetype') ? 2 : 0) - Math.abs((o.tier || 1) - (c.tier || 1)) };
+    })
+    .sort((a, b) => b.score - a.score || getCard(a.id).num - getCard(b.id).num)
+    .slice(0, n)
+    .map(({ score, ...x }) => x);
+}
+export function editorialDeck(id) {
+  const e = EDITORIAL_DECKS.find((x) => x.id === id);
+  if (!e) return null;
+  return e.practice ? practiceDeck(e.practice) : buildDeck(makeRng(hashString(e.name)), { personality: e.personality, factions: e.factions, skill: 0.6 });
 }

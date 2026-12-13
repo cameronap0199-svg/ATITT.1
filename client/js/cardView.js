@@ -247,7 +247,8 @@ export function cardName(id) { const c = getCard(id); return c ? c.name : id; }
 export function miniLine(id, n, { onClick, owned, state } = {}) {
   const c = getCard(id);
   const lacking = owned != null && owned < n;
-  return el('div.cardline.r-' + c.rarity + '.t-' + c.type + (lacking ? '.lacking' : ''), { onclick: onClick ? () => onClick(c) : null, 'data-id': id },
-    el('span.cl-n', n), el('span.emoji.cl-e', c.emoji), el('span.cl-name', c.name), lacking ? el('span.pill.bad', { 'data-tip': 'You do not own enough copies' }, `own ${owned}`) : null, el('span.gem.r-' + c.rarity));
+  const veiled = state === 'undiscovered';
+  return el('div.cardline.r-' + c.rarity + '.t-' + c.type + (lacking ? '.lacking' : '') + (veiled ? '.veiled' : ''), { onclick: onClick ? () => onClick(c) : null, 'data-id': id },
+    el('span.cl-n', n), el('span.emoji.cl-e', veiled ? { 'data-tip': 'Not discovered yet: its details unlock in your Codex when you encounter it' } : null, veiled ? '❔' : c.emoji), el('span.cl-name', c.name), lacking ? el('span.pill.bad', { 'data-tip': 'You do not own enough copies' }, `own ${owned}`) : null, el('span.gem.r-' + c.rarity));
 }
 export { allCards, esc };

@@ -6,12 +6,14 @@ import * as store from '../store.js';
 import * as C from '../../../shared/constants.js';
 import * as PG from '../../../shared/progression.js';
 import { getCard, allCards } from '../../../shared/cards/index.js';
-import { deckSize, deckTypeCounts, deckFactions, deckHousing, PRACTICE_DECKS, practiceDeck, buildDeck, PERSONALITIES } from '../../../shared/decks.js';
-import { makeRng, hashString } from '../../../shared/rng.js';
+import { deckSize, deckTypeCounts, deckHousing } from '../../../shared/decks.js';
 import { cardEl, inspectCard, miniLine } from '../cardView.js';
 import { readiness, coverSvg, factionIcons, deckTile, explain } from '../deckPicker.js';
 import { applyGuide } from '../shell.js';
 import { sfx } from '../sfx.js';
+import * as router from '../router.js';
+import * as OD from '../onlineDecks.js';
+import { onlineTab, deckOnlinePanel, publishOrUpdate } from './onlineDecks.js';
 
 const TYPE_COLOR = { Identity: '#c98d5a', Zone: '#5fb38a', Structure: '#a08060', Equipment: '#7f8fa6', Consumable: '#b06fd1', Action: '#e07a5f', Event: '#4ea8de' };
 import { questDecksGroup } from '../questUi.js';
@@ -29,24 +31,27 @@ export default {
       state.tab = id; ctx.refresh();
     });
     root.append(el('div.screen-head', el('h1', 'Decks'), el('span.crumb', 'Build, manage, analyse and share'), el('span.grow'), el('button.btn.small.ghost', { onclick: () => ctx.go('decks', { view: 'collection' }) }, '🧺 Manage Collection')), t.node);
-    root.appendChild(state.tab === 'online' ? online(ctx) : saved(ctx));
+    root.appendChild(state.tab === 'online' ? onlineTab(ctx) : saved(ctx));
     return root;
   },
 };
 
 // ---------------------------------------------------------------------------
-function saved({ state, go, refresh }) {
+function saved(ctx) {
+  const { state, go, refresh } = ctx;
   const A = store.acct();
   state.q = state.q || '';
   state.sort = state.sort || 'recent';
   state.tag = state.tag || '';
   const tags = [...new Set(A.decks.flatMap((d) => d.tags || []))].sort();
+  OD.checkCopies();
+  ctx.cleanup(OD.onRevs(() => { if (router.current() === ctx.entry) refresh(); }));
   const top = el('div.filters', { style: { marginBottom: '12px' } },
     el('input.field', { placeholder: 'Search saved decks', value: state.q, oninput: (e) => { state.q = e.target.value; drawGrid(); } }),
     el('select.field', { onchange: (e) => { state.sort = e.target.value; drawGrid(); } }, ['recent', 'name', 'size', 'wins', 'created'].map((k) => el('option', { value: k, selected: state.sort === k }, { recent: 'Recently edited', name: 'Name', size: 'Card count', wins: 'Wins', created: 'Created' }[k]))),
     el('div.chipset', el('span.chip' + (!state.tag ? '.on' : ''), { onclick: () => { state.tag = ''; refresh(); } }, 'All'), el('span.chip' + (state.tag === '★' ? '.on' : ''), { onclick: () => { state.tag = '★'; refresh(); } }, '★ Favorites'), tags.map((t) => el('span.chip' + (state.tag === t ? '.on' : ''), { onclick: () => { state.tag = t; refresh(); } }, '#' + t)), el('span.chip' + (state.tag === '📦' ? '.on' : ''), { onclick: () => { state.tag = '📦'; refresh(); } }, '📦 Archived')),
     el('span.grow'),
-    el('button.btn.small', { onclick: importCode }, '⤓ Import code'));
+    el('button.btn.small', { 'data-act': 'import', onclick: importCode }, '⤓ Import code'));
   const grid = el('div.deck-grid');
   const drawGrid = () => {
     let list = A.decks.filter((d) => (state.tag === '📦' ? d.archived : !d.archived));
@@ -67,14 +72,18 @@ function saved({ state, go, refresh }) {
   return el('div', top, grid, state.tag === '📦' ? null : questDecksGroup({ go }), recov);
 
   async function importCode() {
-    const code = await promptBox('Paste a deck code (ATITT1:…). Importing never grants cards; missing copies are listed so you can find them.', { title: 'Import deck', placeholder: 'ATITT1:My Deck:001x2.086x3…', max: 4000, multiline: true });
+    const code = await promptBox('Paste a deck code (ATITT1:…), or a published deck’s code or link. Importing never grants cards; missing copies are listed so you can find them.', { title: 'Import deck', placeholder: 'ATITT1:My Deck:001x2.086x3…', max: 4000, multiline: true });
     if (!code) return;
+    // A published deck's link or code opens its listing.
+    const link = /#deck=([A-Za-z0-9-]{3,16})/.exec(code) || /^\s*(D[A-Za-z0-9]{5}|KP-[A-Za-z]{3,12})\s*$/.exec(code);
+    if (link) { go('decks-online', { id: link[1].toUpperCase() }); return; }
     try {
-      const { name, cards } = store.decodeDeck(code);
+      const { name, cards, problems } = store.decodeDeckLoose(code);
       const d = store.saveDeck(store.newDeckRecord(name, cards, { imported: true }));
       sfx('confirm');
-      toast(`Imported “${d.name}”.`, 'good');
       go('decks', { deck: d.id });
+      if (problems.length) modal({ title: 'Imported as a draft', body: el('div', { 'data-import-problems': '' }, el('p', { style: { marginTop: 0 } }, `“${d.name}” was saved with every card that could be read. Review it in the Deck Builder:`), el('div.val-list', problems.map((x) => el('span.w', '⚠ ' + x)))) });
+      else toast(`Imported “${d.name}”.`, 'good');
     } catch (e) { toast(e.message, 'bad'); }
   }
 }
@@ -82,7 +91,8 @@ function saved({ state, go, refresh }) {
 function deckCard(d, go) {
   const r = readiness(d);
   return el('div.deck-card', { role: 'button', tabindex: 0, 'data-deck': d.id, onclick: () => go('decks', { deck: d.id }), onkeydown: (e) => { if (e.key === 'Enter') go('decks', { deck: d.id }); } },
-    el('div.dc-art', { html: coverSvg(d) }, el('div.dc-flags', d.favorite ? el('span.pill.gold', '★') : null, d.starter ? el('span.pill', 'Starter') : null, d.imported ? el('span.pill', 'Imported') : null)),
+    el('div.dc-art', { html: coverSvg(d) }, el('div.dc-flags', d.favorite ? el('span.pill.gold', '★') : null, d.starter ? el('span.pill', 'Starter') : null, d.imported ? el('span.pill', 'Imported') : null,
+      d.listing ? el('span.pill', { 'data-tip': 'Published to Online Decks' }, '📤') : null, OD.updateFor(d) ? el('span.pill.gold', { 'data-tip': 'A newer revision of this deck is published', 'data-update-flag': '' }, '🔁') : null)),
     el('div.dc-body',
       el('b', d.name),
       el('div.row.small', el('span.muted', `${deckSize(d.cards)} cards`), factionIcons(d.cards), el('span.grow'), d.stats.matches ? el('span.muted', `${d.stats.wins}W ${d.stats.matches - d.stats.wins}L`) : null),
@@ -101,6 +111,7 @@ function overview(ctx, id) {
   // Onboarding (A.1.2): opening the starter deck completes the Decks step.
   if (A.onboarding.stage === 'claimed') { A.onboarding.stage = 'inspected'; store.save('onboarding'); setTimeout(applyGuide, 60); }
   const r = readiness(d);
+  if (d.source || d.listing) ctx.cleanup(OD.onRevs(() => { if (router.current() === ctx.entry) refresh(); }));
   const size = deckSize(d.cards);
   const t = deckTypeCounts(d.cards);
   const ids = Object.keys(d.cards).sort((a, b) => C.CARD_TYPES.indexOf(getCard(a).type) - C.CARD_TYPES.indexOf(getCard(b).type) || getCard(a).num - getCard(b).num);
@@ -120,10 +131,11 @@ function overview(ctx, id) {
   const actions = el('div.col', { style: { gap: '8px' } },
     el('button.btn.gold.big', { 'data-act': 'play', disabled: !r.ok, 'data-tip': r.ok ? 'Choose a mode in Play with this deck selected' : explain(r), onclick: () => { store.setActiveDeck(d.id); go('play', { deckId: d.id }); } }, '⚔️ Play'),
     el('div.row', el('button.btn.grow', { onclick: () => go('builder', { deckId: d.id }) }, '🛠️ Edit'), el('button.btn.grow', { 'data-act': 'test-deck', onclick: () => go('lab', { deckId: d.id }), 'data-tip': 'Deck testing: practice, opening hands, matchups, simulation and the sandbox. Testing never grants cards or progression.' }, '🧪 Test')),
-    el('div.row', el('button.btn.grow', { onclick: () => deckStats(d) }, '📊 Statistics'), el('button.btn.grow', { onclick: () => share(d) }, '🔗 Share')),
+    el('div.row', el('button.btn.grow', { onclick: () => deckStats(d) }, '📊 Statistics'), el('button.btn.grow', { 'data-act': 'share', onclick: () => share(d, go) }, '🔗 Share')),
     el('button.btn.ghost', { onclick: () => manage(d, ctx) }, '⚙️ Manage'));
   const right = el('div.col', { style: { gap: '14px' } },
     el('div.panel', el('div.row', el('span.pill.' + r.cls, r.icon + ' ' + r.label), el('span.grow'), d.favorite ? el('span.pill.gold', '★ Favorite') : null), el('div.small.muted', { style: { margin: '6px 0 10px' } }, `${size} cards · revision ${d.versions.length + 1} · rules ${C.RULES_VERSION} · edited ${timeAgo(d.updated)}`), actions),
+    deckOnlinePanel(ctx, d),
     el('div.panel', el('div.panel-title', 'Readiness'),
       el('div.val-list',
         r.legal.errors.length ? r.legal.errors.map((e) => el('span.e', '⛔ ' + e)) : el('span.ok', '✓ Legal: 60–120 cards, at most 3 copies of each card.'),
@@ -163,11 +175,17 @@ function deckStats(d) {
   });
 }
 
-async function share(d) {
+async function share(d, go) {
   const code = store.encodeDeck(d);
-  const ok = await modal({ title: '🔗 Share deck', body: el('div', el('p.small.muted', 'A deck code carries the composition only. Recipients never receive cards.'), el('textarea.field', { rows: 4, readonly: true, value: code, onclick: (e) => e.target.select() })), actions: [{ label: 'Export file', value: 'file', cls: 'ghost' }, { label: 'Copy code', value: 'copy', cls: 'gold' }] });
+  const ok = await modal({
+    title: '🔗 Share deck',
+    body: el('div', el('p.small.muted', 'A deck code carries the composition only. Recipients never receive cards.'), el('textarea.field', { rows: 4, readonly: true, value: code, onclick: (e) => e.target.select() }),
+      el('p.small.muted', d.listing ? 'This deck is published in Online Decks: publish this composition as its next revision, or edit the listing.' : 'Publish it to Online Decks so other players can find, rate and download it. You choose who can see it.')),
+    actions: [{ label: 'Export file', value: 'file', cls: 'ghost' }, { label: d.listing ? '🔁 Update the listing' : '📤 Publish', value: 'publish' }, { label: 'Copy code', value: 'copy', cls: 'gold' }],
+  });
   if (ok === 'copy') { await copyText(code); toast('Deck code copied.', 'good'); }
   if (ok === 'file') download(d.name.replace(/[^\w-]+/g, '_') + '.atitt-deck.txt', code, 'text/plain');
+  if (ok === 'publish') publishOrUpdate(d, go);
 }
 
 async function manage(d, { go }) {
@@ -184,7 +202,7 @@ async function manage(d, { go }) {
     ],
   });
   if (v === 'rename') { const n = await promptBox('Deck name', { value: d.name, max: 30, title: 'Rename deck' }); if (n && n.trim()) { d.name = n.trim(); store.save(); } }
-  if (v === 'dup') { const copy = store.saveDeck(store.newDeckRecord(d.name + ' (copy)', d.cards, { cover: d.cover, tags: [...(d.tags || [])] })); toast('Duplicated.'); go('decks', { deck: copy.id }); }
+  if (v === 'dup') { const copy = store.saveDeck(store.newDeckRecord(d.name + ' (copy)', d.cards, { cover: d.cover, tags: [...(d.tags || [])], ...(d.source ? { source: { ...d.source }, author: d.author, imported: true } : {}) })); toast('Duplicated.'); go('decks', { deck: copy.id }); }
   if (v === 'fav') { d.favorite = !d.favorite; store.save(); }
   if (v === 'arch') { d.archived = !d.archived; store.save(); toast(d.archived ? 'Archived. Find it under 📦 Archived.' : 'Unarchived.'); }
   if (v === 'tags') { const n = await promptBox('Tags, separated by commas', { value: (d.tags || []).join(', '), max: 80, title: 'Deck tags' }); if (n != null) { d.tags = [...new Set(n.split(',').map((x) => x.trim().toLowerCase().replace(/[^a-z0-9-]/g, '')).filter(Boolean))].slice(0, 6); store.save(); } }
@@ -195,37 +213,6 @@ async function manage(d, { go }) {
   if (v === 'del') {
     if (await confirmBox(`Delete “${d.name}”? It can be restored from Recently deleted for 7 days.`, { yes: 'Delete', danger: true })) { store.deleteDeck(d.id); toast('Deck deleted.'); go('decks', {}, { replace: true }); }
   }
-}
-
-// ---------------------------------------------------------------------------
-// Online Decks (7.5): community sharing by code. Offline, the browser lists the
-// Knotwood Post's editorial lists; downloads preserve attribution and grant no cards.
-// ---------------------------------------------------------------------------
-const EDITORIAL = (() => {
-  const out = PRACTICE_DECKS.map((p) => ({ id: 'ed-' + p.id, name: p.name, author: 'The Knotwood Post', desc: `${p.personality} list built around ${p.factions.join(' and ')}.`, cards: practiceDeck(p.id), tags: [p.personality.toLowerCase(), ...p.factions.map((f) => f.toLowerCase())], rating: 4 + (hashString(p.id) % 10) / 10, downloads: 120 + (hashString(p.name) % 900) }));
-  const extra = [['Lantern Road Rush', 'Aggressor', ['Feathered', 'Knot-Bot']], ['Mossback Wall', 'Guardian', ['Scaled', 'Character']], ['Rootweb Sprawl', 'Expansionist', ['Artho', 'Ghoul']], ['Hollow Tricks', 'Opportunist', ['Unnatural', 'Pelted']]];
-  for (const [name, personality, factions] of extra) out.push({ id: 'ed-' + hashString(name), name, author: 'Community spotlight', desc: `${personality} deck · ${factions.join(' / ')}`, cards: buildDeck(makeRng(hashString(name)), { personality, factions, skill: 0.6 }), tags: [personality.toLowerCase(), ...factions.map((f) => f.toLowerCase())], rating: 3.6 + (hashString(name) % 14) / 10, downloads: 40 + (hashString(name + 'd') % 600) });
-  return out;
-})();
-function online({ state, go, refresh }) {
-  state.oq = state.oq || '';
-  const list = EDITORIAL.filter((d) => !state.oq || (d.name + ' ' + d.tags.join(' ') + ' ' + d.author).toLowerCase().includes(state.oq.toLowerCase()));
-  return el('div',
-    el('div.filters', { style: { marginBottom: '12px' } }, el('input.field', { placeholder: 'Search by name, faction or style', value: state.oq, oninput: (e) => { state.oq = e.target.value; refresh(); } }), el('span.grow'), el('span.small.muted', 'Publishing requires an online account; share any deck with its code from the Deck Overview.')),
-    el('div.deck-grid', list.map((d) => {
-      const r = readiness({ cards: d.cards });
-      return el('div.deck-card', { onclick: () => details(d, go) },
-        el('div.dc-art', { html: coverSvg({ cover: store.coverFor(d.cards) }) }),
-        el('div.dc-body', el('b', d.name), el('div.small.muted', `by ${d.author}`), el('div.small', d.desc), el('div.row.small', el('span', '⭐ ' + d.rating.toFixed(1)), el('span.muted', `⤓ ${fmt(d.downloads)}`), el('span.grow'), factionIcons(d.cards)), el('span.pill.small.' + (r.missing.length ? 'warn' : 'good'), { style: { alignSelf: 'flex-start' } }, r.missing.length ? `You own ${deckSize(d.cards) - r.missing.reduce((a, m) => a + m.need - m.have, 0)} / ${deckSize(d.cards)}` : '✓ You own every card')));
-    })));
-}
-async function details(d, go) {
-  const ids = Object.keys(d.cards).sort((a, b) => getCard(a).num - getCard(b).num);
-  const ok = await modal({ title: d.name, cls: 'wide', body: el('div', el('p.small.muted', `by ${d.author} · ${d.desc}`), el('div.deck-list', { style: { maxHeight: '50vh', overflow: 'auto' } }, ids.map((id) => miniLine(id, d.cards[id], { owned: PG.owned(store.acct(), id), onClick: () => inspectCard(id, { mode: 'codex', list: ids }) })))), actions: [{ label: 'Close', value: false, cls: 'ghost' }, { label: '⤓ Download to Saved Decks', value: true, cls: 'gold' }] });
-  if (!ok) return;
-  const rec = store.saveDeck(store.newDeckRecord(d.name, d.cards, { imported: true, author: d.author }));
-  toast('Downloaded. Downloads never grant cards.', 'good');
-  go('decks', { deck: rec.id });
 }
 
 // ---------------------------------------------------------------------------

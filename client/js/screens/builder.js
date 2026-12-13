@@ -90,7 +90,8 @@ export default {
     function redo() { if (!state.redo.length) return; state.undo.push(JSON.stringify(w.cards)); w.cards = JSON.parse(state.redo.pop()); changed(); }
     function saveDeck(asCopy = false) {
       const existing = w.id && !asCopy ? store.getDeck(w.id) : null;
-      const rec = existing ? { ...existing, name: w.name, cards: { ...w.cards } } : store.newDeckRecord(asCopy ? w.name + ' (copy)' : w.name, w.cards);
+      const from = asCopy && w.id ? store.getDeck(w.id) : null;
+      const rec = existing ? { ...existing, name: w.name, cards: { ...w.cards } } : store.newDeckRecord(asCopy ? w.name + ' (copy)' : w.name, w.cards, from && from.source ? { source: { ...from.source }, author: from.author, imported: true } : {});
       if (existing && !Object.keys(w.cards).includes(existing.cover)) rec.cover = null;
       const d = store.saveDeck(rec);
       w.id = d.id; w.name = d.name;
