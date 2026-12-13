@@ -774,6 +774,16 @@ const exact = {
   "Survivalist": "Superviviente",
   "You own every card": "Tienes todas las cartas",
   "Download to Saved Decks": "Descargar en Mazos guardados",
+  // ---- #17 sweep ----
+  "Switch": "Cambiar",
+  "Show more": "Mostrar más",
+  "Restored.": "Restaurado.",
+  "no reason given": "sin motivo indicado",
+  "Removed by a moderator.": "Retirado por un moderador.",
+  "Rebuilt for the current rules.": "Reconstruido para las reglas actuales.",
+  "Disconnected.": "Desconectado.",
+  "A member did not answer in time, so the party did not queue.": "Un miembro no respondió a tiempo, así que el grupo no entró en la cola.",
+  "A player was away too long and left the party.": "Un jugador estuvo ausente demasiado tiempo y dejó el grupo.",
   // ---- Wishlist and gifts (8.7) ----
   "On your wishlist: friends who can see it may give it to you": "En tu lista de deseos: los amigos que pueden verla pueden regalártelo",
   "Add to your wishlist": "Añadir a tu lista de deseos",
@@ -2891,6 +2901,7 @@ const exact = {
 // Patterns: {name} is copied as it is, {~name} is translated too and {#n} matches only a
 // number. Earlier patterns win.
 const patterns = [
+  ["Player Level {#n}", "Nivel de jugador {n}"],
   // Wishlist and gifts (8.7)
   ["{x} opened your gift: {~y}.", "{x} abrió tu regalo: {y}."],
   ["{x} already owned {~y}, so your gift came back. {~z} refunded.", "{x} ya tenía {y}, así que tu regalo volvió. Se te reembolsaron {z}."],

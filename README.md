@@ -7,7 +7,7 @@ This build follows the Master Game Design Document v0.30. It includes:
 - the complete rules engine and all 280 cards of the first set, Knotwood Forest
 - computer opponents, matchmaking, packs, decks and progression
 - the Radio, with music, audiobooks and a podcast
-- an optional server for playing online
+- an optional server for playing online, with friends, parties, voice chat, spectating, leaderboards, tournaments, shared decks and gifts
 
 The art, music, stories and numbers are placeholders, made to be replaced; see [Replacing placeholder content](#replacing-placeholder-content). The rules as built are written up in [docs/RULES.md](docs/RULES.md).
 
@@ -192,6 +192,40 @@ With the game server running and connected (Settings → Account & Social):
   - The host can hand the lobby to another player. If the host leaves, the player who has waited longest takes over.
   - A seat whose player loses their connection is kept for a minute.
   - After the match, Back to the lobby brings everyone back to the same lobby.
+- **Parties** (Friends screen):
+  - Up to four players stay together across menus and matches while each of them browses, builds and listens on their own.
+  - A party is Friends Only (friends of the leader join, and members invite their own friends), Invite Only or Closed.
+  - The leader proposes Quick Play, Competitive or a Custom Game. Every member answers a ready check with a deck of their own, and only then does the party queue, as one team.
+  - Party chat is relayed and never stored. A member who loses their connection keeps their place for ten minutes.
+- **Voice chat** (Settings → Audio → Voice chat):
+  - Channels for the party, a Custom Game lobby, a match and a 2v2 team. Competitive and tournament matches have team voice only.
+  - Push-to-talk (B) or an open microphone, device choice with a level test, a volume for each channel, and muting any player.
+  - Audio goes directly between browsers (WebRTC). The server only decides who belongs to each channel and relays the connection set-up; nothing is recorded.
+  - A player who is out of a match listens without speaking there, and party voice pauses for a member whose match includes players outside the party's team.
+  - Players on the same network connect directly. Across the internet, give the server STUN or TURN servers in `ICE_SERVERS`.
+- **Spectating:**
+  - Watch a friend's match from the Friends list, or a Custom Game from Browse Games or by its code when its host allows it.
+  - Spectators see the public view only (no hands, no deck order), a few seconds behind the players. They cannot act, ping or emote, and chat among themselves, never with the players.
+  - Players see how many people are watching, and which of their friends.
+  - Live Competitive matches are never shown. Settings → Account & Social decides who can watch your matches, and blocks always win.
+- **Leaderboards** (Play → Competitive): Global, regional and Friends standings for each format, by season, from the rated matches the server ran. A player takes a position after their placement matches. Their Ratings privacy decides who sees them, and Settings → Account & Social sets the region. Computer opponents never hold a position.
+- **Tournaments** (Play → Competitive → Browse tournaments):
+  - An official weekly schedule (in UTC): the Knotwood Daily Duel every evening, Pairs of the Grove on Saturdays and the Four Arms Melee on Sundays.
+  - Community tournaments that players create: 4 to 64 entrants in 1v1, 2v2 (teams of two friends) or Free-for-All pods of four, with a rules preset or Advanced Rules, deck restrictions, turn timers and a start time. They can be public, for friends, or joined by code.
+  - Registration with a deck that is locked in for the event, check-in, single-elimination rounds seeded by Competitive rating, and results taken from the matches the server runs.
+  - A called match must be joined in time or it is forfeited. Void and undecided matches are replayed, twice at most. Standings, history and Awards follow.
+- **Online Decks** (Decks → Online Decks):
+  - Publish a saved deck's composition (never cards) with a description, a strategy guide and tags: public, unlisted (by code or link), friends only or private.
+  - Browse collections and filters, download copies into Saved Decks, favourite, rate and comment, and follow creators.
+  - An update with new cards is a new revision; copies already downloaded never change, and a deck republished from a copy keeps its original creator.
+  - Win rates come only from matches the server ran against other people with the exact composition, and show after ten matches.
+  - Published text with strong language or links is refused. Reports from three players hide a listing or comment until a moderator (`MOD_CODES`) reviews it.
+- **Wishlists and gifts:**
+  - Keep a wishlist of cards (from the Codex), cosmetics and audio (from the Shop), seen by nobody, your friends or everyone (Settings → Account & Social). Shop → Wishlist also shows your friends' wishlists.
+  - Give packs, cosmetics or audio from Friends or the Shop. Cards are never sold singly, so a card on a wishlist suggests a Themed Booster of its Faction.
+  - Before anything is paid, the server checks the recipient, the friendship both ways, their gift settings and whether they own the product already. A confirmation shows the recipient, the gift, the price and your balance after.
+  - Gifts wait in the recipient's Mailbox, also while they are away. They open each gift or send it back, and the sender hears which. A gift that cannot be delivered, is sent back, or stays unopened for 60 days is refunded in full, once.
+  - Shop → Purchases keeps the history of gifts sent and received.
 - **Server matches:** lobbies run on the server, and so does every online match. The server keeps the authoritative copy of the engine, so each player only receives what they are allowed to see.
 - **Talking in a match:**
   - Text chat to everyone or, in 2v2, to your team. Competitive matches allow team chat only.
@@ -200,6 +234,7 @@ With the game server running and connected (Settings → Account & Social):
   - Nothing is stored, every channel is rate-limited, and blocks and mutes are honoured. Settings → Account & Social decides what you receive.
 - **Report a problem** from the match menu: write what happened and send it to the server log, or save it as a file. Hands and decks are never included.
 - **Reconnecting:** after a dropped connection you rejoin your match.
+- **Saved on the server:** the leaderboards, tournaments, published decks, gifts and which account owns each friend code survive a restart (see `DATA_DIR`). Replays, parties and lobbies stay in memory.
 
 ### Settings
 
@@ -214,7 +249,7 @@ Settings has eight groups. Changes apply and save at once, and a gold dot marks 
 - **Gameplay:** passing response windows automatically, end-of-turn warnings, how much is confirmed, highlight and tutorial help, the computer's speed, damage previews and response timers.
 - **Interface:** text and interface scale, card preview size and delay, tooltips, how much ability text shows, the minimap, coordinates and the first-visit notes.
 - **Graphics:** quality presets, render scale, frame rate, shadows, effects, particles and camera shake. Display changes go back after ten seconds unless you keep them.
-- **Audio:** a master volume and eight channels (music, audiobooks, podcast, effects, interface, ambience, announcer, emotes), lowering music under speech, and the Radio during matches.
+- **Audio:** a master volume and eight channels (music, audiobooks, podcast, effects, interface, ambience, announcer, emotes), lowering music under speech, and the Radio during matches. Voice chat has its own part: the preferred channel, microphone and output devices, push-to-talk or an open microphone, and a volume for each channel.
 - **Controls:** every match key can be rebound. Choosing a key that is already in use offers to swap the two. Also edge panning, zoom direction and speed, and mouse, keyboard or both.
 - **Accessibility:**
   - Reduced motion, reduced flashing and high contrast.
@@ -224,7 +259,8 @@ Settings has eight groups. Changes apply and save at once, and a gold dot marks 
 - **Account & Social:**
   - The game server connection.
   - Who may send you friend requests, invitations and messages.
-  - Who sees your Player Card and your statistics. The server enforces these choices.
+  - Who sees your Player Card and your statistics, who can watch your matches, and your leaderboard region. The server enforces these choices.
+  - Who can send you gifts, and who sees your wishlist.
   - The strong-language filter, and which match chat, pings and emotes you receive.
   - Exporting and importing your account.
 
@@ -285,6 +321,16 @@ npm start
 | `NEWCOMER_SECONDS` | 12 | Seconds Quick Play keeps new players among themselves before matching them with anyone |
 | `ANNOUNCEMENT` | unset | A short message (up to 280 characters) shown to every player who connects |
 | `CAMPAIGN_POP` | 25 | The fewest players a season's Community Campaign targets assume. The targets also grow with the players the server has seen, and stay fixed for the season once set. |
+| `DATA_DIR` | `server/data` | Folder for what survives a restart (leaderboards, tournaments, published decks, gifts and friend-code owners), saved as small JSON files a few seconds after a change and when the server stops. `off` keeps everything in memory. |
+| `LADDER_PLACEMENT` | 5 | Rated matches in a season before a player takes a position on the leaderboards |
+| `ICE_SERVERS` | unset | STUN and TURN servers for voice chat, as a JSON array of WebRTC ICE servers, for example `[{"urls":"stun:stun.example.org:3478"}]`. Without them, voice only connects players on the same network. |
+| `SPECTATE_DELAY_MS` | 3000 | How far behind the players spectators see a match |
+| `MAX_SPECTATORS` | 16 | The most spectators one match may have |
+| `TOURNEY_JOIN_SECONDS` | 300 | Time to join a called tournament match before it is forfeited |
+| `TOURNEY_BREAK_SECONDS` | 60 | Pause between tournament rounds |
+| `TOURNEY_MIN_LEAD_MINUTES` | 10 | How far ahead a community tournament must be scheduled |
+| `OFFICIAL_TOURNAMENTS` | on | `off` stops the official weekly schedule |
+| `MOD_CODES` | unset | Friend codes (KW-123456), separated by commas, of the players who moderate Online Decks |
 | `QUIET` | unset | Set it to silence the server log |
 
 `npm run dev` restarts the server whenever its files change. `GET /health` reports how many players are online and how many matches, lobbies and queued players there are.
@@ -297,7 +343,7 @@ The server only serves `index.html`, `favicon.svg`, `client/`, `shared/` and `do
 npm test
 ```
 
-This runs 152 tests:
+This runs 196 tests:
 - the rules engine
 - the Custom Game rules and deck restrictions, including whole computer matches under every preset
 - cards
@@ -310,6 +356,10 @@ This runs 152 tests:
 - quests: generation, every objective completed by the route it names, replacements and carry-over, Quest Bingo and the shared weekly budget, Quest Decks, quest battles and the weekly experiment
 - the seasonal activities: Expedition routes, the Creature Hunt's clues and guesses, Reconstruction and the Community Campaign
 - the server, over real WebSockets, including the privacy choices it enforces, Custom Game lobbies (passwords, host transfer, reconnection and rematches) and the Community Campaign's validated totals
+- parties, voice channels, spectating, and the leaderboards with their seasons, privacy and saved records
+- tournaments: brackets and pods, check-in, seeds, forfeits, byes, replays, the official schedule and restarts
+- Online Decks: publishing, revisions, counting each player once, visibility, blocks, reports and moderation, and verified statistics from a real match
+- gifts: the checks before payment, delivery, opening and returning, expiry, limits and saving, and the client's refunds and recovery after an interrupted send
 - the translation layer and the Spanish dictionary, the strong-language filter and key bindings
 
 The whole run takes about a minute.
@@ -365,6 +415,12 @@ client/
     net.js              connection to the game server
     social.js           friends, presence, messages, invitations
     matchmaking.js      queues, Match Found, computer fill
+    party.js voice.js   parties, and voice chat between browsers (WebRTC)
+    spectate.js         watching friends' matches and open Custom Games
+    ladder.js region.js leaderboards, rank history and the leaderboard region
+    tourney.js          the player's tournaments: check-in, called matches and notices
+    onlineDecks.js      Online Decks requests and downloaded copies
+    gifts.js giftUi.js  the wishlist, gifts sent and received, and the gifting flow
     deckPicker.js       deck selection
     rulesPanel.js       a lobby's rules: presets, Advanced Rules, deck restrictions, saved and shared presets
     questUi.js          quest cards, rewards, pinned trackers and each quest's direct entry
@@ -376,7 +432,8 @@ client/
     screens/            title, home, play, lobby, decks, builder, shop, codex,
                         profile, mailbox, friends, radio, results, settings, rules,
                         practice trials, deck testing (lab), sandbox editor and Ability Laboratory,
-                        the Mailbox's Quests tab (mailQuests) and the seasonal activities (seasonQuests)
+                        the Mailbox's Quests tab (mailQuests) and the seasonal activities (seasonQuests),
+                        match reports, tournaments and Online Decks
 shared/                 used by both the browser and the server
   constants.js          rules numbers, formats, card framework, currencies
   engine.js             the authoritative rules engine
@@ -388,6 +445,9 @@ shared/                 used by both the browser and the server
   decks.js              deck rules, starter and practice decks, opening risk
   variants.js           Custom Game rules, deck restrictions and presets
   packs.js              booster generation
+  gifts.js              the products players can give each other, their prices and rewards
+  replay.js             match recordings and replays
+  textFilter.js         the strong-language word list, for the filter and the server
   progression.js        XP, quest rewards, Awards, unlockables, economy, ratings
   quests.js             quest templates, generation, Quest Bingo, Quest Decks, quest battles, the weekly experiment
   questSeason.js        the seasonal activities: Expedition, Creature Hunt, Reconstruction, Community Campaign
@@ -400,7 +460,15 @@ shared/                 used by both the browser and the server
   odds.js               exact opening-hand odds
   labsim.js             deck-testing simulations: matchups, seats and confidence intervals
   rng.js                seeded randomness
-server/server.js        static files, identity, friends, lobbies, matchmaking, matches
+server/
+  server.js             static files, identity, friends, lobbies, matchmaking, matches
+  party.js voice.js     parties, and who may join and speak in each voice channel
+  spectate.js           spectators and their delayed public view
+  ladder.js             Competitive ratings, seasons and leaderboards
+  tournament.js         official and community tournaments
+  onlineDecks.js        the Online Decks hub
+  gifts.js              wishlists and gifts between friends
+  data.js               saving to DATA_DIR
 tests/                  node:test suites, simulate.js, fuzz.js and trials-sim.js
 docs/RULES.md           the rules reference (the game shows it in matches and checks its version)
 ```
@@ -433,8 +501,8 @@ Files you add under `client/` (for example `client/img/` or `client/audio/`) are
 
 ## Known limitations
 
-- **The server keeps everything in memory.** Restarting it clears accounts, friendships, lobbies, matches in progress and the replays of online matches. Accounts and collections live in each player's browser. The server checks that a deck is legal, but it can't check that the player owns the cards. Matches themselves are always simulated on the server.
-- **Not built yet:** voice chat, parties, the internal Card Editor, and real purchases. Settings marks where voice chat will go.
+- **Accounts live in each player's browser.** The server saves only the leaderboards, tournaments, published decks, gifts and friend-code owners (see `DATA_DIR`); restarting it clears lobbies, parties, matches in progress and the replays of online matches. The server can't see a player's collection or currencies: it checks that a deck is legal but not that the player owns the cards, and a gift is paid for by the sender's browser. Matches themselves are always simulated on the server.
+- **Not built yet:** the internal Card Editor and real purchases.
 - **Spoken Radio** depends on the voices the browser and operating system provide. When there is no voice, the transcript advances on a timer instead.
 - **Onboarding order:** GDD 19.1 step 2 says to highlight the Shop, but step 3 claims the starter deck from the Mailbox. The build follows Appendix A.1.2 (Mailbox → Decks → Play).
 - **The starter deck** follows the GDD's starter template, which fails to place both a Zone and a Structure by the end of your second turn in about 17% of openings. The deck builder shows this warning for it, as the rules allow; no deck ratios are enforced.

@@ -119,6 +119,23 @@ test('Spanish: sample lines from the menus, the match and the Awards', () => {
   for (const [en, es] of Object.entries(cases)) assert.equal(I.t(en), es);
 });
 
+test('Spanish: gift notices, refunds and refusals, with pack names that hold a " · "', () => {
+  I.install(ES, 'es');
+  const cases = {
+    '🎁 Rowan opened your gift: Swift Hare.': '🎁 Rowan abrió tu regalo: Swift Hare.',
+    '↩️ Rowan returned your gift (3 × Themed Booster · Feathered). 2250 Acorns refunded.': '↩️ Rowan devolvió tu regalo (3 × Sobre temático · Feathered). Se te reembolsaron 2250 Bellotas.',
+    '↩️ Refund: gift to Rowan (3 × Themed Booster · Feathered) · returned': '↩️ Reembolso: regalo para Rowan (3 × Sobre temático · Feathered) · devuelto',
+    '🎁 Gift to Rowan: Collector Booster': '🎁 Regalo para Rowan: Sobre de coleccionista',
+    'Hazel sent you 2 × Knotwood Forest Booster': 'Hazel te ha enviado 2 × Sobre de Knotwood Forest',
+    '🎁 Your gift to Rowan was not sent and 750 Acorns was refunded: Rowan does not accept gifts.': '🎁 Tu regalo para Rowan no se envió y se te reembolsaron 750 Bellotas: Rowan no acepta regalos.',
+    'Rowan accepts gifts from favourite friends only.': 'Rowan solo acepta regalos de sus amigos favoritos.',
+    'Choose from 1 to 10 packs.': 'Elige de 1 a 10 sobres.',
+    '✨ Unlocked Swift Hare': '✨ Desbloqueado: Swift Hare',
+    'Returned · refunded': 'Devuelto · reembolsado',
+  };
+  for (const [en, es] of Object.entries(cases)) assert.equal(I.t(en), es);
+});
+
 test('Spanish: every Custom Game rule, option, preset and rule line is translated', async () => {
   // Collection notes every string that has no exact entry and no pattern.
   localStorage.setItem('atitt.i18n.collect', '1');

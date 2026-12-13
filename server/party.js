@@ -217,7 +217,7 @@ export function installParties(X) {
       settle(P, null);
       const check = { id: 'k-' + rid(5), mode: m.mode, format: m.format, by: c.profile.name, aiFill: m.aiFill !== false, ready: new Map(), until: Date.now() + CHECK_SECONDS * 1000 };
       check.ready.set(c.id, { deck: mine.list, deckName: str(m.deckName, 40) || 'Deck', rating: X.queueRating(c, m.mode, m.format, ratingOf(m, m.format)) });
-      check.timer = setTimeout(() => { if (P.check === check) { const late = P.members.filter((id) => !check.ready.has(id)).map(nameOf); endCheck(P, `${late.join(' and ') || 'A member'} did not answer in time, so the party did not queue.`); broadcast(P); } }, CHECK_SECONDS * 1000);
+      check.timer = setTimeout(() => { if (P.check === check) { const late = P.members.filter((id) => !check.ready.has(id)).map(nameOf); endCheck(P, `${late.join(', ') || 'A member'} did not answer in time, so the party did not queue.`); broadcast(P); } }, CHECK_SECONDS * 1000);
       if (check.timer.unref) check.timer.unref();
       P.check = check;
       for (const id of P.members) if (id !== c.id) send(clients.get(id), { t: 'party.check', id: check.id, mode: check.mode, format: check.format, by: check.by, seconds: CHECK_SECONDS });
