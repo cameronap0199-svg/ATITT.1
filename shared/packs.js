@@ -2,7 +2,7 @@
 // 9 core + 2 flex + 1 wildcard, hidden Affinity Profile (3 Classes, 3 Factions),
 // Foundation / Enhanced / Premium rarity slots and duplicate damping.
 
-import { allCards } from './cards/index.js';
+import { allCards, getCard } from './cards/index.js';
 import * as C from './constants.js';
 
 export const FLEX_WEIGHTS = {
@@ -106,6 +106,28 @@ export function openBooster(rand, opts = {}) {
   const wc = selectCard(rand, pool(wtype, wr), profile, counts);
   out.push(makePull(rand, wc, 'Wildcard'));
   return { cards: out, profile };
+}
+
+// One booster of a pack product (standard, collector, themed:<Faction>): the twelve cards in
+// reveal order. Themed: the Identity slots favour the Faction, and an Identity of another Faction
+// is drawn again from that Faction at the same rarity when one exists. Collector: every card is
+// foil. Used for packs opened in the game and for the manifests of physical packs.
+export function openProduct(rand, key) {
+  const [kind, faction] = String(key).split(':');
+  const opts = {};
+  if (kind === 'themed') opts.profile = { classes: [0, 1, 2, 3, 4].sort(() => rand() - 0.5).slice(0, 3), factions: [faction, faction, faction] };
+  let { cards } = openBooster(rand, opts);
+  if (kind === 'themed') {
+    cards = cards.map((c) => {
+      if (c.type !== 'Identity' || getCard(c.id).faction === faction) return c;
+      const pool = allCards().filter((x) => x.type === 'Identity' && x.faction === faction && x.rarity === c.rarity);
+      if (!pool.length) return c;
+      const pick = pool[Math.floor(rand() * pool.length)];
+      return { ...c, id: pick.id };
+    });
+  }
+  if (kind === 'collector') cards = cards.map((c) => ({ ...c, foil: true, collector: true }));
+  return cards;
 }
 
 function makePull(rand, card, slot) {

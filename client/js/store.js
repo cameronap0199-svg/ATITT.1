@@ -4,8 +4,8 @@
 import * as PG from '../../shared/progression.js';
 import * as C from '../../shared/constants.js';
 import { starterDeck, deckSize, deckTypeCounts, practiceDeck, PRACTICE_DECKS, validateDeck } from '../../shared/decks.js';
-import { openBooster } from '../../shared/packs.js';
-import { getCard, allCards } from '../../shared/cards/index.js';
+import { openProduct } from '../../shared/packs.js';
+import { getCard } from '../../shared/cards/index.js';
 import { makeRng, hashString } from '../../shared/rng.js';
 import { setVolumes, setMuted, setAudioPrefs } from './sfx.js';
 
@@ -378,23 +378,9 @@ export function buyPack(kind, faction, n = 1) {
 }
 export function openPack(key) {
   if (!A.inventory.packs[key]) return null;
-  const [kind, faction] = key.split(':');
   A.seq = (A.seq || 0) + 1;
   const rand = makeRng(hashString(`${A.id}:pack:${A.seq}:${Date.now()}`));
-  const opts = {};
-  if (faction) opts.profile = { classes: [0, 1, 2, 3, 4].sort(() => rand() - 0.5).slice(0, 3), factions: [faction, faction, faction] };
-  let { cards } = openBooster(rand, opts);
-  if (faction) {
-    // Themed: Identity slots are re-drawn from the Faction when one exists at that rarity.
-    cards = cards.map((c) => {
-      if (c.type !== 'Identity' || getCard(c.id).faction === faction) return c;
-      const pool = allCards().filter((x) => x.type === 'Identity' && x.faction === faction && x.rarity === c.rarity);
-      if (!pool.length) return c;
-      const pick = pool[Math.floor(rand() * pool.length)];
-      return { ...c, id: pick.id };
-    });
-  }
-  if (kind === 'collector') cards = cards.map((c) => ({ ...c, foil: true, collector: true }));
+  const cards = openProduct(rand, key);
   A.inventory.packs[key]--;
   if (!A.inventory.packs[key]) delete A.inventory.packs[key];
   const before = new Set(Object.keys(A.collection));

@@ -40,6 +40,7 @@ import { installLadder, REGIONS } from './ladder.js';
 import { installTournaments } from './tournament.js';
 import { installOnlineDecks } from './onlineDecks.js';
 import { installGifts } from './gifts.js';
+import { installRedeem } from './redeem.js';
 import { makeDataStore } from './data.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -205,6 +206,7 @@ function hello(ws, m) {
   if (!c) c = newClient();
   c.ws = ws;
   ws.cid = c.id;
+  c.addr = ws.addr || null;
   c.accountId = accountId;
   c.profile = cleanProfile(m);
   c.privacy = cleanPrivacy(m.privacy);
@@ -230,6 +232,7 @@ function hello(ws, m) {
   TOURNEY.hello(c);
   DECKS.touch(c);
   GIFTS.hello(c);
+  REDEEM.hello(c);
   log(`[server] ${c.profile.name} connected (${onlineCount()} online)`);
 }
 
@@ -1352,6 +1355,8 @@ const TOURNEY = installTournaments(X);
 const DECKS = installOnlineDecks(X);
 // Wishlists and gifts between friends (gifts.js).
 const GIFTS = installGifts(X);
+// Physical pack codes (redeem.js): claims and exact contents.
+const REDEEM = installRedeem(X);
 const savedCodes = () => ({ v: 1, owners: [...codeOwner].filter(([, v]) => !v.startsWith('p-')) });
 let loaded = false;
 function loadData() {
@@ -1363,7 +1368,8 @@ function loadData() {
   const t = TOURNEY.load(DATA.read('tournaments'));
   const d = DECKS.load(DATA.read('decks'));
   const g = GIFTS.load(DATA.read('gifts'));
-  log(`[server] data in ${CFG.dataDir}: ${n} Competitive record${n === 1 ? '' : 's'}, ${t} tournament${t === 1 ? '' : 's'}, ${d} published deck${d === 1 ? '' : 's'}, ${g} gift${g === 1 ? '' : 's'}, ${codeOwner.size} friend code${codeOwner.size === 1 ? '' : 's'}`);
+  const r = REDEEM.load(DATA.read('redeem-claims'));
+  log(`[server] data in ${CFG.dataDir}: ${n} Competitive record${n === 1 ? '' : 's'}, ${t} tournament${t === 1 ? '' : 's'}, ${d} published deck${d === 1 ? '' : 's'}, ${g} gift${g === 1 ? '' : 's'}, ${r} redeemed pack${r === 1 ? '' : 's'}, ${codeOwner.size} friend code${codeOwner.size === 1 ? '' : 's'}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -1388,8 +1394,9 @@ export function startServer({ port = CFG.port, host = CFG.host } = {}) {
   loadData();
   const server = http.createServer(serveStatic);
   const wss = new WebSocketServer({ server, maxPayload: 256 * 1024 });
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, req) => {
     ws.isAlive = true;
+    ws.addr = req && req.socket ? req.socket.remoteAddress || null : null; // for limits on failed attempts
     ws.on('pong', () => { ws.isAlive = true; });
     ws.on('message', (data) => {
       let m;
