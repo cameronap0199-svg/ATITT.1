@@ -1,7 +1,8 @@
 // Friends (GDD 05): presence, Friends / Requests / Recent, contextual player actions,
-// private notes, direct messages and challenges. Relationships are stored in the
+// private notes, direct messages, challenges, wishlists and gifts (8.7, giftUi.js). Relationships are stored in the
 // account; delivering requests, presence and messages needs the game server.
 import { el, fmt, tabs, toast, modal, confirmBox, promptBox, copyText, timeAgo, raw, fmtDate, fmtTime } from '../ui.js';
+import { t } from '../i18n.js';
 import { clean } from '../profanity.js';
 import * as store from '../store.js';
 import * as net from '../net.js';
@@ -12,6 +13,7 @@ import * as SPEC from '../spectate.js';
 import { FORMATS } from '../../../shared/constants.js';
 import { portraitIcon, frameColor, titleName } from '../art.js';
 import { sfx } from '../sfx.js';
+import { giftDialog, friendWishlistPanel } from '../giftUi.js';
 
 export default {
   render(ctx) {
@@ -133,6 +135,7 @@ function detail(p, ctx) {
         friend ? partyAction(p, pr, online, why, act) : null,
         friend ? act('👁 Spectate', () => SPEC.watch({ code: p.code }).catch((e) => toast(e.message, 'bad', 4)), { disabled: !online || !pr.watch, tip: why || (pr.watch ? 'Watch their match a few seconds behind the players, with every hand hidden' : `${p.name} is not in a match you can watch`) }) : null,
         !friend && !S.isBlocked(p.code) ? act('＋ Add Friend', async () => { try { await S.sendRequest(p.code); toast('Friend request sent'); } catch (e) { toast(e.message, 'bad', 4); } }, { disabled: !net.connected(), tip: net.connected() ? null : 'You are offline', cls: '.gold' }) : null,
+        friend ? act('🎁 Send Gift', () => giftDialog({ to: p.code }), { disabled: !net.connected(), tip: net.connected() ? 'Gifts wait in their Mailbox, also while they are offline' : 'You are offline' }) : null,
         friend ? act(friend.fav ? '★ Pinned' : '☆ Pin', () => S.updateFriend(p.code, { fav: !friend.fav })) : null,
         friend ? act(friend.muted ? '🔇 Muted' : '🔈 Mute', () => { const was = friend.muted; S.updateFriend(p.code, { muted: !was }); toast(was ? 'Unmuted' : 'Muted: their messages are hidden'); }) : null,
         friend ? act('Remove Friend', async () => { if (await confirmBox(`Remove ${p.name} from your friends?`, { yes: 'Remove', danger: true })) { S.removeFriend(p.code); ctx.state.sel = null; ctx.refresh(); } }, { cls: '.ghost' }) : null,
@@ -140,6 +143,7 @@ function detail(p, ctx) {
         act('Report', () => S.report(p), { cls: '.ghost' }))),
     friend ? el('div.panel', el('div.panel-title', '📝 Private note', el('span.grow'), el('button.btn.tiny.ghost', { onclick: async () => { const n = await promptBox(`A note only you can see, to remember ${p.name}.`, { title: 'Private note', value: friend.note || '', max: 140, multiline: true }); if (n != null) S.updateFriend(p.code, { note: n.slice(0, 140) }); } }, friend.note ? 'Edit' : 'Add')),
       el('p.small', { style: { margin: 0 } }, friend.note || el('span.muted', 'No note.'))) : null,
+    friend && net.connected() ? friendWishlistPanel(friend, { sendButton: false }) : null,
     friend ? el('div.panel.dm-box', el('div.panel-title', '💬 Messages'), log, el('div.row', { style: { marginTop: '8px' } }, input, el('button.btn', { disabled: !online, onclick: send }, 'Send')),
       msgs.length ? el('button.btn.tiny.ghost', { style: { marginTop: '6px' }, onclick: async () => { if (await confirmBox('Delete this conversation from this device?', { yes: 'Delete' })) { store.mutate((a) => { delete a.messages[p.code]; }, 'social'); ctx.refresh(); } } }, 'Clear conversation') : null) : null);
 }
@@ -254,7 +258,7 @@ async function invitePicker(ctx) {
     list.length ? list.map((f) => el('div.friend',
       el('div.avatar', { style: { borderColor: frameColor(f.frame) } }, portraitIcon(f.avatar)),
       el('div.grow', el('b', f.name), el('div.tiny.muted', S.statusLabel(S.presenceOf(f.code)))),
-      el('button.btn.tiny.gold', { onclick: async (e) => { const b = e.currentTarget; try { await PT.invite(f.code); b.textContent = 'Invited'; b.disabled = true; } catch (err) { toast(err.message, 'bad', 4); } } }, 'Invite')))
+      el('button.btn.tiny.gold', { onclick: async (e) => { const b = e.currentTarget; try { await PT.invite(f.code); b.textContent = t('Invited'); b.disabled = true; } catch (err) { toast(err.message, 'bad', 4); } } }, 'Invite')))
       : el('p.small.muted', 'None of your friends are online right now.'),
     el('p.tiny.muted', 'Invitations go to online friends who accept invitations (Settings → Account & Social → Privacy).'));
   await modal({ title: '🎉 Invite to party', body, actions: [{ label: 'Done', value: true, cls: 'gold' }] });

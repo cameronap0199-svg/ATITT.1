@@ -1,8 +1,9 @@
 // Shop (GDD 8): boosters and the four-stage pack opening, fixed starter products,
-// cosmetics, Radio audio, code redemption, published odds and purchase history.
+// cosmetics, Radio audio, code redemption, published odds, the wishlist and gifts for
+// friends (8.7, see giftUi.js), and the purchase and gift history.
 // Every purchase and every opening is one store transaction applied before anything
 // is animated, so closing an opening early never loses a card.
-import { el, emoji, fmt, toast, modal, confirmBox, promptBox, tabs, clear, timeAgo } from '../ui.js';
+import { el, emoji, fmt, toast, modal, confirmBox, promptBox, tabs, clear, timeAgo, raw } from '../ui.js';
 import * as store from '../store.js';
 import * as C from '../../../shared/constants.js';
 import * as PG from '../../../shared/progression.js';
@@ -15,6 +16,8 @@ import { cardBack, bannerCss, portraitIcon } from '../art.js';
 import { sfx } from '../sfx.js';
 import * as radio from '../radio/engine.js';
 import { t as tx } from '../i18n.js';
+import * as gifts from '../gifts.js';
+import { wishButton, giftButton, myWishlist, friendWishlistPanel, giftHistory } from '../giftUi.js';
 
 const priceEl = (p) => el('span.price', p.lesser ? [emoji(PG.CURRENCY.lesser.icon), fmt(p.lesser)] : null, p.primary ? [emoji(PG.CURRENCY.primary.icon), fmt(p.primary)] : null);
 const priceText = (p) => [p.lesser ? `${fmt(p.lesser)} ${PG.CURRENCY.lesser.name}` : null, p.primary ? `${fmt(p.primary)} ${PG.CURRENCY.primary.name}` : null].filter(Boolean).join(' + ');
@@ -31,10 +34,11 @@ export default {
       { id: 'starter', label: 'Starter Decks', icon: '🗃️' },
       { id: 'cosmetics', label: 'Cosmetics', icon: '🎨' },
       { id: 'audio', label: 'Audio', icon: '🎧' },
+      { id: 'wishlist', label: 'Wishlist', icon: '💜' },
       { id: 'redeem', label: 'Redeem Code', icon: '🎟️' },
       { id: 'history', label: 'Purchases', icon: '🧾' },
     ], state.tab, (id) => { state.tab = id; refresh(); });
-    const body = { packs, starter, cosmetics, audio, redeem, history }[state.tab](ctx);
+    const body = { packs, starter, cosmetics, audio, wishlist, redeem, history }[state.tab](ctx);
     return el('div',
       el('div.screen-head', el('h1', 'Shop'), el('span.crumb', 'Packs, starter decks, cosmetics and audio'), el('span.grow'),
         el('span.pill', { 'data-tip': PG.CURRENCY.lesser.desc }, emoji(PG.CURRENCY.lesser.icon), ' ', fmt(A.currency.lesser), ' ', PG.CURRENCY.lesser.name),
@@ -77,6 +81,7 @@ function packs(ctx) {
         P.themed ? el('div.chipset', C.FACTIONS.map((f) => el('button.chip' + (f === state.faction ? '.on' : ''), { onclick: () => { state.faction = f; refresh(); }, 'data-tip': C.FACTION_INFO[f].blurb }, C.FACTION_INFO[f].icon, ' ', f))) : null,
         el('span.grow'),
         el('div.row', priceEl(price), el('span.grow'),
+          giftButton(P.themed ? `pack:themed:${faction}` : `pack:${P.id}`),
           el('button.btn.gold' + (afford ? '' : '.disabled'), { disabled: !afford, 'data-buy': P.id, 'data-tip': afford ? null : 'Not enough currency', onclick: async () => {
             if (!(await confirmBox(`Buy ${state.qty} × ${P.name}${faction ? ' (' + faction + ')' : ''} for ${priceText(price)}?`, { yes: 'Buy', title: 'Confirm purchase' }))) return;
             if (store.buyPack(P.id, faction, state.qty)) { sfx('coin'); toast(`${state.qty} × ${P.name} added to your packs.`, 'good'); const key = store.packKey(P.id, faction); if (state.qty === 1 && await confirmBox('Open it now?', { yes: 'Open', no: 'Later', title: 'Pack purchased' })) openFlow(key, refresh); else refresh(); }
@@ -143,13 +148,14 @@ async function openFlow(key, refresh) {
       const front = cardEl(d, { size: 'small', variant: c.variant, foil: c.foil, onClick: () => inspectCard(c.id, { variant: c.variant, foil: c.foil }) });
       const t = el('div.reveal' + (c.slot === 'Wildcard' ? '.wild' : '') + (order[c.rarity] >= 3 ? '.glow-' + c.rarity : ''), { tabindex: 0, role: 'button', 'aria-label': `Card ${i + 1} of ${pulls.length}, face down` },
         el('div.rv-in', el('div.rv-back', el('div.cardback', { html: back })), el('div.rv-front', front)),
-        c.isNew ? el('span.pill.gold.small.rv-tag', { hidden: true }, 'NEW') : c.foil ? el('span.pill.tear.small.rv-tag', { hidden: true }, 'FOIL') : null);
+        c.isNew ? el('span.pill.gold.small.rv-tag', { hidden: true }, 'NEW') : c.foil ? el('span.pill.tear.small.rv-tag', { hidden: true }, 'FOIL') : null,
+        A.wishlist.includes(c.id) ? el('span.rv-wish', { hidden: true, 'aria-label': 'On your wishlist' }, '💜') : null); // a small wishlist mark (GDD 8.5)
       const flip = () => {
         if (shown.has(i)) return;
         shown.add(i);
         t.classList.add('open');
         t.setAttribute('aria-label', [d.name, tx(d.type), tx(c.rarity), c.isNew ? tx('New') : ''].filter(Boolean).join(', '));
-        const tag = t.querySelector('.rv-tag'); if (tag) tag.hidden = false;
+        for (const tag of t.querySelectorAll('.rv-tag, .rv-wish')) tag.hidden = false;
         sfx(order[c.rarity] >= 5 ? 'legend' : order[c.rarity] === 4 ? 'epic' : order[c.rarity] === 3 ? 'rare' : 'flip');
         if (shown.size === pulls.length) doneBtn.textContent = tx('Continue');
       };
@@ -172,7 +178,7 @@ async function openFlow(key, refresh) {
       [...pulls].sort((a, b) => order[b.rarity] - order[a.rarity]).map((c) => {
         const d = getCard(c.id);
         return el('div.row.nowrap', { style: { padding: '5px 9px', borderRadius: '9px', background: 'rgba(0,0,0,.25)', cursor: 'pointer' }, onclick: () => inspectCard(c.id, { variant: c.variant, foil: c.foil }) },
-          emoji(d.emoji), el('b.grow', d.name), el('span.small.muted', `${c.rarity} ${d.type}`), c.foil ? el('span.pill.tear.small', 'Foil') : null, c.isNew ? el('span.pill.gold.small', 'New') : el('span.pill.small', `×${PG.owned(store.acct(), c.id)}`));
+          emoji(d.emoji), el('b.grow', d.name), el('span.small.muted', `${c.rarity} ${d.type}`), c.foil ? el('span.pill.tear.small', 'Foil') : null, A.wishlist.includes(c.id) ? el('span.pill.small', { 'data-tip': 'On your wishlist' }, '💜') : null, c.isNew ? el('span.pill.gold.small', 'New') : el('span.pill.small', `×${PG.owned(store.acct(), c.id)}`));
       }));
     clear(stage).append(top, el('div.col', { style: { alignItems: 'center', gap: '12px', marginTop: '46px' } },
       el('h2.gold-text', 'Pack opened'),
@@ -237,11 +243,13 @@ function cosmetics(ctx) {
     el('div.cos-grid', forSale.filter((u) => u.kind === state.kind).map((u) => {
       const own = A.unlocks.includes(u.id);
       const afford = PG.canAfford(A, u.source.price);
-      return el('div.cos-tile' + (own ? '.on' : ''), cosmeticPreview(u, A), el('b.small', u.name), el('div.row', priceEl(u.source.price)),
-        own ? el('span.pill.good.small', '✓ Owned') : el('button.btn.small' + (afford ? '.gold' : ''), { disabled: !afford, onclick: async () => {
+      const key = `cos:${u.id}`;
+      return el('div.cos-tile' + (own ? '.on' : ''), cosmeticPreview(u, A), el('b.small', u.name), el('div.row', priceEl(u.source.price), el('span.grow'), own ? null : wishButton(key)),
+        own ? el('span.pill.good.small', '✓ Owned') : gifts.waiting(key) ? el('span.pill.tear.small', { 'data-tip': 'A friend sent you this: open it in your Mailbox' }, '🎁 In your Mailbox') : el('button.btn.small' + (afford ? '.gold' : ''), { disabled: !afford, onclick: async () => {
           if (!(await confirmBox(`Buy ${u.name} for ${priceText(u.source.price)}?`, { yes: 'Buy', title: 'Confirm purchase' }))) return;
           if (store.buyCosmetic(u.id)) { sfx('coin'); toast(`${u.name} unlocked.`, 'good'); refresh(); } else toast('Not enough currency.', 'bad');
-        } }, afford ? 'Buy' : 'Not enough'));
+        } }, afford ? 'Buy' : 'Not enough'),
+        giftButton(key, { label: '🎁', cls: '.ghost.tiny' }));
     })));
 }
 
@@ -262,16 +270,32 @@ function audio(ctx) {
       el('div.p-body', el('h3', m.title), el('div.small.dim', `${m.author || m.artist || 'The Knotwood Ensemble'} · ${kind}`), m.desc ? el('p.small.muted', m.desc) : null, el('span.grow'),
         el('div.row',
           m.tracks && m.tracks.length ? el('button.btn.small.ghost', { onclick: () => { radio.playTrack(m.tracks[0]) || toast('Previews play once the album is yours; sample the free soundtrack in Radio.', 'warn'); } }, '▶ Sample') : null,
-          el('span.grow'), own ? el('span.pill.good', '✓ In your Radio') : priceEl(price)),
-        own ? null : el('button.btn.gold', { disabled: !PG.canAfford(A, price), onclick: async () => {
+          el('span.grow'), own ? el('span.pill.good', '✓ In your Radio') : priceEl(price), own ? null : wishButton(`audio:${m.id}`)),
+        el('div.row', giftButton(`audio:${m.id}`), el('span.grow'), own ? null : gifts.waiting(`audio:${m.id}`) ? el('span.pill.tear', { 'data-tip': 'A friend sent you this: open it in your Mailbox' }, '🎁 In your Mailbox') : el('button.btn.gold', { disabled: !PG.canAfford(A, price), onclick: async () => {
           if (!(await confirmBox(`Buy ${m.title} for ${priceText(price)}? It is added to your Radio library.`, { yes: 'Buy', title: 'Confirm purchase' }))) return;
           if (store.buyMedia({ ...m, source: { ...m.source, price } })) { sfx('coin'); toast(`${m.title} added to your Radio.`, 'good'); ctx.refresh(); } else toast('Not enough currency.', 'bad');
-        } }, PG.canAfford(A, price) ? 'Buy' : 'Not enough currency')));
+        } }, PG.canAfford(A, price) ? 'Buy' : 'Not enough currency'))));
   };
   return el('div.col',
     el('div.shop-grid', items.map(tile)),
     other.length ? el('div.panel', el('div.panel-title', '🔒 Earned, not sold'), el('p.small.muted', 'These are unlocked through play and cannot be bought:'),
       el('div.row', other.map((m) => el('span.pill' + (radio.owned(m.id) ? '.good' : ''), `${radio.owned(m.id) ? '✓ ' : ''}${m.title} · ${m.source.type === 'level' ? 'Player level ' + m.source.level : m.source.type === 'quest' ? 'quest reward' : 'Award'}`)))) : null);
+}
+
+// ---------------------------------------------------------------------------
+// Wishlist (GDD 8.7): what this player would like, who may see it and give, and friends' lists.
+// ---------------------------------------------------------------------------
+function wishlist(ctx) {
+  const { state, refresh } = ctx;
+  const A = store.acct();
+  const friends = [...A.friends].sort((a, b) => a.name.localeCompare(b.name));
+  const sel = friends.find((f) => f.code === state.wf) || null;
+  return el('div.col',
+    myWishlist(ctx),
+    el('div.panel', el('div.panel-title', '👥 Friends’ wishlists'),
+      friends.length ? el('div.chipset', friends.map((f) => el('button.chip' + (sel && sel.code === f.code ? '.on' : ''), { 'data-wf': f.code, onclick: () => { state.wf = sel && sel.code === f.code ? null : f.code; refresh(); } }, f.fav ? '★ ' : '', raw(f.name))))
+        : el('p.small.muted', 'Add friends to see their wishlists and send them gifts.')),
+    sel ? friendWishlistPanel(sel) : null);
 }
 
 // ---------------------------------------------------------------------------
@@ -284,9 +308,13 @@ function redeem(ctx) {
     el('div.row', input, el('button.btn.gold', { onclick: go }, 'Redeem')),
     el('p.tiny.muted', 'Prototype codes: KNOTWOOD, LANTERNROAD, ACORNFALL, TEARSUITE.'));
 }
-function history() {
+function history(ctx) {
+  const { state, params, refresh } = ctx;
   const A = store.acct();
-  if (!A.purchases.length) return el('div.empty', el('span.big', '🧾'), 'No purchases yet.');
-  return el('div.panel', el('table.list-table', el('tr', el('th', 'When'), el('th', 'Item'), el('th', 'Price')),
-    A.purchases.slice(0, 200).map((p) => el('tr', el('td.small.muted', timeAgo(p.at)), el('td', p.what), el('td', priceEl(p.price || {}))))));
+  state.sub = state.sub || params.sub || 'purchases';
+  const subs = el('div.chipset', [['purchases', '🧾 Purchases'], ['sent', '🎁 Gifts sent'], ['received', '📬 Gifts received']].map(([id, label]) => el('button.chip' + (state.sub === id ? '.on' : ''), { 'data-sub': id, onclick: () => { state.sub = id; refresh(); } }, label)));
+  if (state.sub !== 'purchases') return el('div.col', subs, giftHistory(state.sub));
+  if (!A.purchases.length) return el('div.col', subs, el('div.empty', el('span.big', '🧾'), 'No purchases yet.'));
+  return el('div.col', subs, el('div.panel', el('table.list-table', el('tr', el('th', 'When'), el('th', 'Item'), el('th', 'Price')),
+    A.purchases.slice(0, 200).map((p) => el('tr', el('td.small.muted', timeAgo(p.at)), el('td', p.what), el('td', priceEl(p.price || {})))))));
 }

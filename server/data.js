@@ -1,5 +1,5 @@
 // Optional persistence (DATA_DIR): what must survive a restart — the Competitive standings,
-// tournaments, published decks and which account owns each friend code — kept as small JSON
+// tournaments, published decks, gifts and which account owns each friend code — kept as small JSON
 // files. Each is written whole to a temporary file and renamed into place, a few seconds
 // after a change and when the server stops. Without a data folder everything stays in
 // memory, as replays always do.

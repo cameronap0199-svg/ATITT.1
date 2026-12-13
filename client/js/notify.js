@@ -8,6 +8,7 @@ import { sfx } from './sfx.js';
 
 export const KINDS = {
   friends: 'Friends: requests, messages and friends coming online',
+  gifts: 'Gifts: gifts received, and gifts you sent being opened or returned',
   progression: 'Progression: new quests and rewards waiting in the Mailbox',
   awards: 'Awards earned outside matches',
   competitive: 'Competitive: season reminders',

@@ -18,7 +18,7 @@ let saveTimer = null;
 
 // Settings (GDD 04). Hardware-dependent choices (graphics, output device, key bindings)
 // stay on this device; the rest travel with an exported account.
-export const NOTIFY_KINDS = ['friends', 'progression', 'awards', 'competitive', 'shop', 'codex', 'radio', 'decks', 'announcements'];
+export const NOTIFY_KINDS = ['friends', 'gifts', 'progression', 'awards', 'competitive', 'shop', 'codex', 'radio', 'decks', 'announcements'];
 export const DEFAULT_SETTINGS = {
   general: {
     name: '', confirmQuit: true, startScreen: 'home',
@@ -38,7 +38,7 @@ export const DEFAULT_SETTINGS = {
   // Voice chat (GDD 4.7). Devices stay on this device; players maps friend codes to { mute, vol }.
   voice: { enabled: false, channel: 'party', mode: 'ptt', sensitivity: 0.5, micGain: 1, volParty: 1, volMatch: 1, volTeam: 1, input: '', output: '', noiseSuppression: true, echoCancellation: true, autoGain: true, duckRadio: true, muteOnBlur: false, players: {} },
   controls: { edgePan: false, invertZoom: false, panSpeed: 1, zoomSpeed: 1, interaction: 'both', utilityKeys: 'toggle', keys: {} },
-  social: { aiFill: null, humanOnly: false, listeningStatus: true, friendRequests: 'everyone', invites: 'friends', dms: 'friends', spectators: 'friends', region: 'auto', profanityFilter: true, profileVisibility: 'public', statsVisibility: 'public', server: '', autoConnect: false, activityVisible: true, matchChat: 'all', pings: true, emotes: 'all', beginnerMatch: 'auto', partyPrivacy: 'friends' },
+  social: { aiFill: null, humanOnly: false, listeningStatus: true, friendRequests: 'everyone', invites: 'friends', dms: 'friends', spectators: 'friends', region: 'auto', profanityFilter: true, profileVisibility: 'public', statsVisibility: 'public', server: '', autoConnect: false, activityVisible: true, matchChat: 'all', pings: true, emotes: 'all', beginnerMatch: 'auto', partyPrivacy: 'friends', gifts: 'friends', wishlistVisibility: 'friends' },
 };
 // Older saved settings: rename or reshape options that changed.
 function migrateSettings(S) {
@@ -51,7 +51,8 @@ function migrateSettings(S) {
   if (typeof gr.shake === 'boolean') gr.shake = gr.shake ? 0.6 : 0;
   if (!['low', 'medium', 'high', 'ultra', 'custom'].includes(gr.quality)) gr.quality = 'high';
   const so = S.social;
-  for (const k of ['invites', 'dms']) if (!['friends', 'favorites', 'nobody'].includes(so[k])) so[k] = 'friends';
+  for (const k of ['invites', 'dms', 'gifts']) if (!['friends', 'favorites', 'nobody'].includes(so[k])) so[k] = 'friends';
+  if (!['private', 'friends', 'public'].includes(so.wishlistVisibility)) so.wishlistVisibility = 'friends';
   delete so.historyVisibility;
   return S;
 }
@@ -80,6 +81,8 @@ function migrate(a) {
   a.inventory.packs = a.inventory.packs || {};
   a.redeemed = a.redeemed || [];
   a.purchases = a.purchases || [];
+  a.wishlist = Array.isArray(a.wishlist) ? a.wishlist : [];
+  a.gifts = a.gifts || { sent: [], received: [] };
   a.seenCards = a.seenCards || {};
   a.newCards = a.newCards || {};
   a.affiliation = a.affiliation || { identity: null, faction: null, region: 'Knotwood Forest' };

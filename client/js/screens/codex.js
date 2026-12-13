@@ -3,6 +3,7 @@
 // mastery on acquisition (9.12). Search never reveals locked text (9.3).
 import { el, emoji, fmt, pct, tabs, debounce, timeAgo } from '../ui.js';
 import * as store from '../store.js';
+import * as router from '../router.js';
 import * as C from '../../../shared/constants.js';
 import * as PG from '../../../shared/progression.js';
 import { allCards, getCard, plainText } from '../../../shared/cards/index.js';
@@ -117,6 +118,7 @@ function bar(have, total, tone = '') { return el('div.bar' + tone, { style: { wi
 function progress(ctx) {
   const { state, refresh } = ctx;
   const A = store.acct();
+  const wishCards = A.wishlist.filter((id) => getCard(id)); // cards (the Shop's wishlist also holds products)
   const all = allCards().filter((c) => !c.token);
   const everObtained = (c) => !!A.collection[c.id];
   const ownedNow = (c) => !!(A.collection[c.id] && A.collection[c.id].n > 0);
@@ -151,7 +153,7 @@ function progress(ctx) {
     el('div.three-col',
       el('div.panel', el('div.panel-title', '🏵 Highest card levels'), leveled.length ? leveled.map((x) => el('div.row.nowrap.small', { style: { cursor: 'pointer', padding: '3px 0' }, onclick: () => inspectCard(x.c.id, { mode: 'codex' }) }, emoji(x.c.emoji), el('span.grow', x.c.name), el('b', `Lv ${x.L.level}`))) : el('p.small.muted', 'Card XP comes from eligible Quick Play, Competitive and tournament matches.')),
       el('div.panel', el('div.panel-title', '🆕 Recent acquisitions'), recent.length ? recent.map(([id, e]) => el('div.row.nowrap.small', { style: { cursor: 'pointer', padding: '3px 0' }, onclick: () => inspectCard(id, { mode: 'codex' }) }, emoji(getCard(id).emoji), el('span.grow', getCard(id).name), el('span.tiny.muted', timeAgo(e.acquired)))) : el('p.small.muted', 'Nothing yet.')),
-      el('div.panel', el('div.panel-title', '💜 Wishlist'), A.wishlist.length ? A.wishlist.map((id) => el('div.row.nowrap.small', { style: { cursor: 'pointer', padding: '3px 0' }, onclick: () => inspectCard(id, { mode: 'codex' }) }, emoji(getCard(id).emoji), el('span.grow', getCard(id).name), PG.owned(A, id) ? el('span.pill.good.small', 'Owned') : el('span.tiny.muted', getCard(id).rarity))) : el('p.small.muted', 'Add unowned cards to your wishlist from their Codex entry.'))));
+      el('div.panel', el('div.panel-title', '💜 Wishlist', el('span.grow'), el('button.btn.tiny.ghost', { 'data-act': 'wishlist-shop', onclick: () => router.go('shop', { tab: 'wishlist' }) }, 'Wishlist & gifts')), wishCards.length ? wishCards.map((id) => el('div.row.nowrap.small', { style: { cursor: 'pointer', padding: '3px 0' }, onclick: () => inspectCard(id, { mode: 'codex' }) }, emoji(getCard(id).emoji), el('span.grow', getCard(id).name), PG.owned(A, id) ? el('span.pill.good.small', 'Owned') : el('span.tiny.muted', getCard(id).rarity))) : el('p.small.muted', 'Add unowned cards to your wishlist from their Codex entry.'))));
 }
 
 // ---------------------------------------------------------------------------

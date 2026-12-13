@@ -635,3 +635,15 @@ ol.camp-stages { list-style: none; padding: 0; margin: 0; display: grid; grid-te
 .od-comment .small { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 3px; }
 .chip.small { font-size: 11.5px; padding: 2px 7px; cursor: default; }
 .cardline.veiled .cl-e { opacity: .7; }
+
+/* Wishlist and gifts (8.7) */
+.gift-flow { display: flex; flex-direction: column; gap: 10px; min-width: min(560px, 86vw); }
+.gift-flow textarea.field { width: 100%; resize: vertical; min-height: 54px; }
+.gift-products { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px; }
+.gift-product { display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-radius: 10px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08); color: inherit; font: inherit; text-align: left; min-width: 0; }
+.gift-product .grow { min-width: 0; overflow-wrap: anywhere; }
+button.gift-product { cursor: pointer; }
+button.gift-product:hover, button.gift-product:focus-visible { border-color: var(--gold); }
+.gift-confirm th { text-align: left; width: 34%; font-weight: 600; opacity: .75; vertical-align: top; }
+.gift-confirm td { overflow-wrap: anywhere; }
+.reveal .rv-wish { position: absolute; top: -9px; right: -7px; z-index: 2; font-size: 16px; font-family: var(--emoji); filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); }

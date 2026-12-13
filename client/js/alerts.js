@@ -36,7 +36,7 @@ function check() {
   if (!was || was.acct !== now.acct) return; // first look, or another profile: nothing is new
   const onboarding = !['done', 'skipped'].includes(A.onboarding.stage);
   // Progression: rewards arriving in the Mailbox, and the day's new quests.
-  const fresh = A.mailbox.filter((m) => !was.mail.has(m.id) && !m.claimed);
+  const fresh = A.mailbox.filter((m) => !was.mail.has(m.id) && !m.claimed && !m.gift); // gifts announce themselves (gifts.js)
   if (fresh.length && !onboarding) {
     const withRewards = fresh.filter((m) => m.rewards.length);
     if (fresh.length === 1) notify('progression', `📬 ${fresh[0].subject}`, { life: 4, sound: 'mail' });

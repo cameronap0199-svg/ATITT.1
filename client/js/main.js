@@ -14,6 +14,7 @@ import * as voice from './voice.js';
 import * as ladder from './ladder.js';
 import * as tourney from './tourney.js';
 import * as onlineDecks from './onlineDecks.js';
+import * as gifts from './gifts.js';
 import * as net from './net.js';
 
 import title from './screens/title.js';
@@ -83,6 +84,7 @@ async function boot() {
   ladder.init();
   tourney.init();
   onlineDecks.init();
+  gifts.init();
   social.onSocial(() => renderTopbar());
   party.onParty(() => renderTopbar());
   router.onRoute(() => {

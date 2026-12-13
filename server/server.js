@@ -39,6 +39,7 @@ import { installSpectating, SPECTATORS } from './spectate.js';
 import { installLadder, REGIONS } from './ladder.js';
 import { installTournaments } from './tournament.js';
 import { installOnlineDecks } from './onlineDecks.js';
+import { installGifts } from './gifts.js';
 import { makeDataStore } from './data.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -228,6 +229,7 @@ function hello(ws, m) {
   LADDER.sync(c);
   TOURNEY.hello(c);
   DECKS.touch(c);
+  GIFTS.hello(c);
   log(`[server] ${c.profile.name} connected (${onlineCount()} online)`);
 }
 
@@ -334,6 +336,7 @@ const HANDLERS = {
     SPECT.privacyChanged(c);
     LADDER.touch(c);
     DECKS.touch(c);
+    GIFTS.named(c);
   },
 
   presence(c, m) {
@@ -356,6 +359,7 @@ const HANDLERS = {
     VOICE.touch(c);
     LADDER.touch(c);
     DECKS.touch(c);
+    GIFTS.touch(c);
     send(c, { t: 'presence.list', players: codes.map((code) => { const o = clientByCode(code); return o && mutual(c, o) ? presenceOf(o) : { code, online: false, status: 'offline', activity: null }; }) });
     announce(c);
   },
@@ -1346,6 +1350,8 @@ X.clearElsewhere = (c, why) => {
 const TOURNEY = installTournaments(X);
 // Online Decks (onlineDecks.js): published compositions, verified by the matches run here.
 const DECKS = installOnlineDecks(X);
+// Wishlists and gifts between friends (gifts.js).
+const GIFTS = installGifts(X);
 const savedCodes = () => ({ v: 1, owners: [...codeOwner].filter(([, v]) => !v.startsWith('p-')) });
 let loaded = false;
 function loadData() {
@@ -1356,13 +1362,15 @@ function loadData() {
   const n = LADDER.load(DATA.read('ladder'));
   const t = TOURNEY.load(DATA.read('tournaments'));
   const d = DECKS.load(DATA.read('decks'));
-  log(`[server] data in ${CFG.dataDir}: ${n} Competitive record${n === 1 ? '' : 's'}, ${t} tournament${t === 1 ? '' : 's'}, ${d} published deck${d === 1 ? '' : 's'}, ${codeOwner.size} friend code${codeOwner.size === 1 ? '' : 's'}`);
+  const g = GIFTS.load(DATA.read('gifts'));
+  log(`[server] data in ${CFG.dataDir}: ${n} Competitive record${n === 1 ? '' : 's'}, ${t} tournament${t === 1 ? '' : 's'}, ${d} published deck${d === 1 ? '' : 's'}, ${g} gift${g === 1 ? '' : 's'}, ${codeOwner.size} friend code${codeOwner.size === 1 ? '' : 's'}`);
 }
 
 // ---------------------------------------------------------------------------
 function sweep() {
   const now = Date.now();
   PARTY.sweep(now);
+  GIFTS.sweep(now);
   for (const R of [...replays.values()]) if (R.until < now) replays.delete(R.id);
   for (const c of clients.values()) if (c.replayCur && !replays.has(c.replayCur.id)) c.replayCur = null;
   for (const c of [...clients.values()]) {

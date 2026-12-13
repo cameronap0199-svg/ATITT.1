@@ -16,6 +16,7 @@ import { mediaById } from '../../shared/radio.js';
 import { inspectCard, miniLine } from './cardView.js';
 import { deckSelector, readiness, explain, factionIcons } from './deckPicker.js';
 import { sfx } from './sfx.js';
+import { packName } from '../../shared/gifts.js';
 
 export function rewardChips(r) {
   const out = [];
@@ -26,6 +27,7 @@ export function rewardChips(r) {
   if (r.xp) out.push(el('span.reward', emoji('⭐'), `${fmt(r.xp)} player XP`));
   for (const u of [r.unlock, r.unlock2, ...(r.unlocks || [])].filter(Boolean)) { const x = PG.unlockable(u); out.push(el('span.reward', emoji('✨'), ...(x ? [PG.UNLOCK_KINDS[x.kind] ? PG.UNLOCK_KINDS[x.kind].replace(/s$/, '') : 'Cosmetic', ': ', x.name] : [u]))); }
   for (const a of r.audio || []) { const m = mediaById(a); out.push(el('span.reward', emoji('📻'), m ? m.title : a)); }
+  for (const [k, n] of Object.entries(r.packs || {})) out.push(el('span.reward', emoji('🎴'), `${n} × ${packName(k)}`));
   for (const c of r.cards || []) { const k = getCard(c.id); out.push(el('span.reward', emoji('🃏'), ...(k ? (c.variant ? [k.name, ' (', C.VARIANTS[c.variant] || 'variant', ')'] : [k.name]) : [c.id]))); }
   return out;
 }

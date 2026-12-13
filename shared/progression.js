@@ -474,6 +474,7 @@ export function newAccount({ name = 'Wanderer', id = null, now = Date.now() } = 
     discoveries: {},      // mechanical discovery from public encounters (09.12)
     codexRead: {},
     wishlist: [],
+    gifts: { sent: [], received: [] },
     ai: newAiRecord(),
     rating: Object.fromEntries(C.FORMAT_IDS.map((f) => [f, { r: 1000, peak: 1000, games: 0, season: seasonKey(now), seasonPeak: 1000, seasonGames: 0, seasonWins: 0 }])),
     onboarding: { stage: 'welcome', starterClaimed: false, tutorialDone: false },
@@ -507,7 +508,19 @@ export function grant(acct, r, lines = []) {
   for (const u of [r.unlock, r.unlock2, ...(r.unlocks || [])]) if (u) unlock(acct, u, lines);
   if (r.cards) for (const c of r.cards) addCard(acct, c.id, c.n || 1, c.variant || 0, !!c.foil, lines);
   if (r.audio) for (const a of r.audio) grantMedia(acct, a, lines);
+  if (r.packs) for (const [key, n] of Object.entries(r.packs)) addPacks(acct, key, n, lines);
   return lines;
+}
+// Unopened boosters (keys as the Shop names them: standard, collector, themed:<Faction>).
+export function addPacks(acct, key, n = 1, lines = []) {
+  const [kind, faction] = String(key).split(':');
+  const names = { standard: 'Knotwood Forest Booster', collector: 'Collector Booster', themed: 'Themed Booster' };
+  if (!names[kind] || (kind === 'themed' ? !C.FACTIONS.includes(faction) : faction) || !Number.isInteger(n) || n < 1) return false;
+  acct.inventory = acct.inventory || { packs: {} };
+  acct.inventory.packs = acct.inventory.packs || {};
+  acct.inventory.packs[key] = (acct.inventory.packs[key] || 0) + n;
+  lines.push(`🎁 ${n} × ${names[kind]}${faction ? ' · ' + faction : ''}`);
+  return true;
 }
 // Add Radio media (an album brings its tracks) to the account library.
 export function grantMedia(acct, id, lines = []) {
@@ -664,7 +677,8 @@ export function claimMail(acct, id) {
 }
 export function claimAll(acct) {
   const lines = [];
-  for (const m of acct.mailbox) if (!m.claimed && m.rewards.length && !m.rewards.some((r) => r.kind === 'starter')) lines.push(...(claimMail(acct, m.id) || []));
+  // Gifts are opened one by one, through the game server (client/js/gifts.js).
+  for (const m of acct.mailbox) if (!m.claimed && !m.gift && m.rewards.length && !m.rewards.some((r) => r.kind === 'starter')) lines.push(...(claimMail(acct, m.id) || []));
   return lines;
 }
 
