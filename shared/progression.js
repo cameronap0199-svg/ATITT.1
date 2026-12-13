@@ -466,7 +466,7 @@ export function newAccount({ name = 'Wanderer', id = null, now = Date.now() } = 
     codexRead: {},
     wishlist: [],
     ai: newAiRecord(),
-    rating: Object.fromEntries(C.FORMAT_IDS.map((f) => [f, { r: 1000, peak: 1000, games: 0, season: seasonKey(now) }])),
+    rating: Object.fromEntries(C.FORMAT_IDS.map((f) => [f, { r: 1000, peak: 1000, games: 0, season: seasonKey(now), seasonPeak: 1000, seasonGames: 0, seasonWins: 0 }])),
     onboarding: { stage: 'welcome', starterClaimed: false, tutorialDone: false },
     radio: { owned: [...RADIO_FREE], progress: {}, favorites: [], playlists: [], listened: [], recent: [], follow: true },
     friends: [], requests: [], blocked: [], recentPlayers: [],
@@ -823,24 +823,102 @@ export function applyMatch(acct, sum, now = Date.now()) {
 }
 
 // Competitive rating (placeholder Elo until Section 21 finalizes the model), with the
-// streak, peak rank and season records the Competitive Awards read.
-export function applyRating(acct, format, outcome, oppRating, now = Date.now()) {
+// streak, peak rank and season records the Competitive Awards read. The same formula runs
+// on the game server, which is authoritative for its matches: pass its result as `server`
+// and the account mirrors it instead of computing its own.
+export const RATING_START = 1000;
+// A new season starts from a softened rating (6.3 "soft rating adjustments"; the exact rule
+// belongs to Section 21): halfway back toward the starting rating.
+export const SEASON_SOFTEN = 0.5;
+export function ratingChange(own, games, outcome, opp) {
+  const exp = 1 / (1 + Math.pow(10, (opp - own) / 400));
+  const k = games < 10 ? 48 : 24;
+  return Math.round(k * (outcome - exp));
+}
+// Move one format's rating into the current season (soft adjustment, fresh seasonal peak and
+// count). Returns the season that ended, or null when the rating is already current.
+export function rollSeason(r, now = Date.now()) {
+  const key = seasonKey(now);
+  if (r.seasonGames == null) { r.seasonGames = 0; r.seasonWins = 0; r.seasonPeak = r.r; }
+  if (r.season === key) return null;
+  const ended = { season: r.season, r: r.r, peak: r.seasonPeak, games: r.seasonGames, wins: r.seasonWins };
+  r.r = Math.round(RATING_START + (r.r - RATING_START) * SEASON_SOFTEN);
+  r.season = key; r.seasonPeak = r.r; r.seasonGames = 0; r.seasonWins = 0;
+  return ended;
+}
+export function applyRating(acct, format, outcome, oppRating, now = Date.now(), server = null) {
   const r = acct.rating[format];
-  const exp = 1 / (1 + Math.pow(10, (oppRating - r.r) / 400));
-  const k = r.games < 10 ? 48 : 24;
-  const delta = Math.round(k * (outcome - exp));
-  r.r = Math.max(0, r.r + delta);
-  r.peak = Math.max(r.peak, r.r);
-  r.games++;
+  let delta;
+  if (server && Number.isFinite(server.r)) {
+    delta = Number.isFinite(server.delta) ? server.delta : 0;
+    mirrorRating(r, server, now);
+  } else {
+    rollSeason(r, now);
+    delta = ratingChange(r.r, r.games, outcome, oppRating);
+    r.r = Math.max(0, r.r + delta);
+    r.peak = Math.max(r.peak, r.r);
+    r.games++;
+    r.seasonGames++;
+    if (outcome === 1) r.seasonWins++;
+    r.seasonPeak = Math.max(r.seasonPeak, r.r);
+  }
   const comp = acct.comp || (acct.comp = { streak: {}, seasons: {} });
   comp.streak[format] = outcome === 1 ? (comp.streak[format] || 0) + 1 : 0;
   acct.counters.compStreak = Math.max(acct.counters.compStreak || 0, comp.streak[format]);
   acct.counters.peakRank = Math.max(acct.counters.peakRank || 0, rankIndex(r.r));
-  const S = comp.seasons[seasonKey(now)] || (comp.seasons[seasonKey(now)] = { matches: 0, rating: {} });
+  const S = seasonRecord(acct, r.season || seasonKey(now));
   S.matches++;
   S.rating[format] = r.r;
+  S.peak[format] = Math.max(S.peak[format] || 0, r.seasonPeak);
+  S.games[format] = (S.games[format] || 0) + 1;
+  if (outcome === 1) S.wins[format] = (S.wins[format] || 0) + 1;
   checkAwards(acct, now);
   return delta;
+}
+// The account's record of one Competitive season (Section 02): matches in all formats, and
+// each format's latest rating, seasonal peak, games and wins.
+export function seasonRecord(acct, key) {
+  const comp = acct.comp || (acct.comp = { streak: {}, seasons: {} });
+  const S = comp.seasons[key] || (comp.seasons[key] = { matches: 0, rating: {} });
+  S.peak = S.peak || {}; S.games = S.games || {}; S.wins = S.wins || {};
+  return S;
+}
+// Take the server's record for a format: rating, career and seasonal peaks, games and wins.
+function mirrorRating(r, sv, now) {
+  r.r = Math.max(0, Math.round(sv.r));
+  r.peak = Math.max(r.r, Math.round(sv.peak ?? r.r));
+  r.games = Math.max(0, sv.games | 0);
+  r.season = typeof sv.season === 'string' ? sv.season : seasonKey(now);
+  r.seasonPeak = Math.max(r.r, Math.round(sv.seasonPeak ?? r.r));
+  r.seasonGames = Math.max(0, sv.seasonGames | 0);
+  r.seasonWins = Math.max(0, sv.seasonWins | 0);
+}
+// A connected game server's records (sent as players connect) replace this device's ratings
+// for every format the server has rated: its results are the authoritative ones.
+export function syncRatings(acct, formats, now = Date.now()) {
+  let changed = false;
+  for (const f of C.FORMAT_IDS) {
+    const sv = formats && formats[f];
+    if (!sv || !Number.isFinite(sv.r) || !(sv.games > 0)) continue;
+    const r = acct.rating[f];
+    const before = JSON.stringify(r);
+    mirrorRating(r, sv, now);
+    const S = seasonRecord(acct, r.season);
+    S.rating[f] = r.r;
+    S.peak[f] = Math.max(S.peak[f] || 0, r.seasonPeak);
+    S.games[f] = Math.max(S.games[f] || 0, r.seasonGames);
+    S.wins[f] = Math.max(S.wins[f] || 0, r.seasonWins);
+    acct.counters.peakRank = Math.max(acct.counters.peakRank || 0, rankIndex(r.peak));
+    if (JSON.stringify(r) !== before) changed = true;
+  }
+  return changed;
+}
+// Season rewards (6.3): the highest rank reached in a season decides the placeholder
+// cosmetic it earns; a season counts with at least SEASON_MIN_MATCHES ranked matches.
+export const SEASON_REWARDS = [['Bronze', '🥉 Season emblem'], ['Silver', '🖼 Silver banner trim'], ['Gold', '🃏 Gilded card back'], ['Platinum', '✨ Animated title'], ['Diamond', '💎 Diamond frame'], ['Master', '🔮 Seasonal portrait']];
+export function seasonRankReward(peakRating) {
+  const i = Math.min(rankIndex(peakRating), SEASON_REWARDS.length - 1);
+  return SEASON_REWARDS[i];
 }
 export const RANKS = ['Bronze', 'Silver', 'Gold', 'Platinum', 'Diamond', 'Master', 'Grandmaster', 'Champion'];
 export function rankOf(rating) {

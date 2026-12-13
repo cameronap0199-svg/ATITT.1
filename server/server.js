@@ -36,6 +36,8 @@ import { campaignOf, campaignTargets, contribution } from '../shared/questSeason
 import { installParties } from './party.js';
 import { installVoice } from './voice.js';
 import { installSpectating, SPECTATORS } from './spectate.js';
+import { installLadder, REGIONS } from './ladder.js';
+import { makeDataStore } from './data.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CFG = {
@@ -62,6 +64,11 @@ export const CFG = {
   iceServers: (() => { try { const v = JSON.parse(process.env.ICE_SERVERS || '[]'); return Array.isArray(v) ? v.slice(0, 8) : []; } catch { return []; } })(),
   // A short message shown to players as they connect (Settings → General → Notifications → Announcements).
   announcement: String(process.env.ANNOUNCEMENT || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 280),
+  // Competitive standings: rated matches a player needs in a season before taking a position.
+  ladderPlacement: Math.max(1, +(process.env.LADDER_PLACEMENT ?? 5)),
+  // Where the standings and friend-code owners are saved: DATA_DIR, or server/data when the
+  // server is started directly; DATA_DIR=off keeps them in memory only.
+  dataDir: process.env.DATA_DIR === undefined ? null : /^(off|none|memory)$/i.test(process.env.DATA_DIR) ? '' : process.env.DATA_DIR,
 };
 const log = (...a) => { if (!CFG.quiet) console.log(...a); };
 
@@ -189,12 +196,16 @@ function hello(ws, m) {
   c.accountId = accountId;
   c.profile = cleanProfile(m);
   c.privacy = cleanPrivacy(m.privacy);
+  c.region = REGIONS.includes(m.region) ? m.region : null;
   c.last = Date.now();
   // A friend code belongs to the first account that used it while this server runs, so a
   // code someone shared cannot be claimed by another player to read their messages.
   const code = typeof m.code === 'string' && CODE_RE.test(m.code) ? m.code : null;
   const owner = code ? codeOwner.get(code) : null;
-  if (code && (!owner || owner === (accountId || c.id))) { codeOwner.set(code, accountId || c.id); c.code = code; byCode.set(code, c.id); } else c.code = null;
+  if (code && (!owner || owner === (accountId || c.id))) {
+    if (!owner && accountId) DATA.later('codes', savedCodes);
+    codeOwner.set(code, accountId || c.id); c.code = code; byCode.set(code, c.id);
+  } else c.code = null;
   send(c, { t: 'welcome', id: c.id, token: c.token, game: C.GAME_TITLE, rules: C.RULES_VERSION, online: onlineCount(), social: !!c.code, announcement: CFG.announcement || undefined });
   if (code && !c.code) error(c, 'hello', 'Your friend code is already in use on this server, so friend features are off for this connection.');
   if (c.code) {
@@ -203,6 +214,7 @@ function hello(ws, m) {
     announce(c);
   }
   PARTY.hello(c);
+  LADDER.sync(c);
   log(`[server] ${c.profile.name} connected (${onlineCount()} online)`);
 }
 
@@ -304,8 +316,10 @@ const HANDLERS = {
     if (!allow(c.profileRate || (c.profileRate = { t: 0, n: 0 }), 10, 10000)) return;
     c.profile = cleanProfile(m);
     c.privacy = cleanPrivacy(m.privacy);
+    c.region = REGIONS.includes(m.region) ? m.region : null;
     PARTY.changed(c);
     SPECT.privacyChanged(c);
+    LADDER.touch(c);
   },
 
   presence(c, m) {
@@ -326,6 +340,7 @@ const HANDLERS = {
     c.blocked = new Set(blocked);
     c.favs = new Set(favs);
     VOICE.touch(c);
+    LADDER.touch(c);
     send(c, { t: 'presence.list', players: codes.map((code) => { const o = clientByCode(code); return o && mutual(c, o) ? presenceOf(o) : { code, online: false, status: 'offline', activity: null }; }) });
     announce(c);
   },
@@ -418,7 +433,7 @@ const HANDLERS = {
     leaveQueue(c);
     if (c.found) return error(c, m.t, 'A match was just found for you: answer it first.');
     const ratings = {};
-    for (const f of formats) { const r = m.ratings && +m.ratings[f]; ratings[f] = Number.isFinite(r) ? Math.max(0, Math.min(4000, r)) : 1000; }
+    for (const f of formats) { const r = m.ratings && +m.ratings[f]; ratings[f] = queueRating(c, m.mode, f, Number.isFinite(r) ? Math.max(0, Math.min(4000, r)) : 1000); }
     c.entry = { cid: c.id, mode: m.mode, formats, deck: deck.list, deckName: str(m.deckName, 40) || 'Deck', aiFill: m.aiFill !== false, newcomer: m.mode === 'quick' && m.newcomer === true, ratings, since: Date.now() };
     queue.push(c.entry);
     send(c, { t: 'queued', mode: m.mode, formats, humansAhead: queue.filter((e) => e !== c.entry && e.mode === m.mode).length });
@@ -1021,7 +1036,7 @@ function startLobby(L) {
 const matches = new Map();
 const TIMER_SCALE = { standard: 1, relaxed: 2, off: 0 };
 function humanSeat(c, deck, deckName, rating) {
-  return { kind: 'human', cid: c.id, acct: c.accountId || null, name: c.profile.name, avatar: c.profile.avatar, title: c.profile.title, banner: c.profile.banner, frame: c.profile.frame, card: c.profile.card || null, privacy: { ...c.privacy }, code: c.code, deck, deckName, rating };
+  return { kind: 'human', cid: c.id, acct: c.accountId || null, name: c.profile.name, avatar: c.profile.avatar, title: c.profile.title, banner: c.profile.banner, frame: c.profile.frame, card: c.profile.card ? { ...c.profile.card, rating: LADDER.cardRatings(c) } : null, privacy: { ...c.privacy }, code: c.code, deck, deckName, rating };
 }
 function aiSeat(rand, used, skill, persona, preset = null, restrict = null) {
   const p = preset || aiSlot(rand, used, skill, persona);
@@ -1104,11 +1119,8 @@ function summaryFor(M, seat) {
     opponents: M.seats.filter((_, j) => j !== seat).map((o) => ({ name: o.name, ai: o.kind === 'ai' })),
   };
   const sum = summarizeMatch(M.G, seat, meta);
-  if (M.mode === 'competitive' && M.eligible && !sum.noContest) {
-    const outcome = sum.draw ? 0.5 : M.format === 'ffa4' ? ({ 1: 1, 2: 0.66, 3: 0.33 }[sum.placement] ?? 0) : sum.won ? 1 : 0;
-    const opp = M.seats.filter((_, j) => j !== seat && !M.G.allied(j, seat));
-    sum.rated = { format: M.format, outcome, opp: Math.round(opp.reduce((a, o) => a + (o.rating ?? 1000), 0) / Math.max(1, opp.length)) };
-  }
+  // Competitive results are rated here, once per seat, and reported back (6.3).
+  if (M.mode === 'competitive' && M.eligible && !sum.noContest) sum.rated = LADDER.rateSeat(M, seat, sum);
   return sum;
 }
 // Player Card details another seat may see (GDD 4.9 privacy): everything for yourself,
@@ -1285,6 +1297,25 @@ const VOICE = installVoice(X);
 X.voiceIn = (c, ch) => VOICE.has(c, ch);
 X.partyPaused = (c) => VOICE.paused(c);
 const SPECT = installSpectating(X);
+// Competitive standings (ladder.js) and what is kept across restarts (data.js).
+const DATA = makeDataStore(() => CFG.dataDir, log);
+X.data = DATA;
+X.clientOf = clientOf;
+const LADDER = installLadder(X);
+// A queue entry's rating: the server's own for Competitive; Quick Play's hidden matchmaking
+// rating is the player's.
+function queueRating(c, mode, format, claimed) { return mode === 'competitive' ? LADDER.ratingFor(c, format) : claimed; }
+X.queueRating = queueRating;
+const savedCodes = () => ({ v: 1, owners: [...codeOwner].filter(([, v]) => !v.startsWith('p-')) });
+let loaded = false;
+function loadData() {
+  if (loaded || !DATA.enabled()) return;
+  loaded = true;
+  const codes = DATA.read('codes');
+  if (codes && Array.isArray(codes.owners)) for (const [k, v] of codes.owners) if (CODE_RE.test(k) && typeof v === 'string' && !codeOwner.has(k)) codeOwner.set(k, v);
+  const n = LADDER.load(DATA.read('ladder'));
+  log(`[server] data in ${CFG.dataDir}: ${n} Competitive record${n === 1 ? '' : 's'}, ${codeOwner.size} friend code${codeOwner.size === 1 ? '' : 's'}`);
+}
 
 // ---------------------------------------------------------------------------
 function sweep() {
@@ -1304,6 +1335,7 @@ function sweep() {
 }
 
 export function startServer({ port = CFG.port, host = CFG.host } = {}) {
+  loadData();
   const server = http.createServer(serveStatic);
   const wss = new WebSocketServer({ server, maxPayload: 256 * 1024 });
   wss.on('connection', (ws) => {
@@ -1337,6 +1369,7 @@ export function startServer({ port = CFG.port, host = CFG.host } = {}) {
       const close = () => new Promise((r) => {
         clearInterval(beat); clearInterval(mm); clearInterval(sw);
         for (const M of [...matches.values()]) closeMatch(M, 'The server is shutting down.');
+        DATA.flush();
         for (const c of clients.values()) if (c.found) { clearTimeout(c.found.timer); c.found.done = true; }
         for (const ws of wss.clients) ws.terminate();
         wss.close();
@@ -1347,4 +1380,9 @@ export function startServer({ port = CFG.port, host = CFG.host } = {}) {
   });
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) startServer();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (CFG.dataDir === null) CFG.dataDir = path.join(ROOT, 'server', 'data');
+  // Save what must survive before stopping (Ctrl+C or a service manager).
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { DATA.flush(); process.exit(0); });
+  startServer();
+}

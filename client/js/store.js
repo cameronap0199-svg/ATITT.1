@@ -38,7 +38,7 @@ export const DEFAULT_SETTINGS = {
   // Voice chat (GDD 4.7). Devices stay on this device; players maps friend codes to { mute, vol }.
   voice: { enabled: false, channel: 'party', mode: 'ptt', sensitivity: 0.5, micGain: 1, volParty: 1, volMatch: 1, volTeam: 1, input: '', output: '', noiseSuppression: true, echoCancellation: true, autoGain: true, duckRadio: true, muteOnBlur: false, players: {} },
   controls: { edgePan: false, invertZoom: false, panSpeed: 1, zoomSpeed: 1, interaction: 'both', utilityKeys: 'toggle', keys: {} },
-  social: { aiFill: null, humanOnly: false, listeningStatus: true, friendRequests: 'everyone', invites: 'friends', dms: 'friends', spectators: 'friends', profanityFilter: true, profileVisibility: 'public', statsVisibility: 'public', server: '', autoConnect: false, activityVisible: true, matchChat: 'all', pings: true, emotes: 'all', beginnerMatch: 'auto', partyPrivacy: 'friends' },
+  social: { aiFill: null, humanOnly: false, listeningStatus: true, friendRequests: 'everyone', invites: 'friends', dms: 'friends', spectators: 'friends', region: 'auto', profanityFilter: true, profileVisibility: 'public', statsVisibility: 'public', server: '', autoConnect: false, activityVisible: true, matchChat: 'all', pings: true, emotes: 'all', beginnerMatch: 'auto', partyPrivacy: 'friends' },
 };
 // Older saved settings: rename or reshape options that changed.
 function migrateSettings(S) {
@@ -101,6 +101,8 @@ function migrate(a) {
   a.radio.bookmarks = a.radio.bookmarks || {};
   a.radio.queue = a.radio.queue || [];
   a.deletedDecks = (a.deletedDecks || []).filter((d) => Date.now() - d.deleted < 7 * 864e5);
+  // Ratings move into the current season (a soft adjustment when a season has ended).
+  for (const f of Object.keys(a.rating || {})) if (a.rating[f]) PG.rollSeason(a.rating[f]);
   a.friendCode = a.friendCode || ('KW-' + (hashString(a.id) % 1e6).toString().padStart(6, '0'));
   for (const d of a.decks) { d.favorite = !!d.favorite; d.stats = d.stats || { matches: 0, wins: 0 }; d.versions = d.versions || []; }
 }

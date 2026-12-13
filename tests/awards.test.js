@@ -404,12 +404,42 @@ test('competitive streaks, peak rank and finished seasons', () => {
   assert.equal(PG.seasonRecords(a, Date.UTC(2026, 4, 1)).compSeasons, 1, 'ten ranked matches and the season ended');
   PG.checkAwards(a, Date.UTC(2026, 4, 1));
   assert.equal(award(a, 'CP07').tier, 1);
-  a.rating['1v1'].r = 1720; // Diamond
+  a.rating['1v1'].r = 1720; // Diamond, already in the new season (no soft adjustment)
+  a.rating['1v1'].season = PG.seasonKey(Date.UTC(2026, 4, 1));
   PG.applyRating(a, '1v1', 1, 1720, Date.UTC(2026, 4, 1));
   assert.equal(PG.rankOf(a.rating['1v1'].r).rank, 'Diamond');
   assert.equal(a.counters.peakRank, PG.ADVANCED_RANK);
   assert.equal(award(a, 'CP05').tier, 4, 'Silver, Gold, Platinum and Diamond');
   assert.equal(award(a, 'CP06').tier, 0);
+});
+
+test('seasons soften ratings toward the start; server results are mirrored, not recomputed', () => {
+  const a = PG.newAccount({ name: 'T', now: Date.UTC(2026, 0, 5) });
+  const jan = Date.UTC(2026, 0, 10), apr = Date.UTC(2026, 3, 2);
+  const R = a.rating['1v1'];
+  for (let i = 0; i < 4; i++) PG.applyRating(a, '1v1', 1, R.r, jan); // even odds: +24 each
+  assert.equal(R.r, 1000 + 4 * 24);
+  assert.deepEqual([R.season, R.seasonGames, R.seasonWins, R.seasonPeak], ['2026-S1', 4, 4, 1096]);
+  // The next season starts halfway back toward 1000; the career peak stays.
+  PG.applyRating(a, '1v1', 0, 1048, apr);
+  assert.equal(R.season, '2026-S2');
+  assert.equal(R.r, 1048 - 24);
+  assert.equal(R.peak, 1096);
+  assert.deepEqual([R.seasonGames, R.seasonWins, R.seasonPeak], [1, 0, 1048]);
+  const S1 = a.comp.seasons['2026-S1'];
+  assert.deepEqual([S1.rating['1v1'], S1.peak['1v1'], S1.games['1v1'], S1.wins['1v1']], [1096, 1096, 4, 4]);
+  // A game server's result is taken as it is (its delta, rating and counts).
+  const d = PG.applyRating(a, '2v2', 1, 1000, apr, { delta: 17, r: 1317, peak: 1320, games: 30, season: '2026-S2', seasonPeak: 1320, seasonGames: 8, seasonWins: 6 });
+  assert.equal(d, 17);
+  assert.deepEqual([a.rating['2v2'].r, a.rating['2v2'].peak, a.rating['2v2'].games, a.rating['2v2'].seasonGames], [1317, 1320, 30, 8]);
+  assert.equal(a.comp.streak['2v2'], 1);
+  // Connecting to a server mirrors the formats it has rated and leaves the others.
+  const before = { ...a.rating.ffa4 };
+  assert.equal(PG.syncRatings(a, { '1v1': { r: 1210, peak: 1250, games: 40, season: '2026-S2', seasonPeak: 1250, seasonGames: 12, seasonWins: 7 }, ffa4: { r: 1500, games: 0 } }, apr), true);
+  assert.deepEqual([R.r, R.peak, R.games, R.seasonGames], [1210, 1250, 40, 12]);
+  assert.deepEqual(a.rating.ffa4, before, 'a format the server has not rated keeps this device’s values');
+  assert.equal(PG.syncRatings(a, { '1v1': { r: 1210, peak: 1250, games: 40, season: '2026-S2', seasonPeak: 1250, seasonGames: 12, seasonWins: 7 } }, apr), false, 'nothing new');
+  assert.equal(PG.seasonRankReward(1096)[0], 'Silver');
 });
 
 test('deck compositions: wins with meaningfully different decks (GP41 / GP42)', () => {

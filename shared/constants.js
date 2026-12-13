@@ -37,6 +37,9 @@ export const FORMATS = {
   ffa4: { id: 'ffa4', name: 'Free-for-All', long: 'Four-player Free-for-All', players: 4, sides: ['S', 'W', 'N', 'E'], teams: [0, 1, 2, 3] },
 };
 export const FORMAT_IDS = Object.keys(FORMATS);
+// Leaderboard regions (GDD 6.3): broad areas a player chooses for the regional standings.
+export const LADDER_REGIONS = { americas: 'Americas', europe: 'Europe', africa: 'Africa and the Middle East', asia: 'Asia', oceania: 'Oceania' };
+export const LADDER_REGION_IDS = Object.keys(LADDER_REGIONS);
 
 // ---------------------------------------------------------------------------
 // Turn structure (GDD 18.6) — eight rule phases. Movement and Combat are

@@ -11,6 +11,7 @@ import { renderDock } from './radio/dock.js';
 import * as social from './social.js';
 import * as party from './party.js';
 import * as voice from './voice.js';
+import * as ladder from './ladder.js';
 import * as net from './net.js';
 
 import title from './screens/title.js';
@@ -75,6 +76,7 @@ async function boot() {
   social.init();
   party.init();
   voice.init();
+  ladder.init();
   social.onSocial(() => renderTopbar());
   party.onParty(() => renderTopbar());
   router.onRoute(() => {

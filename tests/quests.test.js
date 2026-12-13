@@ -134,8 +134,8 @@ test('every Quest Deck and foe deck is legal and carries its theme', () => {
 test('ordinary matches progress ordinary objectives; practice, custom and no-contest never do', () => {
   const a = acct();
   const q = a.quests.daily.find((x) => !Q.isSpecial(x.family) && !Q.templateById(x.tpl).activity) || a.quests.weekly.find((x) => !Q.isSpecial(x.family) && !Q.templateById(x.tpl).activity);
-  for (const mode of ['practice', 'custom']) P.questMatch(a, summary({ mode, eligible: false, used: { 'KF-001': { used: 1, contrib: 1 } } }));
-  P.questMatch(a, summary({ noContest: true }));
+  for (const mode of ['practice', 'custom']) P.questMatch(a, summary({ mode, eligible: false, used: { 'KF-001': { used: 1, contrib: 1 } } }), [], T0 + H);
+  P.questMatch(a, summary({ noContest: true }), [], T0 + H);
   assert.equal(q.progress, 0, 'nothing counted');
   play(a, q);
   assert.ok(q.done, `${q.text} completes in ordinary play`);
@@ -163,19 +163,19 @@ test('quest battles count only for their own quest, experiments only for experim
   const own = S.daily[0];
   const other = S.weekly.find((q) => Q.templateById(q.tpl).match) || S.weekly[0];
   const before = other.progress;
-  P.questMatch(a, summary({ mode: 'quest', quest: own.uid, eligible: false }));
+  P.questMatch(a, summary({ mode: 'quest', quest: own.uid, eligible: false }), [], T0 + H);
   assert.equal(other.progress, before, 'a quest battle for another quest does not count');
   const tExp = Q.templateById('experiment');
   const exp = Q.makeInstance(tExp, { n: 2, experiment: Q.experimentOf(Q.weekKey(T0)).id }, { kind: 'daily', key: 'x', slot: 9, end: T0 + 864e5 });
   S.daily.push(exp);
-  P.questMatch(a, summary({ mode: 'experimental', experiment: exp.req.experiment, eligible: false }));
+  P.questMatch(a, summary({ mode: 'experimental', experiment: exp.req.experiment, eligible: false }), [], T0 + H);
   assert.equal(exp.progress, 1);
-  P.questMatch(a, summary({ mode: 'experimental', experiment: 'nope', eligible: false }));
-  P.questMatch(a, summary());
+  P.questMatch(a, summary({ mode: 'experimental', experiment: 'nope', eligible: false }), [], T0 + H);
+  P.questMatch(a, summary(), [], T0 + H);
   assert.equal(exp.progress, 1, 'other experiments and ordinary play do not count');
   const plays = Q.makeInstance(Q.templateById('play'), { n: 5 }, { kind: 'daily', key: 'x', slot: 8, end: T0 + 864e5 });
   S.daily.push(plays);
-  P.questMatch(a, summary({ mode: 'experimental', experiment: exp.req.experiment, eligible: false }));
+  P.questMatch(a, summary({ mode: 'experimental', experiment: exp.req.experiment, eligible: false }), [], T0 + H);
   assert.equal(plays.progress, 0, 'experiment matches only count for experiment objectives');
 });
 
@@ -186,11 +186,11 @@ test('meaningful use counts different theme Identities that were summoned and co
   assert.equal(q.deck, 'loan:faction:Ghoul', 'a Quest Deck when the account lacks the cards');
   a.quests.daily.push(q);
   const g = ids((c) => c.faction === 'Ghoul');
-  P.questMatch(a, summary({ used: { [g[0]]: { used: 1, contrib: 0 }, [g[1]]: { used: 0, contrib: 3 }, [g[2]]: { used: 2, contrib: 1 } } }));
+  P.questMatch(a, summary({ used: { [g[0]]: { used: 1, contrib: 0 }, [g[1]]: { used: 0, contrib: 3 }, [g[2]]: { used: 2, contrib: 1 } } }), [], T0 + H);
   assert.equal(q.progress, 1, 'only the one summoned and contributing');
-  P.questMatch(a, summary({ used: { [g[2]]: { used: 1, contrib: 1 } } }));
+  P.questMatch(a, summary({ used: { [g[2]]: { used: 1, contrib: 1 } } }), [], T0 + H);
   assert.equal(q.progress, 1, 'the same Identity counts once');
-  P.questMatch(a, summary({ used: { [g[3]]: { used: 1, contrib: 1 }, [g[4]]: { used: 1, contrib: 4 } } }));
+  P.questMatch(a, summary({ used: { [g[3]]: { used: 1, contrib: 1 }, [g[4]]: { used: 1, contrib: 4 } } }), [], T0 + H);
   assert.ok(q.done);
   const own = Q.makeInstance(Tp, { n: 3, faction: 'Ghoul' }, { kind: 'daily', key: 'x', slot: 6, end: T0 + 864e5, owned: (id) => (g.slice(0, 3).includes(id) ? 1 : 0) });
   assert.equal(own.deck, null, 'no Quest Deck when the account owns enough');

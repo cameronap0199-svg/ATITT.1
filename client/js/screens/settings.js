@@ -6,6 +6,7 @@
 import { el, toast, confirmBox, promptBox, download, alertBox, modal, copyText, fmt, timeAgo, fmtDate, fmtDateTime } from '../ui.js';
 import * as store from '../store.js';
 import * as net from '../net.js';
+import { regionOptions } from '../region.js';
 import * as S from '../social.js';
 import * as router from '../router.js';
 import { renderTopbar, applyGuide } from '../shell.js';
@@ -179,7 +180,8 @@ const GROUPS = [
     { k: 'listeningStatus', label: 'Share what you are listening to', desc: 'Your activity shows the Radio track or episode.', type: 'toggle' },
     { head: 'Privacy', desc: 'Enforced by the game server: other players receive only what you allow.' },
     { k: 'profileVisibility', label: 'Player Card details', desc: 'Level, featured Identity, faction and showcased Awards. Your name and portrait are always visible to people you play with.', type: 'select', opts: SEE, after: () => net.refreshProfile && net.refreshProfile() },
-    { k: 'statsVisibility', label: 'Ratings', desc: 'Your competitive ratings on your Player Card.', type: 'select', opts: SEE, after: () => net.refreshProfile && net.refreshProfile() },
+    { k: 'statsVisibility', label: 'Ratings', desc: 'Your competitive ratings on your Player Card and the leaderboards. Public ratings appear on the Global and regional standings; friends-only ratings on your friends’ standings; private ratings only on your own screen.', type: 'select', opts: SEE, after: () => net.refreshProfile && net.refreshProfile() },
+    { k: 'region', label: 'Leaderboard region', desc: 'The regional standings you appear on. Automatic follows your device’s time zone; only the broad region is shared.', type: 'select', opts: regionOptions, after: () => net.refreshProfile && net.refreshProfile() },
     { k: 'spectators', label: 'Who can watch your matches', desc: 'Friends watch from the Friends list, a few seconds behind, with every hand hidden. A Custom Game’s host can also open it to anyone with the code. Nobody keeps every match you play unwatched. Live Competitive matches are never shown.', type: 'select', opts: WHO, after: () => net.refreshProfile && net.refreshProfile() },
     { head: 'Communication' },
     { k: 'dms', label: 'Direct messages', type: 'select', opts: WHO },

@@ -85,6 +85,9 @@ export default {
       if (R.ratingDelta != null) {
         const rk = PG.rankOf(R.rating);
         prog.append(el('div.row', { style: { marginTop: '8px' } }, el('b', 'Rating '), el('span' + (R.ratingDelta >= 0 ? '.good' : '.bad'), `${R.ratingDelta >= 0 ? '+' : ''}${R.ratingDelta}`), el('span.muted', ` → ${fmt(R.rating)}`), el('span.pill.gold', `${rk.rank} ${rk.div}`.trim())));
+        // The server's standings (6.3): a position once placed, otherwise placement progress.
+        const LD = R.ladder;
+        if (LD) prog.append(el('div.small.muted', LD.pos ? `📊 #${fmt(LD.pos)} on the Global leaderboard this season` : LD.seasonGames < LD.placement ? `📊 Placement: ${LD.seasonGames} of ${LD.placement} ranked matches this season` : '📊 Your ratings are not shown on public standings (Settings → Account & Social → Ratings).'));
       }
     }
     if (R.lines && R.lines.length) prog.append(el('div.res-lines', R.lines.map((l) => el('div', l))));

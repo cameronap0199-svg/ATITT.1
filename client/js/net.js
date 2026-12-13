@@ -2,6 +2,7 @@
 // never needs it; with it, Quick Play and Competitive search for humans first, Custom
 // Games can be shared by code, and matches are simulated on the server (GDD 18.1).
 import * as store from './store.js';
+import { myRegion } from './region.js';
 
 let ws = null;
 let url = '';
@@ -24,7 +25,7 @@ export function profile() {
   const so = store.settings().social;
   // Privacy (GDD 4.9) travels with the profile; the server enforces it for other players.
   const privacy = { card: so.profileVisibility, stats: so.statsVisibility, invites: so.invites, dms: so.dms, requests: so.friendRequests, watch: so.spectators };
-  return { name: A.name, accountId: A.id, code: A.friendCode, avatar: A.equipped.portrait, title: A.equipped.title, banner: A.equipped.banner, frame: A.equipped.frame, card: store.publicCard(), privacy };
+  return { name: A.name, accountId: A.id, code: A.friendCode, avatar: A.equipped.portrait, title: A.equipped.title, banner: A.equipped.banner, frame: A.equipped.frame, card: store.publicCard(), privacy, region: myRegion(so.region) };
 }
 // Send a changed profile or privacy choice while connected (only when something changed).
 let lastProfile = '';

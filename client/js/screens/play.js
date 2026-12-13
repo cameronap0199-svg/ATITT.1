@@ -9,7 +9,7 @@ import * as PG from '../../../shared/progression.js';
 import { PRACTICE_DECKS, buildDeck, deckToList } from '../../../shared/decks.js';
 import { PRACTICE_DIFFICULTY, makeProfile } from '../../../shared/opponents.js';
 import { PERSONALITY_NAMES } from '../../../shared/ai.js';
-import { makeRng, hashString, randomSeed } from '../../../shared/rng.js';
+import { makeRng, randomSeed } from '../../../shared/rng.js';
 import { deckSelector, readiness, explain } from '../deckPicker.js';
 import { startQueue, cancelQueue, queueState, onQueue, buildAiSetup } from '../matchmaking.js';
 import { startTutorial, resumeTutorial } from '../battle/tutorial.js';
@@ -24,6 +24,10 @@ import * as net from '../net.js';
 import * as party from '../party.js';
 import * as SPEC from '../spectate.js';
 import * as social from '../social.js';
+import * as LB from '../ladder.js';
+import * as router from '../router.js';
+import { portraitIcon, frameColor, titleName } from '../art.js';
+import { myRegion, regionName } from '../region.js';
 import { sfx } from '../sfx.js';
 import * as Q from '../../../shared/quests.js';
 import { questBattleView, experimentView, experimentTeaser, questTracker } from '../questUi.js';
@@ -194,7 +198,7 @@ function competitive(ctx) {
   const deck = store.getDeck(state.deckId);
   const r = deck ? readiness(deck) : null;
   const q = queueState();
-  const rankIcon = { Bronze: '🥉', Silver: '🥈', Gold: '🥇', Platinum: '💠', Diamond: '💎', Master: '🔮', Grandmaster: '👑', Champion: '🏆' };
+  const rankIcon = LB.RANK_ICON;
   const left = el('div.col', { style: { gap: '14px' } },
     familiar ? partyBar(ctx, 'competitive') : null,
     el('div.panel', el('div.panel-title', 'Ranked format'), formatPicker(state, { multi: false, onChange: refresh })),
@@ -202,8 +206,8 @@ function competitive(ctx) {
     el('div.panel.row',
       el('div.rank-badge', emoji(rankIcon[rk.rank]), el('b', `${rk.rank} ${rk.div}`), el('span.small.muted', `${R.games} ranked games`)),
       el('div.col', { style: { flex: 1, gap: '4px' } },
-        el('div', `Rating ${fmt(R.r)} · Peak ${fmt(R.peak)}`),
-        el('div.small.muted', `Season ${PG.seasonKey()} · each format has its own rating, rank and leaderboard. Ratings reflect outcomes (and placement in Free-for-All) only.`),
+        el('div', `Rating ${fmt(R.r)} · Season peak ${fmt(R.seasonPeak ?? R.r)} · Career peak ${fmt(R.peak)}`),
+        el('div.small.muted', `${LB.seasonName(PG.seasonKey())} · each format has its own rating, rank and leaderboard. Ratings reflect outcomes (and placement in Free-for-All) only.`),
         !familiar ? el('div.small.warn', 'Competitive unlocks after the guided introduction or three Quick Play matches — familiarity, never a purchase.') : null),
       q ? el('div.search-box', el('div.loading', el('div.ring')), el('b', q.label), el('button.btn.small.ghost', { onclick: () => { cancelQueue(); refresh(); } }, 'Cancel Search'))
         : el('button.btn.gold.big', { disabled: !familiar || !r || !r.ok, 'data-tip': !familiar ? 'Complete the introduction or three Quick Play matches' : r && !r.ok ? explain(r) : null, onclick: async () => {
@@ -211,22 +215,102 @@ function competitive(ctx) {
           startQueue({ mode: 'competitive', formats: [state.format], deckId: deck.id, net: net.connected() ? net : null, humanOnly: store.settings().social.humanOnly });
           refresh();
         } }, '🏆 Find Ranked Match')));
-  return el('div.two-col', left, el('div.col', { style: { gap: '14px' } }, leaderboard(A, state.format), seasonRewards()));
+  return el('div.two-col', left, el('div.col', { style: { gap: '14px' } }, ladderPanel(ctx), rankHistory(ctx), seasonRewards(A, state.format)));
 }
-function leaderboard(A, format) {
-  // Offline placeholder standings generated around the player (clearly labelled).
-  const rand = makeRng(hashString(PG.seasonKey() + format));
-  const rows = [];
-  const used = new Set();
-  for (let i = 0; i < 9; i++) { const p = makeProfile(rand, used); rows.push({ name: p.name, icon: p.portrait, r: Math.round(1450 - i * 55 - rand() * 30) }); }
-  rows.push({ name: A.name, icon: '⭐', r: A.rating[format].r, me: true });
-  rows.sort((a, b) => b.r - a.r);
-  return el('div.panel', el('div.panel-title', '📊 Leaderboard', el('span.grow'), el('span.tiny.muted', 'offline sample standings')),
-    rows.map((x, i) => el('div.lb-row' + (x.me ? '.me' : ''), el('b', `#${i + 1}`), el('span', emoji(x.icon), ' ', x.name), el('span.small.muted', `${PG.rankOf(x.r).rank} ${PG.rankOf(x.r).div}`), el('b', fmt(x.r)))));
+// Leaderboards (6.3): the game server's standings for the selected format, in Global,
+// regional and Friends scopes, this season or an earlier one. Selecting a player opens the
+// Player Card they allow; computer-controlled participants never hold positions.
+function ladderPanel(ctx) {
+  const { state, refresh, go } = ctx;
+  const f = state.format;
+  const lb = state.lb || (state.lb = { scope: 'global', season: null, offset: 0, data: null, key: '', at: 0, busy: false, err: null });
+  const key = `${f}|${lb.scope}|${lb.season || ''}|${lb.offset}`;
+  const head = el('div.panel-title', '📊 Leaderboards', el('span.grow'),
+    net.connected() ? el('button.icon-btn', { 'aria-label': 'Refresh the standings', 'data-tip': 'Refresh', onclick: () => { lb.at = 0; refresh(); } }, '↻') : null);
+  if (!net.connected()) {
+    return el('div.panel', { 'data-ladder': 'offline' }, head,
+      el('p.small.muted', 'Leaderboards come from a game server: Global, regional and Friends standings for each format, by season. Ratings from offline matches against computer opponents stay on this device.'),
+      el('button.btn.small', { onclick: () => go('settings', { group: 'social' }) }, 'Server settings'));
+  }
+  if ((lb.key !== key || Date.now() - lb.at > 30000) && !lb.busy) {
+    lb.busy = true;
+    const want = { format: f, scope: lb.scope, season: lb.season, offset: lb.offset };
+    const done = (data, err) => {
+      lb.busy = false; lb.key = `${want.format}|${want.scope}|${want.season || ''}|${want.offset}`; lb.at = Date.now(); lb.data = data; lb.err = err;
+      if (router.current() === ctx.entry) refresh();
+    };
+    LB.standings(want).then((r) => done(r, null), (e) => done(null, e.message));
+  }
+  const D = lb.key === key ? lb.data : null;
+  const scopes = el('div.chipset', LB.SCOPES.map(([k, l]) => el('button.chip' + (lb.scope === k ? '.on' : ''), { 'data-scope': k, 'aria-pressed': String(lb.scope === k), onclick: () => { lb.scope = k; lb.offset = 0; refresh(); } }, l)));
+  const seasons = D && D.seasons && D.seasons.length > 1 ? el('select.field', { 'aria-label': 'Season', style: { minHeight: '28px', padding: '2px 6px' }, onchange: (e) => { lb.season = e.target.value === D.current ? null : e.target.value; lb.offset = 0; refresh(); } },
+    D.seasons.map((k) => el('option', { value: k, selected: k === D.season }, k === D.current ? `${LB.seasonName(k)} (now)` : LB.seasonName(k)))) : null;
+  const row = (x, me = false) => el('div.lb-row' + (x.me ? '.me' : ''), {
+    role: x.code ? 'button' : null, tabindex: x.code ? 0 : null, 'data-lb': x.code || '', 'aria-label': x.code ? `${x.name}: open Player Card` : null, style: { cursor: x.code ? 'pointer' : 'default' },
+    onclick: () => { if (x.code) LB.openCard(x.code); }, onkeydown: (e) => { if (x.code && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); LB.openCard(x.code); } },
+  },
+    el('b', x.pos ? `#${fmt(x.pos)}` : me ? '—' : ''),
+    el('span.row.nowrap', { style: { gap: '6px', minWidth: 0 } }, el('span.avatar.sm', { style: { borderColor: frameColor(x.frame) } }, portraitIcon(x.avatar)),
+      el('span', { style: { minWidth: 0 } }, el('b', raw(x.name)), x.friend ? ' 👥' : '', el('div.tiny.muted', titleName(x.title), ' · ', `${fmt(x.games)} ranked`))),
+    el('span.small.muted', LB.rankText(x.r)),
+    el('b', fmt(x.r)));
+  let body;
+  if (lb.err && !D) body = el('div.empty', 'Could not load the standings.', el('button.btn.small', { onclick: () => { lb.at = 0; lb.key = ''; refresh(); } }, 'Try again'));
+  else if (!D) body = el('div.loading', el('div.ring'));
+  else if (D.needRegion) body = el('div.empty.small', 'Choose a leaderboard region to see regional standings.', el('button.btn.small', { onclick: () => go('settings', { group: 'social' }) }, 'Settings'));
+  else if (D.needCode) body = el('div.empty.small', 'Friends standings need friend features on this server.');
+  else {
+    const mine = D.me && !D.rows.some((x) => x.me) ? D.me : null;
+    const note = D.me && D.me.hidden ? el('p.tiny.muted', `Your rating would place you about #${fmt(D.me.would)}, but your Ratings privacy keeps you off public standings.`)
+      : D.me && !D.me.placed ? el('p.tiny.muted', `Placement: ${fmt(D.me.games)} of ${fmt(D.placement)} ranked matches this season before you take a position.`)
+      : !D.me && D.season === D.current ? el('p.tiny.muted', `Play ${fmt(D.placement)} ranked ${C.FORMATS[f].name} matches this season to take a position.`) : null;
+    body = el('div.col', { style: { gap: '2px' } },
+      D.rows.length ? D.rows.map((x) => row(x)) : el('div.empty.small', D.scope === 'friends' ? 'No friends with ratings they share here yet.' : 'Nobody has a position yet this season.'),
+      mine ? el('div', { style: { borderTop: '1px dashed rgba(255,255,255,.15)', marginTop: '4px', paddingTop: '4px' } }, row(mine, true)) : null,
+      note,
+      D.total > D.offset + D.rows.length || D.offset > 0 ? el('div.row.small', { style: { justifyContent: 'center', gap: '8px' } },
+        D.offset > 0 ? el('button.btn.tiny.ghost', { onclick: () => { lb.offset = Math.max(0, D.offset - 50); refresh(); } }, '◂ Higher') : null,
+        el('span.muted', `${fmt(D.offset + 1)}–${fmt(D.offset + D.rows.length)} of ${fmt(D.total)}`),
+        D.total > D.offset + D.rows.length ? el('button.btn.tiny.ghost', { onclick: () => { lb.offset = D.offset + 50; refresh(); } }, 'Lower ▸') : null) : null);
+  }
+  const scopeLine = D ? `${C.FORMATS[f].name} · ${LB.seasonName(D.season)} · ${D.scope === 'region' ? (regionName(D.region) || 'Regional') : D.scope === 'friends' ? 'Friends' : 'Global'}` : '';
+  return el('div.panel', { 'data-ladder': lb.scope }, head, el('div.row', { style: { gap: '8px', flexWrap: 'wrap' } }, scopes, el('span.grow'), seasons),
+    D ? el('div.tiny.muted', { style: { margin: '4px 0' } }, scopeLine) : null, body,
+    el('p.tiny.muted', { style: { marginTop: '6px' } }, lb.scope === 'region' && !myRegion() ? '' : 'Positions count players whose ratings are public; computer-controlled opponents never hold one. Who sees your ratings: Settings → Account & Social.'));
 }
-function seasonRewards() {
-  const list = [['Bronze', '🥉 Season emblem'], ['Silver', '🖼 Silver banner trim'], ['Gold', '🃏 Gilded card back'], ['Platinum', '✨ Animated title'], ['Diamond', '💎 Diamond frame'], ['Master+', '🔮 Seasonal portrait']];
-  return el('div.panel', el('div.panel-title', '🎁 Season rewards'), el('p.tiny.muted', 'Placeholder cosmetic rewards for the highest rank reached this season.'), list.map(([r, w]) => el('div.row.small', el('b', { style: { width: '80px' } }, r), el('span', w))));
+// Rank history (6.3): this season's progress, seasonal and career peaks, recent rating
+// changes and earlier seasons with the reward each one's peak earned (Section 02 records).
+function rankHistory(ctx) {
+  const A = store.acct();
+  const f = ctx.state.format;
+  const R = A.rating[f];
+  const recent = A.history.filter((h) => h.mode === 'competitive' && h.format === f && h.rated && h.rated.delta != null).slice(0, 12);
+  const past = Object.entries((A.comp && A.comp.seasons) || {}).filter(([k, S]) => k !== R.season && S.rating && S.rating[f] != null).sort((a, b) => (a[0] < b[0] ? 1 : -1)).slice(0, 8);
+  const peakRank = PG.rankOf(R.seasonPeak ?? R.r), careerRank = PG.rankOf(R.peak);
+  return el('div.panel', { 'data-rank-history': f }, el('div.panel-title', '📈 Rank history'),
+    el('div.stat-grid',
+      el('div.stat-tile', el('b', fmt(R.seasonGames || 0)), el('span', 'Ranked this season')),
+      el('div.stat-tile', el('b', fmt(R.seasonPeak ?? R.r)), el('span', `Season peak · ${peakRank.rank} ${peakRank.div}`.trim())),
+      el('div.stat-tile', el('b', fmt(R.peak)), el('span', `Career peak · ${careerRank.rank} ${careerRank.div}`.trim()))),
+    recent.length ? el('div', { style: { marginTop: '8px' } }, el('div.tiny.muted', 'Recent rating changes (newest first)'),
+      el('div.chipset', recent.map((h) => el('span.pill.small' + (h.rated.delta >= 0 ? '.good' : '.bad'), { 'data-tip': `${h.won ? 'Victory' : h.draw ? 'Draw' : h.placement ? `Placed #${h.placement}` : 'Defeat'} · rating ${fmt(h.rated.r)}` }, `${h.rated.delta >= 0 ? '+' : ''}${h.rated.delta}`))))
+      : el('p.tiny.muted', 'Rating changes from your ranked matches appear here.'),
+    past.length ? el('div', { style: { marginTop: '8px' } }, el('div.tiny.muted', 'Earlier seasons'),
+      past.map(([k, S]) => {
+        const peak = (S.peak && S.peak[f]) || S.rating[f];
+        const counted = (S.matches || 0) >= PG.SEASON_MIN_MATCHES;
+        const [rank, reward] = PG.seasonRankReward(peak);
+        return el('div.row.small', { 'data-season': k }, el('b', { style: { minWidth: '130px' } }, LB.seasonName(k)),
+          el('span', `${fmt(S.rating[f])} · peak ${fmt(peak)} (${rank})`), el('span.grow'),
+          el('span.tiny' + (counted ? '' : '.muted'), counted ? reward : `${fmt(S.matches || 0)} of ${PG.SEASON_MIN_MATCHES} matches`));
+      })) : null);
+}
+function seasonRewards(A, f) {
+  const R = A.rating[f];
+  const [rank] = PG.seasonRankReward(Math.max(...C.FORMAT_IDS.map((x) => A.rating[x].seasonPeak ?? A.rating[x].r)));
+  return el('div.panel', el('div.panel-title', '🎁 Season rewards'),
+    el('p.tiny.muted', `Placeholder cosmetic rewards for the highest rank reached this season in any format, with at least ${PG.SEASON_MIN_MATCHES} ranked matches.`),
+    PG.SEASON_REWARDS.map(([r, w]) => el('div.row.small' + (r === rank && R ? '.gold-text' : ''), el('b', { style: { width: '80px' } }, r === 'Master' ? 'Master+' : r), el('span', w), r === rank ? el('span.tiny', ' ◂ your season peak') : null)));
 }
 
 // ---------------------------------------------------------------------------

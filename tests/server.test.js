@@ -208,9 +208,12 @@ test('two players are matched with each other; a decline sends the other back to
   assert.equal(ea.summary.won, true);
   assert.equal(ea.summary.rated.format, '1v1');
   assert.equal(ea.summary.rated.outcome, 1);
-  assert.equal(ea.summary.rated.opp, 1040);
+  // Competitive uses this server's ratings, never the 1040 Blake claimed: both start at 1000.
+  assert.equal(ea.summary.rated.opp, 1000);
+  assert.deepEqual([ea.summary.rated.delta, ea.summary.rated.r, ea.summary.rated.games], [24, 1024, 1]);
   const eb = await b.wait((m) => m.t === 'match.events' && m.view.over);
   assert.equal(eb.summary.won, false);
+  assert.deepEqual([eb.summary.rated.delta, eb.summary.rated.r], [-24, 976]);
   a.close(); b.close();
 });
 
@@ -364,7 +367,8 @@ test('in-match chat, team pings and emotes are relayed by the rules; Player Card
   const id = sa.matchId;
   b.send({ t: 'match.resume', matchId: id });
   const pc = (await b.wait('match.state')).view.players[0].card;
-  assert.deepEqual(pc, { level: 12, featured: 'KF-001', faction: 'Pelted', showcase: ['award-first-win'], rating: { '1v1': 1100 } });
+  // Ratings on the card are this server's Competitive records, never the ones a client claims.
+  assert.deepEqual(pc, { level: 12, featured: 'KF-001', faction: 'Pelted', showcase: ['award-first-win'], rating: {} });
   // Pings reach the teammate only; malformed pings reach nobody.
   a.send({ t: 'match.ping', matchId: id, kind: 'nuke', x: 3, y: 3 });
   a.send({ t: 'match.ping', matchId: id, kind: 'attack', x: 99, y: 3 });
@@ -434,7 +438,7 @@ test('privacy: messages and invitations follow each player\'s choice; Player Car
   const id = sa.matchId, qs = sq.seat;
   for (const p of [a, q, s]) p.send({ t: 'match.resume', matchId: id });
   const [va, vq, vs] = await Promise.all([a.wait('match.state'), q.wait('match.state'), s.wait('match.state')]);
-  assert.deepEqual(vq.view.players[qs].card.rating, { '1v1': 1200 }, 'a player always sees their own card');
+  assert.deepEqual(vq.view.players[qs].card, { ...card, rating: {} }, 'a player always sees their own card (ratings: none rated here yet)');
   assert.deepEqual(va.view.players[qs].card, { ...card, rating: {} }, 'a friend: the card, but stats are private');
   assert.deepEqual(vs.view.players[qs].card, { level: null, featured: null, faction: null, showcase: [], rating: {} }, 'a stranger: nothing');
   assert.equal(ss.seat !== qs, true);
@@ -962,4 +966,119 @@ test('spectating: friends watch the public view a little behind, chat among them
   await g.wait((m) => m.t === 'match.events' && m.view.over);
   for (const p of [c, g, h]) p.close();
   CFG.spectateDelay = delay;
+});
+
+test('leaderboards: the server rates Competitive per format; Global, regional and Friends standings follow privacy; Player Cards; no computer positions', async () => {
+  const placement = CFG.ladderPlacement;
+  CFG.ladderPlacement = 1;
+  const lark = await player('Lark', 'KW-860001', 'acct-lark', { region: 'europe', card: { level: 3 } });
+  const moss = await player('Moss', 'KW-860002', 'acct-moss', { region: 'europe', privacy: { stats: 'friends' } });
+  const oak = await player('Oak', 'KW-860003', 'acct-oak', { region: 'americas', card: { level: 4 } });
+  const nettle = await player('Nettle', 'KW-860004', 'acct-nettle', { region: 'americas', privacy: { stats: 'private' } });
+  const pine = await player('Pine', 'KW-860005', 'acct-pine');
+  moss.send({ t: 'friends.watch', codes: ['KW-860005'], blocked: [] });
+  pine.send({ t: 'friends.watch', codes: ['KW-860002'], blocked: [] });
+  await moss.wait('presence.list'); await pine.wait('presence.list');
+  // Two humans meet in a Competitive 1v1; the loser concedes.
+  const rated1v1 = async (win, lose) => {
+    for (const p of [win, lose]) p.send({ t: 'queue', mode: 'competitive', formats: ['1v1'], deck: DECK, aiFill: false, ratings: { '1v1': 3000 } });
+    const fw = await win.wait('match.found'), fl = await lose.wait('match.found');
+    win.send({ t: 'match.accept', id: fw.id, accept: true });
+    lose.send({ t: 'match.accept', id: fl.id, accept: true });
+    const sw = await win.wait('match.start'), sl = await lose.wait('match.start');
+    return {
+      sw, sl,
+      async finish(id) {
+        lose.send({ t: 'act', matchId: sl.matchId, cmd: { t: 'surrender', id } });
+        const ew = await win.wait((m) => m.t === 'match.events' && m.view.over), el = await lose.wait((m) => m.t === 'match.events' && m.view.over);
+        return [ew.summary.rated, el.summary.rated];
+      },
+    };
+  };
+  let g = await rated1v1(lark, moss);
+  let [rw, rl] = await g.finish('lb1');
+  assert.deepEqual([rw.r, rw.delta, rw.games, rw.humanGames, rw.seasonGames, rl.r], [1024, 24, 1, 1, 1, 976]);
+  assert.equal(rw.pos >= 1, true, 'a public player learns their position');
+  assert.equal(rl.pos, undefined, 'Moss shares ratings with friends only, so has no public position');
+  // The Player Card in the next match carries the server's rating, not the claimed 3000.
+  g = await rated1v1(lark, oak);
+  oak.send({ t: 'match.resume', matchId: g.sl.matchId });
+  const view = (await oak.wait('match.state')).view;
+  assert.deepEqual(view.players[g.sw.seat].card.rating, { '1v1': 1024 });
+  assert.deepEqual(view.players[g.sl.seat].card.rating, {}, 'Oak has no rating here yet');
+  [rw, rl] = await g.finish('lb2');
+  assert.deepEqual([rw.r, rw.delta, rl.r, rl.delta], [1046, 22, 978, -22]);
+  // Against a computer opponent: rated, but the computer never gets a record.
+  nettle.send({ t: 'queue', mode: 'competitive', formats: ['1v1'], deck: DECK, aiFill: true });
+  const fn = await nettle.wait('match.found');
+  assert.equal(fn.ai, 1);
+  nettle.send({ t: 'match.accept', id: fn.id, accept: true });
+  const sn = await nettle.wait('match.start');
+  nettle.send({ t: 'act', matchId: sn.matchId, cmd: { t: 'surrender', id: 'lb3' } });
+  const en = await nettle.wait((m) => m.t === 'match.events' && m.view.over);
+  const rn = en.summary.rated, aiName = en.view.players.find((P) => P.ai).name;
+  assert.equal(rn.delta < 0 && rn.humanGames === 0 && rn.games === 1, true);
+
+  const ours = (rows) => rows.filter((r) => /^KW-8600\d\d$/.test(r.code)).map((r) => r.name);
+  // Global: public players only, in rating order; computer participants hold no position.
+  lark.send({ t: 'ladder.get', format: '1v1', scope: 'global' });
+  let L = await lark.wait('ladder');
+  assert.deepEqual(ours(L.rows), ['Lark', 'Oak'], 'friends-only and private ratings stay off Global');
+  assert.equal(L.rows.some((r) => r.name === aiName), false, 'only players hold positions');
+  assert.deepEqual([L.season, L.current, L.scope, L.format], [seasonKey(), seasonKey(), 'global', '1v1']);
+  assert.deepEqual([L.me.name, L.me.r, L.me.placed, L.me.pos === L.rows.findIndex((r) => r.name === 'Lark') + 1], ['Lark', 1046, true, true]);
+  // Regional: Lark's region is Europe (Moss is there too, but shares ratings with friends only).
+  lark.send({ t: 'ladder.get', format: '1v1', scope: 'region' });
+  L = await lark.wait('ladder');
+  assert.deepEqual([ours(L.rows), L.region], [['Lark'], 'europe']);
+  pine.send({ t: 'ladder.get', format: '1v1', scope: 'region' });
+  assert.equal((await pine.wait('ladder')).needRegion, true);
+  // A private player sees where their rating would place them.
+  nettle.send({ t: 'ladder.get', format: '1v1', scope: 'global' });
+  L = await nettle.wait('ladder');
+  assert.deepEqual([L.me.pos, L.me.hidden, L.me.would >= 1, ours(L.rows).includes('Nettle')], [null, true, true, false]);
+  // Friends: Pine sees friend Moss; Lark, with no friends here, sees only themself.
+  pine.send({ t: 'ladder.get', format: '1v1', scope: 'friends' });
+  L = await pine.wait('ladder');
+  assert.deepEqual([ours(L.rows), L.rows[0].friend, L.me], [['Moss'], true, null]);
+  lark.send({ t: 'ladder.get', format: '1v1', scope: 'friends' });
+  assert.deepEqual(ours((await lark.wait('ladder')).rows), ['Lark']);
+  // Each format has its own standings.
+  lark.send({ t: 'ladder.get', format: '2v2', scope: 'global' });
+  L = await lark.wait('ladder');
+  assert.deepEqual([L.me, ours(L.rows)], [null, []]);
+  // Player Cards from the standings, as each player's privacy allows.
+  lark.send({ t: 'ladder.card', code: 'KW-860003' });
+  let pc = await lark.wait('ladder.card');
+  assert.deepEqual([pc.name, pc.ratings['1v1'].r, pc.ratings['1v1'].wins, pc.card.level, pc.friend], ['Oak', 978, 0, 4, false]);
+  lark.send({ t: 'ladder.card', code: 'KW-860002' });
+  pc = await lark.wait('ladder.card');
+  assert.deepEqual([pc.name, pc.ratings, pc.seasons], ['Moss', null, null], 'ratings shared with friends only');
+  pine.send({ t: 'ladder.card', code: 'KW-860002' });
+  pc = await pine.wait('ladder.card');
+  assert.deepEqual([pc.ratings['1v1'].r, pc.friend], [976, true]);
+  nettle.send({ t: 'ladder.card', code: 'KW-860004' });
+  pc = await nettle.wait('ladder.card');
+  assert.deepEqual([pc.self, pc.ratings['1v1'].humanGames, pc.ratings['1v1'].pos], [true, 0, null], 'results against computer players are told apart');
+  lark.send({ t: 'ladder.card', code: 'KW-869999' });
+  assert.match((await lark.wait((m) => m.t === 'error' && m.re === 'ladder.card')).msg, /no Competitive record/);
+  // Placement: below the season's minimum, a player has no position yet.
+  CFG.ladderPlacement = 2;
+  moss.send({ t: 'ladder.get', format: '1v1', scope: 'friends' });
+  L = await moss.wait('ladder');
+  assert.deepEqual([L.placement, L.me.placed, L.me.pos], [2, false, null]);
+  CFG.ladderPlacement = 1;
+  // Blocks hide both ways.
+  moss.send({ t: 'friends.watch', codes: ['KW-860005'], blocked: ['KW-860005'] }); await moss.wait('presence.list');
+  pine.send({ t: 'ladder.get', format: '1v1', scope: 'friends' });
+  assert.deepEqual(ours((await pine.wait('ladder')).rows), []);
+  pine.send({ t: 'ladder.card', code: 'KW-860002' });
+  assert.match((await pine.wait((m) => m.t === 'error' && m.re === 'ladder.card')).msg, /not available/);
+  // Connecting again brings this server's records to the device.
+  lark.close();
+  const lark2 = await player('Lark', 'KW-860001', 'acct-lark', { region: 'europe' });
+  const sync = await lark2.wait('ladder.sync');
+  assert.deepEqual([sync.formats['1v1'].r, sync.formats['1v1'].games, sync.formats['1v1'].peak, '2v2' in sync.formats], [1046, 2, 1046, false]);
+  for (const p of [lark2, moss, oak, nettle, pine]) p.close();
+  CFG.ladderPlacement = placement;
 });
