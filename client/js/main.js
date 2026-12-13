@@ -12,6 +12,7 @@ import * as social from './social.js';
 import * as party from './party.js';
 import * as voice from './voice.js';
 import * as ladder from './ladder.js';
+import * as tourney from './tourney.js';
 import * as net from './net.js';
 
 import title from './screens/title.js';
@@ -32,6 +33,7 @@ import results from './screens/results.js';
 import report from './screens/report.js';
 import rules from './screens/rules.js';
 import lab from './screens/lab.js';
+import { tournaments, tournament } from './screens/tournaments.js';
 import * as help from './help.js';
 import { setLanguage, keepEnglish } from './i18n.js';
 import { FOES } from '../../shared/quests.js';
@@ -45,7 +47,7 @@ import { releaseHeld } from './notify.js';
 import { initAlerts } from './alerts.js';
 import { playOpening } from './cinematic.js';
 
-const SCREENS = { title, home, play, lobby, decks, builder, shop, codex, radio: radioScreen, profile, mailbox, friends, settings, battle, results, report, rules, lab };
+const SCREENS = { title, home, play, lobby, decks, builder, shop, codex, radio: radioScreen, profile, mailbox, friends, settings, battle, results, report, rules, lab, tournaments, tournament };
 
 async function boot() {
   store.loadAll();
@@ -77,6 +79,7 @@ async function boot() {
   party.init();
   voice.init();
   ladder.init();
+  tourney.init();
   social.onSocial(() => renderTopbar());
   party.onParty(() => renderTopbar());
   router.onRoute(() => {

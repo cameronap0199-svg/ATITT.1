@@ -605,3 +605,22 @@ ol.camp-stages { list-style: none; padding: 0; margin: 0; display: grid; grid-te
 .camp-stage { border: 1px solid rgba(255,255,255,.12); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 6px; background: rgba(255,255,255,.02); }
 .camp-stage.open { border-color: rgba(127,224,160,.5); }
 .camp-stage .cs-icon { font-size: 20px; }
+/* Tournaments (6.3) */
+.t-row { display: flex; gap: 10px; align-items: center; padding: 8px; border-radius: 10px; cursor: pointer; }
+.t-row:nth-child(odd) { background: rgba(255,255,255,.03); }
+.t-row:hover, .t-row:focus-visible { background: rgba(246,217,139,.08); outline: none; }
+.t-icon { font-size: 24px; font-family: var(--emoji); flex: none; }
+.t-call { border: 1px solid rgba(255,255,255,.12); border-radius: 12px; padding: 10px 12px; margin: 6px 0; display: flex; flex-direction: column; gap: 3px; background: rgba(0,0,0,.2); }
+.t-call.urgent { border-color: rgba(255,196,107,.6); background: rgba(255,196,107,.08); }
+.t-clock { font-size: 22px; color: var(--gold); min-width: 64px; font-variant-numeric: tabular-nums; }
+.bracket { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 6px; align-items: flex-start; }
+.b-round { min-width: 200px; flex: none; display: flex; flex-direction: column; gap: 8px; }
+.b-head { display: flex; gap: 8px; align-items: baseline; }
+.b-group { background: rgba(0,0,0,.22); border: 1px solid rgba(255,255,255,.07); border-radius: 10px; padding: 6px 8px; }
+.b-group.call { border-color: rgba(255,196,107,.55); }
+.b-group.playing { border-color: rgba(180,140,255,.6); }
+.b-entry { display: flex; gap: 6px; align-items: center; font-size: 13px; padding: 2px 0; }
+.b-entry.out { opacity: .55; }
+.b-entry.me { color: var(--gold); }
+.b-foot { display: flex; gap: 6px; align-items: center; justify-content: space-between; color: var(--ink-mute); margin-top: 4px; flex-wrap: wrap; }
+.b-byes { padding: 0 4px; }

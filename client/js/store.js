@@ -101,6 +101,7 @@ function migrate(a) {
   a.radio.bookmarks = a.radio.bookmarks || {};
   a.radio.queue = a.radio.queue || [];
   a.deletedDecks = (a.deletedDecks || []).filter((d) => Date.now() - d.deleted < 7 * 864e5);
+  a.tournaments = a.tournaments || [];
   // Ratings move into the current season (a soft adjustment when a season has ended).
   for (const f of Object.keys(a.rating || {})) if (a.rating[f]) PG.rollSeason(a.rating[f]);
   a.friendCode = a.friendCode || ('KW-' + (hashString(a.id) % 1e6).toString().padStart(6, '0'));

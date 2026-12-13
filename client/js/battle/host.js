@@ -200,7 +200,7 @@ export function dropSavedMatch() { try { localStorage.removeItem(SAVE_KEY); } ca
 // Server-simulated match. The server sends this seat's authorised view with each batch.
 // ---------------------------------------------------------------------------
 export class RemoteHost extends Emitter {
-  constructor({ matchId, seat, mode, eligible, lobby = null, spectate = false, delay = 0 }) {
+  constructor({ matchId, seat, mode, eligible, lobby = null, spectate = false, delay = 0, tourney = null }) {
     super();
     this.matchId = matchId;
     this.me = seat;
@@ -209,7 +209,7 @@ export class RemoteHost extends Emitter {
     this.watching = !!spectate && seat == null;
     this.delay = delay || 0;
     this.watchers = { n: 0, friends: [] };
-    this.setup = { mode: mode || 'quick', eligible: !!eligible, remote: true, lobbyCode: lobby, watching: this.watching };
+    this.setup = { mode: mode || 'quick', eligible: !!eligible, remote: true, lobbyCode: lobby, watching: this.watching, tourney: tourney || null };
     this.local = false;
     this.deadline = null;
     this.pace = async () => {};

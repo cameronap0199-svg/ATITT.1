@@ -988,7 +988,7 @@ class Battle {
   async menu() {
     this.closePop();
     const v = await modal({ title: 'Match menu', body: el('div.col', { style: { gap: '6px' } },
-      el('p.small.muted', `${C.FORMATS[this.V.s.format].long} · ${this.replay ? 'Replay' : this.setup.mode === 'quick' ? 'Quick Play' : this.setup.mode === 'competitive' ? 'Competitive' : this.setup.mode === 'practice' ? 'Practice' : this.setup.mode === 'quest' ? 'Quest battle' : this.setup.mode === 'experimental' ? 'Experiment' : this.setup.mode === 'spectate' ? 'Spectating' : this.setup.tutorial ? 'Introduction' : 'Custom Game'} · rules ${C.RULES_VERSION}`),
+      el('p.small.muted', `${C.FORMATS[this.V.s.format].long} · ${this.replay ? 'Replay' : this.setup.mode === 'quick' ? 'Quick Play' : this.setup.mode === 'competitive' ? 'Competitive' : this.setup.mode === 'tournament' ? `Tournament${this.setup.tourney ? ` · ${this.setup.tourney.name} · ${this.setup.tourney.roundName}` : ''}` : this.setup.mode === 'practice' ? 'Practice' : this.setup.mode === 'quest' ? 'Quest battle' : this.setup.mode === 'experimental' ? 'Experiment' : this.setup.mode === 'spectate' ? 'Spectating' : this.setup.tutorial ? 'Introduction' : 'Custom Game'} · rules ${C.RULES_VERSION}`),
       el('p.small', 'Participants: ', this.V.s.players.map((P) => `${P.name}${P.ai ? ' (computer-controlled)' : ''}`).join(', ')),
       this.setup.lesson ? el('p.tiny.muted', 'A standalone lesson: it grants nothing and can be restarted or left at any time.') : null,
       this.setup.trial ? el('p.tiny.muted', 'A Tactical Trial: retries are free, and only the first clear grants its reward.') : null,
@@ -1229,7 +1229,7 @@ class Battle {
     if (this.util.tab === 'chat') this.panel('chat').update();
   }
   canPing() { return !!(this.V && !this.spectator && this.me != null && this.V.s.format === '2v2' && !this.V.s.over); }
-  canEmote() { return !this.spectator && this.me != null && this.setup.mode !== 'competitive' && !(this.V && this.V.s.over); }
+  canEmote() { return !this.spectator && this.me != null && this.setup.mode !== 'competitive' && this.setup.mode !== 'tournament' && !(this.V && this.V.s.over); }
   closePop() { if (this.pop) { this.pop.remove(); this.pop = null; document.removeEventListener('pointerdown', this.popAway, true); } }
   popover(anchor, node) {
     this.closePop();
@@ -1269,7 +1269,7 @@ class Battle {
     if (m.from !== this.me) { sfx('alert', { cue: 'Teammate ping' }); if (!this.view.onScreen(m.x, m.y)) toast(`${pg.icon} ${P ? P.name : 'Teammate'}: ${pg.label} — ${this.where(m.x, m.y)}`, '', 3); }
   }
   emoteMenu() {
-    if (!this.canEmote()) { toast(this.setup.mode === 'competitive' ? 'Emotes are not used in Competitive matches.' : 'Emotes are not available here.', '', 2); return; }
+    if (!this.canEmote()) { toast(this.setup.mode === 'competitive' ? 'Emotes are not used in Competitive matches.' : this.setup.mode === 'tournament' ? 'Emotes are not used in tournament matches.' : 'Emotes are not available here.', '', 2); return; }
     if (this.pop) { this.closePop(); return; }
     const list = (store.acct().equipped.emotes || []).map((id) => PG.unlockable(id)).filter(Boolean);
     this.popover(this.emoteBtn, list.length ? el('div.pop-grid', list.map((u) => el('button.pop-item', { role: 'menuitem', onclick: () => { this.closePop(); this.sendEmote(u.id); } }, el('span.emoji', u.icon), u.name)))
@@ -1445,6 +1445,7 @@ class Battle {
           return r;
         });
         out.lines = res.lines; out.cardLines = res.cardLines; out.xp = res.xp; out.eligible = remoteSummary.eligible; out.ratingDelta = res.ratingDelta; out.rating = res.rating; out.ladder = res.ladder || null; out.quests = res.quests;
+        if (remoteSummary.tourney) out.tourney = remoteSummary.tourney;
       }
     }
     // The Match Report (GDD 2.4): every participant's public statistics, the complete log and,

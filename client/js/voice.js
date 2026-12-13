@@ -77,7 +77,7 @@ export function available() {
   if (P) out.push({ ch: 'party:' + P.id, kind: 'party' });
   const M = ctx.match;
   if (M && M.format === '2v2' && M.team != null) out.push({ ch: `team:${M.id}:${M.team}`, kind: 'team' });
-  if (M && M.mode !== 'competitive') out.push({ ch: 'match:' + M.id, kind: 'match' });
+  if (M && M.mode !== 'competitive' && M.mode !== 'tournament') out.push({ ch: 'match:' + M.id, kind: 'match' });
   if (ctx.lobby && !M) out.push({ ch: 'lobby:' + ctx.lobby, kind: 'lobby' });
   return out.filter((a) => !refused.has(a.ch));
 }

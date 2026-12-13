@@ -12,6 +12,7 @@ import { portraitIcon } from '../art.js';
 import { applyGuide, renderTopbar } from '../shell.js';
 import { questResults } from '../questUi.js';
 import * as Q from '../../../shared/quests.js';
+import { placeText } from '../tourney.js';
 
 const ORD = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
 
@@ -51,7 +52,7 @@ export default {
     if (R.tutorial) { applyGuide(); renderTopbar(); }
     const A = store.acct();
     const o = outcome(R);
-    const mode = { quick: 'Quick Play', competitive: 'Competitive', custom: 'Custom Game', practice: 'Practice', quest: 'Quest battle', experimental: 'Experiment', spectate: 'Spectating', tutorial: 'Introduction' }[R.mode] || 'Match';
+    const mode = { quick: 'Quick Play', competitive: 'Competitive', tournament: 'Tournament', custom: 'Custom Game', practice: 'Practice', quest: 'Quest battle', experimental: 'Experiment', spectate: 'Spectating', tutorial: 'Introduction' }[R.mode] || 'Match';
 
     const players = el('div.res-players', [...R.players].sort((a, b) => (a.place || 99) - (b.place || 99)).map((P) => {
       const won = R.result && R.result.winners && R.result.winners.includes(P.idx);
@@ -90,6 +91,7 @@ export default {
         if (LD) prog.append(el('div.small.muted', LD.pos ? `📊 #${fmt(LD.pos)} on the Global leaderboard this season` : LD.seasonGames < LD.placement ? `📊 Placement: ${LD.seasonGames} of ${LD.placement} ranked matches this season` : '📊 Your ratings are not shown on public standings (Settings → Account & Social → Ratings).'));
       }
     }
+    if (R.tourney) prog.append(tourneyLine(R.tourney));
     if (R.lines && R.lines.length) prog.append(el('div.res-lines', R.lines.map((l) => el('div', l))));
 
     // card XP ----------------------------------------------------------------------
@@ -122,6 +124,7 @@ export default {
     const again = R.tutorial || R.spectate ? null
       : R.mode === 'custom' ? (R.lobby ? el('button.btn', { 'data-act': 'rematch', onclick: () => go('lobby', { rematch: R.lobby }, { replace: true }) }, '↻ Rematch')
         : R.lobbyCode ? el('button.btn', { 'data-act': 'rematch', onclick: () => go('lobby', { rematchCode: R.lobbyCode }, { replace: true }) }, '↻ Back to the lobby') : null)
+      : R.mode === 'tournament' && R.tourney ? el('button.btn', { 'data-act': 'tourney', onclick: () => go('tournament', { id: R.tourney.id }, { replace: true }) }, '🏆 Back to the tournament')
       : R.mode === 'quest' ? questAgain(R, go)
         : R.mode === 'experimental' ? el('button.btn', { onclick: () => go('play', { tab: 'quick', experiment: true }, { replace: true }) }, '↻ Play the experiment again')
           : el('button.btn', { onclick: () => go('play', R.mode === 'practice' ? { tab: 'custom', sub: 'practice' } : { tab: R.mode === 'competitive' ? 'competitive' : 'quick' }, { replace: true }) }, R.mode === 'practice' ? '↻ Practice again' : '↻ Play again');
@@ -137,6 +140,16 @@ export default {
       actions);
   },
 };
+// What a tournament match meant (GDD 6.3), as the server decided it.
+function tourneyLine(T) {
+  const at = `${T.name} · ${T.roundName}`;
+  const text = T.replay ? 'This match is played again: watch for the call.'
+    : T.champion ? `🏆 You won ${T.name}!`
+      : T.pending ? (T.advanced === false ? `You are out of ${T.name}.` : `Your place in ${T.name} is decided when this match ends.`)
+        : T.advanced ? `You go through to the next round of ${T.name}.`
+          : T.over && T.place ? `You finished ${placeText(T.place, T.tied)} of ${T.of} in ${T.name}.` : `You are out of ${T.name}. Thank you for playing.`;
+  return el('div', { 'data-tourney-line': '', style: { marginTop: '8px' } }, el('div.tiny.muted', `🏆 ${at}`), el('div.small' + (T.champion ? '.gold-text' : T.advanced ? '.good' : ''), text));
+}
 // After a quest battle: another try while the quest is unfinished, otherwise the quest list.
 function questAgain(R, go) {
   const q = R.quest ? Q.findQuest(store.acct(), R.quest) : null;

@@ -318,5 +318,5 @@ function campaignView(ctx, S, now) {
     el('div.panel.camp-me',
       el('div.panel-title', '🙋 Your contribution', el('span.grow'), el('span.small', el('b', fmt(S.camp.mine)), ' · ', K.unit)),
       K.share.slice(0, QS.PERSONAL).map((n, i) => el('div.row.small.nowrap', el('span', S.camp.paid.includes('p' + i) ? '✓' : '○'), el('span.grow', `Personal milestone ${i + 1}: ${fmt(n)}`), small(rewardChips(S.camp.rewards.personal[i])))),
-      el('p.tiny.muted', `Counts in Quick Play and Competitive matches: up to ${fmt(K.cap)} a match. Personal milestones never depend on the community.`)));
+      el('p.tiny.muted', `Counts in Quick Play, Competitive and tournament matches: up to ${fmt(K.cap)} a match. Personal milestones never depend on the community.`)));
 }

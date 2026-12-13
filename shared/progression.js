@@ -138,6 +138,7 @@ export const UNLOCKABLES = [
   { id: 'frame-ashes', kind: 'frame', name: 'From the Ashes', css: '#e0682b', source: { type: 'award', award: 'GP18', tier: 1 } },
   { id: 'frame-champion', kind: 'frame', name: 'Among the Greatest', css: '#6fe3ff', source: { type: 'award', award: 'CP06', tier: 1 } },
   { id: 'frame-founder', kind: 'frame', name: 'Founder', css: '#9b59d0', source: { type: 'award', award: 'SP01', tier: 1 } },
+  { id: 'frame-official', kind: 'frame', name: 'Crown of the Grove', css: '#f2c84b', source: { type: 'award', award: 'CP11', tier: 1 } },
   { id: 'frame-thorn', kind: 'frame', name: 'Thornwreath', css: '#4fa37a', source: { type: 'shop', price: PRICES.frame } },
   // Titles
   { id: 'title-wanderer', kind: 'title', name: 'Wanderer', source: { type: 'default' } },
@@ -152,6 +153,8 @@ export const UNLOCKABLES = [
   { id: 'title-last-stand', kind: 'title', name: 'Last Stand', source: { type: 'award', award: 'GP26', tier: 1 } },
   { id: 'title-archivist', kind: 'title', name: 'Archivist of Knotwood', source: { type: 'award', award: 'CL09', tier: 1 } },
   { id: 'title-unbroken', kind: 'title', name: 'Unbroken', source: { type: 'award', award: 'CP04', tier: 3 } },
+  { id: 'title-bracket', kind: 'title', name: 'Bracket Champion', source: { type: 'award', award: 'CP10', tier: 1 } },
+  { id: 'title-finalist', kind: 'title', name: 'Finalist', source: { type: 'award', award: 'CP12', tier: 1 } },
   { id: 'title-child-knotwood', kind: 'title', name: 'Child of Knotwood', source: { type: 'award', award: 'MR09', tier: 3 } },
   { id: 'title-radio', kind: 'title', name: 'Late-Night Listener', source: { type: 'quest' } },
   { id: 'title-centurion', kind: 'title', name: 'Centurion', source: { type: 'level', level: 100 } },
@@ -270,6 +273,11 @@ export const AWARDS = [
   A('CP06', 'Competitive', 'Among the Greatest', 'Reach the Champion rank in any Competitive format.', 'peakRank', [7], { primary: 100 }),
   A('CP07', 'Competitive', 'Seasoned', 'Complete {n} Competitive seasons.', 'compSeasons', [1, 3, 5, 10], { primary: 30 }, { note: 'A season counts once it has ended, if you played at least ten ranked matches in it.' }),
   A('CP08', 'Competitive', 'Consistent Excellence', 'Finish three Competitive seasons at Diamond rank or higher.', 'eliteSeasons', [3], { primary: 100 }),
+  // Tournaments (GDD 6.3): exclusive accomplishments, earned only in tournaments a game server ran.
+  A('CP09', 'Competitive', 'Into the Bracket', 'Play to the end of {n} tournaments.', 'tourneys', [1, 5, 25], { lesser: 150 }),
+  A('CP10', 'Competitive', 'Crowned in the Grove', 'Win {n} tournaments.', 'tourneyWins', [1, 5, 10], { primary: 50 }),
+  A('CP11', 'Competitive', 'Official Champion', 'Win an official tournament.', 'officialWins', [1], { primary: 100 }),
+  A('CP12', 'Competitive', 'Final Table', 'Reach the final of {n} tournaments.', 'tourneyFinals', [1, 10], { primary: 25 }),
   // Collection: lifetime acquisitions, never reduced by recycling
   A('CL01', 'Collection', 'The Collector', 'Acquire {n} distinct cards.', 'distinct', [25, 100, 250, 500, 1000], { lesser: 200 }, { cap: 'cards' }),
   A('CL02', 'Collection', 'The Naturalist', 'Acquire {n} distinct Identities.', 'distinctIdentities', [10, 50, 100, 500, 1000], { lesser: 200 }, { cap: 'identities' }),
@@ -462,6 +470,7 @@ export function newAccount({ name = 'Wanderer', id = null, now = Date.now() } = 
     quests: Q.blankState(),
     mailbox: [],
     history: [],
+    tournaments: [],      // tournaments played to the end on a game server (6.3)
     discoveries: {},      // mechanical discovery from public encounters (09.12)
     codexRead: {},
     wishlist: [],
@@ -893,6 +902,27 @@ function mirrorRating(r, sv, now) {
   r.seasonGames = Math.max(0, sv.seasonGames | 0);
   r.seasonWins = Math.max(0, sv.seasonWins | 0);
 }
+// A tournament this player played to the end on a game server (GDD 6.3): its place joins the
+// tournament history once, and counts toward the tournament accomplishments.
+export function applyTournament(acct, r, now = Date.now()) {
+  if (!r || typeof r.id !== 'string') return null;
+  acct.tournaments = acct.tournaments || [];
+  if (acct.tournaments.some((x) => x.id === r.id)) return null;
+  const entry = {
+    id: r.id, name: String(r.name || 'Tournament').slice(0, 60), kind: r.kind === 'official' ? 'official' : 'community', format: C.FORMATS[r.format] ? r.format : '1v1',
+    place: Math.max(1, +r.place || 1), tied: Math.max(1, +r.tied || 1), of: Math.max(1, +r.of || 1), champion: !!r.champion, final: !!r.final,
+    wins: Math.max(0, +r.wins || 0), losses: Math.max(0, +r.losses || 0), at: +r.at || now,
+  };
+  acct.tournaments.unshift(entry);
+  if (acct.tournaments.length > 100) acct.tournaments.length = 100;
+  const add = (k) => { acct.counters[k] = (acct.counters[k] || 0) + 1; };
+  add('tourneys');
+  if (entry.champion) { add('tourneyWins'); if (entry.kind === 'official') add('officialWins'); }
+  if (entry.final || entry.champion) add('tourneyFinals');
+  const earned = checkAwards(acct, now);
+  return { entry, earned };
+}
+
 // A connected game server's records (sent as players connect) replace this device's ratings
 // for every format the server has rated: its results are the authoritative ones.
 export function syncRatings(acct, formats, now = Date.now()) {

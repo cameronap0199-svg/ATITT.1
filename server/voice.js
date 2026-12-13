@@ -5,7 +5,7 @@
 // Channels:
 //   party:<id>          the members of a party, across menus and matches;
 //   lobby:<code>        the players seated in a Custom Game lobby;
-//   match:<id>          every human player of a match (never Competitive, which has team voice only);
+//   match:<id>          every human player of a match (never Competitive or tournament matches, which have team voice only);
 //   team:<id>:<team>    teammates in a 2v2 match.
 //
 // Information protection: a player who is out of a match listens but does not speak in the
@@ -52,6 +52,7 @@ export function installVoice(X) {
       return { talk: true, listen: true };
     }
     if (M.mode === 'competitive') return { no: 'Competitive matches have team voice only.' };
+    if (M.mode === 'tournament') return { no: 'Tournament matches have team voice only.' };
     // Out of the match (or the match is over): listen only, until everyone has a result.
     const out = !P.alive && !M.over;
     return { talk: !out, listen: true, out };

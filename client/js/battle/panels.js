@@ -245,7 +245,7 @@ export function chatChannels(B) {
   if (B.host.watching && !B.replay) return ['spectators']; // spectators talk among themselves only
   if (B.spectator || B.host.local) return [];
   const out = [];
-  if (B.setup.mode !== 'competitive') out.push('all');
+  if (B.setup.mode !== 'competitive' && B.setup.mode !== 'tournament') out.push('all');
   if (B.V && B.V.s.format === '2v2') out.push('team');
   return out;
 }
@@ -267,7 +267,7 @@ export function makeChat(B) {
   }
   function update() {
     const chans = chatChannels(B);
-    if (!chans.includes(st.channel)) st.channel = chans.includes('team') && B.V && B.V.s.format === '2v2' && B.setup.mode === 'competitive' ? 'team' : chans[0] || null;
+    if (!chans.includes(st.channel)) st.channel = chans.includes('team') && B.V && B.V.s.format === '2v2' && (B.setup.mode === 'competitive' || B.setup.mode === 'tournament') ? 'team' : chans[0] || null;
     const can = !!st.channel;
     append(clear(chan), chans.length > 1 ? chans.map((c) => el('button.chip' + (st.channel === c ? '.on' : ''), { onclick: () => { st.channel = c; update(); input.focus(); } }, c === 'team' ? '👥 Team' : '🌐 All')) : []);
     input.disabled = !can; sendBtn.disabled = !can;
@@ -277,7 +277,7 @@ export function makeChat(B) {
     note.textContent = (B.host.watching ? ['Spectators chat among themselves: players never see these messages, and nothing is stored.']
       : B.spectator ? ['Spectators do not take part in the match chat.']
       : B.host.local ? ['Computer-controlled players do not read chat. Online matches deliver messages to the other players; pings and emotes appear here.']
-        : [B.setup.mode === 'competitive' ? 'Competitive matches allow team chat only.' : '', 'Messages are not stored. Mute a player from their Player Card (select their portrait).',
+        : [B.setup.mode === 'competitive' ? 'Competitive matches allow team chat only.' : B.setup.mode === 'tournament' ? 'Tournament matches allow team chat only.' : '', 'Messages are not stored. Mute a player from their Player Card (select their portrait).',
           S.matchChat !== 'all' ? `Incoming chat: ${S.matchChat === 'team' ? 'team only' : 'off'} (Settings → Social).` : '']).filter(Boolean).map((x) => tx(x)).join(' ');
     const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 30;
     const V = B.V;

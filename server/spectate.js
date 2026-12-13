@@ -9,7 +9,8 @@
 // Who may watch:
 //   - never a live Competitive match (GDD 5.7: kept off until a dedicated system exists);
 //   - never when a player in the match chose "Nobody" for spectators (Settings → Privacy);
-//   - Custom Games follow the lobby's choice: off, the players' friends, or anyone;
+//   - Custom Games follow the lobby's choice: off, the players' friends, or anyone; so do
+//     tournament matches, with the tournament's choice;
 //   - other matches: friends of a player who allows it (favourites only, if they chose that);
 //   - blocks always win, in either direction.
 import { viewFor, redactEvents } from '../shared/engine.js';
@@ -58,7 +59,7 @@ export function installSpectating(X) {
   // The public view now: the same for every spectator. Player Cards show only what their
   // owners share with everyone.
   function snapshot(M) { return { view: X.scrubView(M.seats, -1, viewFor(M.G.s, 0, true)), step: M.rec.cmds.length }; }
-  const info = (M) => ({ matchId: M.id, mode: M.mode, format: M.format, lobby: M.lobbyInfo ? M.lobbyInfo.code : null, name: M.lobbyInfo ? M.lobbyInfo.name : null, players: M.seats.map((S) => ({ name: S.name, ai: S.kind === 'ai' })), delay: CFG.spectateDelay });
+  const info = (M) => ({ matchId: M.id, mode: M.mode, format: M.format, lobby: M.lobbyInfo ? M.lobbyInfo.code : null, name: M.lobbyInfo ? M.lobbyInfo.name : M.tourney ? `${M.tourney.name} · ${M.tourney.roundName}` : null, players: M.seats.map((S) => ({ name: S.name, ai: S.kind === 'ai' })), delay: CFG.spectateDelay });
 
   // Players hear how many are watching, and which of their own friends.
   function counted(M) {

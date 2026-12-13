@@ -32,7 +32,7 @@ export const SLOTS = { daily: 3, weekly: 3, bingo: 9, seasonal: 3 };
 export const SPECIAL_MAX = { daily: 1, weekly: 2, bingo: 5, seasonal: 1 };
 const SPECIAL = new Set(['faction', 'archetype', 'class', 'opponent', 'eventdeck', 'custom', 'experimental']);
 export const isSpecial = (family) => SPECIAL.has(family);
-export const ORDINARY_MODES = ['quick', 'competitive'];
+export const ORDINARY_MODES = ['quick', 'competitive', 'tournament'];
 
 // ---------------------------------------------------------------------------
 // Periods (UTC). Weeks count from 1 January; the last week of a year ends with the year.
@@ -605,13 +605,13 @@ export function togglePin(acct, uid) {
 // Where a quest counts, in one line (13.5.8: exact requirements and eligibility).
 export function whereText(q) {
   const Tp = TPL[q.tpl];
-  if (!Tp) return 'Counts in Quick Play and Competitive matches.';
+  if (!Tp) return 'Counts in Quick Play, Competitive and tournament matches.';
   if (Tp.battle) return 'Counts in this quest’s own battles against the computer.';
   if (Tp.family === 'experimental') return 'Counts in matches of this week’s experiment.';
   if (Tp.activity === 'codexReads') return 'Counts when you open a card’s Codex entry.';
   if (Tp.activity === 'listens') return 'Counts while the Radio plays; transcripts are available for spoken items.';
   if (Tp.activity === 'trialClear') return 'Counts when you clear a Tactical Trial, first clear or not.';
-  return q.deck ? 'Counts in Quick Play and Competitive matches, and in this quest’s battles with its Quest Deck.' : 'Counts in Quick Play and Competitive matches.';
+  return q.deck ? 'Counts in Quick Play, Competitive and tournament matches, and in this quest’s battles with its Quest Deck.' : 'Counts in Quick Play, Competitive and tournament matches.';
 }
 // Extra detail for objectives with a precise meaning.
 export function detailText(q) {
@@ -620,7 +620,7 @@ export function detailText(q) {
   if (Tp.distinct && /use/.test(Tp.id)) return 'An Identity counts once it is summoned and then deals damage, heals, defeats an Identity or resolves an ability.';
   if (Tp.id === 'faction-mix') return 'Summon Identities of at least that many factions during the same match.';
   if (Tp.id === 'region') return 'Each different card you play counts once.';
-  if (Tp.id === 'mastery') return 'Cards earn mastery XP in Quick Play and Competitive matches.';
+  if (Tp.id === 'mastery') return 'Cards earn mastery XP in Quick Play, Competitive and tournament matches.';
   if (Tp.id === 'deck-seven') return 'Identity, Zone, Structure, Equipment, Consumable, Action and Event.';
   return null;
 }

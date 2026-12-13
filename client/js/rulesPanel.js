@@ -63,7 +63,7 @@ export function rulesPanel({ cfg, format, editable, onChange, ui = {} }) {
   } else if (!V.isStandard(cfg.custom, cfg.restrict)) {
     body.push(el('div.row', { style: { marginTop: '6px' } }, el('button.btn.tiny.ghost', { onclick: () => savePreset(cfg, ui.refresh) }, '★ Save these rules'), el('button.btn.tiny.ghost', { onclick: () => sharePreset(cfg, name) }, '⧉ Share code')));
   }
-  body.push(el('p.tiny.muted', 'Only configurations validated by the rules engine are offered. Every participant sees these differences before readying.'));
+  body.push(el('p.tiny.muted', ui.tournament ? 'Only configurations validated by the rules engine are offered. Players see these differences before they register.' : 'Only configurations validated by the rules engine are offered. Every participant sees these differences before readying.'));
   return el('div.panel', { 'data-rules-panel': '' }, body);
 }
 
@@ -82,9 +82,10 @@ function advanced(cfg, format, set, ui) {
       return row(d.label, pick(d, cur, (v) => set({ custom: { ...cfg.custom, [d.id]: v } }), locked), d.tip, locked ? 'Always on with smaller hands or slower drawing.' : null);
     })));
   }
+  // Tournaments always draw the first player and keep their turn timers (ui.tournament).
   secs.push(sec('Match', [
-    row('First player', pick({ id: 'first', label: 'First player', options: FIRST_OPTIONS }, cfg.first, (v) => set({ first: v }))),
-    row('Turn timers', pick({ id: 'timers', label: 'Turn timers', options: TIMER_OPTIONS }, cfg.timers, (v) => set({ timers: v })), 'Turn timers apply to players; computer opponents never wait.')]));
+    ui.tournament ? row('First player', el('span.small', 'Random (standard)')) : row('First player', pick({ id: 'first', label: 'First player', options: FIRST_OPTIONS }, cfg.first, (v) => set({ first: v }))),
+    row('Turn timers', pick({ id: 'timers', label: 'Turn timers', options: ui.tournament ? TIMER_OPTIONS.filter(([v]) => v !== 'off') : TIMER_OPTIONS }, cfg.timers, (v) => set({ timers: v })), 'Turn timers apply to players; computer opponents never wait.')]));
   const out = [];
   for (const d of V.RESTRICTIONS) {
     const cur = d.id in cfg.restrict ? cfg.restrict[d.id] : d.std;

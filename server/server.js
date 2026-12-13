@@ -37,6 +37,7 @@ import { installParties } from './party.js';
 import { installVoice } from './voice.js';
 import { installSpectating, SPECTATORS } from './spectate.js';
 import { installLadder, REGIONS } from './ladder.js';
+import { installTournaments } from './tournament.js';
 import { makeDataStore } from './data.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -69,6 +70,13 @@ export const CFG = {
   // Where the standings and friend-code owners are saved: DATA_DIR, or server/data when the
   // server is started directly; DATA_DIR=off keeps them in memory only.
   dataDir: process.env.DATA_DIR === undefined ? null : /^(off|none|memory)$/i.test(process.env.DATA_DIR) ? '' : process.env.DATA_DIR,
+  // Tournaments: how long players have to join a called match, the pause between rounds, how
+  // far ahead a community tournament must be scheduled, and whether the official schedule runs.
+  tourneyJoinMs: Math.max(5, +(process.env.TOURNEY_JOIN_SECONDS ?? 300)) * 1000,
+  tourneyBreakMs: Math.max(0, +(process.env.TOURNEY_BREAK_SECONDS ?? 60)) * 1000,
+  tourneyLeadMs: Math.max(0, +(process.env.TOURNEY_MIN_LEAD_MINUTES ?? 10)) * 60000,
+  officialTournaments: !/^(off|no|false|0)$/i.test(process.env.OFFICIAL_TOURNAMENTS || ''),
+  tourneyTick: 1000,
 };
 const log = (...a) => { if (!CFG.quiet) console.log(...a); };
 
@@ -215,6 +223,7 @@ function hello(ws, m) {
   }
   PARTY.hello(c);
   LADDER.sync(c);
+  TOURNEY.hello(c);
   log(`[server] ${c.profile.name} connected (${onlineCount()} online)`);
 }
 
@@ -665,6 +674,7 @@ const HANDLERS = {
     const channel = m.channel === 'team' ? 'team' : 'all';
     if (channel === 'team' && M.format !== '2v2') return fail('Team chat is for 2v2 matches.');
     if (channel === 'all' && M.mode === 'competitive') return fail('Competitive matches allow team chat only.');
+    if (channel === 'all' && M.mode === 'tournament') return fail('Tournament matches allow team chat only.');
     if (!allow(c.chatRate || (c.chatRate = { t: 0, n: 0 }), 6, 10000)) return fail('You are sending messages too quickly.');
     relay(M, seat, { t: 'match.chat', matchId: M.id, from: seat, channel, text, at: Date.now() }, channel === 'team');
   },
@@ -684,7 +694,7 @@ const HANDLERS = {
     const at = seatIn(c, m);
     if (!at) return;
     const { M, seat } = at;
-    if (M.mode === 'competitive' || typeof m.emote !== 'string' || !/^emote-[a-z0-9-]{1,24}$/.test(m.emote)) return;
+    if (M.mode === 'competitive' || M.mode === 'tournament' || typeof m.emote !== 'string' || !/^emote-[a-z0-9-]{1,24}$/.test(m.emote)) return;
     const now = Date.now();
     if (now - (c.emoteAt || 0) < 2500 || !allow(c.emoteRate || (c.emoteRate = { t: 0, n: 0 }), 4, 20000)) return;
     c.emoteAt = now;
@@ -1044,7 +1054,7 @@ function aiSeat(rand, used, skill, persona, preset = null, restrict = null) {
   const cfg = { skill: p.skill, persona: p.persona, seed };
   return { kind: 'ai', name: p.name, avatar: p.avatar, title: 'Computer-controlled', ai: cfg, deck: deckToList(buildDeck(makeRng(seed), { personality: p.persona, skill: p.skill, restrict })), deckName: `${p.persona} deck`, rating: 1000 + Math.round((p.skill - 0.35) * 600) };
 }
-function startMatch({ mode, format, eligible, seats, rules, timers, lobby = null, spectators = null, lobbyInfo = null }) {
+function startMatch({ mode, format, eligible, seats, rules, timers, lobby = null, spectators = null, lobbyInfo = null, tourney = null }) {
   const id = 'm-' + rid(8);
   const start = {
     seed: randomSeed(), format, rules: { fixedSeats: true, ...rules },
@@ -1056,9 +1066,11 @@ function startMatch({ mode, format, eligible, seats, rules, timers, lobby = null
   M.rec = recordGame(M.G, { start });
   M.G.takeEvents();
   M.lobbyInfo = lobbyInfo;
+  M.tourney = tourney;
   SPECT.begin(M, spectators);
   matches.set(id, M);
-  seats.forEach((S, seat) => { if (S.kind === 'human') send(clients.get(S.cid), { t: 'match.start', matchId: id, seat, mode, format, eligible, lobby }); });
+  const tinfo = tourney ? { id: tourney.id, name: tourney.name, kind: tourney.kind, round: tourney.round, roundName: tourney.roundName } : undefined;
+  seats.forEach((S, seat) => { if (S.kind === 'human') send(clients.get(S.cid), { t: 'match.start', matchId: id, seat, mode, format, eligible, lobby, tourney: tinfo }); });
   announcePlayers(M); // friends see the match they can watch
   log(`[server] match ${id}: ${mode} ${format} · ${seats.map((S) => S.name + (S.kind === 'ai' ? ' (computer)' : '')).join(', ')}`);
   armTimer(M);
@@ -1121,6 +1133,7 @@ function summaryFor(M, seat) {
   const sum = summarizeMatch(M.G, seat, meta);
   // Competitive results are rated here, once per seat, and reported back (6.3).
   if (M.mode === 'competitive' && M.eligible && !sum.noContest) sum.rated = LADDER.rateSeat(M, seat, sum);
+  if (M.tourney) sum.tourney = TOURNEY.outcome(M, seat);
   return sum;
 }
 // Player Card details another seat may see (GDD 4.9 privacy): everything for yourself,
@@ -1148,8 +1161,14 @@ const seatView = (M, seat) => scrubView(M.seats, seat, viewFor(M.G.s, seat, fals
 function flush(M) {
   const evs = M.G.takeEvents();
   if (!evs.length) return;
+  // When each player went out: players out in the same step went out together (tournament places).
+  M.step = (M.step || 0) + 1;
+  for (const e of evs) if (e.t === 'eliminate') (M.outAt || (M.outAt = {}))[e.p] = M.step;
   const over = !!M.G.s.over;
-  if (over && !M.over) { M.over = true; M.finishedAt = Date.now(); clearTimeout(M.timer); clearTimeout(M.aiTimer); M.aiTimer = null; M.deadline = null; }
+  if (over && !M.over) {
+    M.over = true; M.finishedAt = Date.now(); clearTimeout(M.timer); clearTimeout(M.aiTimer); M.aiTimer = null; M.deadline = null;
+    if (M.tourney) TOURNEY.matchOver(M);
+  }
   // Voice rights follow the match: players who are out stop speaking; at the end, party voice resumes.
   if (over || evs.some((e) => e.t === 'eliminate')) { VOICE.refresh('match:' + M.id); if (over) VOICE.refresh('party:'); }
   M.seats.forEach((S, seat) => {
@@ -1186,6 +1205,7 @@ function nobodyNeedsTheRest(M) {
 }
 function closeMatch(M, why) {
   if (!M.over) keepReplay(M); // every player already has a result: the replay runs up to here
+  if (M.tourney && !M.G.s.over) TOURNEY.closedEarly(M); // called again, at no cost to anyone
   M.over = true;
   clearTimeout(M.timer); clearTimeout(M.aiTimer);
   for (const S of M.seats) if (S.dropTimer) clearTimeout(S.dropTimer);
@@ -1306,6 +1326,17 @@ const LADDER = installLadder(X);
 // rating is the player's.
 function queueRating(c, mode, format, claimed) { return mode === 'competitive' ? LADDER.ratingFor(c, format) : claimed; }
 X.queueRating = queueRating;
+// Tournaments (tournament.js) seat their players, start matches and clear other plans.
+X.canWatch = (c, M) => SPECT.canWatch(c, M);
+X.humanSeat = humanSeat;
+X.startMatch = startMatch;
+X.concede = (M, seat) => { M.G.act(seat, { t: 'surrender' }); flush(M); armTimer(M); runAi(M); };
+X.clearElsewhere = (c, why) => {
+  if (c.found) foundFail(c.found, [c.id], 'A player left for a tournament match.');
+  leaveQueue(c, why, `${c.profile.name} left for a tournament match, so your party left the queue.`);
+  if (c.lobby) leaveLobby(c, 'left');
+};
+const TOURNEY = installTournaments(X);
 const savedCodes = () => ({ v: 1, owners: [...codeOwner].filter(([, v]) => !v.startsWith('p-')) });
 let loaded = false;
 function loadData() {
@@ -1314,7 +1345,8 @@ function loadData() {
   const codes = DATA.read('codes');
   if (codes && Array.isArray(codes.owners)) for (const [k, v] of codes.owners) if (CODE_RE.test(k) && typeof v === 'string' && !codeOwner.has(k)) codeOwner.set(k, v);
   const n = LADDER.load(DATA.read('ladder'));
-  log(`[server] data in ${CFG.dataDir}: ${n} Competitive record${n === 1 ? '' : 's'}, ${codeOwner.size} friend code${codeOwner.size === 1 ? '' : 's'}`);
+  const t = TOURNEY.load(DATA.read('tournaments'));
+  log(`[server] data in ${CFG.dataDir}: ${n} Competitive record${n === 1 ? '' : 's'}, ${t} tournament${t === 1 ? '' : 's'}, ${codeOwner.size} friend code${codeOwner.size === 1 ? '' : 's'}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -1362,12 +1394,14 @@ export function startServer({ port = CFG.port, host = CFG.host } = {}) {
   const beat = setInterval(() => { for (const ws of wss.clients) { if (!ws.isAlive) { ws.terminate(); continue; } ws.isAlive = false; try { ws.ping(); } catch { /* closing */ } } }, 30000);
   const mm = setInterval(matchmake, 1000);
   const sw = setInterval(sweep, 60000);
+  TOURNEY.start();
   return new Promise((resolve) => {
     server.listen(port, host, () => {
       const addr = server.address();
       log(`${C.GAME_TITLE} server · rules ${C.RULES_VERSION} · http://localhost:${addr.port}`);
       const close = () => new Promise((r) => {
         clearInterval(beat); clearInterval(mm); clearInterval(sw);
+        TOURNEY.stop();
         for (const M of [...matches.values()]) closeMatch(M, 'The server is shutting down.');
         DATA.flush();
         for (const c of clients.values()) if (c.found) { clearTimeout(c.found.timer); c.found.done = true; }

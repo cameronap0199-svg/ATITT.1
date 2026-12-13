@@ -130,10 +130,10 @@ const RARE = ['Gold', 'Crystal', 'Void', 'Infinite'];
 // reaches their share of it, and personal milestones never depend on the community.
 // ---------------------------------------------------------------------------
 export const CAMPAIGNS = [
-  { id: 'canopy', name: 'Raise the Canopy', icon: '🏛️', stat: 'builds', unit: 'Structures built', cap: 8, share: [6, 15, 30, 50], text: 'Build Structures in Quick Play and Competitive matches.' },
-  { id: 'lanes', name: 'Hold the Lanes', icon: '🚩', stat: 'captures', unit: 'Lanes captured', cap: 4, share: [3, 8, 15, 25], text: 'Capture opposing Lanes in Quick Play and Competitive matches.' },
-  { id: 'mend', name: 'Mend the Forest', icon: '💚', stat: 'healed', unit: 'BP restored', cap: 1500, share: [1500, 4000, 8000, 14000], text: 'Restore BP in Quick Play and Competitive matches.' },
-  { id: 'muster', name: 'The Great Muster', icon: '👤', stat: 'summons', unit: 'Identities summoned', cap: 12, share: [10, 25, 50, 80], text: 'Summon Identities in Quick Play and Competitive matches.' },
+  { id: 'canopy', name: 'Raise the Canopy', icon: '🏛️', stat: 'builds', unit: 'Structures built', cap: 8, share: [6, 15, 30, 50], text: 'Build Structures in Quick Play, Competitive and tournament matches.' },
+  { id: 'lanes', name: 'Hold the Lanes', icon: '🚩', stat: 'captures', unit: 'Lanes captured', cap: 4, share: [3, 8, 15, 25], text: 'Capture opposing Lanes in Quick Play, Competitive and tournament matches.' },
+  { id: 'mend', name: 'Mend the Forest', icon: '💚', stat: 'healed', unit: 'BP restored', cap: 1500, share: [1500, 4000, 8000, 14000], text: 'Restore BP in Quick Play, Competitive and tournament matches.' },
+  { id: 'muster', name: 'The Great Muster', icon: '👤', stat: 'summons', unit: 'Identities summoned', cap: 12, share: [10, 25, 50, 80], text: 'Summon Identities in Quick Play, Competitive and tournament matches.' },
 ];
 export const campaignById = (id) => CAMPAIGNS.find((k) => k.id === id) || null;
 export const CAMPAIGN_STAGES = [

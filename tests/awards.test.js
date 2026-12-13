@@ -495,11 +495,34 @@ test('every Award has a stable shape and every unlock points at a real tier', ()
     if (a.labels) assert.equal(a.labels.length, a.tiers.length, a.id);
     if (a.tierNames) assert.equal(a.tierNames.length, a.tiers.length, a.id);
   }
-  assert.equal(PG.AWARDS.filter((a) => a.cat !== 'Mastery').length, 83);
+  assert.equal(PG.AWARDS.filter((a) => a.cat !== 'Mastery').length, 87);
   assert.equal(PG.AWARDS.filter((a) => a.cat === 'Mastery').length, 9);
   for (const u of PG.UNLOCKABLES.filter((x) => x.source.type === 'award')) {
     const a = PG.awardById(u.source.award);
     assert.ok(a, u.id + ' names ' + u.source.award);
     assert.ok(u.source.tier >= 1 && u.source.tier <= a.tiers.length, u.id);
   }
+});
+
+test('tournament results: one history entry per tournament, counters and the tournament Awards', () => {
+  const a = PG.newAccount('T');
+  const base = { kind: 'community', format: '1v1', of: 8, wins: 1, losses: 1, at: 1000 };
+  const r1 = PG.applyTournament(a, { ...base, id: 'TAAAAA', name: 'Cup', place: 3, tied: 2 });
+  assert.ok(r1);
+  assert.deepEqual(r1.earned.map((e) => e.id), ['CP09']);
+  assert.equal(PG.applyTournament(a, { ...base, id: 'TAAAAA', name: 'Cup', place: 1 }), null, 'a result is recorded once');
+  const r2 = PG.applyTournament(a, { ...base, id: 'o-duel-2026-12-13', kind: 'official', name: 'Knotwood Daily Duel', place: 1, champion: true, final: true, wins: 3, losses: 0 });
+  assert.deepEqual(r2.earned.map((e) => e.id).sort(), ['CP10', 'CP11', 'CP12']);
+  assert.equal(a.tournaments.length, 2);
+  assert.deepEqual(a.tournaments.map((h) => h.id), ['o-duel-2026-12-13', 'TAAAAA'], 'newest first');
+  assert.deepEqual(a.tournaments[1], { id: 'TAAAAA', name: 'Cup', kind: 'community', format: '1v1', place: 3, tied: 2, of: 8, champion: false, final: false, wins: 1, losses: 1, at: 1000 });
+  assert.deepEqual([a.counters.tourneys, a.counters.tourneyWins, a.counters.officialWins, a.counters.tourneyFinals], [2, 1, 1, 1]);
+  // Their unlocks arrive with the Award mail: the frame and both titles.
+  const unlocks = a.mailbox.flatMap((m) => m.rewards).flatMap((r) => r.unlocks || []);
+  for (const u of ['frame-official', 'title-bracket', 'title-finalist']) assert.ok(unlocks.includes(u), u);
+  // Odd input is cleaned, and the list keeps the latest 100.
+  for (let i = 0; i < 105; i++) PG.applyTournament(a, { id: 'X' + i, name: 'x'.repeat(90), format: 'nope', place: -4, of: 0 });
+  assert.equal(a.tournaments.length, 100);
+  assert.deepEqual([a.tournaments[0].format, a.tournaments[0].place, a.tournaments[0].of, a.tournaments[0].name.length], ['1v1', 1, 1, 60]);
+  assert.equal(PG.applyTournament(a, { name: 'no id' }), null);
 });

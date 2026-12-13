@@ -25,6 +25,7 @@ import * as party from '../party.js';
 import * as SPEC from '../spectate.js';
 import * as social from '../social.js';
 import * as LB from '../ladder.js';
+import { competitivePanel } from './tournaments.js';
 import * as router from '../router.js';
 import { portraitIcon, frameColor, titleName } from '../art.js';
 import { myRegion, regionName } from '../region.js';
@@ -214,7 +215,8 @@ function competitive(ctx) {
           if (!(await ensureConsent())) return;
           startQueue({ mode: 'competitive', formats: [state.format], deckId: deck.id, net: net.connected() ? net : null, humanOnly: store.settings().social.humanOnly });
           refresh();
-        } }, '🏆 Find Ranked Match')));
+        } }, '🏆 Find Ranked Match')),
+    competitivePanel(ctx));
   return el('div.two-col', left, el('div.col', { style: { gap: '14px' } }, ladderPanel(ctx), rankHistory(ctx), seasonRewards(A, state.format)));
 }
 // Leaderboards (6.3): the game server's standings for the selected format, in Global,

@@ -15,8 +15,8 @@ import { renderTopbar } from '../shell.js';
 import { BOARD_THEMES } from '../battle/render.js';
 import { sfx } from '../sfx.js';
 
-const MODES = { quick: 'Quick Play', competitive: 'Competitive', custom: 'Custom Game', practice: 'Practice', quest: 'Quest battle', experimental: 'Experiment' };
-const PUBLIC = ['quick', 'competitive'];
+const MODES = { quick: 'Quick Play', competitive: 'Competitive', tournament: 'Tournament', custom: 'Custom Game', practice: 'Practice', quest: 'Quest battle', experimental: 'Experiment' };
+const PUBLIC = ['quick', 'competitive', 'tournament'];
 const CAT_ICON = { Career: '🏅', Gameplay: '⚔️', Competitive: '🏆', Collection: '📚', Special: '✨', Mastery: '🌳' };
 const MAX_SHOWCASE = 4, MAX_TRACKED = 3, MAX_EMOTES = 6;
 const ORD = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
@@ -253,7 +253,7 @@ function stats(ctx) {
   state.sv = state.sv || 'summary';
   const sel = (label, key, opts) => el('select.field', { 'aria-label': label, onchange: (e) => { f[key] = e.target.value; refresh(); } }, opts.map(([v, l]) => el('option', { value: v, selected: f[key] === v }, l)));
   const filters = el('div.filters',
-    sel('Mode', 'mode', [['public', 'Quick Play + Competitive'], ['quick', 'Quick Play'], ['competitive', 'Competitive'], ['custom', 'Custom Games'], ['practice', 'Practice'], ['quest', 'Quest battles'], ['experimental', 'Experiments']]),
+    sel('Mode', 'mode', [['public', 'Quick Play, Competitive and tournaments'], ['quick', 'Quick Play'], ['competitive', 'Competitive'], ['tournament', 'Tournaments'], ['custom', 'Custom Games'], ['practice', 'Practice'], ['quest', 'Quest battles'], ['experimental', 'Experiments']]),
     sel('Format', 'format', [['all', 'All formats'], ...C.FORMAT_IDS.map((x) => [x, C.FORMATS[x].name])]),
     sel('Period', 'period', [['all', 'Lifetime'], ['30', 'Last 30 days'], ['7', 'Last 7 days']]));
   const sub = tabs([{ id: 'summary', label: 'Summary' }, { id: 'competitive', label: 'Competitive' }, { id: 'gameplay', label: 'Gameplay' }, { id: 'decks', label: 'Decks' }, { id: 'cards', label: 'Cards' }], state.sv, (id) => { state.sv = id; refresh(); }, 'small');
@@ -494,5 +494,5 @@ function awards(ctx) {
     el('div.chipset', chip('show', 'all', 'Any status'), chip('show', 'earned', 'Earned'), chip('show', 'progress', 'In progress'), chip('show', 'locked', 'Not yet earned'), chip('show', 'later', 'Not available now')),
     el('div.chipset', chip('reward', 'all', 'Any reward'), chip('reward', 'lesser', `${PG.CURRENCY.lesser.icon} ${PG.CURRENCY.lesser.name}`), chip('reward', 'primary', `${PG.CURRENCY.primary.icon} ${PG.CURRENCY.primary.name}`), chip('reward', 'cosmetic', '🎨 Cosmetic unlock')),
     list.length ? el('div.award-grid', list.map((a) => awardTile(a, A, ctx, meter))) : el('div.empty', 'No Awards match these filters.'),
-    el('p.tiny.muted', 'Awards count eligible Quick Play and Competitive matches. Practice, Custom Games and the introduction never count toward them. Collection Awards count every card you have ever acquired, so recycling never takes them back.'));
+    el('p.tiny.muted', 'Awards count eligible Quick Play, Competitive and tournament matches. Practice, Custom Games and the introduction never count toward them. Collection Awards count every card you have ever acquired, so recycling never takes them back.'));
 }

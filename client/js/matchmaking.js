@@ -79,7 +79,7 @@ function wireNet(net) {
     closeFound();
     endSearch();
     const router = await import('./router.js');
-    router.go('battle', { remote: { matchId: m.matchId, seat: m.seat, mode: m.mode, eligible: m.eligible } }, { force: true });
+    router.go('battle', { remote: { matchId: m.matchId, seat: m.seat, mode: m.mode, eligible: m.eligible, tourney: m.tourney || null } }, { force: true });
   });
   net.on('disconnected', () => { if (Q && Q.net) { closeFound(); endSearch(); toast('Connection lost: the search was cancelled.', 'bad', 4); } });
 }
