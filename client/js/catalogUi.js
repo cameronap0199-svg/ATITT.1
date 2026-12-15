@@ -1,4 +1,4 @@
-// Shop catalog pieces shared by the Shop and Profile → Customise (GDD 8.3, 8.8, 8.10): cosmetic
+// Shop catalog pieces shared by the Shop and Profile → Customize (GDD 8.3, 8.8, 8.10): cosmetic
 // previews in the place they are used, a product's details with its availability, coordinated
 // collections with their owned-adjusted bundle, and equipping. Buying never equips anything:
 // the player may equip at once or keep browsing.
@@ -64,7 +64,7 @@ function finalePreview(u, big) {
   const play = () => { for (const c of box.querySelectorAll('canvas')) c.remove(); playFinale(u.id, box, { duration: 2600, force: true }); };
   setTimeout(play, 60);
   return el('div.col', { style: { gap: '6px' } }, box,
-    u.fx ? el('button.btn.tiny.ghost', { 'data-replay': u.id, onclick: play }, '▶ Replay') : el('p.tiny.muted', 'Nothing plays: the results appear on their own.'));
+    u.fx ? el('button.btn.tiny.ghost', { 'data-replay': u.id, onclick: play }, '▶ Watch again') : el('p.tiny.muted', 'Nothing plays: the results appear on their own.'));
 }
 export function cosPreview(u, A, big = false) {
   const h = big ? '150px' : '70px';

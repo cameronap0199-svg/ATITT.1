@@ -140,9 +140,18 @@ Each card has stats, abilities written in a shared effect language, flavour text
   - Filter by category, status or reward, or search.
   - Select an Award for each tier's exact requirement, your progress, its reward, the date you earned it and a link to the match that earned it.
   - Two Awards stay secret until earned. Awards from events that have ended, or are not available yet, don't count against completion.
-- **96 unlockables:** 20 portraits, 12 banners, 7 card backs, 17 frames, 24 titles, 5 battlefields, 5 menu backgrounds and 6 emotes.
+- **131 unlockables:** 23 portraits, 17 banners, 10 card backs, 22 frames, 28 titles, 7 battlefields, 7 menu backgrounds, 12 emotes and 5 Match conclusion effects. A Match conclusion effect plays over the results when a match ends, whether you win or lose; Settings → Accessibility → Reduce cosmetic effects turns it off.
 - **Currency:** Acorns are earned by playing; Tearstones are the scarce currency. Nothing here costs real money.
 - **Recycling:** extra copies can be recycled for Acorns. Copies of Gold rarity or higher are protected (favorited) when you get them.
+
+### The Shop
+
+- **Tabs:** Featured, New Releases, Packs (your unopened packs, the boosters with their published odds, and the starter decks), Cosmetics, Audio, Wishlist, Redeem Code and Purchases (purchases, gifts sent and gifts received). The search box looks through the whole Shop; Cosmetics and Audio can hide what you own and sort by catalog order, newest, price or name.
+- **Featured:** what is on for a limited time, ending soonest first; new collections; four picks from the permanent catalog, chosen again every Monday; and what is coming soon or returning.
+- **New Releases:** what came out in the last 60 days, by day. When nothing has, it shows the most recent releases instead.
+- **Availability:** every product is permanent, limited (on sale until a date, and it says whether it may return in a later event), seasonal (on sale in the same window every year: Midwinter from December 10 to January 6, the Harvest Moon from September 22 to November 2), coming soon, or retired. Tiles show when a product ends or returns. Whoever owns an item keeps it after it leaves the Shop, and an item that is not on sale cannot be bought or given (the server checks gifts against its own clock). The windows are whole days in UTC, kept in `shared/liveops.js`.
+- **Collections:** coordinated sets, sold one by one or as a bundle: an Identity's set from portrait to Match conclusion effect (Four-Restless), a season (Midwinter, Harvest Moon), an event (the Launch Celebration), a Faction (Brassworks) and a region (Gloamfen Mire). A bundle's price covers only the items you still lack, with 20% off when two or more remain, and it is quoted again if anything changed before you pay. Items earned in play are never sold.
+- **Cosmetic details:** every cosmetic opens a dialog that shows it where it is used (on a battlefield, in a profile header, on a card back, or the effect playing), says when it is on sale and which collections it belongs to, and lets you buy, wish for, give or equip it. Buying never changes what you have equipped. Profile → Customize and the Codex open the same item in the Shop.
 
 ### Quests
 
@@ -226,6 +235,11 @@ With the game server running and connected (Settings → Account & Social):
   - Before anything is paid, the server checks the recipient, the friendship both ways, their gift settings and whether they own the product already. A confirmation shows the recipient, the gift, the price and your balance after.
   - Gifts wait in the recipient's Mailbox, also while they are away. They open each gift or send it back, and the sender hears which. A gift that cannot be delivered, is sent back, or stays unopened for 60 days is refunded in full, once.
   - Shop → Purchases keeps the history of gifts sent and received.
+- **Codes from physical packs** (Shop → Redeem Code, or 🎟️ Redeem Code at the top of the Shop):
+  - The card sealed inside a pack carries a code of 16 characters in four groups. Codes never use 0, 1, I or O and end with a check character, so most typing mistakes are caught before anything is sent. A code can be typed (capitals, spaces and dashes don't matter), pasted, or scanned from the card's QR code where the browser can read one.
+  - The server says what the code is for and asks you to confirm, because a redeemed code belongs to that account for good. The pack then waits with your unopened packs and opens to exactly the cards in its manifest, however many times an interrupted opening is retried. Redeeming the same code again on the same account only shows its receipt.
+  - A code that is not active yet, held back for a quality check, voided or already used says what to do next. Ten codes not found in an hour, per account or connection (thirty per network address), pause redeeming until the hour is up.
+  - Receipts (the code's last four characters, a receipt number, the date and the pack's batch) are listed under Redeem Code and sent to the Mailbox. Event words such as KNOTWOOD still work without a server.
 - **Server matches:** lobbies run on the server, and so does every online match. The server keeps the authoritative copy of the engine, so each player only receives what they are allowed to see.
 - **Talking in a match:**
   - Text chat to everyone or, in 2v2, to your team. Competitive matches allow team chat only.
@@ -234,7 +248,7 @@ With the game server running and connected (Settings → Account & Social):
   - Nothing is stored, every channel is rate-limited, and blocks and mutes are honoured. Settings → Account & Social decides what you receive.
 - **Report a problem** from the match menu: write what happened and send it to the server log, or save it as a file. Hands and decks are never included.
 - **Reconnecting:** after a dropped connection you rejoin your match.
-- **Saved on the server:** the leaderboards, tournaments, published decks, gifts and which account owns each friend code survive a restart (see `DATA_DIR`). Replays, parties and lobbies stay in memory.
+- **Saved on the server:** the leaderboards, tournaments, published decks, gifts, redeemed pack codes and which account owns each friend code survive a restart (see `DATA_DIR`). Replays, parties and lobbies stay in memory.
 
 ### Settings
 
@@ -321,7 +335,7 @@ npm start
 | `NEWCOMER_SECONDS` | 12 | Seconds Quick Play keeps new players among themselves before matching them with anyone |
 | `ANNOUNCEMENT` | unset | A short message (up to 280 characters) shown to every player who connects |
 | `CAMPAIGN_POP` | 25 | The fewest players a season's Community Campaign targets assume. The targets also grow with the players the server has seen, and stay fixed for the season once set. |
-| `DATA_DIR` | `server/data` | Folder for what survives a restart (leaderboards, tournaments, published decks, gifts and friend-code owners), saved as small JSON files a few seconds after a change and when the server stops. `off` keeps everything in memory. |
+| `DATA_DIR` | `server/data` | Folder for what survives a restart (leaderboards, tournaments, published decks, gifts, redeemed pack codes and friend-code owners), saved as small JSON files a few seconds after a change and when the server stops. `off` keeps everything in memory. The codes tool (below) writes the physical packs' codes and manifests to `redeem-codes.json` in the same folder, and a running server reads that file again when it changes; claims go to `redeem-claims.json`, which the server writes at once. |
 | `LADDER_PLACEMENT` | 5 | Rated matches in a season before a player takes a position on the leaderboards |
 | `ICE_SERVERS` | unset | STUN and TURN servers for voice chat, as a JSON array of WebRTC ICE servers, for example `[{"urls":"stun:stun.example.org:3478"}]`. Without them, voice only connects players on the same network. |
 | `SPECTATE_DELAY_MS` | 3000 | How far behind the players spectators see a match |
@@ -343,7 +357,7 @@ The server only serves `index.html`, `favicon.svg`, `client/`, `shared/` and `do
 npm test
 ```
 
-This runs 196 tests:
+This runs 218 tests:
 - the rules engine
 - the Custom Game rules and deck restrictions, including whole computer matches under every preset
 - cards
@@ -360,6 +374,8 @@ This runs 196 tests:
 - tournaments: brackets and pods, check-in, seeds, forfeits, byes, replays, the official schedule and restarts
 - Online Decks: publishing, revisions, counting each player once, visibility, blocks, reports and moderation, and verified statistics from a real match
 - gifts: the checks before payment, delivery, opening and returning, expiry, limits and saving, and the client's refunds and recovery after an interrupted send
+- the Shop's live operations: availability windows and seasons across the year boundary, buying and giving only while on sale, bundle prices, Featured, New Releases and search
+- codes from physical packs: the code format and its check character, the codes tool, previews, claims, exact contents, rate limits, restarts and the client's recovery of an interrupted opening
 - the translation layer and the Spanish dictionary, the strong-language filter and key bindings
 
 The whole run takes about a minute.
@@ -387,6 +403,13 @@ npm run trials
 ```
 
 This estimates each Tactical Trial's difficulty: the computer plays it from eight seeds, and the share of clears is compared with the published stars and the recorded results.
+
+```bash
+npm run codes -- make standard 24 --batch KF1 --box 24 --out KF1.csv
+npm run codes -- activate KF1
+```
+
+The codes tool makes the codes and manifests of physical packs and changes their state, for production and support. `make` takes `standard`, `themed:<Faction>`, `collector`, `promo:<card id>` or `deck:<starter deck id>` and a count. It prints one line per pack (batch, box, pack, product and code) to the terminal or to `--out`: that list is for the printer, and the codes file keeps only a digest of each code. Each pack's manifest is drawn with secure randomness and never changes. Packs start inactive until `activate` (or `make --activate`); `quarantine` holds unclaimed packs back and `void` cancels them for good. `status` shows a code's or a pack's state (and its contents with `--manifest`), `list` counts each batch's packs by state and claims, and `audit` lists every change, with who made it and when. The tool reads `DATA_DIR` like the server.
 
 ## Project layout
 
@@ -421,6 +444,9 @@ client/
     tourney.js          the player's tournaments: check-in, called matches and notices
     onlineDecks.js      Online Decks requests and downloaded copies
     gifts.js giftUi.js  the wishlist, gifts sent and received, and the gifting flow
+    catalogUi.js avail.js  the Shop's cosmetic details, collections, bundles and availability badges
+    finale.js           Match conclusion effects
+    redeem.js redeemUi.js  codes from physical packs: the Redeem Code panel, receipts and exact packs
     deckPicker.js       deck selection
     rulesPanel.js       a lobby's rules: presets, Advanced Rules, deck restrictions, saved and shared presets
     questUi.js          quest cards, rewards, pinned trackers and each quest's direct entry
@@ -446,6 +472,9 @@ shared/                 used by both the browser and the server
   variants.js           Custom Game rules, deck restrictions and presets
   packs.js              booster generation
   gifts.js              the products players can give each other, their prices and rewards
+  liveops.js            when each product is on sale: limited, seasonal, coming and retired; collections
+  catalog.js            the Shop's catalog: products, Featured, New Releases, search and bundle prices
+  redeem.js             pack codes: their format, check character and products
   replay.js             match recordings and replays
   textFilter.js         the strong-language word list, for the filter and the server
   progression.js        XP, quest rewards, Awards, unlockables, economy, ratings
@@ -468,7 +497,9 @@ server/
   tournament.js         official and community tournaments
   onlineDecks.js        the Online Decks hub
   gifts.js              wishlists and gifts between friends
+  redeem.js             codes from physical packs: previews, claims and exact openings
   data.js               saving to DATA_DIR
+tools/codes.js          the codes tool for physical packs
 tests/                  node:test suites, simulate.js, fuzz.js and trials-sim.js
 docs/RULES.md           the rules reference (the game shows it in matches and checks its version)
 ```
@@ -501,7 +532,8 @@ Files you add under `client/` (for example `client/img/` or `client/audio/`) are
 
 ## Known limitations
 
-- **Accounts live in each player's browser.** The server saves only the leaderboards, tournaments, published decks, gifts and friend-code owners (see `DATA_DIR`); restarting it clears lobbies, parties, matches in progress and the replays of online matches. The server can't see a player's collection or currencies: it checks that a deck is legal but not that the player owns the cards, and a gift is paid for by the sender's browser. Matches themselves are always simulated on the server.
+- **Accounts live in each player's browser.** The server saves only the leaderboards, tournaments, published decks, gifts, redeemed pack codes and friend-code owners (see `DATA_DIR`); restarting it clears lobbies, parties, matches in progress and the replays of online matches. The server can't see a player's collection or currencies: it checks that a deck is legal but not that the player owns the cards, and a gift is paid for by the sender's browser. Matches themselves are always simulated on the server.
+- **Redeemed packs are opened by the browser.** The server ties a code to the account that redeemed it and answers a repeated opening with the same cards, so that an interrupted opening can finish. The browser adds those cards once, but a copy of the same account in another browser could add them again.
 - **Not built yet:** the internal Card Editor and real purchases.
 - **Spoken Radio** depends on the voices the browser and operating system provide. When there is no voice, the transcript advances on a timer instead.
 - **Onboarding order:** GDD 19.1 step 2 says to highlight the Shop, but step 3 claims the starter deck from the Mailbox. The build follows Appendix A.1.2 (Mailbox → Decks → Play).

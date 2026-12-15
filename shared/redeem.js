@@ -38,7 +38,7 @@ export function codeProblem(n) {
   const bad = [...new Set([...n].filter((ch) => !CODE_ALPHA.includes(ch)))];
   if (bad.length) {
     return bad.some((ch) => '01IO'.includes(ch))
-      ? 'Codes never use 0, 1, I or O: they are easily confused, so read them as the letters or numbers next to them.'
+      ? 'Codes never use 0, 1, I or O: look again at any character that seems to be one of them.'
       : 'Codes use only letters and numbers.';
   }
   if (n.length !== CODE_LEN) return `Codes have ${CODE_LEN} characters: this one has ${n.length}.`;

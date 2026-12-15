@@ -48,6 +48,6 @@ export function availBadge(key, now = Date.now(), av = L.availability(key, now))
     case 'offseason': return pill('', `${S.icon} Returns ${dayText(av.from, now, true)}`);
     case 'upcoming': return pill('', `📅 From ${dayText(av.from, now, true)}`);
     case 'retired': return pill('.muted', 'Retired');
-    default: return L.isNew(key, now) ? el('span.pill.small.gold', { 'data-avail': 'new', 'data-tip': tip }, 'New') : null;
+    default: return L.isNew(key, now) ? el('span.pill.small.gold', { 'data-avail': 'new', 'data-tip': tip }, 'New release') : null;
   }
 }

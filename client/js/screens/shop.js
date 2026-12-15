@@ -42,7 +42,7 @@ export default {
     if (!state.tab) {
       state.tab = ALIAS[params.tab] || params.tab || 'featured';
       if (params.tab === 'starter') state.focus = 'starter';
-      // A cosmetic to show (from Profile → Customise or the Codex): its kind, and its details.
+      // A cosmetic to show (from Profile → Customize or the Codex): its kind, and its details.
       const u = params.item ? PG.unlockable(params.item) : null;
       if (u) { state.tab = 'cosmetics'; state.kind = u.kind; state.open = u.id; }
     }
@@ -129,7 +129,7 @@ function newView(ctx) {
     [...groups].map(([d, keys]) => {
       const cols = [...new Set(keys.flatMap((k) => L.collectionsOf(k).map((c) => c.id)))];
       return section(`📅 ${dayText(d)}`, null,
-        cols.length ? el('div.row', cols.map((id) => { const c = L.collection(id); return el('button.chip', { 'data-open-collection': id, onclick: () => collectionDialog(id, { refresh: ctx.refresh }) }, c.icon, ' ', `${c.name} collection`); })) : null,
+        cols.length ? el('div.row', el('span.small.muted', cols.length === 1 ? 'Collection' : 'Collections'), cols.map((id) => { const c = L.collection(id); return el('button.chip', { 'data-open-collection': id, onclick: () => collectionDialog(id, { refresh: ctx.refresh }) }, c.icon, ' ', c.name); })) : null,
         productGrid(keys, ctx));
     }));
 }
@@ -422,7 +422,7 @@ function cosmetics(ctx) {
   list = sortKeys(list, state.sort, (u) => u.name, (u) => `cos:${u.id}`, (u) => u.source.price);
   return el('div.col', chips,
     el('div.row.small', hideOwned(ctx, refresh), el('span.grow'), sortSelect(ctx)),
-    el('p.small.muted', 'Cosmetics never change gameplay. Buying never changes what you have equipped: equip here or in Profile → Customise.'),
+    el('p.small.muted', 'Cosmetics never change gameplay. Buying never changes what you have equipped: equip here or in Profile → Customize.'),
     list.length ? el('div.cos-grid', list.map((u) => cosTile(u, ctx))) : el('div.empty', 'You own everything here.'));
 }
 

@@ -188,7 +188,7 @@ function customize(ctx) {
   const fav = A.cosmeticFavs.includes(sel.id);
   const previewEq = ['portrait', 'banner', 'frame', 'title'].includes(sel.kind) ? { [sel.kind]: sel.id } : null;
   const aw = sel.source.type === 'award' ? PG.awardById(sel.source.award) : null;
-  const nav = el('div.set-nav', CUST_KINDS.map((k) => { const n = PG.UNLOCKABLES.filter((u) => u.kind === k); return el('button' + (k === state.kind ? '.on' : ''), { onclick: () => { state.kind = k; state.sel = null; refresh(); } }, `${PG.UNLOCK_KINDS[k]} `, el('span.tiny.muted', `${n.filter((u) => A.unlocks.includes(u.id)).length}/${n.length}`)); }),
+  const nav = el('div.set-nav', CUST_KINDS.map((k) => { const n = PG.UNLOCKABLES.filter((u) => u.kind === k); return el('button' + (k === state.kind ? '.on' : ''), { 'data-kind': k, onclick: () => { state.kind = k; state.sel = null; refresh(); } }, `${PG.UNLOCK_KINDS[k]} `, el('span.tiny.muted', `${n.filter((u) => A.unlocks.includes(u.id)).length}/${n.length}`)); }),
     el('p.tiny.muted', { style: { marginTop: '10px' } }, 'Card sleeves are not a category, rarity borders never change, and music lives in the Radio.'));
   const grid = el('div.col',
     el('div.chipset', [['all', 'All'], ['owned', 'Owned'], ['locked', 'Locked'], ['fav', '★ Favorites']].map(([v, l]) => el('button.chip' + (state.cf === v ? '.on' : ''), { onclick: () => { state.cf = v; refresh(); } }, l))),

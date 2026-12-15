@@ -36,7 +36,8 @@ const STATES = ['issued', 'active', 'quarantined', 'void'];
 // The digest kept for a code: the code itself is never stored.
 export const digestOf = (code) => crypto.createHash('sha256').update('atitt-pack-code:' + normalizeCode(code)).digest('base64url');
 
-const MESSAGES = {
+// What the player is told, in English: the client translates it (client/js/i18n).
+export const MESSAGES = {
   unknown: 'That code was not found. Check each character; if it is printed clearly and still fails, contact support with the batch number printed on the pack.',
   issued: 'This code is not active yet: packs are activated when they are shipped for sale. If you bought this pack, contact support with the batch number printed on it.',
   quarantined: 'This code cannot be redeemed: its pack was held back for a quality check. Contact support with the batch number printed on the pack.',
@@ -44,6 +45,9 @@ const MESSAGES = {
   used: 'This code has already been redeemed.',
   rate: 'Too many codes were not found. Wait an hour, then try again.',
   account: 'Redeeming needs an account on this server: reconnect, then try again.',
+  retry: 'The code could not be redeemed just now, and nothing was used. Try again in a moment.',
+  notYours: 'That pack is not on this account.',
+  missing: 'This pack’s contents could not be found. Contact support with your receipt; nothing has been used.',
 };
 
 // A codes store as the tool writes it, checked: { batches: Map, packs: Map(id), byDigest: Map }.
@@ -162,7 +166,7 @@ export function installRedeem(X) {
     if (!saved) {
       claims.delete(P.id); byClaim.delete(N.claim);
       if (X.log) X.log('[redeem] a claim could not be saved, so it was undone');
-      return error(c, 'redeem.claim', 'The code could not be redeemed just now, and nothing was used. Try again in a moment.', 'retry');
+      return error(c, 'redeem.claim', MESSAGES.retry, 'retry');
     }
     if (X.log) X.log(`[redeem] pack ${P.id} claimed (${N.claim})`);
     send(c, { t: 'redeem.claimed', receipt: receipt(N) });
@@ -170,9 +174,9 @@ export function installRedeem(X) {
 
   HANDLERS['redeem.open'] = (c, m) => {
     const R = byClaim.get(str(m.claim, 40));
-    if (!R || !c.accountId || R.acct !== c.accountId) return error(c, 'redeem.open', 'That pack is not on this account.', 'unknown');
+    if (!R || !c.accountId || R.acct !== c.accountId) return error(c, 'redeem.open', MESSAGES.notYours, 'unknown');
     const P = freshCodes().packs.get(R.pack);
-    if (!P) return error(c, 'redeem.open', 'This pack’s contents could not be found. Contact support with your receipt; nothing has been used.', 'missing');
+    if (!P) return error(c, 'redeem.open', MESSAGES.missing, 'missing');
     const again = !!R.opened;
     if (!again) { R.opened = clock(); try { persist(); } catch { /* the opening is answered again on a retry */ } }
     send(c, { t: 'redeem.opened', receipt: receipt(R, again), cards: P.manifest.map((x) => ({ id: x.id, variant: x.variant | 0, foil: !!x.foil })) });

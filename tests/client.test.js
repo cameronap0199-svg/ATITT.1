@@ -15,6 +15,8 @@ const ES = (await import('../client/js/i18n/es.js')).default;
 const store = await import('../client/js/store.js');
 store.loadAll();
 const P = await import('../client/js/profanity.js');
+const { MESSAGES: REDEEM_MESSAGES } = await import('../server/redeem.js');
+const { codeProblem } = await import('../shared/redeem.js');
 const K = await import('../client/js/keys.js');
 
 // ---- translation layer -------------------------------------------------------------------
@@ -134,6 +136,36 @@ test('Spanish: gift notices, refunds and refusals, with pack names that hold a "
     'Returned · refunded': 'Devuelto · reembolsado',
   };
   for (const [en, es] of Object.entries(cases)) assert.equal(I.t(en), es);
+});
+
+test('Spanish: the Shop’s availability, collections and bundles, and codes from physical packs', () => {
+  I.install(ES, 'es');
+  const cases = {
+    '⏳ Ends in 47 days': '⏳ Termina en 47 días', '❄️ Ends in 5 hours': '❄️ Termina en 5 horas', '📅 From 22 sept 2027': '📅 Desde el 22 sept 2027',
+    '🎃 Returns 22 sept 2027': '🎃 Vuelve el 22 sept 2027', 'New release': 'Novedad', 'Retired': 'Retirado',
+    'Seasonal: on sale every year from 10 de diciembre to 6 de enero. This year it is on sale until 6 de enero de 2027.': 'De temporada: a la venta cada año del 10 de diciembre al 6 de enero. Este año se vende hasta el 6 de enero de 2027.',
+    'Limited time: on sale until 31 de enero de 2027. It will not return; whoever owns it keeps it.': 'Por tiempo limitado: a la venta hasta el 31 de enero de 2027. No volverá; quien lo tenga lo conserva.',
+    'Coming soon: on sale from 22 de septiembre de 2027, then every year from 22 de septiembre to 2 de noviembre.': 'Próximamente: a la venta desde el 22 de septiembre de 2027 y después cada año del 22 de septiembre al 2 de noviembre.',
+    'Shop: 🌰 300. Retired: no longer sold. It may return in a future event; whoever owns it keeps it.': 'Tienda: 🌰 300. Retirado: ya no se vende. Puede volver en un evento futuro; quien lo tenga lo conserva.',
+    'Earned at player level 5': 'Se consigue al nivel de jugador 5', 'Earned 10/12/2026': 'Obtenido el 10/12/2026',
+    'Identity collection · Four-Restless': 'Colección de Identidad · Four-Restless', 'You own 1 of 8': 'Tienes 1 de 8',
+    'Bundle: the 7 items you can still buy': 'Paquete: los 7 objetos que aún puedes comprar', 'Save 20%': 'Ahorra un 20 %',
+    'Buy 7 items of the Four-Restless collection for 2,520 Acorns + 320 Tearstones?': '¿Comprar 7 objetos de la colección Four-Restless por 2,520 Bellotas + 320 Piedras de grieta?',
+    'Collection: Four-Restless (7 items)': 'Colección: Four-Restless (7 objetos)',
+    'Snowfolk is not on sale right now, so it cannot be given.': 'Snowfolk no está a la venta ahora mismo, así que no se puede regalar.',
+    'Buy 3 × Themed Booster (Ghoul) for 2,250 Acorns?': '¿Comprar 3 × Sobre temático (Ghoul) por 2,250 Bellotas?',
+    '12 cards · 3 new to your collection · best pull: Grobbler (Gold)': '12 cartas · 3 nuevas para tu colección · mejor carta: Grobbler (Oro)',
+    'KF-001 · Gold Identity': 'KF-001 · Identidad (Oro)', 'Bronze 25% · Silver 45%': 'Bronce 25 % · Plata 45 %',
+    '🎟️ Redeemed: Themed Booster · Ghoul (••••-••••-••••-ABCD)': '🎟️ Canjeado: Sobre temático · Ghoul (••••-••••-••••-ABCD)',
+    'Code redeemed: Knotwood Forest Booster': 'Código canjeado: Sobre de Knotwood Forest', 'Code redeemed: KNOTWOOD': 'Código canjeado: KNOTWOOD',
+    'Redeemed 15 dic 2026, 10:04 · code ••••-••••-••••-ABCD': 'Canjeado el 15 dic 2026, 10:04 · código ••••-••••-••••-ABCD',
+    'One Knotwood Forest Booster added.': 'Añadido: Un sobre de Knotwood Forest.',
+  };
+  for (const [en, es] of Object.entries(cases)) assert.equal(I.t(en), es);
+  // Every answer the server and the code check can give is translated whole.
+  const said = [...Object.values(REDEEM_MESSAGES), ...['', 'ABCD0EFG', 'ABC!', 'ABCD', 'AAAAAAAAAAAAAAAB'].map(codeProblem)];
+  assert.ok(said.every(Boolean));
+  for (const s of said) assert.notEqual(I.t(s), s, `not translated: ${s}`);
 });
 
 test('Spanish: every Custom Game rule, option, preset and rule line is translated', async () => {
