@@ -41,6 +41,7 @@ import { onlineDeck } from './screens/onlineDecks.js';
 import * as help from './help.js';
 import { setLanguage, keepEnglish } from './i18n.js';
 import { FOES } from '../../shared/quests.js';
+import { loreTexts } from '../../shared/lore.js';
 import { allCards, cardText } from '../../shared/cards/index.js';
 import { TRIALS, TRIAL_FOE, GAUNTLETS } from '../../shared/trials.js';
 import { LESSONS } from '../../shared/lessons.js';
@@ -65,6 +66,7 @@ async function boot() {
     ...GAUNTLETS.flatMap((g) => [g.title, g.summary, ...g.stages.flatMap((S) => [S.name, S.title, S.blurb])]),
     ...PRACTICE_DECKS.map((d) => d.name), ...EDITORIAL_DECKS.map((d) => d.name), 'The Knotwood Post', // the editorial lists' publisher
     ...FOES.flatMap((f) => [f.name, f.title]), // the quest battles' curated opponents
+    ...loreTexts(), // region names and the Codex's authored entries
   ]);
   // The chosen language loads before the first screen draws (GDD 4.2).
   try { await setLanguage(store.settings().general.lang); } catch (e) { console.warn('Language unavailable', e); }

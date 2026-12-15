@@ -4,6 +4,8 @@ import * as C from '../../shared/constants.js';
 import { getCard, cardText, allCards } from '../../shared/cards/index.js';
 import { cardLevel, cardStamp, CARD_XP_TOTAL, bump } from '../../shared/progression.js';
 import { el, emoji, modal, fmt, esc, toast, raw, fmtDate } from './ui.js';
+import { cardEntry, tokensMadeBy, tokenMakers, regionOf, REGION_INFO, collectionsFor, cardHistory } from '../../shared/lore.js';
+import * as router from './router.js';
 import { cardArt } from './art.js';
 import * as store from './store.js';
 import { sfx } from './sfx.js';
@@ -163,13 +165,14 @@ export function inspectCard(id, { mode = 'codex', list = null, extra = null, act
     const c = getCard(id);
     if (!c) return;
     const state = store.discoveryState(id);
-    const showMech = mode !== 'codex' || state !== 'undiscovered';
+    // A token is reached only from a card whose rules are known: its own rules show too.
+    const showMech = mode !== 'codex' || state !== 'undiscovered' || !!c.token;
     const showLore = state === 'obtained';
     const own = A.collection[id];
     body.replaceChildren();
     const left = el('div.insp-left', cardEl(c, { size: 'large', state: showMech ? 'full' : 'undiscovered', variant, foil, showState: false }));
     const right = el('div.insp-right');
-    right.appendChild(el('div.row', el('h2', c.name), el('span.pill.r-' + c.rarity, c.rarity), el('span.pill', C.TYPE_ICONS[c.type] + ' ' + c.type), state !== 'obtained' && mode === 'codex' ? el('span.pill' + (state === 'encountered' ? '.tear' : ''), state === 'encountered' ? '👁 Encountered' : '🔒 Undiscovered') : null));
+    right.appendChild(el('div.row', el('h2', c.name), el('span.pill.r-' + c.rarity, c.rarity), el('span.pill', C.TYPE_ICONS[c.type] + ' ' + c.type), c.token ? el('span.pill', 'Token') : state !== 'obtained' && mode === 'codex' ? el('span.pill' + (state === 'encountered' ? '.tear' : ''), state === 'encountered' ? '👁 Encountered' : '🔒 Undiscovered') : null));
     const meta = [['Set', `${C.SET.name} · ${c.id}`], ['Class', `${C.CLASS_ICONS[c.cls] || ''} ${c.cls}`]];
     if (c.faction) meta.push(['Faction', `${C.FACTION_INFO[c.faction].icon} ${c.faction}`]);
     if (c.archetype) meta.push(['Archetype', `${C.ARCHETYPE_ICONS[c.archetype] || ''} ${c.archetype}`]);
@@ -193,12 +196,17 @@ export function inspectCard(id, { mode = 'codex', list = null, extra = null, act
     } else {
       right.appendChild(el('div.locked-box', '🔒 Statistics and abilities unlock when you encounter this card in a match or obtain it.'));
     }
-    if (c.flavor) right.appendChild(el('p.flavor', '“' + c.flavor + '”'));
-    if (showLore && c.lore) {
-      const lore = el('div.lore', el('h4', '📖 Bestiary'));
-      for (const [k, v] of Object.entries(c.lore)) lore.appendChild(el('p', el('b', k[0].toUpperCase() + k.slice(1) + ': '), v));
-      right.appendChild(lore);
-    } else if (c.type === 'Identity' && mode !== 'owned') right.appendChild(el('div.locked-box.small', '📖 Bestiary entry unlocks when you obtain this card.'));
+    // Flavour, the encyclopedia entry and its stories are card-specific narrative: they need
+    // acquisition (GDD 9.12). Tokens are never collected; they carry only their flavour.
+    if (c.token) {
+      if (c.flavor) right.appendChild(el('p.flavor', '“' + c.flavor + '”'));
+      right.appendChild(el('p.small.muted', 'Tokens are created by card effects: they are never in decks or packs and are not collected.'));
+      const makers = tokenMakers(c.id).filter((m) => store.discoveryState(m.id) !== 'undiscovered');
+      if (makers.length) right.appendChild(el('div.related', el('span.small.muted', 'Created by'), el('div.chipset', makers.map((m) => el('button.chip', { onclick: () => inspectCard(m.id, { mode: mode === 'battle' ? 'battle' : 'codex' }) }, emoji(m.emoji), ' ', raw(m.name))))));
+    } else if (showLore) {
+      if (c.flavor) right.appendChild(el('p.flavor', '“' + c.flavor + '”'));
+      right.appendChild(entryBox(c, mode, () => close()));
+    } else if (mode !== 'owned') right.appendChild(el('div.locked-box.small', c.type === 'Identity' ? '📖 Bestiary entry unlocks when you obtain this card.' : '📖 Encyclopedia entry unlocks when you obtain this card.'));
     if (own) {
       const xp = A.cardXp[id] || 0;
       const L = cardLevel(xp);
@@ -206,12 +214,14 @@ export function inspectCard(id, { mode = 'codex', list = null, extra = null, act
       const u = (A.stats.cards[id] || {});
       right.appendChild(el('div.mastery', el('div.row', el('b', `Mastery · Level ${L.level}`), stamp ? el('span.pill.gold', `🏵 Stamp ${stamp}`) : null, el('span.grow'), el('span.small.muted', `${fmt(xp)} / ${fmt(CARD_XP_TOTAL)} XP`)),
         el('div.bar', el('i', { style: { width: (L.max ? 100 : (L.into / L.need) * 100) + '%' } })),
-        el('div.small.muted', `Owned ×${own.n}${own.foil ? ` (${own.foil} foil)` : ''}${own.protect ? ` · ${own.protect} protected` : ''} · used in ${u.matches || 0} matches${u.wins ? `, ${u.wins} wins` : ''} · acquired ${fmtDate(own.acquired)}`)));
+        el('div.small.muted', `Owned ×${own.n}${own.foil ? ` (${own.foil} foil)` : ''}${own.protect ? ` · ${own.protect} protected` : ''} · used in ${u.matches || 0} matches${u.wins ? `, ${u.wins} wins` : ''}`)));
     }
+    if (!c.token && state !== 'undiscovered' && mode !== 'battle') right.appendChild(historyBox(id));
+    if (!c.token) { const rel = relatedRow(c, state, mode, () => close()); if (rel) right.appendChild(rel); }
     if (extra) right.appendChild(extra(c));
     const row = el('div.row.insp-actions');
-    if (own || state !== 'undiscovered') row.appendChild(el('button.btn.small.ghost', { onclick: () => { toggleFav(id); render(); } }, A.favorites.includes(id) ? '★ Favorite' : '☆ Favorite'));
-    if (!own || own.n === 0) row.appendChild(el('button.btn.small.ghost', { onclick: () => { toggleWish(id); render(); } }, A.wishlist.includes(id) ? '💜 On wishlist' : '🤍 Wishlist'));
+    if (!c.token && (own || state !== 'undiscovered')) row.appendChild(el('button.btn.small.ghost', { onclick: () => { toggleFav(id); render(); } }, A.favorites.includes(id) ? '★ Favorite' : '☆ Favorite'));
+    if (!c.token && (!own || own.n === 0)) row.appendChild(el('button.btn.small.ghost', { onclick: () => { toggleWish(id); render(); } }, A.wishlist.includes(id) ? '💜 On wishlist' : '🤍 Wishlist'));
     for (const a of actions) row.appendChild(el('button.btn.small' + (a.cls ? '.' + a.cls : ''), { onclick: () => a.onClick(c, close) }, a.label));
     right.appendChild(row);
     if (list && list.length > 1) {
@@ -221,7 +231,7 @@ export function inspectCard(id, { mode = 'codex', list = null, extra = null, act
         el('button.btn.small.ghost', { disabled: idx >= list.length - 1, onclick: () => { idx++; id = list[idx]; sfx('tap'); render(); } }, 'Next →')));
     }
     body.append(left, right);
-    if (mode === 'codex' && state !== 'undiscovered') noteCodexRead(id);
+    if (mode === 'codex' && state !== 'undiscovered' && !c.token) noteCodexRead(id);
     store.markSeen(id);
   };
   let close = () => {};
@@ -231,6 +241,52 @@ export function inspectCard(id, { mode = 'codex', list = null, extra = null, act
   document.addEventListener('keydown', keys);
   p.then(() => document.removeEventListener('keydown', keys));
   return p;
+}
+// The encyclopedia entry (GDD 9.4): the fields its Card Type uses, filled only from authored
+// data; the rest are named as not yet recorded. Stories open in the Radio (outside a match).
+function entryBox(c, mode, close) {
+  const E = cardEntry(c);
+  const box = el('div.lore', { dataset: { entry: E.kind } }, el('h4', E.kind === 'bestiary' ? '📖 Bestiary' : '📖 Encyclopedia'));
+  for (const r of E.recorded) box.appendChild(el('p', el('b', r.label + ': '), factValue(r)));
+  if (!E.recorded.length) box.appendChild(el('p.small.muted', 'Nothing has been written about this card yet.'));
+  if (E.missing.length) box.appendChild(el('p.tiny.muted.entry-missing', 'Not yet recorded: ', E.missing.map((m, i) => [i ? ' · ' : '', m])));
+  if (E.stories.length) {
+    const open = (s) => { close(); router.go('radio', { open: s.id }); };
+    box.appendChild(el('div.related', el('span.small.muted', 'Stories'), el('div.chipset', E.stories.map((s) => mode === 'battle'
+      ? el('span.chip', s.icon, ' ', raw(s.title))
+      : el('button.chip', { 'data-story': s.id, 'data-tip': s.spoilers ? 'Open in the Radio. Contains spoilers.' : 'Open in the Radio', onclick: () => open(s) }, s.icon, ' ', raw(s.title), s.spoilers ? ' ⚠' : '')))));
+  }
+  return box;
+}
+function factValue(r) {
+  if (r.key === 'temperament') { const T = C.TEMPERAMENTS[r.value]; return [r.value, T && T.blurb ? [' (', T.blurb, ')'] : null]; }
+  if (r.key === 'movement') return r.value;
+  return raw(r.value);
+}
+// Personal history (GDD 9.6): dates the account recorded; unknown ones are said to be.
+function historyBox(id) {
+  const H = cardHistory(store.acct(), id);
+  const d = (t, none) => (t ? fmtDate(t) : none);
+  const rows = [['First encountered', d(H.encountered, 'Not recorded')]];
+  if (H.acquired) rows.push(['First obtained', d(H.acquired)]);
+  rows.push(['First played', H.firstPlayed ? d(H.firstPlayed) : H.matches ? 'Not recorded' : 'Never']);
+  if (H.lastPlayed) rows.push(['Last played', d(H.lastPlayed)]);
+  return el('div.history', el('h4', '🗓 History'), el('div.meta-grid.small', rows.map(([k, v]) => [el('span.muted', k), el('span', v)])));
+}
+// Links to the card's region, faction, Class and Archetype pages, the tokens its rules
+// create (once those rules are known) and its Shop collections. Not during a match.
+function relatedRow(c, state, mode, close) {
+  if (mode === 'battle') return null;
+  const go = (name, params) => { close(); router.go(name, params); };
+  const chips = [];
+  const region = regionOf(c);
+  if (region) chips.push(el('button.chip', { 'data-rel': 'region', onclick: () => go('codex', { page: 'region', id: region }) }, REGION_INFO[region].icon, ' ', raw(region)));
+  if (c.faction) chips.push(el('button.chip', { 'data-rel': 'faction', onclick: () => go('codex', { page: 'faction', id: c.faction }) }, C.FACTION_INFO[c.faction].icon, ' ', raw(c.faction)));
+  chips.push(el('button.chip', { 'data-rel': 'class', 'data-tip': 'Every card of this Class', onclick: () => go('codex', { filter: { type: c.type, cls: c.cls } }) }, C.CLASS_ICONS[c.cls] || '', ' ', raw(c.cls)));
+  if (c.archetype) chips.push(el('button.chip', { 'data-rel': 'archetype', 'data-tip': 'Every Identity of this Archetype', onclick: () => go('codex', { filter: { type: 'Identity', archetype: c.archetype } }) }, C.ARCHETYPE_ICONS[c.archetype] || '', ' ', raw(c.archetype)));
+  if (state !== 'undiscovered') for (const tid of tokensMadeBy(c)) { const t = getCard(tid); if (t) chips.push(el('button.chip', { 'data-rel': 'token', 'data-tip': 'A token this card creates', onclick: () => inspectCard(tid, { mode }) }, '+ ', t.emoji, ' ', raw(t.name))); }
+  for (const col of collectionsFor({ card: c })) chips.push(el('button.chip', { 'data-rel': 'collection', 'data-tip': 'Its collection in the Shop', onclick: () => go('shop', { collection: col.id }) }, col.icon, ' ', raw(col.name)));
+  return el('div.related', el('span.small.muted', 'Related'), el('div.chipset', chips));
 }
 function toggleFav(id) { store.mutate((a) => { const i = a.favorites.indexOf(id); if (i >= 0) a.favorites.splice(i, 1); else a.favorites.push(id); }); }
 function toggleWish(id) { store.mutate((a) => { const i = a.wishlist.indexOf(id); if (i >= 0) a.wishlist.splice(i, 1); else { a.wishlist.push(id); toast('Added to your wishlist.'); } }); }

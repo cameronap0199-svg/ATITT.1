@@ -168,6 +168,46 @@ test('Spanish: the Shop’s availability, collections and bundles, and codes fro
   for (const s of said) assert.notEqual(I.t(s), s, `not translated: ${s}`);
 });
 
+test('Spanish: the Codex encyclopedia, its entries, world pages and history', async () => {
+  I.install(ES, 'es');
+  const C = await import('../shared/constants.js');
+  const L = await import('../shared/lore.js');
+  const cases = {
+    '📖 From the archives': '📖 De los archivos', 'Not yet recorded: ': 'Aún sin registrar: ', 'Habitat: ': 'Hábitat: ',
+    'Temperament: ': 'Temperamento: ', 'Hopping': 'A saltos', 'Choleric': 'Colérico', 'assertive, aggressive': 'asertivo, agresivo',
+    '📈 Collection progress': '📈 Progreso de la colección', 'Owned now': 'En propiedad ahora', '∅ Missing': '∅ Que faltan',
+    '280 cards': '280 cartas', '49 discovered': '49 descubiertas', '8 factions': '8 facciones', '12 missing': 'faltan 12',
+    '1 other card': '1 carta de otro tipo', '3 other cards': '3 cartas de otros tipos', 'Own every Knot-Bot Identity': 'Ten todas las Identidades Knot-Bot',
+    '📖 Encyclopedia entry unlocks when you obtain this card.': '📖 La entrada de la enciclopedia se desbloquea cuando obtienes esta carta.',
+    '🗓 History': '🗓 Historial', 'First encountered': 'Primer encuentro', 'Not recorded': 'Sin registrar', 'Never': 'Nunca',
+    'Mechanically discovered': 'Mecánicas descubiertas', 'Region history': 'Historia de la región', 'Faction history': 'Historia de la facción',
+  };
+  for (const [en, es] of Object.entries(cases)) assert.equal(I.t(en), es);
+  // Every label, temperament, movement family and Type or Class description the Codex can show.
+  const shown = [
+    ...Object.values(L.FIELD_LABELS), ...Object.values(L.REGION_LABELS), ...Object.values(L.FACTION_LABELS), ...C.LOCOMOTION,
+    ...Object.entries(C.TEMPERAMENTS).filter(([k]) => k !== 'Unknown').flatMap(([k, v]) => [k, v.blurb]),
+    ...Object.values(C.TYPE_BLURB), ...Object.values(C.CLASS_BLURB),
+  ];
+  for (const s of shown) assert.notEqual(I.t(s), s, `not translated: ${s}`);
+});
+
+test('the encounter ledger keeps the first encounter time and names only cards new to the player', () => {
+  const A = store.acct();
+  const before = Date.now();
+  const first = store.recordEncounters(['KF-201', 'KF-201', 'TK-drone', 'nope']);
+  assert.deepEqual(first, ['KF-201'], 'once, and never a token or an unknown id');
+  const at = A.discoveries['KF-201'];
+  assert.ok(typeof at === 'number' && at >= before);
+  assert.equal(A.discoveries['TK-drone'], undefined);
+  assert.deepEqual(store.recordEncounters(['KF-201']), [], 'met again: not new');
+  assert.equal(A.discoveries['KF-201'], at, 'the first time stays');
+  // obtained without a recorded encounter: the first meeting is dated, but the card is not new
+  A.discoveries['KF-202'] = true;
+  assert.deepEqual(store.recordEncounters(['KF-202']), []);
+  assert.equal(typeof A.discoveries['KF-202'], 'number');
+});
+
 test('Spanish: every Custom Game rule, option, preset and rule line is translated', async () => {
   // Collection notes every string that has no exact entry and no pattern.
   localStorage.setItem('atitt.i18n.collect', '1');

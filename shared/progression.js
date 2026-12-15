@@ -603,7 +603,7 @@ export function addCard(acct, id, n = 1, variant = 0, foil = false, lines = null
   e.variants[variant] = (e.variants[variant] || 0) + n;
   (e.vseen || (e.vseen = {}))[variant] = 1; // lifetime palettes, for Collection Awards
   if (foil) e.foil += n;
-  acct.discoveries[id] = true; // acquisition unlocks mechanics and lore (09.13)
+  if (!acct.discoveries[id]) acct.discoveries[id] = true; // acquisition unlocks mechanics and lore (09.13); a first-encounter date stays
   if (lines) lines.push(`🃏 ${c.name}${n > 1 ? ' ×' + n : ''}`);
 }
 export function owned(acct, id) { return acct.collection[id] ? acct.collection[id].n : 0; }
@@ -821,6 +821,8 @@ export function applyMatch(acct, sum, now = Date.now()) {
   for (const [id, u] of Object.entries(sum.used)) {
     const cs = acct.stats.cards[id] || (acct.stats.cards[id] = { used: 0, matches: 0, wins: 0 });
     cs.used += u.used; cs.matches++; if (sum.won) cs.wins++;
+    if (!cs.first) cs.first = sum.at || now; // first and latest played dates (GDD 9.6)
+    cs.last = sum.at || now;
   }
   // Quests read every match; each objective decides which modes count (shared/quests.js).
   if (!sum.eligible || sum.noContest) return { lines, cardLines, xp: 0, quests: questMatch(acct, sum, [], now) };

@@ -1,6 +1,8 @@
 // Codex (GDD 09): Cards, Progress and Unlockables. Every released card is catalogued by
 // name and artwork; statistics and rules unlock on encounter or acquisition, lore and
-// mastery on acquisition (9.12). Search never reveals locked text (9.3).
+// mastery on acquisition (9.12). Search never reveals locked text (9.3). The Cards tab also
+// holds the world directories (regions, factions, Classes, Archetypes) and the region and
+// faction pages open from Cards or Progress (9.4, codexWorld.js), never as a new tab.
 import { el, emoji, fmt, pct, tabs, debounce, timeAgo } from '../ui.js';
 import * as store from '../store.js';
 import * as router from '../router.js';
@@ -11,22 +13,31 @@ import { ALBUMS, AUDIOBOOKS } from '../../../shared/radio.js';
 import { cardEl, inspectCard } from '../cardView.js';
 import { cardBack, bannerCss, portraitIcon } from '../art.js';
 import { availBadge } from '../avail.js';
+import * as W from './codexWorld.js';
+import { RELEASED_REGIONS, REGION_INFO, regionOf, factionMembers } from '../../../shared/lore.js';
 
 const PAGE = 60;
-const DEFAULT_F = () => ({ q: '', type: null, faction: null, rarity: null, disc: null, cls: null, archetype: null, sort: 'set', view: 'grid', fav: false, wish: false, fresh: false, only: null });
+const DEFAULT_F = () => ({ q: '', type: null, region: null, faction: null, rarity: null, disc: null, cls: null, archetype: null, sort: 'set', view: 'grid', fav: false, wish: false, fresh: false, missing: false, only: null });
 const STATE_LABEL = { undiscovered: '🔒 Undiscovered', encountered: '👁 Encountered', obtained: '✓ Obtained' };
 
 export default {
   autoRefresh: true,
   render(ctx) {
     const { state, params, refresh } = ctx;
+    // A region or faction page (from Cards, Progress, the inspector or a link elsewhere).
+    if (params.page === 'region' || params.page === 'faction') {
+      const body = params.page === 'region' ? W.regionPage(params.id) : W.factionPage(params.id);
+      return el('div', el('div.screen-head', el('h1', 'Codex'), el('span.crumb', `${C.SET.name} · ${C.SET.size} cards`), el('span.grow')), body);
+    }
     state.tab = state.tab || params.tab || 'cards';
     if (params.highlight && !state.hlApplied) { state.hlApplied = true; state.f = { ...(state.f || {}), only: params.highlight }; }
     // A quest's Find Eligible Cards (GDD 13.5.8): the Cards tab with its filters preselected.
     if (params.filter && !state.filterApplied) {
       state.filterApplied = true;
       const pf = params.filter;
-      state.f = { ...DEFAULT_F(), type: C.CARD_TYPES.includes(pf.type) ? pf.type : null, faction: C.FACTIONS.includes(pf.faction) ? pf.faction : null, archetype: C.ARCHETYPES.includes(pf.archetype) ? pf.archetype : null, cls: pf.cls || null };
+      state.f = { ...DEFAULT_F(), type: C.CARD_TYPES.includes(pf.type) ? pf.type : null, faction: C.FACTIONS.includes(pf.faction) ? pf.faction : null, archetype: C.ARCHETYPES.includes(pf.archetype) ? pf.archetype : null, cls: pf.cls || null,
+        region: RELEASED_REGIONS.includes(pf.region) ? pf.region : null, rarity: C.RARITIES.includes(pf.rarity) ? pf.rarity : null,
+        disc: ['undiscovered', 'encountered', 'obtained'].includes(pf.disc) ? pf.disc : null, missing: !!pf.missing };
       if (state.f.archetype || state.f.cls) state.f.type = 'Identity';
     }
     const A = store.acct();
@@ -42,6 +53,12 @@ export default {
 // ---------------------------------------------------------------------------
 function cards(ctx) {
   const { state, refresh } = ctx;
+  const nav = W.subNav(state, refresh);
+  if (state.sub && state.sub !== 'catalog') return el('div', nav, W.directory(state.sub));
+  return el('div', nav, catalog(ctx));
+}
+function catalog(ctx) {
+  const { state, refresh } = ctx;
   const A = store.acct();
   const f = state.f = { ...DEFAULT_F(), ...(state.f || {}) };
   state.limit = state.limit || PAGE;
@@ -49,6 +66,7 @@ function cards(ctx) {
   let list = allCards().filter((c) => !c.token);
   if (f.only) list = list.filter((c) => f.only.includes(c.id));
   if (f.type) list = list.filter((c) => c.type === f.type);
+  if (f.region) list = list.filter((c) => regionOf(c) === f.region);
   if (f.faction) list = list.filter((c) => c.faction === f.faction);
   if (f.rarity) list = list.filter((c) => c.rarity === f.rarity);
   if (f.cls) list = list.filter((c) => c.cls === f.cls);
@@ -57,6 +75,7 @@ function cards(ctx) {
   if (f.fav) list = list.filter((c) => A.favorites.includes(c.id));
   if (f.wish) list = list.filter((c) => A.wishlist.includes(c.id));
   if (f.fresh) list = list.filter((c) => A.newCards[c.id]);
+  if (f.missing) list = list.filter((c) => !(A.collection[c.id] && A.collection[c.id].n > 0));
   if (q) {
     // names, IDs and classification for everything; rules text only once discovered
     list = list.filter((c) => {
@@ -88,11 +107,13 @@ function cards(ctx) {
     el('div.chipset', C.CARD_TYPES.map((t) => chip(`${C.TYPE_ICONS[t]} ${t}`, f.type === t, () => { f.cls = null; f.archetype = null; set('type', t); }))),
     f.type ? el('div.chipset', C.CLASSES[f.type].map((k) => chip(k, f.cls === k, () => set('cls', k)))) : null,
     f.type === 'Identity' ? el('div.chipset', C.ARCHETYPES.map((a) => chip(`${C.ARCHETYPE_ICONS[a] || ''} ${a}`.trim(), f.archetype === a, () => set('archetype', a)))) : null,
-    el('div.chipset', C.FACTIONS.map((x) => chip(`${C.FACTION_INFO[x].icon} ${x}`, f.faction === x, () => set('faction', x), C.FACTION_INFO[x].blurb))),
+    el('div.chipset', RELEASED_REGIONS.map((r) => chip(`${REGION_INFO[r].icon} ${r}`, f.region === r, () => set('region', r))), el('span', { style: { width: '12px' } }),
+      C.FACTIONS.map((x) => chip(`${C.FACTION_INFO[x].icon} ${x}`, f.faction === x, () => set('faction', x), C.FACTION_INFO[x].blurb))),
     el('div.chipset', C.RARITIES.map((r) => chip(r, f.rarity === r, () => set('rarity', r))),
       el('span', { style: { width: '12px' } }),
       ['undiscovered', 'encountered', 'obtained'].map((d) => chip(STATE_LABEL[d], f.disc === d, () => set('disc', d))),
-      chip('★ Favorites', f.fav, () => { f.fav = !f.fav; refresh(); }), chip('💜 Wishlist', f.wish, () => { f.wish = !f.wish; refresh(); }), chip('✨ New', f.fresh, () => { f.fresh = !f.fresh; refresh(); })),
+      chip('★ Favorites', f.fav, () => { f.fav = !f.fav; refresh(); }), chip('💜 Wishlist', f.wish, () => { f.wish = !f.wish; refresh(); }), chip('✨ New', f.fresh, () => { f.fresh = !f.fresh; refresh(); }),
+      chip('∅ Missing', f.missing, () => { f.missing = !f.missing; state.limit = PAGE; refresh(); }, 'Cards you do not own a copy of right now')),
     f.only ? el('div.row.small', el('span.pill.tear', `Showing ${f.only.length} highlighted cards`), el('button.btn.tiny.ghost', { onclick: () => { f.only = null; refresh(); } }, 'Show all')) : null);
   const shown = list.slice(0, state.limit);
   const open = (id) => inspectCard(id, { mode: 'codex', list: ids });
@@ -128,28 +149,32 @@ function progress(ctx) {
   const copies = Object.values(A.collection).reduce((n, e) => n + e.n, 0);
   const variants = Object.values(A.collection).reduce((n, e) => n + Object.entries(e.variants || {}).filter(([v, k]) => v !== '0' && k > 0).length, 0);
   const foils = Object.values(A.collection).reduce((n, e) => n + (e.foil || 0), 0);
-  const jump = (f) => { state.tab = 'cards'; state.f = { ...DEFAULT_F(), ...f }; state.limit = PAGE; refresh(); };
-  const tile = (label, sub, have, total, onclick) => el('div.prog-tile', { onclick, role: onclick ? 'button' : null, tabindex: onclick ? 0 : null, style: { cursor: onclick ? 'pointer' : 'default' } },
+  // Drill-downs open as pages of their own, so Back returns here (9.10): a group with cards
+  // still missing opens on those (9.5), a complete one on all of its cards.
+  const jump = (f) => router.go('codex', { filter: f });
+  const tile = (label, sub, have, total, onclick, data = {}) => el('div.prog-tile', { onclick, role: onclick ? 'button' : null, tabindex: onclick ? 0 : null, style: { cursor: onclick ? 'pointer' : 'default' }, onkeydown: onclick ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onclick(); } } : null, ...data },
     el('div.row', el('b', label), el('span.grow'), el('span.small.muted', `${have}/${total}`)), bar(have, total), el('div.tiny.muted', sub || `${pct(total ? have / total : 0)} · ${total - have} missing`));
-  const byType = C.CARD_TYPES.map((t) => { const l = all.filter((c) => c.type === t); return tile(`${C.TYPE_ICONS[t]} ${t}`, null, l.filter(ownedNow).length, l.length, () => jump({ type: t })); });
-  const byFaction = C.FACTIONS.map((f) => { const l = all.filter((c) => c.faction === f); return tile(`${C.FACTION_INFO[f].icon} ${f}`, C.FACTION_INFO[f].blurb, l.filter(ownedNow).length, l.length, () => jump({ faction: f })); });
-  const byRarity = C.RARITIES.map((r) => { const l = all.filter((c) => c.rarity === r); return tile(r, null, l.filter(ownedNow).length, l.length, () => jump({ rarity: r })); });
+  const group = (l, f) => () => jump({ ...f, missing: l.some((c) => !ownedNow(c)) });
+  const byType = C.CARD_TYPES.map((t) => { const l = all.filter((c) => c.type === t); return tile(`${C.TYPE_ICONS[t]} ${t}`, null, l.filter(ownedNow).length, l.length, group(l, { type: t })); });
+  // Faction pages track the faction's members, its Identities (9.5).
+  const byFaction = C.FACTIONS.map((f) => { const l = factionMembers(f); return tile(`${C.FACTION_INFO[f].icon} ${f}`, C.FACTION_INFO[f].blurb, l.filter(ownedNow).length, l.length, () => router.go('codex', { page: 'faction', id: f }), { 'data-faction': f }); });
+  const byRarity = C.RARITIES.map((r) => { const l = all.filter((c) => c.rarity === r); return tile(r, null, l.filter(ownedNow).length, l.length, group(l, { rarity: r })); });
   const leveled = Object.keys(A.cardXp).map((id) => ({ c: getCard(id), L: PG.cardLevel(A.cardXp[id]) })).filter((x) => x.c).sort((a, b) => b.L.level - a.L.level).slice(0, 12);
   const recent = Object.entries(A.collection).sort((a, b) => b[1].acquired - a[1].acquired).slice(0, 10);
   return el('div.col',
     el('div.stat-grid',
       el('div.stat-tile', el('b', `${totals.cat}`), el('span', 'Catalogued (released)')),
-      el('div.stat-tile', el('b', `${totals.disc}`), el('span', `Mechanically discovered · ${pct(totals.disc / totals.cat)}`)),
-      el('div.stat-tile', el('b', `${totals.ever}`), el('span', `Ever obtained (lifetime) · ${pct(totals.ever / totals.cat)}`)),
+      el('div.stat-tile', el('b', `${totals.disc}`), el('span', 'Mechanically discovered', ' · ', pct(totals.disc / totals.cat))),
+      el('div.stat-tile', el('b', `${totals.ever}`), el('span', 'Ever obtained (lifetime)', ' · ', pct(totals.ever / totals.cat))),
       el('div.stat-tile', el('b', `${totals.now}`), el('span', 'Unique cards owned now')),
       el('div.stat-tile', el('b', fmt(copies)), el('span', 'Total copies')),
       el('div.stat-tile', el('b', fmt(variants)), el('span', `Alternate palettes owned · ${fmt(foils)} foil copies`))),
-    el('div.panel', el('div.panel-title', '🌳 Knotwood Forest', el('span.grow'), el('button.btn.tiny.ghost', { onclick: () => jump({ disc: 'undiscovered' }) }, 'Show undiscovered')),
+    el('div.panel', el('div.panel-title', '🌳 Knotwood Forest', el('span.grow'), el('button.btn.tiny.ghost', { 'data-region-page': '', onclick: () => router.go('codex', { page: 'region', id: C.SET.region }) }, '🗺️ Region page'), el('button.btn.tiny.ghost', { onclick: () => jump({ disc: 'undiscovered' }) }, 'Show undiscovered')),
       el('div.small.muted', 'Discovery counts every card you have encountered in eligible matches or obtained. Collection counts cards you own; duplicates and variants never inflate it.'),
       el('div.row.small', { style: { marginTop: '8px' } }, el('span', 'Discovery'), el('span.grow'), `${totals.disc}/${totals.cat}`), bar(totals.disc, totals.cat, '.tear'),
       el('div.row.small', { style: { marginTop: '6px' } }, el('span', 'Collection'), el('span.grow'), `${totals.now}/${totals.cat}`), bar(totals.now, totals.cat)),
     el('h3', 'By card type'), el('div.progress-grid', byType),
-    el('h3', 'By faction (Identities)'), el('div.progress-grid', byFaction),
+    el('h3', 'By faction (Identities)'), el('p.small.muted', { style: { marginTop: 0 } }, 'Open a faction for its members, associated cards, stories and rewards.'), el('div.progress-grid', byFaction),
     el('h3', 'By rarity'), el('div.progress-grid', byRarity),
     el('div.three-col',
       el('div.panel', el('div.panel-title', '🏵 Highest card levels'), leveled.length ? leveled.map((x) => el('div.row.nowrap.small', { style: { cursor: 'pointer', padding: '3px 0' }, onclick: () => inspectCard(x.c.id, { mode: 'codex' }) }, emoji(x.c.emoji), el('span.grow', x.c.name), el('b', `Lv ${x.L.level}`))) : el('p.small.muted', 'Card XP comes from eligible Quick Play, Competitive and tournament matches.')),

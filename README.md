@@ -133,7 +133,14 @@ Each card has stats, abilities written in a shared effect language, flavour text
   - Decks hold 60 to 120 cards, with at most 3 copies of a card.
   - It checks legality and warns about opening risk.
   - It shows sample opening hands and can fill a deck for you.
-- **Codex:** every card, with its stats, lore, level and mastery.
+- **Codex:** every card, with its stats, level and mastery, and an encyclopedia of the world:
+  - **Card entries:** an Identity has a bestiary entry (temperament, habitat, anatomy, movement and behavior); other cards have an encyclopedia entry. Each entry also lists the stories that feature the card. The entry and the flavour text unlock when you obtain the card. A field nobody has written yet says "Not yet recorded": nothing is made up.
+  - **History:** when you first met a card in a match, first obtained it, and first and last played it.
+  - **Related:** links to the card's region, faction, Class and Archetype, the tokens it creates, and its collection in the Shop. A token's page lists the cards that create it.
+  - **World pages:** Cards → Regions, Factions, Classes and Archetypes.
+    - A region page shows its places, inhabitants, buildings and events, its stories and music, your progress and its rewards.
+    - A faction page shows its members, its other cards, the stories that feature it, your progress and its rewards.
+  - **Progress:** what you have discovered, own now and have ever obtained, by region, faction, card type and rarity. Each group opens the cards you are missing.
 - **Progression:** player levels, quests (below), Faction mastery tracks and a Mailbox for rewards.
 - **92 Awards** (232 tiers) in six categories: Career, Gameplay, Competitive, Collection, Special and Mastery.
   - Profile → Awards shows your earned count, completion by category, recent unlocks and the Awards you are nearest to.
@@ -357,7 +364,7 @@ The server only serves `index.html`, `favicon.svg`, `client/`, `shared/` and `do
 npm test
 ```
 
-This runs 218 tests:
+This runs 230 tests:
 - the rules engine
 - the Custom Game rules and deck restrictions, including whole computer matches under every preset
 - cards
@@ -376,6 +383,7 @@ This runs 218 tests:
 - gifts: the checks before payment, delivery, opening and returning, expiry, limits and saving, and the client's refunds and recovery after an interrupted send
 - the Shop's live operations: availability windows and seasons across the year boundary, buying and giving only while on sale, bundle prices, Featured, New Releases and search
 - codes from physical packs: the code format and its check character, the codes tool, previews, claims, exact contents, rate limits, restarts and the client's recovery of an interrupted opening
+- the Codex encyclopedia: entries that hold only written facts, the links between cards, stories, tokens, regions, factions and collections, and the dates in each card's history
 - the translation layer and the Spanish dictionary, the strong-language filter and key bindings
 
 The whole run takes about a minute.
@@ -459,7 +467,8 @@ client/
                         profile, mailbox, friends, radio, results, settings, rules,
                         practice trials, deck testing (lab), sandbox editor and Ability Laboratory,
                         the Mailbox's Quests tab (mailQuests) and the seasonal activities (seasonQuests),
-                        match reports, tournaments and Online Decks
+                        match reports, tournaments and Online Decks, and the Codex's
+                        region, faction, Class and Archetype pages (codexWorld)
 shared/                 used by both the browser and the server
   constants.js          rules numbers, formats, card framework, currencies
   engine.js             the authoritative rules engine
@@ -481,6 +490,7 @@ shared/                 used by both the browser and the server
   quests.js             quest templates, generation, Quest Bingo, Quest Decks, quest battles, the weekly experiment
   questSeason.js        the seasonal activities: Expedition, Creature Hunt, Reconstruction, Community Campaign
   radio.js              the Radio catalog (tracks, albums, audiobooks, podcast)
+  lore.js               the Codex encyclopedia: card entries, regions, factions and their links
   tutorial.js           data for the introduction scenario
   scenario.js           builds a match state from a description (lessons, scenarios)
   lessons.js            the Practice lessons: scenarios, steps, partners and the step tracker

@@ -45,6 +45,8 @@ export default {
       // A cosmetic to show (from Profile → Customize or the Codex): its kind, and its details.
       const u = params.item ? PG.unlockable(params.item) : null;
       if (u) { state.tab = 'cosmetics'; state.kind = u.kind; state.open = u.id; }
+      // A collection (from the Codex's card, region and faction pages): Cosmetics, with its card open.
+      if (params.collection && L.collection(params.collection)) { state.tab = 'cosmetics'; state.openCol = params.collection; }
     }
     if (!TABS.includes(state.tab)) state.tab = 'featured';
     const A = store.acct();
@@ -67,6 +69,7 @@ export default {
       oninput: (e) => { state.q = e.target.value; clearTimeout(timer); timer = setTimeout(() => { t.set(state.q.trim() ? null : state.tab); drawBody(); }, 160); } });
     search.value = state.q || '';
     if (state.open) { const id = state.open; state.open = null; setTimeout(() => cosmeticDialog(id, { refresh }), 0); }
+    if (state.openCol) { const id = state.openCol; state.openCol = null; setTimeout(() => collectionDialog(id, { refresh }), 0); }
     if (state.focus) { const f = state.focus; state.focus = null; setTimeout(() => { const n = document.querySelector(`[data-section="${f}"]`); if (n) n.scrollIntoView({ block: 'start' }); }, 40); }
     return el('div',
       el('div.screen-head', el('h1', 'Shop'), el('span.crumb', 'Packs, cosmetics and audio'), el('span.grow'),

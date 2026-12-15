@@ -84,6 +84,12 @@
 .lore { background: rgba(246,217,139,.07); border: 1px solid rgba(246,217,139,.2); border-radius: 12px; padding: 10px 12px; margin: 10px 0; }
 .lore h4 { color: var(--gold); margin-bottom: 6px; font-size: 15px; }
 .lore p { margin: 4px 0; font-size: 13.5px; }
+.lore .entry-missing { margin-top: 8px; }
+.related { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 8px 0; }
+.related > .chipset { flex: 1; }
+.history { margin: 10px 0 4px; }
+.history h4 { font-size: 14px; color: var(--ink-dim); margin-bottom: 2px; }
+.history .meta-grid { margin: 4px 0; }
 .locked-box { background: rgba(0,0,0,.3); border: 1px dashed rgba(255,255,255,.2); border-radius: 10px; padding: 10px 12px; color: var(--ink-mute); margin: 10px 0; }
 .mastery { background: rgba(0,0,0,.22); border-radius: 12px; padding: 10px 12px; margin: 10px 0; display: flex; flex-direction: column; gap: 6px; }
 .insp-actions { margin-top: 10px; }

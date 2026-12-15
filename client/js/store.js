@@ -238,13 +238,20 @@ export function markSeen(id) { if (A.newCards[id]) { delete A.newCards[id]; save
 export function markAllSeen() { A.newCards = {}; save(); }
 export function discoveryState(id) { return A.collection[id] ? 'obtained' : A.discoveries[id] ? 'encountered' : 'undiscovered'; }
 // Record public encounters (GDD 9.13). Returns the ids that are genuinely new.
+// The ledger keeps the first eligible encounter's time; a card obtained before it was
+// met holds true until then, and meeting it later records the date without a new
+// discovery (owned cards are already fully unlocked).
 export function recordEncounters(ids) {
   const fresh = [];
+  let changed = false;
   for (const id of new Set(ids)) {
-    if (!getCard(id) || getCard(id).token || A.collection[id]) continue; // owned cards are already fully unlocked
-    if (!A.discoveries[id]) { A.discoveries[id] = Date.now(); fresh.push(id); }
+    const c = getCard(id);
+    if (!c || c.token || typeof A.discoveries[id] === 'number') continue;
+    if (!A.discoveries[id] && !A.collection[id]) fresh.push(id);
+    A.discoveries[id] = Date.now();
+    changed = true;
   }
-  if (fresh.length) save();
+  if (changed) save();
   return fresh;
 }
 
