@@ -5,6 +5,7 @@ import * as PG from '../../shared/progression.js';
 import * as C from '../../shared/constants.js';
 import { starterDeck, deckSize, deckTypeCounts, practiceDeck, PRACTICE_DECKS, validateDeck } from '../../shared/decks.js';
 import { openProduct } from '../../shared/packs.js';
+import { productInfo } from '../../shared/redeem.js';
 import { getCard } from '../../shared/cards/index.js';
 import { makeRng, hashString } from '../../shared/rng.js';
 import { setVolumes, setMuted, setAudioPrefs } from './sfx.js';
@@ -79,6 +80,11 @@ function mergeDeep(base, over) {
 function migrate(a) {
   a.inventory = a.inventory || { packs: {} };
   a.inventory.packs = a.inventory.packs || {};
+  // Packs redeemed from physical codes (GDD 8.11): each its own exact product, by claim.
+  a.inventory.exact = Array.isArray(a.inventory.exact) ? a.inventory.exact : [];
+  a.packCodes = a.packCodes && typeof a.packCodes === 'object' ? a.packCodes : {};
+  a.packCodes.granted = a.packCodes.granted || {};   // claim id -> when its cards were added
+  a.packCodes.receipts = a.packCodes.receipts || []; // newest first; never the code itself
   a.redeemed = a.redeemed || [];
   a.purchases = a.purchases || [];
   a.wishlist = Array.isArray(a.wishlist) ? a.wishlist : [];
@@ -387,6 +393,37 @@ export function openPack(key) {
   grantCards(cards.map((c) => ({ id: c.id, n: 1, variant: c.variant, foil: c.foil })));
   const pulls = cards.map((c) => ({ ...c, isNew: !before.has(c.id) }));
   PG.bump(A, 'packsOpened', 1);
+  PG.checkAwards(A);
+  save();
+  return pulls;
+}
+// Unopened packs of every kind: the common ones by product, and each exact pack from a code.
+export const packCount = () => Object.values(A.inventory.packs).reduce((a, b) => a + b, 0) + A.inventory.exact.length;
+// A pack redeemed from a code (GDD 8.11, 18.31): its exact cards, added once per claim, with the
+// rules of any acquisition (Gold-or-higher copies protected, discovery, Awards). A booster counts
+// as an opened pack; a starter deck is also saved as a deck. Returns the pulls, or null when this
+// claim's cards were added already.
+export function grantExact(claim, product, cards) {
+  const book = A.packCodes;
+  const drop = () => { A.inventory.exact = A.inventory.exact.filter((x) => x.claim !== claim); };
+  if (book.granted[claim]) { drop(); save(); return null; }
+  const info = productInfo(product);
+  const list = (Array.isArray(cards) ? cards : []).filter((c) => c && getCard(c.id) && !getCard(c.id).token).map((c) => ({ id: c.id, variant: c.variant | 0, foil: !!c.foil }));
+  const before = new Set(Object.keys(A.collection));
+  grantCards(list.map((c) => ({ id: c.id, n: 1, variant: c.variant, foil: c.foil })));
+  const booster = !!info && info.kind === 'booster';
+  const pulls = list.map((c, i) => { const d = getCard(c.id); return { ...c, rarity: d.rarity, type: d.type, slot: booster && i === list.length - 1 ? 'Wildcard' : null, isNew: !before.has(c.id) }; });
+  if (booster) PG.bump(A, 'packsOpened', 1);
+  if (info && info.kind === 'deck' && list.length) {
+    const comp = {};
+    for (const c of list) comp[c.id] = (comp[c.id] || 0) + 1;
+    const d = PRACTICE_DECKS.find((x) => x.id === info.deck);
+    A.decks.unshift(newDeckRecord(d ? d.name : info.name, comp, { cover: coverFor(comp) }));
+  }
+  book.granted[claim] = Date.now();
+  const r = book.receipts.find((x) => x.claim === claim);
+  if (r) { r.opened = book.granted[claim]; r.cards = list; }
+  drop();
   PG.checkAwards(A);
   save();
   return pulls;

@@ -1,9 +1,10 @@
 // Shop (GDD 8): boosters and the four-stage pack opening, fixed starter products,
-// cosmetics, Radio audio, code redemption, published odds, the wishlist and gifts for
-// friends (8.7, see giftUi.js), and the purchase and gift history.
+// cosmetics, Radio audio, code redemption (8.11, see redeemUi.js), published odds, the
+// wishlist and gifts for friends (8.7, see giftUi.js), and the purchase and gift history.
 // Every purchase and every opening is one store transaction applied before anything
-// is animated, so closing an opening early never loses a card.
-import { el, emoji, fmt, toast, modal, confirmBox, promptBox, tabs, clear, timeAgo, raw } from '../ui.js';
+// is animated, so closing an opening early never loses a card. Packs redeemed from codes
+// wait with the others and open the same way, with the exact cards of the physical pack.
+import { el, emoji, fmt, toast, modal, confirmBox, promptBox, tabs, clear, timeAgo, raw, fmtDateTime } from '../ui.js';
 import * as store from '../store.js';
 import * as C from '../../../shared/constants.js';
 import * as PG from '../../../shared/progression.js';
@@ -18,17 +19,21 @@ import * as radio from '../radio/engine.js';
 import { t as tx } from '../i18n.js';
 import * as gifts from '../gifts.js';
 import { wishButton, giftButton, myWishlist, friendWishlistPanel, giftHistory } from '../giftUi.js';
+import * as redeem from '../redeem.js';
+import { redeemPanel, redeemDialog, receiptsPanel } from '../redeemUi.js';
+import { productInfo } from '../../../shared/redeem.js';
 
 const priceEl = (p) => el('span.price', p.lesser ? [emoji(PG.CURRENCY.lesser.icon), fmt(p.lesser)] : null, p.primary ? [emoji(PG.CURRENCY.primary.icon), fmt(p.primary)] : null);
 const priceText = (p) => [p.lesser ? `${fmt(p.lesser)} ${PG.CURRENCY.lesser.name}` : null, p.primary ? `${fmt(p.primary)} ${PG.CURRENCY.primary.name}` : null].filter(Boolean).join(' + ');
 
 export default {
-  autoRefresh: true,
+  // Not while a code is being typed: the field would lose its focus.
+  autoRefresh: () => !(document.activeElement && document.activeElement.matches && document.activeElement.matches('[data-code-input]')),
   render(ctx) {
     const { state, params, refresh } = ctx;
     state.tab = state.tab || params.tab || 'packs';
     const A = store.acct();
-    const packsOwned = Object.values(A.inventory.packs).reduce((a, b) => a + b, 0);
+    const packsOwned = store.packCount();
     const t = tabs([
       { id: 'packs', label: 'Packs', icon: '🎴', badge: packsOwned || null },
       { id: 'starter', label: 'Starter Decks', icon: '🗃️' },
@@ -38,9 +43,11 @@ export default {
       { id: 'redeem', label: 'Redeem Code', icon: '🎟️' },
       { id: 'history', label: 'Purchases', icon: '🧾' },
     ], state.tab, (id) => { state.tab = id; refresh(); });
-    const body = { packs, starter, cosmetics, audio, wishlist, redeem, history }[state.tab](ctx);
+    const body = { packs, starter, cosmetics, audio, wishlist, redeem: redeemTab, history }[state.tab](ctx);
     return el('div',
       el('div.screen-head', el('h1', 'Shop'), el('span.crumb', 'Packs, starter decks, cosmetics and audio'), el('span.grow'),
+        // Redeeming is a step away from every tab (GDD 8.11.1).
+        el('button.btn.small', { 'data-redeem-dialog': '', onclick: () => redeemDialog({ onOpen: (claim) => openExact(claim, refresh) }) }, '🎟️ Redeem Code'),
         el('span.pill', { 'data-tip': PG.CURRENCY.lesser.desc }, emoji(PG.CURRENCY.lesser.icon), ' ', fmt(A.currency.lesser), ' ', PG.CURRENCY.lesser.name),
         el('span.pill.tear', { 'data-tip': PG.CURRENCY.primary.desc }, emoji(PG.CURRENCY.primary.icon), ' ', fmt(A.currency.primary), ' ', PG.CURRENCY.primary.name)),
       t.node, el('div', { style: { marginTop: '14px' } }, body));
@@ -50,6 +57,14 @@ export default {
 // ---------------------------------------------------------------------------
 // Packs
 // ---------------------------------------------------------------------------
+// The art of a product redeemed from a code: its booster's, or its own for other products.
+const EXACT_ART = { promo: 'linear-gradient(160deg,#5a4413,#231a07 60%,#f3d27a)', deck: 'linear-gradient(160deg,#20372a,#0d1a13 60%,#9ccf8a)' };
+function exactArt(info, size = 1) {
+  if (info.kind === 'booster') return packArt(info.pack, info.faction, size);
+  return el('div.pack-art', { style: { background: EXACT_ART[info.kind], transform: size !== 1 ? `scale(${size})` : null } },
+    el('div', { style: { fontSize: '56px', fontFamily: 'var(--emoji)', display: 'grid', placeItems: 'center', height: '72%' } }, info.icon),
+    el('div.pa-label', info.kind === 'promo' ? 'Promotional card' : 'Starter deck'));
+}
 function packArt(kind, faction, size = 1) {
   const P = store.PACKS[kind];
   const icon = faction ? C.FACTION_INFO[faction].icon : P.icon;
@@ -64,11 +79,21 @@ function packs(ctx) {
   state.faction = state.faction || C.FACTIONS[0];
   state.qty = state.qty || 1;
   const inv = Object.entries(A.inventory.packs).filter(([, n]) => n > 0);
-  const invPanel = el('div.panel', el('div.panel-title', '📦 Your unopened packs', el('span.grow'), inv.length ? el('span.small.muted', 'Opening is permanent and adds every card to your collection.') : null),
-    inv.length ? el('div.inv-row', inv.map(([key, n]) => {
-      const [kind, f] = key.split(':');
-      return el('div.inv-pack', packArt(kind, f, 0.8), el('b.small', `${store.packLabel(key)} ×${n}`), el('button.btn.gold.small', { 'data-open': key, onclick: () => openFlow(key, refresh) }, 'Open'));
-    })) : el('p.small.muted', 'No unopened packs. Buy one below, or earn them from quests and Awards.'));
+  const exact = redeem.exactPacks();
+  const invPanel = el('div.panel', el('div.panel-title', '📦 Your unopened packs', el('span.grow'), inv.length || exact.length ? el('span.small.muted', 'Opening is permanent and adds every card to your collection.') : null),
+    inv.length || exact.length ? el('div.inv-row',
+      inv.map(([key, n]) => {
+        const [kind, f] = key.split(':');
+        return el('div.inv-pack', packArt(kind, f, 0.8), el('b.small', `${store.packLabel(key)} ×${n}`), el('button.btn.gold.small', { 'data-open': key, onclick: () => openFlow(key, refresh) }, 'Open'));
+      }),
+      // Each pack from a code is its own exact product.
+      exact.map((P) => {
+        const info = productInfo(P.product);
+        if (!info) return null;
+        return el('div.inv-pack', { 'data-exact': P.claim }, exactArt(info, 0.8),
+          el('b.small', info.name), el('span.pill.small', { 'data-tip': `Redeemed ${fmtDateTime(P.at)} · code ${P.masked}` }, '🎟️ From a code'),
+          el('button.btn.gold.small', { 'data-open-exact': P.claim, onclick: () => openExact(P.claim, refresh) }, P.state === 'opening' ? 'Finish opening' : 'Open'));
+      })) : el('p.small.muted', 'No unopened packs. Buy one below, earn them from quests and Awards, or redeem the code inside a physical pack.'));
 
   const products = Object.values(store.PACKS).map((P) => {
     const faction = P.themed ? state.faction : null;
@@ -112,24 +137,50 @@ function showOdds() {
 }
 
 // The four-stage opening (GDD 8.2.1): presentation → tear → face-down reveal → summary.
-async function openFlow(key, refresh) {
+function openFlow(key, refresh) {
   const pulls = store.openPack(key);
   if (!pulls) { toast('That pack is no longer in your inventory.', 'bad'); return; }
   const [kind, faction] = key.split(':');
+  const P = store.PACKS[kind];
+  showOpening({
+    pulls, label: store.packLabel(key), css: P.css, icon: faction ? C.FACTION_INFO[faction].icon : P.icon, refresh,
+    next: () => { const left = store.acct().inventory.packs[key] || 0; return left ? { text: `Open another (${left} left)`, go: () => openFlow(key, refresh) } : null; },
+  });
+}
+// A pack redeemed from a code: the game server sends its exact cards, which are added once, and it
+// opens like any other. A starter deck goes straight to its list.
+async function openExact(claim, refresh) {
+  const P = redeem.exactPacks().find((x) => x.claim === claim);
+  const info = P && productInfo(P.product);
+  if (!info) { toast('That pack is no longer in your inventory.', 'bad'); return; }
+  let r;
+  try { r = await redeem.open(claim); } catch (e) { toast(e.message, 'bad', 6); refresh(); return; }
+  if (!r || !r.pulls) { toast('This pack was opened already: its cards are in your collection.', 'warn', 4); refresh(); return; }
+  const booster = info.kind === 'booster';
+  showOpening({
+    pulls: r.pulls, label: info.name, css: booster ? store.PACKS[info.pack].css : EXACT_ART[info.kind], icon: info.icon, refresh,
+    list: !booster && info.kind === 'deck',
+    note: info.kind === 'deck' ? 'The deck is saved in Decks, ready to play.' : 'The exact cards of your physical pack.',
+    next: () => { const rest = redeem.exactPacks().filter((x) => x.state !== 'opening'); return rest.length ? { text: `Open another redeemed pack (${rest.length} left)`, go: () => openExact(rest[0].claim, refresh) } : null; },
+  });
+}
+// pulls: the cards, already added; next(): { text, go } for another pack, or null; list: go
+// straight to the summary (many cards); note: a line under the summary.
+function showOpening({ pulls, label, css, icon, refresh, next, list = false, note = null }) {
   const A = store.acct();
   const order = { Base: 0, Bronze: 1, Silver: 2, Gold: 3, Crystal: 4, Void: 5, Infinite: 6 };
   const stage = el('div.pack-stage', { role: 'dialog', 'aria-label': 'Pack opening' });
-  const close = () => { stage.remove(); document.removeEventListener('keydown', key2); refresh(); };
+  const close = () => { stage.remove(); document.removeEventListener('keydown', key2, true); refresh(); };
   const key2 = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
   document.addEventListener('keydown', key2, true);
   document.body.appendChild(stage);
-  const top = el('div.ps-top', el('b', store.packLabel(key)), el('span.grow'), el('button.btn.small.ghost', { onclick: () => summary() }, 'Skip to summary'), el('button.icon-btn', { onclick: close, 'aria-label': 'Close' }, '✕'));
+  const top = el('div.ps-top', el('b', label), el('span.grow'), list ? null : el('button.btn.small.ghost', { onclick: () => summary() }, 'Skip to summary'), el('button.icon-btn', { onclick: close, 'aria-label': 'Close' }, '✕'));
+  if (list) { summary(); return; }
 
   // Stage 1–2: drag across the seal (or click) to tear the pack open.
-  const P = store.PACKS[kind];
   const line = el('div.tp-line');
-  const pack = el('div.tear-pack', { style: { background: P.css }, tabindex: 0, 'aria-label': 'Drag across the seal to open, or press Enter' },
-    el('div.tp-top'), line, el('div', { style: { fontSize: '74px', fontFamily: 'var(--emoji)', display: 'grid', placeItems: 'center', height: '100%' } }, faction ? C.FACTION_INFO[faction].icon : P.icon));
+  const pack = el('div.tear-pack', { style: { background: css }, tabindex: 0, 'aria-label': 'Drag across the seal to open, or press Enter' },
+    el('div.tp-top'), line, el('div', { style: { fontSize: '74px', fontFamily: 'var(--emoji)', display: 'grid', placeItems: 'center', height: '100%' } }, icon));
   clear(stage).append(top, el('div.col', { style: { alignItems: 'center', gap: '18px' } }, pack, el('div.tear-hint', 'Drag across the top seal to tear it open — or click.')));
   let startX = null, torn = false;
   const tear = () => { if (torn) return; torn = true; pack.classList.add('torn'); sfx('tear'); setTimeout(reveal, 520); };
@@ -169,23 +220,26 @@ async function openFlow(key, refresh) {
       el('div.reveal-row', tiles), el('div.row', { style: { justifyContent: 'center' } }, doneBtn)));
   }
 
-  // Stage 4: summary.
+  // Stage 4: summary. Copies of the same card in the same palette share a line.
   function summary() {
-    const fresh = pulls.filter((c) => c.isNew).length;
+    const fresh = new Set(pulls.filter((c) => c.isNew).map((c) => c.id)).size;
     const best = [...pulls].sort((a, b) => order[b.rarity] - order[a.rarity])[0];
-    const left = store.acct().inventory.packs[key] || 0;
-    const list = el('div.col', { style: { gap: '4px', maxHeight: '52vh', overflow: 'auto', width: 'min(560px, 92vw)' } },
-      [...pulls].sort((a, b) => order[b.rarity] - order[a.rarity]).map((c) => {
+    const more = next ? next() : null;
+    const groups = new Map();
+    for (const c of pulls) { const k = `${c.id}|${c.variant}|${c.foil ? 1 : 0}`; const g = groups.get(k); if (g) g.n++; else groups.set(k, { c, n: 1 }); }
+    const rows = el('div.col', { style: { gap: '4px', maxHeight: '52vh', overflow: 'auto', width: 'min(560px, 92vw)' } },
+      [...groups.values()].sort((a, b) => order[b.c.rarity] - order[a.c.rarity]).map(({ c, n }) => {
         const d = getCard(c.id);
         return el('div.row.nowrap', { style: { padding: '5px 9px', borderRadius: '9px', background: 'rgba(0,0,0,.25)', cursor: 'pointer' }, onclick: () => inspectCard(c.id, { variant: c.variant, foil: c.foil }) },
-          emoji(d.emoji), el('b.grow', d.name), el('span.small.muted', `${c.rarity} ${d.type}`), c.foil ? el('span.pill.tear.small', 'Foil') : null, A.wishlist.includes(c.id) ? el('span.pill.small', { 'data-tip': 'On your wishlist' }, '💜') : null, c.isNew ? el('span.pill.gold.small', 'New') : el('span.pill.small', `×${PG.owned(store.acct(), c.id)}`));
+          n > 1 ? el('b.small', `${n} ×`) : null, emoji(d.emoji), el('b.grow', d.name), el('span.small.muted', `${c.rarity} ${d.type}`), c.foil ? el('span.pill.tear.small', 'Foil') : null, A.wishlist.includes(c.id) ? el('span.pill.small', { 'data-tip': 'On your wishlist' }, '💜') : null, c.isNew ? el('span.pill.gold.small', 'New') : el('span.pill.small', `×${PG.owned(store.acct(), c.id)}`));
       }));
     clear(stage).append(top, el('div.col', { style: { alignItems: 'center', gap: '12px', marginTop: '46px' } },
       el('h2.gold-text', 'Pack opened'),
-      el('p.small.dim', `${pulls.length} cards · ${fresh} new to your collection · best pull: ${getCard(best.id).name} (${best.rarity})`),
-      list,
+      el('p.small.dim', `${pulls.length === 1 ? '1 card' : `${pulls.length} cards`} · ${fresh} new to your collection · best pull: ${getCard(best.id).name} (${best.rarity})`),
+      note ? el('p.small', note) : null,
+      rows,
       el('div.row', { style: { justifyContent: 'center' } },
-        left ? el('button.btn', { onclick: () => { stage.remove(); document.removeEventListener('keydown', key2, true); openFlow(key, refresh); } }, `Open another (${left} left)`) : null,
+        more ? el('button.btn', { onclick: () => { stage.remove(); document.removeEventListener('keydown', key2, true); more.go(); } }, more.text) : null,
         el('button.btn.gold', { onclick: close }, 'Done'))));
     sfx('reward');
   }
@@ -299,14 +353,15 @@ function wishlist(ctx) {
 }
 
 // ---------------------------------------------------------------------------
-function redeem(ctx) {
-  const input = el('input.field', { placeholder: 'XXXX-XXXX', maxlength: 24, 'aria-label': 'Code', style: { textTransform: 'uppercase', maxWidth: '260px' } });
-  const go = () => { const r = store.redeem(input.value); toast(r.msg, r.ok ? 'good' : 'bad'); if (r.ok) { sfx('reward'); input.value = ''; ctx.refresh(); } };
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
-  return el('div.panel', { style: { maxWidth: '620px' } }, el('div.panel-title', '🎟️ Redeem a code'),
-    el('p.small.muted', 'Codes from events and promotions. Each code can be redeemed once per account; its rewards arrive immediately and a receipt is sent to your Mailbox.'),
-    el('div.row', input, el('button.btn.gold', { onclick: go }, 'Redeem')),
-    el('p.tiny.muted', 'Prototype codes: KNOTWOOD, LANTERNROAD, ACORNFALL, TEARSUITE.'));
+function redeemTab(ctx) {
+  const { state, params, refresh } = ctx;
+  // One panel for the visit: it keeps its step, the code and any answer it waits for while the
+  // Shop is drawn again underneath (receipts, balances).
+  if (!state.redeemPanel) state.redeemPanel = redeemPanel({ code: params.code || '', onOpen: (claim) => openExact(claim, refresh) });
+  else state.redeemPanel.refresh();
+  return el('div.col',
+    el('div.panel', { style: { maxWidth: '680px' } }, el('div.panel-title', '🎟️ Redeem a code'), state.redeemPanel),
+    receiptsPanel());
 }
 function history(ctx) {
   const { state, params, refresh } = ctx;

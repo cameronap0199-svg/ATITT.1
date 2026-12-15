@@ -138,7 +138,7 @@ function list() {
   for (const b of data.batches) {
     const packs = data.packs.filter((p) => p.batch === b.id);
     const by = (s) => packs.filter((p) => p.state === s).length;
-    console.log(`${b.id} · ${b.product} · ${packs.length} packs · active ${by('active')}, waiting ${by('issued')}, quarantined ${by('quarantined')}, void ${by('void')} · claimed ${packs.filter((p) => taken.has(p.id)).length}`);
+    console.log(`${b.id} · ${b.product} · ${packs.length} pack${packs.length === 1 ? '' : 's'} · active ${by('active')}, waiting ${by('issued')}, quarantined ${by('quarantined')}, void ${by('void')} · claimed ${packs.filter((p) => taken.has(p.id)).length}`);
   }
 }
 

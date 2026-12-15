@@ -647,3 +647,21 @@ button.gift-product:hover, button.gift-product:focus-visible { border-color: var
 .gift-confirm th { text-align: left; width: 34%; font-weight: 600; opacity: .75; vertical-align: top; }
 .gift-confirm td { overflow-wrap: anywhere; }
 .reveal .rv-wish { position: absolute; top: -9px; right: -7px; z-index: 2; font-size: 16px; font-family: var(--emoji); filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
+/* Redeem Code (GDD 8.11.1) */
+.notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 9px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.16); background: rgba(0,0,0,.25); font-size: 13.5px; }
+.notice.bad { border-color: var(--bad); background: rgba(255,122,122,.09); }
+.notice.bad > span { flex: 1 1 260px; }
+.redeem-panel { display: flex; flex-direction: column; gap: 10px; min-width: min(520px, 86vw); }
+.redeem-help { margin: 0; padding-left: 18px; display: grid; gap: 3px; color: var(--ink-dim, inherit); opacity: .9; }
+.code-input { flex: 1 1 250px; max-width: 320px; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 18px; letter-spacing: .12em; text-transform: uppercase; }
+.code-hint { min-height: 1.3em; opacity: .85; }
+.code-hint.good { color: var(--good); opacity: 1; }
+.code-hint.bad { color: var(--bad); opacity: 1; }
+.redeem-product { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; background: rgba(0,0,0,.28); border: 1px solid rgba(255,255,255,.1); }
+.redeem-product > .emoji { font-size: 30px; }
+.redeem-receipt { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--good); background: rgba(127,224,160,.07); }
+.rr-head { font-weight: 700; color: var(--good); }
+.rr-lines { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin: 0; font-size: 13px; }
+.rr-lines dt { opacity: .7; }
+.rr-lines dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
+.scan-video { width: min(420px, 80vw); aspect-ratio: 4 / 3; background: #000; border-radius: 10px; object-fit: cover; }

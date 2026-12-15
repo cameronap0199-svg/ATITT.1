@@ -15,6 +15,7 @@ import * as ladder from './ladder.js';
 import * as tourney from './tourney.js';
 import * as onlineDecks from './onlineDecks.js';
 import * as gifts from './gifts.js';
+import * as redeem from './redeem.js';
 import * as net from './net.js';
 
 import title from './screens/title.js';
@@ -85,6 +86,7 @@ async function boot() {
   tourney.init();
   onlineDecks.init();
   gifts.init();
+  redeem.init();
   social.onSocial(() => renderTopbar());
   party.onParty(() => renderTopbar());
   router.onRoute(() => {
@@ -98,9 +100,11 @@ async function boot() {
   let queued = false;
   store.on((what) => {
     renderTopbar(); renderDock();
-    // Screens that mirror account data re-render after account changes (coalesced).
+    // Screens that mirror account data re-render after account changes (coalesced). A screen
+    // may decline for a moment (autoRefresh(entry) false), for example while a field is in use.
     const def = router.routeDef(router.currentName());
-    if (what === 'account' && def && def.autoRefresh && !queued) { queued = true; queueMicrotask(() => { queued = false; router.refresh(); }); }
+    const auto = def && (typeof def.autoRefresh === 'function' ? def.autoRefresh(router.current()) : def.autoRefresh);
+    if (what === 'account' && auto && !queued) { queued = true; queueMicrotask(() => { queued = false; router.refresh(); }); }
   });
   onQueue(() => renderTopbar());
   radio.onChange(() => renderDock());
