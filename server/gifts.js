@@ -18,7 +18,7 @@
 // (gifts.inbox) and of what became of the gifts they sent (gifts.states), so a client that
 // was interrupted can finish what it started. The ledger is saved with the server's data;
 // finished gifts are kept for HISTORY_DAYS.
-import { giftProduct, MAX_PACKS, NOTE_MAX, WISH_MAX, isWishKey } from '../shared/gifts.js';
+import { giftProduct, giftable, notOnSale, MAX_PACKS, NOTE_MAX, WISH_MAX, isWishKey } from '../shared/gifts.js';
 import { hasStrongLanguage, hasLink } from '../shared/textFilter.js';
 
 const CODE_RE = /^KW-\d{6}$/;
@@ -60,6 +60,7 @@ export function installGifts(X) {
     if (to === c.code) return { why: 'You cannot send a gift to yourself.' };
     const product = giftProduct(m.product);
     if (!product) return { why: 'That product cannot be given as a gift.' };
+    if (!giftable(product.key, clock())) return { why: notOnSale(product) };
     const qty = product.permanent ? 1 : Number(m.qty ?? 1);
     if (!Number.isInteger(qty) || qty < 1 || qty > MAX_PACKS) return { why: `Choose from 1 to ${MAX_PACKS} packs.` };
     const P = profiles.get(to);

@@ -132,6 +132,8 @@
 .cos-tile:hover { border-color: rgba(246,217,139,.5); }
 .cos-tile.on { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold) inset; }
 .cos-tile.locked { opacity: .55; }
+.cos-prev { border-radius: 10px; display: grid; place-items: center; font-family: var(--emoji); background: rgba(255,255,255,.04); overflow: hidden; }
+.cos-prev > canvas { max-height: 100%; width: auto; }
 .cos-tile .cos-prev { width: 100%; height: 70px; border-radius: 10px; display: grid; place-items: center; font-size: 34px; font-family: var(--emoji); background: rgba(255,255,255,.04); overflow: hidden; }
 .cos-tile .cos-prev .cardback { --w: 48px; }
 .cos-tile .lock { position: absolute; top: 6px; right: 8px; }
@@ -665,3 +667,36 @@ button.gift-product:hover, button.gift-product:focus-visible { border-color: var
 .rr-lines dt { opacity: .7; }
 .rr-lines dd { margin: 0; overflow-wrap: anywhere; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
 .scan-video { width: min(420px, 80vw); aspect-ratio: 4 / 3; background: #000; border-radius: 10px; object-fit: cover; }
+
+/* ---- Shop catalog: views, collections and bundles (GDD 8.1, 8.3, 8.10) ---- */
+.shop-search { width: 210px; padding: 7px 12px; border-radius: 999px; }
+.shop-sec { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
+.shop-sec .sec-title { font-size: 19px; color: var(--gold); margin: 6px 0 0; }
+.collection { border-radius: 16px; border: 1px solid var(--edge); background: rgba(14,22,18,.92); overflow: hidden; box-shadow: var(--shadow); display: flex; flex-direction: column; }
+.collection > p { margin: 10px 14px 0; }
+.col-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px; text-shadow: 0 1px 2px rgba(0,0,0,.7); }
+.col-head h3 { margin: 0; font-size: 20px; color: #fff; }
+.col-icon { width: 46px; height: 46px; border-radius: 12px; display: grid; place-items: center; font-size: 28px; font-family: var(--emoji); background: rgba(0,0,0,.32); flex: none; }
+.col-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 10px; padding: 12px 14px; }
+.col-item { border-radius: 12px; border: 1px solid rgba(255,255,255,.12); background: rgba(0,0,0,.25); padding: 8px; display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; cursor: pointer; color: inherit; font: inherit; }
+.col-item:hover, .col-item:focus-visible { border-color: rgba(246,217,139,.55); }
+.col-item.owned { border-color: rgba(127,224,160,.45); }
+.col-item .cos-prev { width: 100%; height: 58px; border-radius: 9px; display: grid; place-items: center; font-size: 28px; font-family: var(--emoji); background: rgba(255,255,255,.04); overflow: hidden; }
+.col-item .cos-prev .cardback { --w: 40px; }
+.col-foot { padding: 10px 14px 14px; border-top: 1px solid rgba(255,255,255,.08); gap: 10px; }
+.bundle { flex: 1 1 420px; gap: 10px; flex-wrap: wrap; }
+.bundle s { opacity: .7; }
+.soon-row { display: flex; gap: 12px; flex-wrap: wrap; }
+.soon-card { display: flex; gap: 10px; align-items: center; padding: 10px 14px; border-radius: 14px; border: 1px solid var(--edge); background: rgba(0,0,0,.25); cursor: pointer; color: inherit; font: inherit; text-align: left; }
+.soon-card:hover { border-color: rgba(246,217,139,.5); }
+.cos-tile .cos-open { all: unset; width: 100%; cursor: pointer; border-radius: 10px; }
+.cos-tile .cos-open:focus-visible { outline: 2px solid var(--gold); }
+.profile-head.mini { padding: 14px; gap: 12px; margin: 0; }
+.cos-prev.finale-prev { position: relative; border-radius: 10px; display: grid; place-items: center; font-family: var(--emoji); background: radial-gradient(ellipse at 50% 120%, rgba(246,217,139,.18), transparent 60%), rgba(0,0,0,.35); overflow: hidden; }
+.finale-fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
+.finale-fx.screen { position: fixed; z-index: 60; }
+.col-head .pill { background: rgba(0,0,0,.6); color: #fff; text-shadow: none; }
+.cos-tile .pill, .col-item .pill { white-space: normal; text-align: center; }
+.bundle .bundle-price { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.cos-detail .cos-prev { width: 100%; }
+.cos-detail .profile-head.mini { width: 100%; }

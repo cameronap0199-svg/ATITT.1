@@ -365,3 +365,23 @@ test('over a real server: a gift from one friend to another, also while the reci
   assert.deepEqual([st.gift.state, st.gift.why], ['returned', 'declined']);
   await A.close(); await B.close();
 });
+
+test('only what is on sale can be given: the server checks with its own clock', () => {
+  const { client, h, sync, befriend, tick, now } = harness();
+  const A = client('Alder', 'KW-740091');
+  const B = client('Birch', 'KW-740092');
+  sync(A); sync(B);
+  befriend(A, B);
+  const check = (product) => h(A, { t: 'gifts.check', to: B.code, product, qty: 1 });
+  // June 2026: the Midwinter collection is not out yet; boosters can always be given.
+  assert.match(check('cos:portrait-snowfolk').msg, /^Snowfolk is not on sale right now, so it cannot be given\./);
+  assert.equal(check('pack:standard').t, 'gifts.checked');
+  const send = h(A, { t: 'gifts.send', id: 'g00000000off1', to: B.code, product: 'cos:portrait-snowfolk' });
+  assert.equal(send.t, 'gifts.failed');
+  assert.match(send.msg, /not on sale right now/);
+  tick(Date.UTC(2026, 11, 15) - now());
+  assert.equal(check('cos:portrait-snowfolk').t, 'gifts.checked', 'in season');
+  tick(Date.UTC(2027, 1, 1) - now());
+  assert.match(check('cos:portrait-snowfolk').msg, /not on sale right now/, 'out of season again');
+  assert.match(check('cos:frame-firstlight').msg, /not on sale right now/, 'the Launch Celebration has ended');
+});

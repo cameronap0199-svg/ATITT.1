@@ -124,6 +124,10 @@ export function cardBack(id = 'back-knotwood') {
     case 'mire': for (let i = 0; i < 9; i++) p += `<path d="M${10 + i * 12} 160 Q${6 + i * 12} 110 ${16 + i * 12} ${60 + (i % 3) * 15}" stroke="${c1}" stroke-width="2" fill="none" opacity=".7"/>`; p += `<circle cx="60" cy="50" r="10" fill="#ffd98a" opacity=".6"/>`; break;
     case 'thorn': for (let i = 0; i < 4; i++) p += `<path d="M0 ${30 + i * 35} Q60 ${10 + i * 35} 120 ${30 + i * 35}" stroke="${c1}" stroke-width="3" fill="none"/><path d="M30 ${22 + i * 35} l4 -8 l4 8 M80 ${22 + i * 35} l4 -8 l4 8" stroke="${c1}" stroke-width="2" fill="none"/>`; break;
     case 'tear': p += `<path d="M58 10 C70 40 48 60 62 90 C74 118 52 136 60 152" stroke="url(#tg)" stroke-width="7" fill="none" stroke-linecap="round"/><defs><linearGradient id="tg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c86bff"/><stop offset="1" stop-color="#6fe3ff"/></linearGradient></defs>`; for (let i = 0; i < 14; i++) p += `<circle cx="${(i * 41) % 120}" cy="${(i * 29) % 160}" r="1.2" fill="#e8d8ff"/>`; break;
+    // Frostwork: a six-armed snowflake over a dusting of flakes.
+    case 'frost': p += `<g stroke="${c1}" stroke-width="3" stroke-linecap="round" fill="none" opacity=".9">${Array.from({ length: 6 }, (_, i) => { const a = (i / 6) * Math.PI * 2, x = Math.cos(a), y = Math.sin(a); return `<path d="M60 80 L${60 + x * 34} ${80 + y * 34} M${60 + x * 18} ${80 + y * 18} L${60 + x * 18 + Math.cos(a + 0.8) * 9} ${80 + y * 18 + Math.sin(a + 0.8) * 9} M${60 + x * 18} ${80 + y * 18} L${60 + x * 18 + Math.cos(a - 0.8) * 9} ${80 + y * 18 + Math.sin(a - 0.8) * 9}"/>`; }).join('')}</g>`; for (let i = 0; i < 16; i++) p += `<circle cx="${(i * 43) % 120}" cy="${(i * 61) % 160}" r="${i % 4 ? 0.9 : 1.7}" fill="#fff" opacity=".7"/>`; break;
+    // Four Trees: four trunks walking on one tangle of roots.
+    case 'grove': for (let i = 0; i < 4; i++) { const x = 21 + i * 26; p += `<path d="M${x} 118 L${x} 70" stroke="${c1}" stroke-width="4" stroke-linecap="round"/><path d="M${x} 38 L${x - 13} 74 L${x + 13} 74 Z M${x} 52 L${x - 15} 92 L${x + 15} 92 Z" fill="${c1}" opacity="${0.55 + (i % 2) * 0.25}"/>`; } p += `<path d="M8 124 C30 112 44 136 60 122 C76 108 92 134 112 120 M14 140 C36 128 52 150 74 136 C90 126 100 142 114 134" stroke="${c1}" stroke-width="2.5" fill="none" opacity=".75"/>`; break;
     default: p += `<g fill="none" stroke="${c1}" stroke-width="3" opacity=".85"><circle cx="60" cy="80" r="34"/><circle cx="60" cy="80" r="20"/><path d="M26 80 C40 50 80 50 94 80 C80 110 40 110 26 80Z"/><path d="M60 46 C30 60 30 100 60 114 C90 100 90 60 60 46Z"/></g>`;
   }
   const svg = `<svg viewBox="0 0 120 160" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid slice"><rect width="120" height="160" fill="${c0}"/>${p}<rect x="5" y="5" width="110" height="150" rx="8" fill="none" stroke="${c1}" stroke-width="2" opacity=".8"/></svg>`;
@@ -138,6 +142,8 @@ const MENU_BG_CSS = {
   tear: 'radial-gradient(circle at 60% 30%,#c86bff,#2a0d45 45%,#05020a)',
   snow: 'linear-gradient(180deg,#1e2a36,#c9d6df)',
   knotwood: 'radial-gradient(ellipse at 50% 100%,#f6d68c66,transparent 55%),linear-gradient(180deg,#08140c,#11291a 55%,#1c1a0c)',
+  midwinter: 'radial-gradient(ellipse at 50% 105%,#f0b45a66,transparent 50%),linear-gradient(180deg,#0a1424,#1d3350 60%,#2a2016)',
+  grove: 'radial-gradient(ellipse at 50% 100%,#9fc28a44,transparent 55%),linear-gradient(180deg,#070d0a,#13241a 55%,#1d2416)',
 };
 export function bannerCss(id) {
   const u = unlockable(id);

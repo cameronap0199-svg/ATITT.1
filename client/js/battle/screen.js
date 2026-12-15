@@ -1395,6 +1395,8 @@ class Battle {
     const V = this.V;
     const localId = `local-${st.seed}-${st.startedAt || 0}`;
     const out = { mode: st.mode, format: V.s.format, result, players: V.s.players.map((P) => ({ name: P.name, ai: !!P.ai, team: P.team, place: P.place, alive: P.alive, idx: P.idx, avatar: P.avatar, surrendered: !!P.surrendered })), me: this.me, discoveries: [...this.found], rounds: V.s.round, turns: V.s.turn, duration, tutorial: !!st.tutorial, spectate: this.spectator };
+    // The player's match conclusion effect plays over the results, won or lost (GDD 8.3).
+    if (!this.spectator && !st.tutorial && this.me != null) out.finale = A.equipped.finale || null;
     // Custom Games: the rules the match was played under, and the way back to its lobby.
     const R = V.s.rules || {};
     if (R.custom || R.restrict) out.ruleLines = ruleLines(R.custom, R.restrict, V.s.format);

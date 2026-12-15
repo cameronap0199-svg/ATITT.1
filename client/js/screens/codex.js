@@ -10,6 +10,7 @@ import { allCards, getCard, plainText } from '../../../shared/cards/index.js';
 import { ALBUMS, AUDIOBOOKS } from '../../../shared/radio.js';
 import { cardEl, inspectCard } from '../cardView.js';
 import { cardBack, bannerCss, portraitIcon } from '../art.js';
+import { availBadge } from '../avail.js';
 
 const PAGE = 60;
 const DEFAULT_F = () => ({ q: '', type: null, faction: null, rarity: null, disc: null, cls: null, archetype: null, sort: 'set', view: 'grid', fav: false, wish: false, fresh: false, only: null });
@@ -163,7 +164,7 @@ function requirement(u, A) {
   const s = u.source;
   if (s.type === 'default') return { text: 'Available from the start', prog: null };
   if (s.type === 'level') { const L = PG.playerLevel(A.xp).level; return { text: `Reach player level ${s.level}`, prog: [Math.min(L, s.level), s.level] }; }
-  if (s.type === 'shop') return { text: `Shop · ${s.price.lesser ? fmt(s.price.lesser) + ' ' + PG.CURRENCY.lesser.name : ''}${s.price.primary ? fmt(s.price.primary) + ' ' + PG.CURRENCY.primary.name : ''}`, prog: null, link: 'shop' };
+  if (s.type === 'shop') return { text: `Shop · ${[s.price.lesser ? fmt(s.price.lesser) + ' ' + PG.CURRENCY.lesser.name : '', s.price.primary ? fmt(s.price.primary) + ' ' + PG.CURRENCY.primary.name : ''].filter(Boolean).join(' + ')}`, prog: null, link: 'shop' };
   if (s.type === 'award') { const aw = PG.awardById(s.award); if (!aw) return { text: 'Award reward', prog: null }; const tier = s.tier || 1; const need = aw.tiers[tier - 1]; const have = Math.min(need, PG.awardMeter(A)(aw)); const secret = aw.hidden && !(A.awards[aw.id] && A.awards[aw.id].tier); const tn = PG.awardTierName(aw, tier); return { text: secret ? 'Secret Award' : `Award: ${aw.name}${tn ? ` (${tn})` : ''}`, prog: secret ? null : [have, need], link: 'profile' }; }
   if (s.type === 'quest') return { text: 'Quest reward (Mailbox)', prog: null, link: 'mailbox' };
   if (s.type === 'collection') { const l = allCards().filter((c) => c.type === 'Identity' && c.faction === s.faction); return { text: `Own every ${s.faction} Identity`, prog: [l.filter((c) => PG.owned(A, c.id) > 0).length, l.length] }; }
@@ -202,8 +203,8 @@ function unlockables(ctx) {
         u.media ? el('div.cos-prev', { style: { background: u.css } }, u.icon) : preview(u, A),
         !own ? el('span.lock', '🔒') : null,
         el('b.small', u.name), el('div.tiny.muted', u.media ? 'Audio' : PG.UNLOCK_KINDS[u.kind] || u.kind),
-        el('div.tiny', r.text), r.prog ? [bar(r.prog[0], r.prog[1]), el('div.tiny.muted', `${fmt(r.prog[0])}/${fmt(r.prog[1])}`)] : null,
+        el('div.tiny', r.text), r.link === 'shop' && !own ? availBadge(u.media ? `audio:${u.id}` : `cos:${u.id}`) : null, r.prog ? [bar(r.prog[0], r.prog[1]), el('div.tiny.muted', `${fmt(r.prog[0])}/${fmt(r.prog[1])}`)] : null,
         own ? (u.media ? el('button.btn.tiny', { onclick: () => go('radio', { open: u.id }) }, '▶ Open in Radio') : equipped ? el('span.pill.good.small', 'Equipped') : el('button.btn.tiny', { onclick: () => go('profile', { tab: 'customize', kind: u.kind }) }, 'Equip in Profile'))
-          : r.link === 'shop' ? el('button.btn.tiny.ghost', { onclick: () => go('shop', { tab: u.media ? 'audio' : 'cosmetics' }) }, 'View in Shop') : r.link === 'profile' ? el('button.btn.tiny.ghost', { onclick: () => go('profile', { tab: 'awards' }) }, 'View Award') : null);
+          : r.link === 'shop' ? el('button.btn.tiny.ghost', { onclick: () => go('shop', u.media ? { tab: 'audio' } : { tab: 'cosmetics', item: u.id }) }, 'View in Shop') : r.link === 'profile' ? el('button.btn.tiny.ghost', { onclick: () => go('profile', { tab: 'awards' }) }, 'View Award') : null);
     })));
 }

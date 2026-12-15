@@ -4,10 +4,13 @@
 //   audio:<media id>                                          albums, audiobooks and singles the Shop sells (permanent)
 // Cards are wished for by their id (KF-001) but never sold singly: a friend can give a Themed
 // Booster of the card's Faction instead. A permanent product is never given to someone who
-// already owns it, and never twice while a gift of it is on its way.
+// already owns it, and never twice while a gift of it is on its way. Only what is on sale can
+// be given (shared/liveops.js): a seasonal, limited or retired product stays on wishlists and
+// in gift histories, and can be given again when it is back.
 import * as C from './constants.js';
 import { PRICES, UNLOCKABLES, UNLOCK_KINDS } from './progression.js';
 import { ALBUMS, AUDIOBOOKS, TRACKS } from './radio.js';
+import { onSale } from './liveops.js';
 
 export const MAX_PACKS = 10;
 export const NOTE_MAX = 140;
@@ -40,6 +43,12 @@ export function giftProducts() {
   if (!byKey) build();
   return [...byKey.values()];
 }
+// Whether it can be given now: boosters always, other products while they are on sale.
+export function giftable(key, now = Date.now()) {
+  const p = giftProduct(key);
+  return !!p && (p.kind === 'pack' || onSale(key, now));
+}
+export const notOnSale = (p) => `${p.name} is not on sale right now, so it cannot be given.`;
 // A card id, as wishlists hold them.
 export const isCardKey = (key) => typeof key === 'string' && /^KF-\d{3}$/.test(key);
 // What a wishlist may hold: cards, cosmetics and audio products (GDD 8.7).

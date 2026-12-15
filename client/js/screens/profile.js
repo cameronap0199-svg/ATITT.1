@@ -10,15 +10,17 @@ import * as C from '../../../shared/constants.js';
 import * as PG from '../../../shared/progression.js';
 import { allCards, getCard } from '../../../shared/cards/index.js';
 import { cardEl, inspectCard } from '../cardView.js';
-import { cardBack, bannerCss, frameColor, portraitIcon, titleName } from '../art.js';
+import { bannerCss, frameColor, portraitIcon, titleName } from '../art.js';
 import { renderTopbar } from '../shell.js';
-import { BOARD_THEMES } from '../battle/render.js';
+import { cosPreview, isEquipped, equipCosmetic, MAX_EMOTES } from '../catalogUi.js';
+import { availText } from '../avail.js';
+import * as L from '../../../shared/liveops.js';
 import { sfx } from '../sfx.js';
 
 const MODES = { quick: 'Quick Play', competitive: 'Competitive', tournament: 'Tournament', custom: 'Custom Game', practice: 'Practice', quest: 'Quest battle', experimental: 'Experiment' };
 const PUBLIC = ['quick', 'competitive', 'tournament'];
 const CAT_ICON = { Career: '🏅', Gameplay: '⚔️', Competitive: '🏆', Collection: '📚', Special: '✨', Mastery: '🌳' };
-const MAX_SHOWCASE = 4, MAX_TRACKED = 3, MAX_EMOTES = 6;
+const MAX_SHOWCASE = 4, MAX_TRACKED = 3;
 const ORD = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
 
 export default {
@@ -153,54 +155,23 @@ async function pickIdentity(ctx) {
 // ---------------------------------------------------------------------------
 // Customize (2.2): category nav, inventory grid, live preview and Equip
 // ---------------------------------------------------------------------------
-const CUST_KINDS = ['portrait', 'banner', 'frame', 'title', 'cardBack', 'board', 'menuBg', 'emote'];
+const CUST_KINDS = ['portrait', 'banner', 'frame', 'title', 'cardBack', 'board', 'menuBg', 'emote', 'finale'];
 function requirement(u, A) {
   const s = u.source;
   if (s.type === 'default') return 'Available from the start';
   if (s.type === 'level') return `Reach player level ${s.level} (you are level ${PG.playerLevel(A.xp).level})`;
-  if (s.type === 'shop') return `Shop: ${Object.entries(s.price).map(([k, v]) => `${PG.CURRENCY[k].icon} ${fmt(v)}`).join(' + ')}`;
+  if (s.type === 'shop') {
+    // Sold in the Shop: its price, and when it is not on sale now, when it returns (GDD 8.8).
+    const price = `Shop: ${Object.entries(s.price).map(([k, v]) => `${PG.CURRENCY[k].icon} ${fmt(v)}`).join(' + ')}`;
+    const av = L.availability(`cos:${u.id}`);
+    return av.state === 'permanent' ? price : `${price}. ${availText(`cos:${u.id}`, Date.now(), av)}`;
+  }
   if (s.type === 'award') { const a = PG.awardById(s.award); if (!a) return 'Award reward'; if (a.hidden && !(A.awards[a.id] && A.awards[a.id].tier)) return 'Earn a Secret Award'; const tn = PG.awardTierName(a, s.tier || 1); return `Award: ${a.name}${tn ? ' ' + tn : ''} — ${PG.awardDesc(a, (s.tier || 1) - 1)}`; }
   if (s.type === 'quest') return 'A quest reward, delivered by Mailbox';
   if (s.type === 'collection') return `Own every ${s.faction} Identity`;
   return s.type;
 }
-function boardPreview(theme, big = false) {
-  const th = BOARD_THEMES[theme] || BOARD_THEMES.forest;
-  const n = 13, cell = big ? 14 : 5;
-  const cv = el('canvas', { width: n * cell, height: n * cell, style: { borderRadius: '8px', background: th.bg, maxWidth: '100%' } });
-  const g = cv.getContext('2d');
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    const arm = (x >= 4 && x <= 8) || (y >= 4 && y <= 8);
-    if (!arm) continue;
-    const isVoid = x >= 4 && x <= 8 && y >= 4 && y <= 8;
-    g.fillStyle = (isVoid ? th.void : th.arm)[(x + y) & 1];
-    g.fillRect(x * cell, y * cell, cell, cell);
-  }
-  return cv;
-}
-function cosPreview(u, A, big = false) {
-  const h = big ? '150px' : '70px';
-  if (u.kind === 'cardBack') return el('div.cos-prev', { style: { height: h } }, el('div.cardback', { style: { '--w': big ? '100px' : '46px' }, html: cardBack(u.id) }));
-  if (u.kind === 'banner') return el('div.cos-prev', { style: { height: h, background: u.css } });
-  if (u.kind === 'board') return el('div.cos-prev', { style: { height: h } }, boardPreview(u.theme, big));
-  if (u.kind === 'menuBg') return el('div.cos-prev', { style: { height: h, background: bannerCss(u.id) } }, big ? el('span.tiny', { style: { fontSize: '12px' } }, u.name) : null);
-  if (u.kind === 'frame') return el('div.cos-prev', { style: { height: h } }, el('div.avatar' + (big ? '.lg' : ''), { style: { borderColor: u.css, borderWidth: big ? '5px' : '3px' } }, portraitIcon(A.equipped.portrait)));
-  if (u.kind === 'title') return el('div.cos-prev', { style: { height: h, fontFamily: 'var(--font-title)', color: 'var(--gold)', fontSize: big ? '22px' : '14px', textAlign: 'center', padding: '4px' } }, u.name);
-  return el('div.cos-prev', { style: { height: h, fontSize: big ? '64px' : '34px' } }, u.icon || '✨');
-}
-const isEquipped = (A, u) => (u.kind === 'emote' ? (A.equipped.emotes || []).includes(u.id) : A.equipped[u.kind] === u.id);
-function equip(u) {
-  store.mutate((a) => {
-    if (u.kind === 'emote') {
-      const list = a.equipped.emotes || (a.equipped.emotes = []);
-      const i = list.indexOf(u.id);
-      if (i >= 0) list.splice(i, 1);
-      else { if (list.length >= MAX_EMOTES) list.shift(); list.push(u.id); }
-    } else a.equipped[u.kind] = u.id;
-  });
-  sfx('select');
-  renderTopbar();
-}
+const equip = equipCosmetic;
 function customize(ctx) {
   const { state, refresh, go } = ctx;
   const A = store.acct();
@@ -225,7 +196,7 @@ function customize(ctx) {
       const own = A.unlocks.includes(u.id);
       return el('div.cos-tile' + (u.id === sel.id ? '.on' : '') + (own ? '' : '.locked'), { role: 'button', tabindex: 0, style: { position: 'relative', cursor: 'pointer' }, onclick: () => { state.sel = u.id; sfx('tap'); refresh(); }, ondblclick: () => { if (own && !isEquipped(A, u)) equip(u); } },
         cosPreview(u, A), !own ? el('span.lock', '🔒') : null, A.cosmeticFavs.includes(u.id) ? el('span.lock', { style: { left: '8px', right: 'auto' } }, '★') : null,
-        el('b.small', u.name), isEquipped(A, u) ? el('span.pill.good.small', 'Equipped') : el('span.tiny.muted', own ? 'Owned' : u.source.type === 'shop' ? 'In the Shop' : 'Locked'));
+        el('b.small', u.name), isEquipped(A, u) ? el('span.pill.good.small', 'Equipped') : el('span.tiny.muted', own ? 'Owned' : u.source.type !== 'shop' ? 'Locked' : L.onSale(`cos:${u.id}`) ? 'In the Shop' : 'Not on sale now'));
     })) : el('div.empty', 'Nothing here yet.'));
   const pane = el('div.panel', { style: { position: 'sticky', top: '8px' } },
     el('div.panel-title', 'Preview'),
@@ -235,9 +206,10 @@ function customize(ctx) {
     el('p.small', requirement(sel, A)),
     sel.kind === 'emote' ? el('p.tiny.muted', `Equipped emotes: ${(A.equipped.emotes || []).length}/${MAX_EMOTES}. Emotes are available in Quick Play and friendly matches.`) : null,
     sel.kind === 'cardBack' || sel.kind === 'board' ? el('p.tiny.muted', sel.kind === 'cardBack' ? 'Opponents see your card back on face-down cards.' : 'Board themes are client-side: lane geometry and targeting never change.') : null,
+    sel.kind === 'finale' ? el('p.tiny.muted', 'Plays over the results when a match ends, whether you win or lose. Settings → Accessibility → Reduce cosmetic effects turns it off.') : null,
     el('div.row',
       owned ? (isEquipped(A, sel) ? (sel.kind === 'emote' ? el('button.btn', { onclick: () => { equip(sel); refresh(); } }, 'Unequip') : el('span.pill.good', '✓ Equipped')) : el('button.btn.gold', { onclick: () => { equip(sel); toast(`Equipped ${sel.name}`); refresh(); } }, 'Equip'))
-        : sel.source.type === 'shop' ? el('button.btn.gold', { onclick: () => go('shop', { tab: 'cosmetics' }) }, '🛒 View in Shop')
+        : sel.source.type === 'shop' ? el('button.btn.gold', { 'data-view-shop': sel.id, onclick: () => go('shop', { tab: 'cosmetics', item: sel.id }) }, '🛒 View in Shop')
           : aw ? el('button.btn', { onclick: () => { state.tab = 'awards'; state.af = { cat: aw.cat, show: 'all', q: '' }; refresh(); } }, 'View Award') : null,
       el('button.btn.ghost', { onclick: () => { store.mutate((a) => { a.cosmeticFavs = a.cosmeticFavs || []; const i = a.cosmeticFavs.indexOf(sel.id); if (i >= 0) a.cosmeticFavs.splice(i, 1); else a.cosmeticFavs.push(sel.id); }); } }, fav ? '★ Favorite' : '☆ Favorite')));
   return el('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(150px, 190px) minmax(0, 1fr) minmax(260px, 330px)', gap: '14px', alignItems: 'start' }, class: 'cust-layout' }, nav, grid, pane);
@@ -376,7 +348,7 @@ const STATE_TEXT = {
   upcoming: 'Special: earned during an upcoming event.',
   expired: 'Special: its event has ended. Missing it never blocks completion.',
 };
-const REWARD_KIND = { portrait: 'Portrait', banner: 'Banner', cardBack: 'Card back', frame: 'Frame', title: 'Title', board: 'Battlefield', menuBg: 'Menu background', emote: 'Emote', emblem: 'Emblem' };
+const REWARD_KIND = { portrait: 'Portrait', banner: 'Banner', cardBack: 'Card back', frame: 'Frame', title: 'Title', board: 'Battlefield', menuBg: 'Menu background', emote: 'Emote', finale: 'Match conclusion effect', emblem: 'Emblem' };
 function awardInfo(a, A, meter, now = Date.now()) {
   const S = PG.awardStatus(a, A, now);
   const maxed = S.tier >= a.tiers.length;

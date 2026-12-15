@@ -13,6 +13,7 @@ import { getCard } from '../../shared/cards/index.js';
 import { inspectCard } from './cardView.js';
 import { portraitIcon, frameColor } from './art.js';
 import { sfx } from './sfx.js';
+import { availText, availBadge } from './avail.js';
 
 export const priceEl = (p) => el('span.price', p.lesser ? [emoji(PG.CURRENCY.lesser.icon), fmt(p.lesser)] : null, p.primary ? [emoji(PG.CURRENCY.primary.icon), fmt(p.primary)] : null);
 const A = () => store.acct();
@@ -92,7 +93,7 @@ const STEPS = {
     const choose = (key, forCard = null) => { st.product = key; st.forCard = forCard; st.qty = 1; st.step = 'details'; st.err = null; render(); };
     loadWishlist(st, wl, choose);
     const groups = {};
-    for (const p of G.giftProducts()) (groups[groupName(p)] = groups[groupName(p)] || []).push(p);
+    for (const p of G.giftProducts()) if (G.giftable(p.key)) (groups[groupName(p)] = groups[groupName(p)] || []).push(p);
     const catalog = el('div.col', { style: { gap: '4px' } }, Object.entries(groups).map(([g, ps]) => [
       el('div.tiny.muted', { style: { marginTop: '6px' } }, g),
       // One Themed Booster entry: its Faction is chosen in the next step.
@@ -113,6 +114,7 @@ const STEPS = {
     const note = el('textarea.field', { maxlength: G.NOTE_MAX, rows: 2, placeholder: 'A short note (optional)', 'aria-label': 'Note', value: st.note, oninput: (e) => { st.note = e.target.value; } });
     note.value = st.note;
     const themed = p.kind === 'pack' && p.pack.startsWith('themed:');
+    const off = !G.giftable(st.product);
     const go = async () => {
       st.busy = true; st.err = null; render();
       try { st.checked = await gifts.check(st.to, st.product, st.qty); st.step = 'confirm'; } catch (e) { st.err = e.message; }
@@ -129,9 +131,10 @@ const STEPS = {
           : el('div.row', el('b.small', 'Quantity'), [1, 3, 5, 10].map((n) => el('button.chip' + (st.qty === n ? '.on' : ''), { 'data-gift-qty': n, onclick: () => { st.qty = n; render(); } }, `×${n}`)))),
       note,
       el('div.row', el('span.small.muted', 'Price'), priceEl(cost), el('span.grow'), afford ? null : el('span.pill.bad.small', 'Not enough currency')),
+      off ? el('p.small.warn-text', { 'data-gift-off': '' }, G.notOnSale(p), ' ', availText(st.product)) : null,
       st.err ? el('p.small.bad-text', { role: 'alert', 'data-gift-error': '' }, st.err) : null,
       el('div.row', el('span.grow'), back('Cancel', () => close(null)),
-        el('button.btn.gold', { 'data-act': 'gift-check', disabled: !afford || st.busy, onclick: go }, st.busy ? 'Checking…' : 'Continue')));
+        el('button.btn.gold', { 'data-act': 'gift-check', disabled: !afford || st.busy || off, onclick: go }, st.busy ? 'Checking…' : 'Continue')));
   },
   confirm(st, render, close) {
     const p = G.giftProduct(st.product);
@@ -236,7 +239,7 @@ export function myWishlist(ctx) {
     el('div.two-col',
       el('div.panel', el('div.panel-title', '🎨 Cosmetics and audio'),
         products.length ? el('div.gift-products', products.map((p) => el('div.gift-product', { 'data-wish-item': p.key }, emoji(p.icon), el('span.grow', el('b', p.name), el('div.tiny.muted', groupName(p))),
-          own(p) ? el('span.pill.good.small', '✓ Owned') : priceEl(p.price),
+          own(p) ? el('span.pill.good.small', '✓ Owned') : G.giftable(p.key) ? priceEl(p.price) : availBadge(p.key),
           el('button.btn.tiny.ghost', { 'aria-label': 'Remove from your wishlist', onclick: () => { gifts.toggleWish(p.key, false); ctx.refresh(); } }, '✕'))))
           : el('p.small.muted', 'Add cosmetics and audio with 🤍 in the Shop.')),
       el('div.panel', el('div.panel-title', '🃏 Cards'),

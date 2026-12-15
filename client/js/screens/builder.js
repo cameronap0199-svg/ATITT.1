@@ -224,7 +224,7 @@ export default {
         })])) : el('p.small.muted', 'Click cards on the left to add them. A deck needs 60–120 cards with at most three copies of each card. Any mix of types, factions and rarities is allowed.'));
       const val = el('div.panel', el('div.panel-title', 'Validation'), el('div.val-list',
         r.legal.errors.length ? r.legal.errors.map((e) => el('span.e', '⛔ ' + e)) : el('span.ok', '✓ Construction rules satisfied'),
-        r.missing.length ? [el('span.w', `🧩 ${r.missing.length} card${r.missing.length > 1 ? 's' : ''} missing from your collection (ordinary play needs owned copies):`), ...r.missing.slice(0, 8).map((m) => el('span.small', `· ${getCard(m.id).name} — own ${m.have} of ${m.need}`)), r.missing.length > 8 ? el('span.small.muted', `…and ${r.missing.length - 8} more`) : null, el('span', el('button.btn.tiny', { onclick: () => go('shop') }, 'Find in Shop'))] : size ? el('span.ok', '✓ You own every copy') : null,
+        r.missing.length ? [el('span.w', `🧩 ${r.missing.length} card${r.missing.length > 1 ? 's' : ''} missing from your collection (ordinary play needs owned copies):`), ...r.missing.slice(0, 8).map((m) => el('span.small', `· ${getCard(m.id).name} — own ${m.have} of ${m.need}`)), r.missing.length > 8 ? el('span.small.muted', `…and ${r.missing.length - 8} more`) : null, el('span', el('button.btn.tiny', { onclick: () => go('shop', { tab: 'packs' }) }, 'Find in Shop'))] : size ? el('span.ok', '✓ You own every copy') : null,
         r.warnings.map((x) => el('span.w', { 'data-tip': 'Strategic observation — never blocks an eligible deck' }, '💡 ' + x))));
       right.replaceChildren(head, val, analysis(w.cards), list);
     }

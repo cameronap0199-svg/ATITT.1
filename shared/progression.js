@@ -9,6 +9,7 @@ import { RADIO_FREE, mediaUnlocksAtLevel, QUEST_MEDIA, mediaById } from './radio
 import * as C from './constants.js';
 import * as Q from './quests.js';
 import * as QS from './questSeason.js';
+import { onSale } from './liveops.js';
 
 // ---------------------------------------------------------------------------
 // Currencies (GDD 13.6). Final names are open; these are placeholders.
@@ -21,6 +22,7 @@ export const PRICES = {
   standardPack: { lesser: 500 }, themedPack: { lesser: 750 }, collectorPack: { primary: 100 }, starterDeck: { lesser: 2500 },
   portrait: { lesser: 300 }, banner: { lesser: 750 }, cardBack: { lesser: 1000 }, frame: { lesser: 900 }, title: { lesser: 400 },
   animated: { primary: 200 }, board: { primary: 300 }, menuBg: { primary: 250 }, audiobook: { primary: 150 }, album: { primary: 100 },
+  emote: { lesser: 200 }, finale: { primary: 150 },
 };
 // Manual recycling refunds by mechanical rarity (GDD 13.6.1), lesser currency per copy.
 export const RECYCLE = { Base: 5, Bronze: 10, Silver: 20, Gold: 40, Crystal: 75, Void: 150, Infinite: 300 };
@@ -176,7 +178,46 @@ export const UNLOCKABLES = [
   { id: 'emote-think', kind: 'emote', name: 'Hmm…', icon: '🤔', source: { type: 'default' } },
   { id: 'emote-wow', kind: 'emote', name: 'Wow', icon: '😮', source: { type: 'level', level: 2 } },
   { id: 'emote-leaf', kind: 'emote', name: 'Falling leaf', icon: '🍂', source: { type: 'quest' } },
-  { id: 'emote-tea', kind: 'emote', name: 'Tea break', icon: '🍵', source: { type: 'shop', price: { lesser: 200 } } },
+  { id: 'emote-tea', kind: 'emote', name: 'Tea break', icon: '🍵', source: { type: 'shop', price: PRICES.emote } },
+  // Match conclusion effects (GDD 8.3): one plays when a match ends, whoever won, over the results.
+  { id: 'finale-leaves', kind: 'finale', name: 'Falling Leaves', icon: '🍂', fx: 'leaves', source: { type: 'default' } },
+  { id: 'finale-quiet', kind: 'finale', name: 'Quiet Ending', icon: '🤫', fx: null, source: { type: 'default' } },
+  // Coordinated collections (shared/liveops.js schedules them).
+  // Four-Restless: the Ghoul Identity's collection, the GDD's own example (8.3).
+  P('portrait-four-restless', 'Four-Restless', '🌲', { type: 'shop', price: PRICES.portrait }),
+  { id: 'banner-four-restless', kind: 'banner', name: 'Restless Grove', css: 'linear-gradient(120deg,#0b120e,#213d2a 50%,#8fae7f)', source: { type: 'shop', price: PRICES.banner } },
+  { id: 'frame-rootbound', kind: 'frame', name: 'Rootbound', css: '#7f9f62', source: { type: 'shop', price: PRICES.frame } },
+  { id: 'back-grove', kind: 'cardBack', name: 'Four Trees', pattern: 'grove', colors: ['#0c140f', '#9fc28a'], source: { type: 'shop', price: PRICES.cardBack } },
+  { id: 'board-hardpan', kind: 'board', name: 'Hardpan Grove', theme: 'grove', source: { type: 'shop', price: PRICES.board } },
+  { id: 'emote-rustle', kind: 'emote', name: 'Restless roots', icon: '🌳', source: { type: 'shop', price: PRICES.emote } },
+  { id: 'finale-spores', kind: 'finale', name: 'Restless Spores', icon: '🌿', fx: 'spores', source: { type: 'shop', price: PRICES.finale } },
+  { id: 'menu-grove', kind: 'menuBg', name: 'The Restless Grove', theme: 'grove', source: { type: 'shop', price: PRICES.menuBg } },
+  // Midwinter: seasonal, every year from 10 December to 6 January.
+  P('portrait-snowfolk', 'Snowfolk', '⛄', { type: 'shop', price: PRICES.portrait }),
+  { id: 'banner-midwinter', kind: 'banner', name: 'Midwinter Night', css: 'linear-gradient(120deg,#0a1424,#24456a 55%,#dcecff)', source: { type: 'shop', price: PRICES.banner } },
+  { id: 'frame-hoarfrost', kind: 'frame', name: 'Hoarfrost', css: '#bfe6ff', source: { type: 'shop', price: PRICES.frame } },
+  { id: 'back-frost', kind: 'cardBack', name: 'Frostwork', pattern: 'frost', colors: ['#0b1626', '#cfe8ff'], source: { type: 'shop', price: PRICES.cardBack } },
+  { id: 'board-frost', kind: 'board', name: 'Frozen Clearing', theme: 'frost', source: { type: 'shop', price: PRICES.board } },
+  { id: 'emote-snowball', kind: 'emote', name: 'Snowball', icon: '❄️', source: { type: 'shop', price: PRICES.emote } },
+  { id: 'finale-snowfall', kind: 'finale', name: 'Snowfall', icon: '🌨️', fx: 'snow', source: { type: 'shop', price: PRICES.finale } },
+  { id: 'menu-midwinter', kind: 'menuBg', name: 'Midwinter Hearth', theme: 'midwinter', source: { type: 'shop', price: PRICES.menuBg } },
+  { id: 'title-longnight', kind: 'title', name: 'Keeper of the Long Night', source: { type: 'shop', price: PRICES.title } },
+  // Launch Celebration: until 31 January 2027, then retired for good.
+  { id: 'frame-firstlight', kind: 'frame', name: 'First Light', css: '#f6d68c', source: { type: 'shop', price: PRICES.frame } },
+  { id: 'title-lamplighter', kind: 'title', name: 'Lamplighter', source: { type: 'shop', price: PRICES.title } },
+  { id: 'emote-lantern', kind: 'emote', name: 'Lantern', icon: '🏮', source: { type: 'shop', price: PRICES.emote } },
+  { id: 'finale-lanterns', kind: 'finale', name: 'Lantern Release', icon: '🏮', fx: 'lanterns', source: { type: 'shop', price: PRICES.finale } },
+  { id: 'banner-preview', kind: 'banner', name: 'Preview Weekend', css: 'linear-gradient(120deg,#120d1f,#3d2a5c 55%,#f6d68c)', source: { type: 'shop', price: PRICES.banner } },
+  // Brassworks (Knot-Bot) and Gloamfen (Knotwood Forest): new pieces for older sets.
+  { id: 'frame-rivets', kind: 'frame', name: 'Riveted Brass', css: '#c8a04a', source: { type: 'shop', price: PRICES.frame } },
+  { id: 'emote-steam', kind: 'emote', name: 'Let off steam', icon: '💨', source: { type: 'shop', price: PRICES.emote } },
+  { id: 'banner-gloamfen', kind: 'banner', name: 'Wisp Lights', css: 'radial-gradient(circle at 28% 60%,#bfe9a088,transparent 16%),radial-gradient(circle at 72% 35%,#bfe9a066,transparent 12%),linear-gradient(120deg,#07130f,#173328 60%,#4b7a5a)', source: { type: 'shop', price: PRICES.banner } },
+  { id: 'emote-croak', kind: 'emote', name: 'Croak', icon: '🐸', source: { type: 'shop', price: PRICES.emote } },
+  // Harvest Moon: seasonal, every year from 22 September to 2 November (first in 2027).
+  P('portrait-gourd', 'Lantern Gourd', '🎃', { type: 'shop', price: PRICES.portrait }),
+  { id: 'banner-harvest', kind: 'banner', name: 'Harvest Fields', css: 'linear-gradient(120deg,#1f1208,#7a4a1a 55%,#f0b44a)', source: { type: 'shop', price: PRICES.banner } },
+  { id: 'back-harvest', kind: 'cardBack', name: 'Bonfire', pattern: 'ember', colors: ['#1f0d05', '#f0a33a'], source: { type: 'shop', price: PRICES.cardBack } },
+  { id: 'emote-apple', kind: 'emote', name: 'Crisp apple', icon: '🍎', source: { type: 'shop', price: PRICES.emote } },
 ];
 // Faction mastery rewards (GDD 2.5): a frame at Devotee, the faction's title at Paragon.
 for (const [f, info] of Object.entries(C.FACTION_INFO)) {
@@ -184,7 +225,7 @@ for (const [f, info] of Object.entries(C.FACTION_INFO)) {
   UNLOCKABLES.push({ id: `frame-mf-${slug}`, kind: 'frame', name: `${info.mastery}`, css: info.color, source: { type: 'award', award: 'MF-' + f, tier: 3 } });
   UNLOCKABLES.push({ id: `title-mf-${slug}`, kind: 'title', name: info.capstone, source: { type: 'award', award: 'MF-' + f, tier: 4 } });
 }
-export const UNLOCK_KINDS = { portrait: 'Portraits', banner: 'Banners', cardBack: 'Card backs', frame: 'Frames', title: 'Titles', board: 'Battlefields', menuBg: 'Menu backgrounds', emote: 'Emotes', emblem: 'Emblems' };
+export const UNLOCK_KINDS = { portrait: 'Portraits', banner: 'Banners', cardBack: 'Card backs', frame: 'Frames', title: 'Titles', board: 'Battlefields', menuBg: 'Menu backgrounds', emote: 'Emotes', finale: 'Match conclusion effects', emblem: 'Emblems' };
 export const unlockable = (id) => UNLOCKABLES.find((u) => u.id === id) || null;
 
 // ---------------------------------------------------------------------------
@@ -463,7 +504,7 @@ export function newAccount({ name = 'Wanderer', id = null, now = Date.now() } = 
     decks: [],            // saved decks
     activeDeck: null,
     unlocks: UNLOCKABLES.filter((u) => u.source.type === 'default').map((u) => u.id),
-    equipped: { portrait: 'portrait-acorn', banner: 'banner-dusk', cardBack: 'back-knotwood', frame: 'frame-bark', title: 'title-wanderer', board: 'board-knotwood', menuBg: 'menu-canopy', emotes: ['emote-wave', 'emote-gg', 'emote-think'], showcase: [] },
+    equipped: { portrait: 'portrait-acorn', banner: 'banner-dusk', cardBack: 'back-knotwood', frame: 'frame-bark', title: 'title-wanderer', board: 'board-knotwood', menuBg: 'menu-canopy', finale: 'finale-leaves', emotes: ['emote-wave', 'emote-gg', 'emote-think'], showcase: [] },
     awards: {},           // id -> { tier, at: [] }
     tracked: [],          // up to three tracked Awards
     counters: {},         // lifetime counters
@@ -987,9 +1028,11 @@ export function pay(acct, price) {
   if (price.primary) acct.currency.primary -= price.primary;
   return true;
 }
-export function buyUnlockable(acct, id) {
+// Only while it is on sale (GDD 8.10): a seasonal, limited or retired cosmetic stays owned, and
+// stays visible, after it comes off sale.
+export function buyUnlockable(acct, id, now = Date.now()) {
   const u = unlockable(id);
-  if (!u || u.source.type !== 'shop' || acct.unlocks.includes(id)) return false;
+  if (!u || u.source.type !== 'shop' || acct.unlocks.includes(id) || !onSale(`cos:${id}`, now)) return false;
   if (!pay(acct, u.source.price)) return false;
   unlock(acct, id);
   return true;

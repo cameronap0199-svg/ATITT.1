@@ -19,6 +19,8 @@ export const BOARD_THEMES = {
   ember: { arm: ['#28170f', '#2f1c13'], void: ['#1b0b0b', '#220f0f'], bg: '#0b0503' },
   moon: { arm: ['#151c2b', '#192132'], void: ['#0d0b1e', '#110f26'], bg: '#03050b' },
   legend: { arm: ['#28220f', '#2e2713'], void: ['#190e27', '#1f122e'], bg: '#080603' },
+  frost: { arm: ['#17222f', '#1b2836'], void: ['#0e1426', '#12192d'], bg: '#04070c' },
+  grove: { arm: ['#18231a', '#1c291e'], void: ['#11160f', '#151b12'], bg: '#040805' },
 };
 export const SEAT_COLORS = { me: '#5aa9ff', ally: '#5fe0a0', foe: ['#ff6b6b', '#ffb547', '#c07dff'] };
 // Presentation options read from Settings once per frame (graphics, accessibility, interface).

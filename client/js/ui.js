@@ -189,6 +189,7 @@ export function tabs(list, current, onChange, cls = '') {
   const node = el('div.tabs' + (cls ? '.' + cls : ''), { role: 'tablist' });
   const btns = {};
   for (const t of list) {
+    if (t.sep) node.appendChild(el('span.tab-sep', { 'aria-hidden': 'true' })); // a group starts here
     const b = el('button.tab', { role: 'tab', 'aria-selected': String(t.id === current), onclick: () => { if (t.disabled) return; sfx('tab'); set(t.id); onChange(t.id); }, 'data-tip': t.tip || null, disabled: t.disabled }, t.icon ? emoji(t.icon) : null, ' ', t.label, t.badge ? el('span.pill.gold', { style: { marginLeft: '6px' } }, t.badge) : null);
     if (t.id === current) b.classList.add('on');
     btns[t.id] = b;

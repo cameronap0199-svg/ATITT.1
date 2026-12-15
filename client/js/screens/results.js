@@ -13,6 +13,7 @@ import { applyGuide, renderTopbar } from '../shell.js';
 import { questResults } from '../questUi.js';
 import * as Q from '../../../shared/quests.js';
 import { placeText } from '../tourney.js';
+import { playFinale } from '../finale.js';
 
 const ORD = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
 
@@ -134,6 +135,8 @@ export default {
       R.archiveId ? el('button.btn', { 'data-act': 'match-report', onclick: () => go('report', { id: R.archiveId }) }, '📜 Match Report') : !R.tutorial && !R.spectate ? el('button.btn.ghost', { onclick: () => go('profile', { tab: 'history' }) }, '🗂 Match history') : null,
       el('button.btn.gold', { 'data-act': 'main-menu', onclick: () => go('home', {}, { replace: true }) }, R.tutorial ? 'Continue to the Main Menu' : 'Main Menu'));
 
+    // The equipped match conclusion effect (GDD 8.3), once, when the match has just ended.
+    if (R.finale && !R.finalePlayed) { R.finalePlayed = true; setTimeout(() => playFinale(R.finale, document.body, { screen: true }), 120); }
     return el('div.results',
       el('div.res-hero', el('div.res-icon', o.icon), el('h1.' + (o.cls || 'gold-text'), o.title), o.sub ? el('p.muted', o.sub) : null, facts),
       el('div.res-grid', el('div.col', players, prog, cards), el('div.col', questResults(R.quests, { go }), disc)),

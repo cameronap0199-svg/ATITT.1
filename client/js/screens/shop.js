@@ -1,19 +1,25 @@
-// Shop (GDD 8): boosters and the four-stage pack opening, fixed starter products,
-// cosmetics, Radio audio, code redemption (8.11, see redeemUi.js), published odds, the
-// wishlist and gifts for friends (8.7, see giftUi.js), and the purchase and gift history.
-// Every purchase and every opening is one store transaction applied before anything
-// is animated, so closing an opening early never loses a card. Packs redeemed from codes
-// wait with the others and open the same way, with the exact cards of the physical pack.
-import { el, emoji, fmt, toast, modal, confirmBox, promptBox, tabs, clear, timeAgo, raw, fmtDateTime } from '../ui.js';
+// Shop (GDD 8): three destinations, Packs, Cosmetics and Audio, with Featured and New Releases
+// as views over them (8.1) and one search across everything (8.8). Packs hold the boosters, the
+// four-stage pack opening and the fixed starter decks; Cosmetics hold the coordinated
+// collections (8.3), sold one by one or as a bundle priced for what the player owns. Seasonal,
+// limited and retired products say when they are on sale and whether they return (8.10; dates
+// in shared/liveops.js). Utilities: unopened packs, the wishlist and gifts for friends (8.7,
+// giftUi.js), code redemption (8.11, redeemUi.js), and the purchase and gift history.
+// Every purchase and every opening is one store transaction applied before anything is
+// animated, so closing an opening early never loses a card. Packs redeemed from codes wait with
+// the others and open the same way, with the exact cards of the physical pack.
+import { el, emoji, fmt, toast, modal, confirmBox, tabs, clear, timeAgo, raw, fmtDateTime } from '../ui.js';
 import * as store from '../store.js';
 import * as C from '../../../shared/constants.js';
 import * as PG from '../../../shared/progression.js';
+import * as K from '../../../shared/catalog.js';
+import * as L from '../../../shared/liveops.js';
 import { FOUNDATION, ENHANCED, PREMIUM, WILDCARD, FLEX_WEIGHTS, FOIL_CHANCE, VARIANTS } from '../../../shared/packs.js';
-import { PRACTICE_DECKS, practiceDeck, deckTypeCounts, deckFactions } from '../../../shared/decks.js';
-import { ALBUMS, AUDIOBOOKS, TRACKS, trackDuration } from '../../../shared/radio.js';
+import { PRACTICE_DECKS, practiceDeck, deckTypeCounts } from '../../../shared/decks.js';
+import { trackDuration } from '../../../shared/radio.js';
 import { getCard } from '../../../shared/cards/index.js';
 import { cardEl, inspectCard } from '../cardView.js';
-import { cardBack, bannerCss, portraitIcon } from '../art.js';
+import { cardBack } from '../art.js';
 import { sfx } from '../sfx.js';
 import * as radio from '../radio/engine.js';
 import { t as tx } from '../i18n.js';
@@ -22,40 +28,128 @@ import { wishButton, giftButton, myWishlist, friendWishlistPanel, giftHistory } 
 import * as redeem from '../redeem.js';
 import { redeemPanel, redeemDialog, receiptsPanel } from '../redeemUi.js';
 import { productInfo } from '../../../shared/redeem.js';
+import { priceEl, priceText, cosPreview, cosmeticDialog, collectionCard, collectionDialog, buyCosmetic, equipCosmetic, isEquipped } from '../catalogUi.js';
+import { availBadge, availText, dayText } from '../avail.js';
 
-const priceEl = (p) => el('span.price', p.lesser ? [emoji(PG.CURRENCY.lesser.icon), fmt(p.lesser)] : null, p.primary ? [emoji(PG.CURRENCY.primary.icon), fmt(p.primary)] : null);
-const priceText = (p) => [p.lesser ? `${fmt(p.lesser)} ${PG.CURRENCY.lesser.name}` : null, p.primary ? `${fmt(p.primary)} ${PG.CURRENCY.primary.name}` : null].filter(Boolean).join(' + ');
+const TABS = ['featured', 'new', 'packs', 'cosmetics', 'audio', 'wishlist', 'redeem', 'history'];
+const ALIAS = { starter: 'packs' }; // Starter Decks are a kind of pack product (GDD 8.2)
 
 export default {
-  // Not while a code is being typed: the field would lose its focus.
-  autoRefresh: () => !(document.activeElement && document.activeElement.matches && document.activeElement.matches('[data-code-input]')),
+  // Not while a code or a search is being typed: the field would lose its focus.
+  autoRefresh: () => { const a = document.activeElement; return !(a && a.matches && a.matches('[data-code-input], [data-shop-search]')); },
   render(ctx) {
     const { state, params, refresh } = ctx;
-    state.tab = state.tab || params.tab || 'packs';
+    if (!state.tab) {
+      state.tab = ALIAS[params.tab] || params.tab || 'featured';
+      if (params.tab === 'starter') state.focus = 'starter';
+      // A cosmetic to show (from Profile → Customise or the Codex): its kind, and its details.
+      const u = params.item ? PG.unlockable(params.item) : null;
+      if (u) { state.tab = 'cosmetics'; state.kind = u.kind; state.open = u.id; }
+    }
+    if (!TABS.includes(state.tab)) state.tab = 'featured';
     const A = store.acct();
     const packsOwned = store.packCount();
     const t = tabs([
-      { id: 'packs', label: 'Packs', icon: '🎴', badge: packsOwned || null },
-      { id: 'starter', label: 'Starter Decks', icon: '🗃️' },
+      { id: 'featured', label: 'Featured', icon: '⭐' },
+      { id: 'new', label: 'New Releases', icon: '🆕' },
+      { id: 'packs', label: 'Packs', icon: '🎴', badge: packsOwned || null, sep: true },
       { id: 'cosmetics', label: 'Cosmetics', icon: '🎨' },
       { id: 'audio', label: 'Audio', icon: '🎧' },
-      { id: 'wishlist', label: 'Wishlist', icon: '💜' },
+      { id: 'wishlist', label: 'Wishlist', icon: '💜', sep: true },
       { id: 'redeem', label: 'Redeem Code', icon: '🎟️' },
       { id: 'history', label: 'Purchases', icon: '🧾' },
-    ], state.tab, (id) => { state.tab = id; refresh(); });
-    const body = { packs, starter, cosmetics, audio, wishlist, redeem: redeemTab, history }[state.tab](ctx);
+    ], state.q ? null : state.tab, (id) => { state.tab = id; state.q = ''; refresh(); });
+    const bodyBox = el('div', { style: { marginTop: '14px' } });
+    const drawBody = () => bodyBox.replaceChildren(state.q && state.q.trim() ? searchView(ctx) : VIEWS[state.tab](ctx));
+    drawBody();
+    let timer = 0;
+    const search = el('input.field.shop-search', { type: 'search', 'data-shop-search': '', placeholder: 'Search the Shop', 'aria-label': 'Search the Shop', autocomplete: 'off',
+      oninput: (e) => { state.q = e.target.value; clearTimeout(timer); timer = setTimeout(() => { t.set(state.q.trim() ? null : state.tab); drawBody(); }, 160); } });
+    search.value = state.q || '';
+    if (state.open) { const id = state.open; state.open = null; setTimeout(() => cosmeticDialog(id, { refresh }), 0); }
+    if (state.focus) { const f = state.focus; state.focus = null; setTimeout(() => { const n = document.querySelector(`[data-section="${f}"]`); if (n) n.scrollIntoView({ block: 'start' }); }, 40); }
     return el('div',
-      el('div.screen-head', el('h1', 'Shop'), el('span.crumb', 'Packs, starter decks, cosmetics and audio'), el('span.grow'),
+      el('div.screen-head', el('h1', 'Shop'), el('span.crumb', 'Packs, cosmetics and audio'), el('span.grow'),
+        search,
         // Redeeming is a step away from every tab (GDD 8.11.1).
         el('button.btn.small', { 'data-redeem-dialog': '', onclick: () => redeemDialog({ onOpen: (claim) => openExact(claim, refresh) }) }, '🎟️ Redeem Code'),
         el('span.pill', { 'data-tip': PG.CURRENCY.lesser.desc }, emoji(PG.CURRENCY.lesser.icon), ' ', fmt(A.currency.lesser), ' ', PG.CURRENCY.lesser.name),
         el('span.pill.tear', { 'data-tip': PG.CURRENCY.primary.desc }, emoji(PG.CURRENCY.primary.icon), ' ', fmt(A.currency.primary), ' ', PG.CURRENCY.primary.name)),
-      t.node, el('div', { style: { marginTop: '14px' } }, body));
+      t.node, bodyBox);
   },
 };
 
 // ---------------------------------------------------------------------------
-// Packs
+// Catalog views: Featured, New Releases and search (GDD 8.1, 8.5, 8.8)
+// ---------------------------------------------------------------------------
+const section = (title, note, ...content) => el('section.shop-sec', el('h2.sec-title', title), note ? el('p.small.muted', note) : null, ...content);
+// Any mix of products, each kind in its usual tile.
+function productGrid(keys, ctx) {
+  const by = { pack: [], starter: [], cosmetic: [], audio: [] };
+  for (const k of keys) { const p = K.product(k); if (p) by[p.kind].push(p); }
+  return el('div.col',
+    by.cosmetic.length ? el('div.cos-grid', by.cosmetic.map((p) => cosTile(p.u, ctx))) : null,
+    by.pack.length || by.starter.length || by.audio.length ? el('div.shop-grid',
+      by.pack.map((p) => boosterTile(store.PACKS[p.id], ctx)),
+      by.starter.map((p) => starterTile(PRACTICE_DECKS.find((d) => d.id === p.id), ctx)),
+      by.audio.map((p) => audioTile(p.m, ctx))) : null);
+}
+function unopenedStrip(ctx) {
+  const n = store.packCount();
+  if (!n) return null;
+  return el('div.panel.flat.row', { 'data-unopened': n },
+    emoji('📦'), el('b', n === 1 ? 'You have 1 unopened pack.' : `You have ${n} unopened packs.`), el('span.grow'),
+    el('button.btn.gold.small', { onclick: () => { ctx.state.tab = 'packs'; ctx.refresh(); } }, 'Go to your packs'));
+}
+function soonCard(id, ctx) {
+  const c = L.collection(id);
+  const av = L.collectionAvailability(c);
+  return el('button.soon-card', { 'data-soon': id, onclick: () => collectionDialog(id, { refresh: ctx.refresh }) },
+    el('span.col-icon', { style: { background: c.css } }, c.icon),
+    el('div.col', { style: { gap: '2px', alignItems: 'flex-start' } }, el('b', c.name),
+      el('span.tiny.muted', av.state === 'upcoming' ? `On sale from ${dayText(av.from)}` : `Back on ${dayText(av.from)}`)));
+}
+function featuredView(ctx) {
+  const { refresh } = ctx;
+  const F = K.featured();
+  return el('div.col', { 'data-view': 'featured' },
+    unopenedStrip(ctx),
+    F.timed.length ? section('⏳ For a limited time', 'Seasonal and event collections, ending soonest first. Whatever you buy stays yours after they end.', F.timed.map((id) => collectionCard(id, { refresh }))) : null,
+    F.fresh.length ? section('🆕 New collections', null, F.fresh.map((id) => collectionCard(id, { refresh }))) : null,
+    section('⭐ This week’s picks', 'From the permanent catalog, chosen again every Monday.', productGrid(F.picks, ctx)),
+    F.soon.length ? section('📅 Coming soon and returning', null, el('div.soon-row', F.soon.map((id) => soonCard(id, ctx)))) : null,
+    el('p.tiny.muted', 'Permanent products are always on sale. Seasonal and limited ones show when they end and whether they return.'));
+}
+function newView(ctx) {
+  const R = K.newReleases();
+  const groups = new Map();
+  for (const k of R.keys) { const d = L.releasedAt(k); if (!groups.has(d)) groups.set(d, []); groups.get(d).push(k); }
+  return el('div.col', { 'data-view': 'new' },
+    el('p.small.muted', R.recent ? `Nothing came out in the last ${L.NEW_DAYS} days: these are the most recent releases.` : `Released in the last ${L.NEW_DAYS} days, newest first.`),
+    [...groups].map(([d, keys]) => {
+      const cols = [...new Set(keys.flatMap((k) => L.collectionsOf(k).map((c) => c.id)))];
+      return section(`📅 ${dayText(d)}`, null,
+        cols.length ? el('div.row', cols.map((id) => { const c = L.collection(id); return el('button.chip', { 'data-open-collection': id, onclick: () => collectionDialog(id, { refresh: ctx.refresh }) }, c.icon, ' ', `${c.name} collection`); })) : null,
+        productGrid(keys, ctx));
+    }));
+}
+function searchView(ctx) {
+  const { state, refresh } = ctx;
+  const A = store.acct();
+  const q = state.q.trim();
+  const r = K.search(q);
+  const keys = state.hideOwned ? r.keys.filter((k) => !K.ownsKey(A, k)) : r.keys;
+  return el('div.col', { 'data-view': 'search' },
+    el('div.row', el('b', 'Results for'), raw(`“${q}”`), el('span.small.muted', `${keys.length + r.collections.length}`), el('span.grow'), hideOwned(ctx, () => refresh()),
+      el('button.btn.small.ghost', { onclick: () => { state.q = ''; refresh(); } }, 'Clear search')),
+    r.collections.map((id) => collectionCard(id, { refresh })),
+    keys.length ? productGrid(keys, ctx) : r.collections.length ? null : el('div.empty', el('span.big', '🔎'), 'Nothing in the Shop matches that search.'));
+}
+const hideOwned = (ctx, after) => el('label.row.small', { style: { gap: '6px' } },
+  el('input', { type: 'checkbox', 'data-hide-owned': '', checked: !!ctx.state.hideOwned, onchange: (e) => { ctx.state.hideOwned = e.target.checked; after(); } }), 'Hide owned');
+
+// ---------------------------------------------------------------------------
+// Packs: unopened inventory, boosters and the fixed starter decks
 // ---------------------------------------------------------------------------
 // The art of a product redeemed from a code: its booster's, or its own for other products.
 const EXACT_ART = { promo: 'linear-gradient(160deg,#5a4413,#231a07 60%,#f3d27a)', deck: 'linear-gradient(160deg,#20372a,#0d1a13 60%,#9ccf8a)' };
@@ -72,11 +166,31 @@ function packArt(kind, faction, size = 1) {
     el('div', { style: { fontSize: '56px', fontFamily: 'var(--emoji)', display: 'grid', placeItems: 'center', height: '72%' } }, icon),
     el('div.pa-label', faction ? `${faction}` : P.name.replace(' Booster', '')));
 }
-
-function packs(ctx) {
+function boosterTile(P, ctx) {
   const { state, refresh } = ctx;
   const A = store.acct();
   state.faction = state.faction || C.FACTIONS[0];
+  state.qty = state.qty || 1;
+  const faction = P.themed ? state.faction : null;
+  const price = { lesser: (P.price.lesser || 0) * state.qty, primary: (P.price.primary || 0) * state.qty };
+  const afford = PG.canAfford(A, price);
+  return el('div.product', { 'data-product': `pack:${P.id}` },
+    el('div.p-art', { style: { height: '214px', background: 'radial-gradient(circle at 50% 30%, rgba(255,255,255,.08), transparent 60%)' } }, packArt(P.id, faction)),
+    el('div.p-body',
+      el('h3', P.name), el('p.small.dim', P.desc),
+      P.themed ? el('div.chipset', C.FACTIONS.map((f) => el('button.chip' + (f === state.faction ? '.on' : ''), { onclick: () => { state.faction = f; refresh(); }, 'data-tip': C.FACTION_INFO[f].blurb }, C.FACTION_INFO[f].icon, ' ', f))) : null,
+      el('span.grow'),
+      el('div.row', priceEl(price), el('span.grow'),
+        giftButton(P.themed ? `pack:themed:${faction}` : `pack:${P.id}`),
+        el('button.btn.gold' + (afford ? '' : '.disabled'), { disabled: !afford, 'data-buy': P.id, 'data-tip': afford ? null : 'Not enough currency', onclick: async () => {
+          if (!(await confirmBox(`Buy ${state.qty} × ${P.name}${faction ? ' (' + faction + ')' : ''} for ${priceText(price)}?`, { yes: 'Buy', title: 'Confirm purchase' }))) return;
+          if (store.buyPack(P.id, faction, state.qty)) { sfx('coin'); toast(`${state.qty} × ${P.name} added to your packs.`, 'good'); const key = store.packKey(P.id, faction); if (state.qty === 1 && await confirmBox('Open it now?', { yes: 'Open', no: 'Later', title: 'Pack purchased' })) openFlow(key, refresh); else refresh(); }
+          else toast('Not enough currency.', 'bad');
+        } }, 'Buy'))));
+}
+function packs(ctx) {
+  const { state, refresh } = ctx;
+  const A = store.acct();
   state.qty = state.qty || 1;
   const inv = Object.entries(A.inventory.packs).filter(([, n]) => n > 0);
   const exact = redeem.exactPacks();
@@ -94,30 +208,12 @@ function packs(ctx) {
           el('b.small', info.name), el('span.pill.small', { 'data-tip': `Redeemed ${fmtDateTime(P.at)} · code ${P.masked}` }, '🎟️ From a code'),
           el('button.btn.gold.small', { 'data-open-exact': P.claim, onclick: () => openExact(P.claim, refresh) }, P.state === 'opening' ? 'Finish opening' : 'Open'));
       })) : el('p.small.muted', 'No unopened packs. Buy one below, earn them from quests and Awards, or redeem the code inside a physical pack.'));
-
-  const products = Object.values(store.PACKS).map((P) => {
-    const faction = P.themed ? state.faction : null;
-    const price = { lesser: (P.price.lesser || 0) * state.qty, primary: (P.price.primary || 0) * state.qty };
-    const afford = PG.canAfford(A, price);
-    return el('div.product',
-      el('div.p-art', { style: { height: '214px', background: 'radial-gradient(circle at 50% 30%, rgba(255,255,255,.08), transparent 60%)' } }, packArt(P.id, faction)),
-      el('div.p-body',
-        el('h3', P.name), el('p.small.dim', P.desc),
-        P.themed ? el('div.chipset', C.FACTIONS.map((f) => el('button.chip' + (f === state.faction ? '.on' : ''), { onclick: () => { state.faction = f; refresh(); }, 'data-tip': C.FACTION_INFO[f].blurb }, C.FACTION_INFO[f].icon, ' ', f))) : null,
-        el('span.grow'),
-        el('div.row', priceEl(price), el('span.grow'),
-          giftButton(P.themed ? `pack:themed:${faction}` : `pack:${P.id}`),
-          el('button.btn.gold' + (afford ? '' : '.disabled'), { disabled: !afford, 'data-buy': P.id, 'data-tip': afford ? null : 'Not enough currency', onclick: async () => {
-            if (!(await confirmBox(`Buy ${state.qty} × ${P.name}${faction ? ' (' + faction + ')' : ''} for ${priceText(price)}?`, { yes: 'Buy', title: 'Confirm purchase' }))) return;
-            if (store.buyPack(P.id, faction, state.qty)) { sfx('coin'); toast(`${state.qty} × ${P.name} added to your packs.`, 'good'); const key = store.packKey(P.id, faction); if (state.qty === 1 && await confirmBox('Open it now?', { yes: 'Open', no: 'Later', title: 'Pack purchased' })) openFlow(key, refresh); else refresh(); }
-            else toast('Not enough currency.', 'bad');
-          } }, 'Buy'))));
-  });
   return el('div.col',
     invPanel,
     el('div.row', el('b', 'Quantity'), [1, 3, 5, 10].map((n) => el('button.chip' + (state.qty === n ? '.on' : ''), { onclick: () => { state.qty = n; refresh(); } }, `×${n}`)), el('span.grow'),
       el('button.btn.small.ghost', { onclick: showOdds }, '📊 Odds & contents')),
-    el('div.shop-grid', products));
+    el('div.shop-grid', Object.values(store.PACKS).map((P) => boosterTile(P, ctx))),
+    starterSection(ctx));
 }
 
 function showOdds() {
@@ -245,30 +341,30 @@ function showOpening({ pulls, label, css, icon, refresh, next, list = false, not
   }
 }
 
-// ---------------------------------------------------------------------------
-// Fixed starter products (GDD 19.3: paid fixed starters stay separate from the free one)
-// ---------------------------------------------------------------------------
-function starter(ctx) {
+// Fixed starter products (GDD 8.2, 19.3: paid fixed starters stay separate from the free one).
+function starterTile(d, ctx) {
   const A = store.acct();
-  return el('div.col',
+  const cards = practiceDeck(d.id);
+  const t = deckTypeCounts(cards);
+  const bought = A.purchases.some((p) => p.product === 'starter:' + d.id);
+  const afford = PG.canAfford(A, PG.PRICES.starterDeck);
+  return el('div.product', { 'data-product': `starter:${d.id}` },
+    el('div.p-art', { style: { background: 'linear-gradient(160deg,#20372a,#0d1a13)' } }, d.cover),
+    el('div.p-body', el('h3', d.name),
+      el('div.small.dim', `${d.personality} style · ${d.factions.join(' & ')}`),
+      el('div.tiny.muted', C.CARD_TYPES.map((k) => `${k} ${t[k]}`).join(' · ')),
+      el('div.row', el('button.btn.small.ghost', { onclick: () => previewDeck(d.name, cards) }, 'Preview list'), el('span.grow'), priceEl(PG.PRICES.starterDeck)),
+      el('button.btn' + (bought ? '.ghost' : '.gold'), { disabled: bought || !afford, 'data-buy-starter': d.id, onclick: async () => {
+        if (!(await confirmBox(`Buy ${d.name} for ${priceText(PG.PRICES.starterDeck)}?`, { yes: 'Buy', title: 'Confirm purchase' }))) return;
+        const deck = store.buyStarterProduct(d.id);
+        if (deck) { sfx('coin'); toast(`${d.name} added to Saved Decks.`, 'good'); ctx.refresh(); } else toast('That purchase could not be completed.', 'bad');
+      } }, bought ? '✓ Owned' : afford ? 'Buy' : 'Not enough currency')));
+}
+function starterSection(ctx) {
+  return el('section.shop-sec', { 'data-section': 'starter' },
+    el('h2.sec-title', '🗃️ Starter Decks'),
     el('p.small.muted', 'Fixed, ready-to-play 60-card decks. Each can be bought once; every card is added to your collection and the deck is saved for you.'),
-    el('div.shop-grid', PRACTICE_DECKS.map((d) => {
-      const cards = practiceDeck(d.id);
-      const t = deckTypeCounts(cards);
-      const bought = A.purchases.some((p) => p.product === 'starter:' + d.id);
-      const afford = PG.canAfford(A, PG.PRICES.starterDeck);
-      return el('div.product',
-        el('div.p-art', { style: { background: 'linear-gradient(160deg,#20372a,#0d1a13)' } }, d.cover),
-        el('div.p-body', el('h3', d.name),
-          el('div.small.dim', `${d.personality} style · ${d.factions.join(' & ')}`),
-          el('div.tiny.muted', C.CARD_TYPES.map((k) => `${k} ${t[k]}`).join(' · ')),
-          el('div.row', el('button.btn.small.ghost', { onclick: () => previewDeck(d.name, cards) }, 'Preview list'), el('span.grow'), priceEl(PG.PRICES.starterDeck)),
-          el('button.btn' + (bought ? '.ghost' : '.gold'), { disabled: bought || !afford, onclick: async () => {
-            if (!(await confirmBox(`Buy ${d.name} for ${priceText(PG.PRICES.starterDeck)}?`, { yes: 'Buy', title: 'Confirm purchase' }))) return;
-            const deck = store.buyStarterProduct(d.id);
-            if (deck) { sfx('coin'); toast(`${d.name} added to Saved Decks.`, 'good'); ctx.refresh(); } else toast('That purchase could not be completed.', 'bad');
-          } }, bought ? '✓ Owned' : afford ? 'Buy' : 'Not enough currency')));
-    })));
+    el('div.shop-grid', PRACTICE_DECKS.map((d) => starterTile(d, ctx))));
 }
 function previewDeck(name, cards) {
   const rows = Object.entries(cards).map(([id, n]) => ({ c: getCard(id), n })).sort((a, b) => C.CARD_TYPES.indexOf(a.c.type) - C.CARD_TYPES.indexOf(b.c.type) || a.c.name.localeCompare(b.c.name));
@@ -276,64 +372,93 @@ function previewDeck(name, cards) {
 }
 
 // ---------------------------------------------------------------------------
-// Cosmetics (GDD 8 / 9.7): profile and battlefield cosmetics for sale.
+// Cosmetics (GDD 8.3 / 9.7): collections first, then each kind; details and previews open
+// from any tile. Off-sale items show when they return; retired ones only in their collections.
 // ---------------------------------------------------------------------------
-function cosmeticPreview(u, A) {
-  if (u.kind === 'cardBack') return el('div.cos-prev', el('div.cardback', { style: { width: '48px', height: '64px' }, html: cardBack(u.id) }));
-  if (u.kind === 'banner' || u.kind === 'board' || u.kind === 'menuBg') return el('div.cos-prev', { style: { background: u.css || bannerCss(u.id) } }, u.icon || '');
-  if (u.kind === 'frame') return el('div.cos-prev', el('div.avatar', { style: { borderColor: u.css || '#6b4a2b' } }, portraitIcon(A.equipped.portrait)));
-  if (u.kind === 'title') return el('div.cos-prev', { style: { fontSize: '15px', fontFamily: 'var(--font-title)', color: 'var(--gold)' } }, u.name);
-  return el('div.cos-prev', u.icon || '✨');
+function cosTile(u, ctx) {
+  const A = store.acct();
+  const key = `cos:${u.id}`;
+  const own = A.unlocks.includes(u.id);
+  const av = L.availability(key);
+  const afford = PG.canAfford(A, u.source.price);
+  const eq = own && isEquipped(A, u);
+  return el('div.cos-tile' + (own ? '.on' : ''), { 'data-cos': u.id },
+    el('button.cos-open', { 'aria-label': `${u.name}: details and preview`, onclick: () => cosmeticDialog(u.id, { refresh: ctx.refresh }) }, cosPreview(u, A)),
+    el('b.small', u.name),
+    availBadge(key),
+    el('div.row', own || !av.onSale ? null : priceEl(u.source.price), el('span.grow'), own ? null : wishButton(key)),
+    own ? el('div.row', el('span.pill.good.small', eq ? 'Equipped' : '✓ Owned'), eq ? null : el('button.btn.tiny', { 'data-equip': u.id, onclick: () => { equipCosmetic(u); toast(`Equipped ${u.name}`); ctx.refresh(); } }, 'Equip'))
+      : !av.onSale ? null
+        : gifts.waiting(key) ? el('span.pill.tear.small', { 'data-tip': 'A friend sent you this: open it in your Mailbox' }, '🎁 In your Mailbox')
+          : el('div.row', el('button.btn.small' + (afford ? '.gold' : ''), { disabled: !afford, 'data-buy-cos': u.id, onclick: () => buyCosmetic(u, ctx.refresh) }, afford ? 'Buy' : 'Not enough'), giftButton(key, { label: '🎁', cls: '.ghost.tiny' })));
 }
+const SORTS = [['catalog', 'Catalog order'], ['new', 'Newest first'], ['low', 'Price: low to high'], ['high', 'Price: high to low'], ['name', 'Name']];
+// Acorn prices before Tearstone prices: the two currencies are earned at very different rates.
+const priceRank = (p) => (p.primary ? 1e6 + p.primary : p.lesser || 0);
+function sortKeys(list, sort, nameOf, keyOf, priceOf) {
+  const out = [...list];
+  if (sort === 'new') out.sort((a, b) => L.releasedAt(keyOf(b)) - L.releasedAt(keyOf(a)));
+  else if (sort === 'low') out.sort((a, b) => priceRank(priceOf(a)) - priceRank(priceOf(b)));
+  else if (sort === 'high') out.sort((a, b) => priceRank(priceOf(b)) - priceRank(priceOf(a)));
+  else if (sort === 'name') out.sort((a, b) => tx(nameOf(a)).localeCompare(tx(nameOf(b))));
+  return out;
+}
+const sortSelect = (ctx) => el('select.field.small', { 'aria-label': 'Sort', 'data-sort': '', onchange: (e) => { ctx.state.sort = e.target.value; ctx.refresh(); } },
+  SORTS.map(([v, l]) => el('option', { value: v, selected: (ctx.state.sort || 'catalog') === v }, l)));
 function cosmetics(ctx) {
   const { state, refresh } = ctx;
   const A = store.acct();
   const forSale = PG.UNLOCKABLES.filter((u) => u.source.type === 'shop');
-  const kinds = [...new Set(forSale.map((u) => u.kind))];
-  state.kind = state.kind && kinds.includes(state.kind) ? state.kind : kinds[0];
-  return el('div.col',
-    el('div.chipset', kinds.map((k) => el('button.chip' + (k === state.kind ? '.on' : ''), { onclick: () => { state.kind = k; refresh(); } }, PG.UNLOCK_KINDS[k] || k))),
-    el('p.small.muted', 'Cosmetics never change gameplay. Owned items can be equipped from Profile → Customise.'),
-    el('div.cos-grid', forSale.filter((u) => u.kind === state.kind).map((u) => {
-      const own = A.unlocks.includes(u.id);
-      const afford = PG.canAfford(A, u.source.price);
-      const key = `cos:${u.id}`;
-      return el('div.cos-tile' + (own ? '.on' : ''), cosmeticPreview(u, A), el('b.small', u.name), el('div.row', priceEl(u.source.price), el('span.grow'), own ? null : wishButton(key)),
-        own ? el('span.pill.good.small', '✓ Owned') : gifts.waiting(key) ? el('span.pill.tear.small', { 'data-tip': 'A friend sent you this: open it in your Mailbox' }, '🎁 In your Mailbox') : el('button.btn.small' + (afford ? '.gold' : ''), { disabled: !afford, onclick: async () => {
-          if (!(await confirmBox(`Buy ${u.name} for ${priceText(u.source.price)}?`, { yes: 'Buy', title: 'Confirm purchase' }))) return;
-          if (store.buyCosmetic(u.id)) { sfx('coin'); toast(`${u.name} unlocked.`, 'good'); refresh(); } else toast('Not enough currency.', 'bad');
-        } }, afford ? 'Buy' : 'Not enough'),
-        giftButton(key, { label: '🎁', cls: '.ghost.tiny' }));
-    })));
+  const kinds = ['collections', ...Object.keys(PG.UNLOCK_KINDS).filter((k) => forSale.some((u) => u.kind === k))];
+  state.kind = kinds.includes(state.kind) ? state.kind : 'collections';
+  const chips = el('div.chipset', kinds.map((k) => el('button.chip' + (k === state.kind ? '.on' : ''), { 'data-cos-kind': k, onclick: () => { state.kind = k; refresh(); } }, k === 'collections' ? '🗂️ Collections' : PG.UNLOCK_KINDS[k] || k)));
+  if (state.kind === 'collections') {
+    return el('div.col', chips,
+      el('p.small.muted', 'Coordinated sets of cosmetics, sold one by one or together: a bundle’s price leaves out what you already own. Cosmetics never change gameplay.'),
+      L.COLLECTIONS.map((c) => collectionCard(c.id, { refresh })));
+  }
+  let list = forSale.filter((u) => u.kind === state.kind && (A.unlocks.includes(u.id) || L.availability(`cos:${u.id}`).state !== 'retired'));
+  if (state.hideOwned) list = list.filter((u) => !A.unlocks.includes(u.id));
+  list = sortKeys(list, state.sort, (u) => u.name, (u) => `cos:${u.id}`, (u) => u.source.price);
+  return el('div.col', chips,
+    el('div.row.small', hideOwned(ctx, refresh), el('span.grow'), sortSelect(ctx)),
+    el('p.small.muted', 'Cosmetics never change gameplay. Buying never changes what you have equipped: equip here or in Profile → Customise.'),
+    list.length ? el('div.cos-grid', list.map((u) => cosTile(u, ctx))) : el('div.empty', 'You own everything here.'));
 }
 
 // ---------------------------------------------------------------------------
-// Audio (GDD 10.7): albums and audiobooks; previews play through the Radio.
+// Audio (GDD 8.4, 10.7): albums and audiobooks; previews play through the Radio.
 // ---------------------------------------------------------------------------
-function audio(ctx) {
+function audioTile(m, ctx) {
   const A = store.acct();
-  const items = [...ALBUMS, ...AUDIOBOOKS, ...TRACKS.filter((t) => t.single)].filter((m) => m.source && m.source.type === 'shop');
-  const other = [...ALBUMS, ...AUDIOBOOKS].filter((m) => m.source && ['quest', 'level', 'award'].includes(m.source.type));
-  const tile = (m) => {
-    const own = radio.owned(m.id);
-    const price = m.source.price || (m.chapters ? PG.PRICES.audiobook : PG.PRICES.album);
-    const kind = m.chapters ? `Audiobook · ${m.chapters.length} chapters` : m.tracks ? `Album · ${m.tracks.length} tracks` : `Single · ${Math.round(trackDuration(m) / 60)} min`;
-    const cover = m.cover || { icon: '🎵', css: 'linear-gradient(135deg,#2a2040,#6b4fa8)' };
-    return el('div.product',
-      el('div.p-art', { style: { background: cover.css } }, cover.icon),
-      el('div.p-body', el('h3', m.title), el('div.small.dim', `${m.author || m.artist || 'The Knotwood Ensemble'} · ${kind}`), m.desc ? el('p.small.muted', m.desc) : null, el('span.grow'),
-        el('div.row',
-          m.tracks && m.tracks.length ? el('button.btn.small.ghost', { onclick: () => { radio.playTrack(m.tracks[0]) || toast('Previews play once the album is yours; sample the free soundtrack in Radio.', 'warn'); } }, '▶ Sample') : null,
-          el('span.grow'), own ? el('span.pill.good', '✓ In your Radio') : priceEl(price), own ? null : wishButton(`audio:${m.id}`)),
-        el('div.row', giftButton(`audio:${m.id}`), el('span.grow'), own ? null : gifts.waiting(`audio:${m.id}`) ? el('span.pill.tear', { 'data-tip': 'A friend sent you this: open it in your Mailbox' }, '🎁 In your Mailbox') : el('button.btn.gold', { disabled: !PG.canAfford(A, price), onclick: async () => {
-          if (!(await confirmBox(`Buy ${m.title} for ${priceText(price)}? It is added to your Radio library.`, { yes: 'Buy', title: 'Confirm purchase' }))) return;
-          if (store.buyMedia({ ...m, source: { ...m.source, price } })) { sfx('coin'); toast(`${m.title} added to your Radio.`, 'good'); ctx.refresh(); } else toast('Not enough currency.', 'bad');
-        } }, PG.canAfford(A, price) ? 'Buy' : 'Not enough currency'))));
-  };
+  const key = `audio:${m.id}`;
+  const own = radio.owned(m.id);
+  const price = K.mediaPrice(m);
+  const av = L.availability(key);
+  const kind = m.chapters ? `Audiobook · ${m.chapters.length} chapters` : m.tracks ? `Album · ${m.tracks.length} tracks` : `Single · ${Math.round(trackDuration(m) / 60)} min`;
+  const cover = m.cover || { icon: '🎵', css: 'linear-gradient(135deg,#2a2040,#6b4fa8)' };
+  return el('div.product', { 'data-product': key },
+    el('div.p-art', { style: { background: cover.css } }, cover.icon),
+    el('div.p-body', el('div.row', el('h3.grow', m.title), availBadge(key)), el('div.small.dim', `${m.author || m.artist || 'The Knotwood Ensemble'} · ${kind}`), m.desc ? el('p.small.muted', m.desc) : null, el('span.grow'),
+      el('div.row',
+        m.tracks && m.tracks.length ? el('button.btn.small.ghost', { onclick: () => { radio.playTrack(m.tracks[0]) || toast('Previews play once the album is yours; sample the free soundtrack in Radio.', 'warn'); } }, '▶ Sample') : null,
+        el('span.grow'), own ? el('span.pill.good', '✓ In your Radio') : priceEl(price), own ? null : wishButton(key)),
+      el('div.row', av.onSale ? giftButton(key) : null, el('span.grow'), own ? null : !av.onSale ? el('span.small.muted', availText(key)) : gifts.waiting(key) ? el('span.pill.tear', { 'data-tip': 'A friend sent you this: open it in your Mailbox' }, '🎁 In your Mailbox') : el('button.btn.gold', { disabled: !PG.canAfford(A, price), onclick: async () => {
+        if (!(await confirmBox(`Buy ${m.title} for ${priceText(price)}? It is added to your Radio library.`, { yes: 'Buy', title: 'Confirm purchase' }))) return;
+        if (store.buyMedia({ ...m, source: { ...m.source, price } })) { sfx('coin'); toast(`${m.title} added to your Radio.`, 'good'); ctx.refresh(); } else toast('Not enough currency.', 'bad');
+      } }, PG.canAfford(A, price) ? 'Buy' : 'Not enough currency'))));
+}
+function audio(ctx) {
+  const { state, refresh } = ctx;
+  let items = K.shopKeys().filter((k) => k.startsWith('audio:')).map((k) => K.product(k).m);
+  if (state.hideOwned) items = items.filter((m) => !radio.owned(m.id));
+  items = sortKeys(items, state.sort, (m) => m.title, (m) => `audio:${m.id}`, (m) => K.mediaPrice(m));
+  const earned = K.earnedMedia();
   return el('div.col',
-    el('div.shop-grid', items.map(tile)),
-    other.length ? el('div.panel', el('div.panel-title', '🔒 Earned, not sold'), el('p.small.muted', 'These are unlocked through play and cannot be bought:'),
-      el('div.row', other.map((m) => el('span.pill' + (radio.owned(m.id) ? '.good' : ''), `${radio.owned(m.id) ? '✓ ' : ''}${m.title} · ${m.source.type === 'level' ? 'Player level ' + m.source.level : m.source.type === 'quest' ? 'quest reward' : 'Award'}`)))) : null);
+    el('div.row.small', hideOwned(ctx, refresh), el('span.grow'), sortSelect(ctx)),
+    items.length ? el('div.shop-grid', items.map((m) => audioTile(m, ctx))) : el('div.empty', 'You own everything here.'),
+    earned.length ? el('div.panel', el('div.panel-title', '🔒 Earned, not sold'), el('p.small.muted', 'These are unlocked through play and cannot be bought:'),
+      el('div.row', earned.map((m) => el('span.pill' + (radio.owned(m.id) ? '.good' : ''), `${radio.owned(m.id) ? '✓ ' : ''}${m.title} · ${m.source.type === 'level' ? 'Player level ' + m.source.level : m.source.type === 'quest' ? 'quest reward' : 'Award'}`)))) : null);
 }
 
 // ---------------------------------------------------------------------------
@@ -373,3 +498,5 @@ function history(ctx) {
   return el('div.col', subs, el('div.panel', el('table.list-table', el('tr', el('th', 'When'), el('th', 'Item'), el('th', 'Price')),
     A.purchases.slice(0, 200).map((p) => el('tr', el('td.small.muted', timeAgo(p.at)), el('td', p.what), el('td', priceEl(p.price || {})))))));
 }
+
+const VIEWS = { featured: featuredView, new: newView, packs, cosmetics, audio, wishlist, redeem: redeemTab, history };

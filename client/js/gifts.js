@@ -89,6 +89,7 @@ const newId = () => 'g' + Array.from(crypto.getRandomValues(new Uint8Array(16)),
 export async function send({ to, toName, product, qty = 1, note = '' }) {
   const p = G.giftProduct(product);
   if (!p) throw new Error('That product cannot be given as a gift.');
+  if (!G.giftable(product)) throw new Error(G.notOnSale(p));
   if (!net.connected()) throw new Error('Gifts are delivered through a game server. Connect in Settings → Account & Social.');
   qty = p.permanent ? 1 : Math.max(1, Math.min(G.MAX_PACKS, qty | 0));
   const cost = G.priceFor(product, qty);

@@ -89,7 +89,7 @@ export function deckSelector({ selected, onSelect, go, title = 'Deck', restrict 
         el('button.btn.tiny.ghost', { onclick: () => go('decks', { deck: cur.id }) }, 'Overview'),
         el('button.btn.tiny', { onclick: () => go('builder', { deckId: cur.id }) }, 'Edit')));
       if (!r.ok) info.appendChild(el('div.val-list.small', r.legal.errors.map((e) => el('span.e', '⛔ ' + e)), r.missing.slice(0, 4).map((m) => el('span.w', `🧩 ${getCard(m.id).name}: you own ${m.have} of ${m.need}`)), r.missing.length > 4 ? el('span.w', `…${r.missing.length - 4} more missing`) : null,
-        el('span', el('button.btn.tiny', { onclick: () => go('builder', { deckId: cur.id }) }, 'Fix in Deck Builder'), ' ', r.code === 'missing' ? el('button.btn.tiny.ghost', { onclick: () => go('shop') }, 'Shop') : null)));
+        el('span', el('button.btn.tiny', { onclick: () => go('builder', { deckId: cur.id }) }, 'Fix in Deck Builder'), ' ', r.code === 'missing' ? el('button.btn.tiny.ghost', { onclick: () => go('shop', { tab: 'packs' }) }, 'Shop') : null)));
       else if (r.warnings.length) info.appendChild(el('div.val-list.small', r.warnings.map((w) => el('span.w', { 'data-tip': 'Strategic observation — never blocks play' }, '💡 ' + w))));
     }
   };

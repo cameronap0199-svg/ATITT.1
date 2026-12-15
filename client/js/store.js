@@ -6,6 +6,8 @@ import * as C from '../../shared/constants.js';
 import { starterDeck, deckSize, deckTypeCounts, practiceDeck, PRACTICE_DECKS, validateDeck } from '../../shared/decks.js';
 import { openProduct } from '../../shared/packs.js';
 import { productInfo } from '../../shared/redeem.js';
+import * as K from '../../shared/catalog.js';
+import { onSale, collection } from '../../shared/liveops.js';
 import { getCard } from '../../shared/cards/index.js';
 import { makeRng, hashString } from '../../shared/rng.js';
 import { setVolumes, setMuted, setAudioPrefs } from './sfx.js';
@@ -99,6 +101,9 @@ function migrate(a) {
   a.tracked = a.tracked || [];
   a.equipped.showcase = a.equipped.showcase || [];
   a.equipped.emotes = a.equipped.emotes || [];
+  // Cosmetics every account starts with, added since it was made (Match conclusion effects).
+  for (const u of PG.UNLOCKABLES) if (u.source.type === 'default' && !a.unlocks.includes(u.id)) a.unlocks.push(u.id);
+  a.equipped.finale = a.equipped.finale || 'finale-leaves';
   a.favorites = a.favorites || [];
   a.onboarding = a.onboarding || { stage: 'welcome', starterClaimed: false, tutorialDone: false };
   a.lastFormat = a.lastFormat || '1v1';
@@ -374,6 +379,7 @@ export function packKey(kind, faction) { return kind === 'themed' ? 'themed:' + 
 export function packLabel(key) { const [kind, f] = key.split(':'); return f ? `${PACKS[kind].name} · ${f}` : PACKS[kind].name; }
 export function buyPack(kind, faction, n = 1) {
   const p = PACKS[kind];
+  if (!p || !onSale(`pack:${kind}`)) return false;
   const price = { lesser: (p.price.lesser || 0) * n, primary: (p.price.primary || 0) * n };
   if (!PG.pay(A, price)) return false;
   const key = packKey(kind, faction);
@@ -430,7 +436,7 @@ export function grantExact(claim, product, cards) {
 }
 export function buyStarterProduct(id) {
   const d = PRACTICE_DECKS.find((x) => x.id === id);
-  if (!d || A.purchases.some((p) => p.product === 'starter:' + id)) return null;
+  if (!d || A.purchases.some((p) => p.product === 'starter:' + id) || !onSale('starter:' + id)) return null;
   if (!PG.pay(A, PG.PRICES.starterDeck)) return null;
   const cards = practiceDeck(id);
   grantCards(Object.entries(cards).map(([cid, n]) => ({ id: cid, n })));
@@ -442,7 +448,7 @@ export function buyStarterProduct(id) {
 }
 export function buyMedia(item) {
   const price = item.source && item.source.price;
-  if (!price || A.radio.owned.includes(item.id)) return false;
+  if (!price || A.radio.owned.includes(item.id) || !onSale(`audio:${item.id}`)) return false;
   if (!PG.pay(A, price)) return false;
   A.radio.owned.push(item.id);
   if (item.tracks) for (const t of item.tracks) if (!A.radio.owned.includes(t)) A.radio.owned.push(t);
@@ -450,7 +456,18 @@ export function buyMedia(item) {
   save();
   return true;
 }
-export function buyCosmetic(id) { const ok = PG.buyUnlockable(A, id); if (ok) { const u = PG.unlockable(id); A.purchases.unshift({ at: Date.now(), what: u.name, price: u.source.price }); save(); } return ok; }
+export function buyCosmetic(id) { const ok = PG.buyUnlockable(A, id); if (ok) { const u = PG.unlockable(id); A.purchases.unshift({ at: Date.now(), what: u.name, price: u.source.price, product: `cos:${id}` }); save(); } return ok; }
+// A collection's bundle (GDD 8.3): every item it can still sell this account, at the
+// owned-adjusted price the player confirmed (expect). { ok, quote, why } (see catalog.buyBundle).
+export function buyBundle(id, expect) {
+  const r = K.buyBundle(A, id, expect);
+  if (r.ok) {
+    const c = collection(id);
+    A.purchases.unshift({ at: Date.now(), what: `Collection: ${c.name} (${r.quote.buy.length} items)`, price: r.quote.price, product: `bundle:${id}`, items: r.quote.buy.map((i) => i.key) });
+    save();
+  }
+  return r;
+}
 
 // Redeem Code (GDD 8.11). Placeholder codes for the prototype.
 export const CODES = {
