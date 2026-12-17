@@ -41,7 +41,9 @@ export const DEFAULT_SETTINGS = {
   accessibility: { reducedMotion: false, flashReduction: false, highContrast: false, colorPatterns: true, colorVision: 'none', speechRate: 1, captions: true, captionSize: 'medium', captionBg: 'dim', soundCues: false, reduceCosmetic: false, extendedTooltips: false },
   // Voice chat (GDD 4.7). Devices stay on this device; players maps friend codes to { mute, vol }.
   voice: { enabled: false, channel: 'party', mode: 'ptt', sensitivity: 0.5, micGain: 1, volParty: 1, volMatch: 1, volTeam: 1, input: '', output: '', noiseSuppression: true, echoCancellation: true, autoGain: true, duckRadio: true, muteOnBlur: false, players: {} },
-  controls: { edgePan: false, invertZoom: false, panSpeed: 1, zoomSpeed: 1, interaction: 'both', utilityKeys: 'toggle', keys: {} },
+  // Controllers and touch (GDD 16.5 / 16.6): padButtons maps action ids to button numbers.
+  controls: { edgePan: false, invertZoom: false, panSpeed: 1, zoomSpeed: 1, interaction: 'both', utilityKeys: 'toggle', keys: {},
+    padEnabled: true, padGlyphs: 'auto', padPrompts: true, padRepeat: 'normal', padDeadzone: 0.5, padCamera: 1, padButtons: {}, touchHold: 450 },
   social: { aiFill: null, humanOnly: false, listeningStatus: true, friendRequests: 'everyone', invites: 'friends', dms: 'friends', spectators: 'friends', region: 'auto', profanityFilter: true, profileVisibility: 'public', statsVisibility: 'public', server: '', autoConnect: false, activityVisible: true, matchChat: 'all', pings: true, emotes: 'all', beginnerMatch: 'auto', partyPrivacy: 'friends', gifts: 'friends', wishlistVisibility: 'friends' },
 };
 // Older saved settings: rename or reshape options that changed.

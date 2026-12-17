@@ -40,6 +40,8 @@ import { openSettingsOverlay } from '../screens/settings.js';
 import { hidePreview } from '../preview.js';
 import { t as tx } from '../i18n.js';
 import { ruleLines } from '../../../shared/variants.js';
+import { padBattle } from './padBattle.js';
+import { updatePrompts } from '../gamepad.js';
 
 const PHASE_ICON = { draw: '🂠', zone: '🗺️', build: '🏗️', summon: '✨', equip: '🛡️', combat: '⚔️', end: '⏹' };
 const REVEAL = new Set(['summon', 'zone', 'capture', 'build', 'attach', 'cardDeclare', 'consumeDeclare', 'trigger']);
@@ -151,7 +153,8 @@ class Battle {
       onTile: (t, e) => this.clickTile(t, e), onHover: (t) => this.hoverTile(t), onContext: (t) => this.contextTile(t),
     });
     // Left edge: coach (introduction), the utility drawer, and the minimap with its tabs.
-    this.minimap = new Minimap(this.view, { selected: () => { const sel = this.sel && this.sel.unit ? { u: this.sel.unit } : this.inspect || {}; return { u: sel.u, s: sel.s }; } });
+    // a phone keeps the minimap small so it covers little of the battlefield (GDD 16.4)
+    this.minimap = new Minimap(this.view, { size: matchMedia('(max-width: 560px)').matches ? 100 : 164, selected: () => { const sel = this.sel && this.sel.unit ? { u: this.sel.unit } : this.inspect || {}; return { u: sel.u, s: sel.s }; } });
     this.view.afterDraw = () => this.minimap.request();
     this.drawerTitle = el('b.grow');
     this.drawerBody = el('div.b-util-body');
@@ -178,6 +181,8 @@ class Battle {
     // The players strip can wrap (4 participants, narrow windows): panels below it follow its height.
     this.hudObs = new ResizeObserver(() => this.layoutHud());
     this.hudObs.observe(this.top);
+    // Controllers: the board cursor, target cycling and the hand (GDD 16.6).
+    this.pad = padBattle(this);
   }
   layoutHud() {
     if (this.dead) return;
@@ -252,6 +257,7 @@ class Battle {
     document.removeEventListener('keydown', this.keys);
     document.removeEventListener('keyup', this.keysUp);
     removeEventListener('blur', this.blurred);
+    if (this.pad) this.pad.off();
     if (this.drag) this.drag.end();
     removeEventListener('beforeunload', this.unload);
     this.view.destroy();
@@ -463,6 +469,8 @@ class Battle {
         const cands = this.targetCandidates();
         const hit = cands.find((r) => (r.u != null && ent && ent.kind === 'unit' && ent.iid === r.u) || (r.s != null && ent && ent.kind === 'struct' && ent.iid === r.s) || (r.x != null && r.x === t.x && r.y === t.y) || (r.lane != null && r.lane === lane));
         if (hit) return this.pickTarget(hit);
+        // nothing left to choose on the battlefield (a card without targets, or a choice from the stack)
+        if (!s.specs[s.targets.length] || FX.spec(s.specs[s.targets.length]).t === 'stack') return this.miss(s.specs.length ? 'Choose from the panel, or Cancel.' : 'Choose Play or Cancel.');
         return this.miss(FX.targetPrompt(s.specs[s.targets.length]) + ' (highlighted).');
       }
       if (s.mode === 'unit') {
@@ -592,6 +600,7 @@ class Battle {
     this.pingBtn.hidden = !this.canPing();
     this.emoteBtn.hidden = !this.canEmote();
     if (this.lesson) this.lesson.check(); // steps about selecting, inspecting or opening a panel
+    updatePrompts(); // what a controller's buttons do now (shown only while one is in use)
   }
   renderTop() {
     const V = this.V, s = V.s;

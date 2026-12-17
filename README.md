@@ -297,7 +297,11 @@ Settings has eight groups. Changes apply and save at once, and a gold dot marks 
 - **Interface:** text and interface scale, card preview size and delay, tooltips, how much ability text shows, the minimap, coordinates and the first-visit notes.
 - **Graphics:** quality presets, render scale, frame rate, shadows, effects, particles and camera shake. Display changes go back after ten seconds unless you keep them.
 - **Audio:** a master volume and eight channels (music, audiobooks, podcast, effects, interface, ambience, announcer, emotes), lowering music under speech, and the Radio during matches. Voice chat has its own part: the preferred channel, microphone and output devices, push-to-talk or an open microphone, and a volume for each channel.
-- **Controls:** every match key can be rebound. Choosing a key that is already in use offers to swap the two. Also edge panning, zoom direction and speed, and mouse, keyboard or both.
+- **Controls:**
+  - Every match key can be rebound. Choosing a key that is already in use offers to swap the two.
+  - Edge panning, zoom direction and speed, and mouse, keyboard or both.
+  - Controller: turn it on or off, the button names (matching the controller, or Xbox, PlayStation or Nintendo), button prompts, how fast a held direction repeats, the stick dead zone and the camera stick's speed. Every controller action can be moved to another button; choosing a button that is in use swaps the two.
+  - Touch: how long a press-and-hold takes.
 - **Accessibility:**
   - Reduced motion, reduced flashing and high contrast.
   - Patterns as well as colours, and colour-vision modes.
@@ -350,6 +354,30 @@ The mouse does everything else:
 - Click a highlighted tile or target to act.
 - Use the wheel to zoom and drag to pan.
 
+### Controllers
+
+A standard controller works everywhere, in menus and in matches. Using it switches the game to it, and moving the mouse, touching the screen or pressing a key switches back; nothing is lost either way, and unplugging a controller only shows a notice. While a controller is in use, the buttons and what they do are shown at the edge of the screen, in the names of the controller's family.
+
+| Button (Xbox names) | In menus | In a match |
+|-----|-----|-----|
+| D-pad or left stick | Move between controls; change a choice or slider | Move the cursor over the battlefield; move through your hand |
+| A | Select | Select the tile under the cursor, exactly as a click would |
+| B | Back, close a window or leave a text field | Cancel the selection, or open the match menu |
+| X | Inspect a card, or read an explanation | Inspect what is under the cursor |
+| Y | What a right-click does on the focused item | End turn, Pass, or finish the selected Identity's activation |
+| LB / RB | Previous / next tab, or section when there are no tabs | Previous / next legal choice, or Identity that can still act |
+| LT / RT | Scroll | Zoom out / in |
+| Right stick | Scroll | Move the camera |
+| View | | Switch between the battlefield and your hand and controls |
+| Menu | Main Menu (Settings from the Main Menu) | Match menu |
+| LS / RS (press the sticks) | | Go to the selection / fit the battlefield |
+
+Every button except the D-pad can be moved in Settings → Controls → Controller.
+
+### Touch
+
+On a touch screen, tap to select. Press and hold a card to inspect it, a battlefield tile to inspect what is there, and anything with an explanation to read it. Buttons are larger, and on a narrow screen the five destinations fold into the ☰ button in the top bar.
+
 ## Running the server
 
 ```bash
@@ -390,7 +418,7 @@ The server only serves `index.html`, `favicon.svg`, `client/`, `shared/` and `do
 npm test
 ```
 
-This runs 255 tests:
+This runs 264 tests:
 - the rules engine
 - the Custom Game rules and deck restrictions, including whole computer matches under every preset
 - cards
@@ -412,6 +440,7 @@ This runs 255 tests:
 - the Codex encyclopedia: entries that hold only written facts, the links between cards, stories, tokens, regions, factions and collections, and the dates in each card's history
 - the Card Editor: drafts that round-trip every card, diagnostics (the published set has none, broken drafts are caught), every released card's generated test cases passing on the engine, authored cases, spreadsheet import and export, versions, review, approval and publication, published patches, the test battlefield's draft and the English-only screen
 - deck analysis: rules links taken only from card rules, nothing shown for undiscovered cards, a card's own copy never counting for its own rule, suggestions kept apart from rules links, and the assistant's observations
+- controllers: button mapping and swaps, controller families and their button names, sticks and dead zones, held-direction repeat and directional focus
 - the translation layer and the Spanish dictionary, the strong-language filter and key bindings
 
 The whole run takes about a minute.
@@ -466,6 +495,9 @@ client/
   js/
     main.js             start-up, routing, global keys
     keys.js             key bindings: semantic actions and the player's own choices
+    input.js            the input method in use (mouse, touch or controller) and press-and-hold
+    padCore.js          controller actions, button mapping, names and directional focus (no DOM)
+    gamepad.js          controller support in menus and dialogs, and the button prompts
     markdown.js rulesRef.js  the rules reference (renders docs/RULES.md in the game)
     help.js             first-visit notes, the ? button and the returning-player refresher
     i18n.js i18n/       the translation layer and the Spanish dictionary
@@ -500,7 +532,8 @@ client/
     questNotice.js      quest progress notices after matches and activities
     labWorker.js        runs deck-testing simulations off the main thread
     battle/             match screen, renderer, minimap, utility panels, local/remote hosts,
-                        AI worker, tutorial, lesson coach, trial coach and gauntlets, sandbox bar
+                        AI worker, tutorial, lesson coach, trial coach and gauntlets, sandbox bar,
+                        and padBattle.js (the battlefield with a controller)
     radio/              Radio playback engine and the dock
     screens/            title, home, play, lobby, decks, builder, shop, codex,
                         profile, mailbox, friends, radio, results, settings, rules,

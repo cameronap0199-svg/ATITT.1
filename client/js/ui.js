@@ -162,13 +162,7 @@ export function initTooltips() {
   document.addEventListener('pointerdown', hideTip);
   document.addEventListener('focusin', (e) => {
     const t = e.target.closest && e.target.closest('[data-tip]');
-    if (!t || !t.dataset.tip) return;
-    hideTip();
-    tipTarget = t;
-    tipEl = el('div.tooltip', { html: tipHtml(t) });
-    document.body.appendChild(tipEl);
-    const r = t.getBoundingClientRect();
-    placeTip({ clientX: r.left, clientY: r.bottom });
+    if (t && t.dataset.tip) showTip(t);
   });
   document.addEventListener('focusout', hideTip);
 }
@@ -180,6 +174,16 @@ function placeTip(e) {
   if (y + r.height > innerHeight - 8) y = Math.max(8, e.clientY - r.height - 12);
   tipEl.style.left = x + 'px';
   tipEl.style.top = y + 'px';
+}
+// Show an element's explanation beside it: on keyboard or controller focus, and on a touch
+// press-and-hold (touch has no hover, so nothing may be explained only on hover).
+export function showTip(t) {
+  hideTip();
+  tipTarget = t;
+  tipEl = el('div.tooltip', { html: tipHtml(t) });
+  document.body.appendChild(tipEl);
+  const r = t.getBoundingClientRect();
+  placeTip({ clientX: r.left, clientY: r.bottom });
 }
 export function hideTip() { clearTimeout(tipTimer); tipTimer = 0; if (tipEl) tipEl.remove(); tipEl = null; tipTarget = null; }
 

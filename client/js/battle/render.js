@@ -183,8 +183,20 @@ export class BoardView {
     const down = (e) => {
       cv.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (drag && drag.hold) clearTimeout(drag.hold);
       drag = { x: e.clientX, y: e.clientY, cx: this.cam.x, cy: this.cam.y, moved: false, button: e.button };
       if (pointers.size === 2) { const [a, b] = [...pointers.values()]; drag.pinch = Math.hypot(a.x - b.x, a.y - b.y); drag.s = this.cam.s; }
+      // Touch has no right click: holding a tile still inspects what stands on it (GDD 16.5).
+      else if (e.pointerType === 'touch') {
+        const d = drag, at = { x: e.clientX, y: e.clientY };
+        d.hold = setTimeout(() => {
+          if (drag !== d || d.moved || pointers.size !== 1) return;
+          d.moved = true; d.held = true;
+          if (navigator.vibrate) try { navigator.vibrate(12); } catch { /* not allowed */ }
+          const t = this.tileAt(at.x, at.y);
+          if (t) this.onContext && this.onContext(t, e);
+        }, (this.prefs().touchHold) || 450);
+      }
     };
     const move = (e) => {
       const rr = cv.getBoundingClientRect();
@@ -197,6 +209,7 @@ export class BoardView {
         drag.moved = true; this.dirty = true; return;
       }
       if (drag && (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 6 || drag.moved)) {
+        if (drag.held) return; // a hold that inspected does not also pan
         drag.moved = true;
         this.cam.x = drag.cx - (e.clientX - drag.x) / this.cam.s;
         this.cam.y = drag.cy - (e.clientY - drag.y) / this.cam.s;
@@ -210,11 +223,17 @@ export class BoardView {
     };
     const up = (e) => {
       pointers.delete(e.pointerId);
+      if (drag && drag.hold) clearTimeout(drag.hold);
       if (drag && !drag.moved && drag.button === 0) { const t = this.tileAt(e.clientX, e.clientY); if (t) this.onTile && this.onTile(t, e); }
       if (!pointers.size) drag = null;
     };
     const wheel = (e) => { e.preventDefault(); const r = cv.getBoundingClientRect(); const P = this.prefs(); const zin = (e.deltaY < 0) !== !!P.invertZoom; const f = 1 + 0.12 * (P.zoomSpeed || 1); this.zoomBy(zin ? f : 1 / f, e.clientX - r.left, e.clientY - r.top); };
-    const ctx = (e) => { e.preventDefault(); const t = this.tileAt(e.clientX, e.clientY); if (t) this.onContext && this.onContext(t, e); };
+    const ctx = (e) => {
+      e.preventDefault();
+      // a browser's own long-press menu during a touch hold: the hold handles it, once
+      if (drag && (drag.held || drag.hold)) { if (!drag.held) { clearTimeout(drag.hold); drag.moved = true; drag.held = true; } else return; }
+      const t = this.tileAt(e.clientX, e.clientY); if (t) this.onContext && this.onContext(t, e);
+    };
     const leave = () => { this.ptr = null; this.hover = null; this.dirty = true; this.onHover && this.onHover(null); };
     cv.addEventListener('pointerdown', down);
     cv.addEventListener('pointermove', move);
@@ -569,6 +588,19 @@ export class BoardView {
         g.fillStyle = 'rgba(0,0,0,.75)'; g.fillRect(p.x, p.y - 18, w, 17);
         g.fillStyle = '#fff'; g.fillText(label, p.x + 4, p.y - 3);
       }
+    }
+    // the controller's board cursor (GDD 16.6): gold corners that breathe, distinct from hover
+    if (this.cursor) {
+      const p = this.toScreen(this.cursor.x, this.cursor.y);
+      const k = Math.max(5, s * 0.3), pad = 1 + (o.reduced ? 0 : 1.5 * Math.sin(now / 260));
+      g.strokeStyle = '#f6d98b'; g.lineWidth = 3; g.lineCap = 'round';
+      g.beginPath();
+      for (const [cx, cy, dx, dy] of [[p.x - pad, p.y - pad, 1, 1], [p.x + s + pad, p.y - pad, -1, 1], [p.x - pad, p.y + s + pad, 1, -1], [p.x + s + pad, p.y + s + pad, -1, -1]]) {
+        g.moveTo(cx + dx * k, cy); g.lineTo(cx, cy); g.lineTo(cx, cy + dy * k);
+      }
+      g.stroke();
+      g.lineCap = 'butt';
+      if (!o.reduced) this.dirty = true; // keeps breathing while shown
     }
     if (sx || sy) g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     if (this.afterDraw) this.afterDraw(now);

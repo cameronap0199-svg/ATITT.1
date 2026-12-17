@@ -89,7 +89,7 @@ function show(entry, { soft = false } = {}) {
   const scroller = node.querySelector('[data-scroll-keep]') || node;
   if (entry.state.__scroll) requestAnimationFrame(() => { scroller.scrollTop = entry.state.__scroll; });
   if (!soft) { const f = node.querySelector('[autofocus]'); if (f) f.focus(); }
-  for (const f of [...listeners]) try { f(entry, def); } catch (e) { console.error(e); }
+  for (const f of [...listeners]) try { f(entry, def, { soft }); } catch (e) { console.error(e); }
 }
 
 function errorScreen(e) {

@@ -227,6 +227,21 @@ body.card-dragging, body.card-dragging * { cursor: grabbing !important; }
   .b-events { max-width: 100%; }
 }
 
+/* Phones (GDD 16.4): the players sit side by side, the utility tabs fold into a narrow grid
+   beside a smaller minimap, and the tool buttons keep to two columns, so the middle of the
+   battlefield stays free to touch. */
+@media (max-width: 560px) {
+  .b-player { padding: 3px 8px 3px 4px; gap: 5px; }
+  .b-player .bp-meta b { font-size: 12px; max-width: 96px; }
+  .b-player .bp-meta .tiny { font-size: 10px; }
+  .b-turn { font-size: 12.5px; padding: 4px 10px; gap: 6px; }
+  .battle .b-left { width: auto; max-width: 70vw; }
+  .b-mapbox { flex-direction: row; align-items: flex-end; }
+  .b-mapbox .b-tabs { display: grid; grid-template-columns: repeat(2, auto); }
+  .b-mapbox .tab-btn { width: 36px; height: 36px; }
+  .b-tools { max-width: 96px; }
+}
+
 /* ---------- deck selector / deck pickers (Play, Lobby, Practice) ---------- */
 .deck-selector { display: flex; flex-direction: column; gap: 10px; }
 .deck-selector .ds-grid, .deck-selector .deck-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }

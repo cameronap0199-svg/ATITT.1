@@ -353,3 +353,37 @@ body.reduced-motion .vb-dot, body.reduced-motion .speak-dot { transition: none; 
 .mic-meter > i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--gold); transition: width .08s linear; }
 .mic-meter.hot > i { background: var(--good); }
 .mic-meter > b { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); opacity: .75; }
+
+/* ---------- input methods (GDD 16.4–16.6): controller focus and prompts, touch targets, safe areas ---------- */
+body[data-input=pad] :focus { outline: 3px solid var(--gold); outline-offset: 2px; box-shadow: 0 0 0 6px rgba(246,217,139,.22); }
+body[data-input=pad] .field:focus { border-color: var(--gold); }
+body[data-input=pad] .card:focus { transform: translateY(-4px); }
+#pad-prompts { position: fixed; right: calc(14px + env(safe-area-inset-right)); bottom: calc(var(--dock-h) + 12px + env(safe-area-inset-bottom)); z-index: 150; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 12px; max-width: min(760px, calc(100vw - 28px)); padding: 7px 12px; border-radius: 12px; background: rgba(8, 16, 12, .9); border: 1px solid var(--edge-strong); box-shadow: var(--shadow); font-size: 13px; color: var(--ink-dim); pointer-events: none; }
+#pad-prompts[hidden] { display: none; }
+#pad-prompts .pp { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.pp-btn { display: inline-grid; place-items: center; min-width: 24px; height: 22px; padding: 0 5px; border-radius: 7px; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.25); color: var(--ink); font-size: 12px; font-weight: 800; }
+body.in-battle #pad-prompts { bottom: auto; top: calc(var(--hud-top, 92px) + 6px); right: 50%; transform: translateX(50%); }
+.top .nav-more { display: none; }
+/* Touch: larger targets, no hover-only callouts, room for the device's rounded corners and notches. */
+body[data-input=touch] .btn { min-height: 44px; }
+body[data-input=touch] .btn.small { min-height: 40px; }
+body[data-input=touch] .btn.tiny { min-height: 40px; padding: 4px 10px; }
+body[data-input=touch] .icon-btn { width: 44px; height: 44px; }
+body[data-input=touch] .chip { padding: 8px 12px; }
+body[data-input=touch] .tab { padding: 10px 16px; }
+body[data-input=touch] .field { min-height: 42px; }
+body[data-input=touch] input[type=checkbox], body[data-input=touch] input[type=radio] { width: 22px; height: 22px; }
+body[data-input=touch] .card { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.top { padding-left: calc(14px + env(safe-area-inset-left)); padding-right: calc(14px + env(safe-area-inset-right)); }
+.screen { padding-left: calc(22px + env(safe-area-inset-left)); padding-right: calc(22px + env(safe-area-inset-right)); padding-bottom: calc(28px + env(safe-area-inset-bottom)); }
+@media (max-width: 820px) {
+  .top .nav-more { display: grid; }
+  .top { overflow-x: auto; scrollbar-width: none; }
+  .top::-webkit-scrollbar { display: none; }
+  .screen { padding-left: calc(12px + env(safe-area-inset-left)); padding-right: calc(12px + env(safe-area-inset-right)); }
+}
+@media (max-width: 560px) {
+  .top .brand span, .top .cur, .top .me .who { display: none; }
+  .top { gap: 6px; }
+  .screen-head h1 { font-size: 22px; }
+}

@@ -52,6 +52,8 @@ import { initPreview } from './preview.js';
 import { releaseHeld } from './notify.js';
 import { initAlerts } from './alerts.js';
 import { playOpening } from './cinematic.js';
+import { initInput } from './input.js';
+import { initGamepad } from './gamepad.js';
 
 const SCREENS = { title, home, play, lobby, decks, builder, shop, codex, radio: radioScreen, profile, mailbox, friends, settings, battle, results, report, rules, lab, cardEditor, tournaments, tournament, 'decks-online': onlineDeck };
 
@@ -78,6 +80,8 @@ async function boot() {
   store.onSettings(prefs);
   initTooltips();
   initPreview();
+  initInput();
+  initGamepad();
   initCaptions();
   initAlerts();
   startBackground();

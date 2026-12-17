@@ -1,6 +1,6 @@
 // Persistent chrome: top bar (five destinations + utilities, currencies, Mailbox badge,
 // queue indicator), animated menu background, and onboarding highlights (GDD 01, A.1.1, 19.1).
-import { el, emoji, clear, fmt, $ } from './ui.js';
+import { el, emoji, clear, fmt, $, modal } from './ui.js';
 import { tHtml } from './i18n.js';
 import * as store from './store.js';
 import * as router from './router.js';
@@ -20,6 +20,11 @@ export const PRIMARY = [
   { id: 'radio', label: 'Radio', icon: '📻' },
 ];
 
+function navMenu(route) {
+  let close;
+  const body = el('div.col', { style: { gap: '8px' } }, PRIMARY.map((p) => el('button.btn' + (route === p.id ? '.gold' : ''), { 'data-nav': p.id, style: { justifyContent: 'flex-start' }, onclick: () => { close(); sfx('tab'); router.go(p.id); } }, el('span.emoji', p.icon), ' ', p.label)));
+  modal({ title: 'Go to', body, actions: [{ label: 'Close', value: null, cls: 'ghost' }], onOpen: (box, cl) => { close = cl; } });
+}
 export function renderTopbar() {
   const bar = $('#topbar');
   const route = router.currentName();
@@ -37,6 +42,8 @@ export function renderTopbar() {
     el('div.brand', { onclick: () => router.home(), title: 'Main Menu', role: 'button', tabindex: 0, onkeydown: (e) => { if (e.key === 'Enter') router.home(); } }, el('img', { src: 'favicon.svg', alt: '' }), el('span', 'A Tear in the Trinity')),
     route !== 'home' ? el('button.icon-btn', { onclick: () => router.back(), 'aria-label': 'Back', 'data-tip': 'Back <span class=kbd>Esc</span>' }, '←') : null,
     nav,
+    // On narrow screens the five destinations fold into one button (GDD 16.4).
+    el('button.icon-btn.nav-more', { 'aria-label': 'Destinations', 'data-tip': 'Play, Decks, Shop, Codex and Radio', onclick: () => navMenu(route) }, '☰'),
     el('span.grow'),
     q ? el('div.queue-chip', { 'data-tip': 'Matchmaking continues while you browse. ' + (q.note || '') }, el('span.spin'), `${q.label} · ${fmtSecs(q.elapsed)}`, el('button.btn.tiny.ghost', { onclick: () => cancelQueue() }, 'Cancel Search')) : null,
     el('span.cur', { 'data-tip': `<b>${CURRENCY.lesser.name}</b> — ${CURRENCY.lesser.desc}` }, emoji(CURRENCY.lesser.icon), fmt(A.currency.lesser)),

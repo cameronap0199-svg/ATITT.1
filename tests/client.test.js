@@ -318,3 +318,31 @@ test('deck codes: a damaged code is imported as a draft with every readable card
   assert.throws(() => store.decodeDeckLoose('hello there'), /not a deck code/);
   assert.throws(() => store.decodeDeck('ATITT1:Broken:001x2.999x1'), /Unknown card/, 'the strict reader still refuses');
 });
+
+test('controllers and touch (16): settings defaults, and every controller label in Spanish', async () => {
+  const c = store.settings().controls;
+  assert.equal(c.padEnabled, true);
+  assert.equal(c.padGlyphs, 'auto');
+  assert.equal(c.padPrompts, true);
+  assert.equal(c.padRepeat, 'normal');
+  assert.deepEqual(c.padButtons, {});
+  assert.equal(c.touchHold, 450);
+  const src = readFileSync(new URL('../client/js/screens/settings.js', import.meta.url), 'utf8');
+  for (const k of ['padEnabled', 'padGlyphs', 'padPrompts', 'padRepeat', 'padDeadzone', 'padCamera', 'touchHold']) assert.ok(src.includes(`k: '${k}'`), `Settings row for ${k}`);
+  localStorage.setItem('atitt.i18n.collect', '1');
+  await I.setLanguage('es');
+  globalThis.__i18nMissing.clear();
+  const PC = await import('../client/js/padCore.js');
+  const texts = PC.PAD_ACTIONS.map((a) => a.label);
+  texts.push('Select', 'Back', 'Inspect', 'Tabs', 'Scroll', 'Main Menu', 'Settings', 'Play or pause', 'Pass', 'Finish activation', 'End turn', 'Battlefield',
+    'Match menu', 'Choose', 'Move or attack', 'Place', 'Next choice', 'Next Identity', 'Cancel', 'Hand and controls', 'Zoom', 'Go to', 'Destinations',
+    'That button cannot be assigned.', 'Controller buttons restored', 'D-pad ↑', 'D-pad / left stick', 'Right stick');
+  for (const s of texts) I.t(s);
+  assert.deepEqual([...globalThis.__i18nMissing], []);
+  assert.equal(I.t('🎮 PlayStation controller connected'), '🎮 Mando PlayStation conectado');
+  assert.equal(I.t('LB now does “Select or confirm”; “Inspect, or read the explanation of what is focused” moved to A.'),
+    'LB ahora hace «Seleccionar o confirmar»; «Inspeccionar, o leer la explicación de lo que tiene el foco» pasa a A.');
+  assert.equal(I.t('Nintendo button names'), 'Nombres de botones de Nintendo');
+  localStorage.removeItem('atitt.i18n.collect');
+  await I.setLanguage('en');
+});

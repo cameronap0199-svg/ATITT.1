@@ -12,6 +12,8 @@ import * as router from '../router.js';
 import { renderTopbar, applyGuide } from '../shell.js';
 import { sfx, outputSupported, listOutputs } from '../sfx.js';
 import * as K from '../keys.js';
+import * as P from '../padCore.js';
+import { padConnected, padFamilyNow, captureButton, cancelCapture } from '../gamepad.js';
 import * as V from '../voice.js';
 import { resetTips } from '../help.js';
 import { LANGS, resolve, setLanguage, t as tx } from '../i18n.js';
@@ -159,6 +161,16 @@ const GROUPS = [
     { k: 'edgePan', label: 'Edge scrolling', desc: 'Move the camera when the mouse reaches the edge of the battlefield.', type: 'toggle' },
     { k: 'interaction', label: 'Playing cards', desc: 'Select a card and then a tile, drag the card onto the battlefield, or either.', type: 'select', opts: [['both', 'Click or drag'], ['click', 'Click to select'], ['drag', 'Drag and drop']] },
     { k: 'utilityKeys', label: 'Utility panel keys', desc: 'Roster, Events, log, Activity and reference keys open their panel, or show it only while held.', type: 'select', opts: [['toggle', 'Press to open or close'], ['hold', 'Hold to show']] },
+    { head: 'Controller', desc: 'A standard controller works in every menu and in matches. Using it switches to it; moving the mouse, touching the screen or pressing a key switches back.' },
+    { k: 'padEnabled', label: 'Use a connected controller', type: 'toggle' },
+    { k: 'padGlyphs', label: 'Button names', desc: 'Which controller’s button names the prompts use.', type: 'select', opts: [['auto', 'Match the controller'], ['xbox', 'Xbox'], ['playstation', 'PlayStation'], ['nintendo', 'Nintendo']] },
+    { k: 'padPrompts', label: 'Button prompts', desc: 'While a controller is in use, show what each button does at the edge of the screen.', type: 'toggle' },
+    { k: 'padRepeat', label: 'Held-direction speed', desc: 'How quickly focus and the board cursor repeat while a direction is held.', type: 'select', opts: [['slow', 'Slow'], ['normal', 'Normal'], ['fast', 'Fast']] },
+    { k: 'padDeadzone', label: 'Stick dead zone', desc: 'How far the left stick must move before it counts as a direction.', type: 'range', min: 0.25, max: 0.8, step: 0.05, fmt: (v) => Math.round(v * 100) + '%' },
+    { k: 'padCamera', label: 'Camera stick speed', desc: 'How fast the right stick moves the camera on the battlefield.', type: 'range', min: 0.5, max: 2.5, step: 0.1, fmt: (v) => v.toFixed(1) + '×' },
+    { custom: (refresh) => padEditor(refresh), label: 'Controller buttons', desc: 'Assign the buttons of a controller' },
+    { head: 'Touch' },
+    { k: 'touchHold', label: 'Press-and-hold time', desc: 'How long to hold a card or a tile to inspect it, or anything with an explanation to read it.', type: 'select', num: true, opts: [[300, 'Short (0.3 s)'], [450, 'Normal (0.45 s)'], [700, 'Long (0.7 s)'], [1000, 'Very long (1 s)']] },
   ] },
   { id: 'accessibility', title: 'Accessibility', icon: '♿', rows: [
     { k: 'colorVision', label: 'Colour vision', desc: 'Replaces team, highlight and status colours with a palette you can tell apart. Patterns and symbols are added either way.', type: 'select', opts: [['none', 'Standard colours'], ['protan', 'Protanopia (red-weak)'], ['deutan', 'Deuteranopia (green-weak)'], ['tritan', 'Tritanopia (blue-weak)'], ['mono', 'Monochrome']], preview: () => cvdPreview() },
@@ -403,6 +415,43 @@ function outputRow(refresh) {
     for (const d of list) if (d.deviceId !== 'default') sel.appendChild(el('option', { value: d.deviceId, selected: store.settings().audio.outputDevice === d.deviceId }, d.label || `Output ${sel.options.length}`));
   }).catch(() => {});
   return el('div.set-row', el('div.grow', { style: { minWidth: '200px' } }, el('div', 'Output device'), el('div.tiny.muted', 'Music and sound effects. Spoken Radio uses the system’s default output.')), sel);
+}
+
+// ---------------------------------------------------------------------------
+// Controller buttons (16.6): each action's button in the connected controller's names. A
+// button does one thing; choosing one that is in use swaps the two. The D-pad always navigates.
+function padEditor(refresh) {
+  const own = store.settings().controls.padButtons || {};
+  const fam = store.settings().controls.padGlyphs && store.settings().controls.padGlyphs !== 'auto' ? store.settings().controls.padGlyphs : padFamilyNow();
+  const change = async (a) => {
+    if (!padConnected()) { toast('Connect a controller and press any of its buttons first.', 'warn'); return; }
+    const wait = captureButton();
+    const box = modal({ title: 'Assign a button', body: el('div', el('p', `Press the controller button for “${a.label}”.`), el('p.tiny.muted', 'The D-pad cancels; it always moves focus.')), actions: [{ label: 'Cancel', value: null, cls: 'ghost' }], onOpen: (b, close) => { wait.then(() => close(null)); } });
+    box.then(() => cancelCapture());
+    const b = await wait;
+    if (b == null) return;
+    try {
+      const r = P.remap(store.settings().controls.padButtons || {}, a.id, b);
+      store.setSetting('controls', 'padButtons', r.own);
+      const swapped = r.swapped && P.PAD_ACTIONS.find((x) => x.id === r.swapped);
+      toast(swapped ? `${P.buttonName(b, fam)} now does “${a.label}”; “${swapped.label}” moved to ${P.buttonName(P.buttonFor(swapped.id, r.own), fam)}.` : `${P.buttonName(b, fam)} now does “${a.label}”.`);
+      refresh();
+    } catch (e) { toast(e.message, 'bad'); }
+  };
+  const changed = Object.keys(own).length;
+  const line = (label, key, btn) => el('tr', { style: { cursor: 'default' } }, el('td.small', label), el('td', { style: { width: '170px', textAlign: 'right' } }, btn || el('span.kbd', key)));
+  return el('div', { style: { marginTop: '4px' } },
+    el('div.row', el('div.small', { style: { fontWeight: 700 } }, 'Controller buttons'), el('span.grow'), el('span.tiny.muted', padConnected() ? `${P.FAMILY_NAMES[fam]} button names` : 'No controller connected'),
+      changed ? el('button.btn.tiny.ghost', { onclick: () => { store.setSetting('controls', 'padButtons', {}); toast('Controller buttons restored'); refresh(); } }, '↺ Restore buttons') : null),
+    el('p.tiny.muted', 'Select a button to change it, then press the controller button to use. A button does one thing; if it is taken, the two swap.'),
+    el('table.list-table.keys-table',
+      P.PAD_ACTIONS.map((a) => {
+        const mine = own[a.id] != null;
+        return line([mine ? el('span', { style: { color: 'var(--gold)' } }, '● ') : null, a.label], null,
+          el('button.btn.tiny' + (mine ? '.gold' : '.ghost'), { 'data-pad-action': a.id, 'aria-label': `Change the button for ${a.label}`, onclick: () => change(a) }, el('span.kbd', P.actionGlyph(a.id, fam, own))));
+      }),
+      line('Move focus and the board cursor (fixed)', 'D-pad / left stick'),
+      line('Move the camera on the battlefield (fixed)', 'Right stick')));
 }
 
 // ---------------------------------------------------------------------------
