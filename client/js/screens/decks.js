@@ -109,6 +109,22 @@ function deckCard(d, go) {
       d.folder || (d.tags || []).length ? el('div.tiny.muted', d.folder ? `📁 ${d.folder}  ` : '', (d.tags || []).map((t) => '#' + t).join(' ')) : null));
 }
 
+const TYPE_ROLES = {
+  Identity: 'combatants: they move, attack, use abilities and defend your territory.',
+  Zone: 'territory: a Zone claims a Lane so you can build there.',
+  Structure: 'infrastructure: Structures house your Identities and must be protected.',
+  Equipment: 'enhancements: attached to an Identity to change what it can do.',
+  Consumable: 'usable effects: carried by an Identity and used when you choose.',
+  Action: 'tactical effects and responses, some played during another player’s turn.',
+  Event: 'special conditions and effects that can change the whole battlefield.',
+};
+function typeIntro() {
+  return el('div.type-intro', { 'data-type-intro': '' },
+    el('b', 'Your starter deck'),
+    el('p.small.muted', 'Sixty cards of seven types. Select any card to read it in full; take as long as you like, then return to the Main Menu when you are ready.'),
+    el('div.type-intro-list', C.CARD_TYPES.map((ty) => el('div.small', el('span.emoji', { 'aria-hidden': 'true' }, C.TYPE_ICONS[ty]), ' ', el('b', ty), ' — ', TYPE_ROLES[ty]))));
+}
+
 // ---------------------------------------------------------------------------
 // Deck Overview
 // ---------------------------------------------------------------------------
@@ -136,6 +152,9 @@ function overview(ctx, id) {
     state.view === 'grid'
       ? el('div.card-grid', ids.map((cid) => cardEl(cid, { size: 'small', count: d.cards[cid], state: store.discoveryState(cid) === 'undiscovered' ? 'undiscovered' : 'full', onClick: () => inspectCard(cid, { mode: 'owned', list: ids }) })))
       : el('div.deck-list', C.CARD_TYPES.filter((ty) => t[ty]).map((ty) => [el('h5', el('span', `${C.TYPE_ICONS[ty]} ${ty}`), el('span', t[ty])), ...ids.filter((cid) => getCard(cid).type === ty).map((cid) => miniLine(cid, d.cards[cid], { owned: PG.owned(A, cid), onClick: () => inspectCard(cid, { mode: 'owned', list: ids }) }))])));
+  // During the introduction the starter deck explains its seven card types (GDD 19.4);
+  // nothing has to be inspected, and the player returns when ready.
+  if (d.starter && !['done', 'skipped'].includes(A.onboarding.stage)) left.prepend(typeIntro());
   const st = d.stats;
   const actions = el('div.col', { style: { gap: '8px' } },
     el('button.btn.gold.big', { 'data-act': 'play', disabled: !r.ok, 'data-tip': r.ok ? 'Choose a mode in Play with this deck selected' : explain(r), onclick: () => { store.setActiveDeck(d.id); go('play', { deckId: d.id }); } }, '⚔️ Play'),

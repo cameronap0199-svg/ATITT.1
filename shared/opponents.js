@@ -214,3 +214,49 @@ export const QUICK_SEARCH = [
   { upTo: 30, does: 'Searching a wider pool' },
   { upTo: 40, does: 'Filling remaining seats with computer-controlled opponents' },
 ];
+
+// ---------------------------------------------------------------------------
+// Competency profile (GDD 20.2): a private estimate per competency and format, kept next to
+// the outcome-based skill estimate above. Evidence comes from what the player actually did,
+// relative to the chances the match gave them; a competency the match gave no chance to show
+// is left out rather than counted as poor (sparse evidence). Never shown or rewarded.
+// These rates are a first approximation, to be recalibrated against measured play.
+// ---------------------------------------------------------------------------
+export const COMPETENCIES = ['deck', 'zones', 'infrastructure', 'housing', 'positioning', 'combat', 'resources', 'retaliation', 'synergy', 'counterplay', 'planning', 'adaptability'];
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const soft = (x, k) => (x <= 0 ? 0 : x / (x + k)); // 0..1, k is where it reaches one half
+
+// sum: shared/progression.js summarizeMatch(). deckTypes: card types in the deck (0-7).
+export function competencyEvidence(sum, { deckTypes = null } = {}) {
+  const st = sum.stats || {}, F = sum.feats || {};
+  const rounds = Math.max(1, sum.rounds || 1);
+  const e = {};
+  if (deckTypes != null) e.deck = clamp01(deckTypes / 7);
+  if (rounds >= 2) e.zones = clamp01(((sum.maxLanes || st.maxLanes || 0) + 0.5 * (st.captures || 0)) / 3);
+  if (st.builds > 0) e.infrastructure = clamp01((st.builds - 0.5 * (st.structLost || 0) + 0.5 * (st.rebuilds || 0)) / st.builds);
+  if (rounds >= 2) e.housing = clamp01(soft(st.summons / rounds, 0.6) + 0.1 * Math.min(1, st.rehoused || 0));
+  if (st.summons > 0 && (st.attacks > 0 || st.losses > 0)) e.positioning = clamp01(0.7 * (1 - st.losses / Math.max(st.summons, st.losses)) + 0.3 * soft(st.outOfReach || 0, 1));
+  if (st.attacks > 0) e.combat = clamp01(0.5 * Math.min(1, st.kills / st.attacks * 2) + 0.5 * (st.dmgDealt / Math.max(1, st.dmgDealt + st.dmgTaken)));
+  if (rounds >= 2) e.resources = clamp01(soft(((st.abilities || 0) + (st.equips || 0) + (st.consumables || 0)) / rounds, 0.8) + 0.1 * Math.min(1, st.exhausted || 0));
+  if (st.retaliations > 0) e.retaliation = clamp01(0.5 + 0.5 * (st.retalKills || 0) / st.retaliations);
+  if ((st.abilities || 0) + (st.chains || 0) > 0) e.synergy = clamp01(0.7 * soft((st.abilities || 0) / rounds, 0.8) + 0.3 * Math.min(1, st.chains || 0));
+  if (st.responses > 0) e.counterplay = clamp01(0.4 + 0.3 * Math.min(1, st.perfectTiming || 0) + 0.3 * Math.min(1, (st.lethalSaves || 0) + soft(st.prevented || 0, 300)));
+  if (rounds >= 3 && st.builds > 0) e.planning = clamp01(1 - (st.structLost || 0) / (st.builds + 1) + 0.15 * Math.min(1, st.lethalSaves || 0));
+  if (F.odds || F.lastStand) e.adaptability = sum.won ? 0.9 : 0.55; // only matches that went against the player say anything here
+  return e;
+}
+// Gradual update: faster while evidence is scarce, steadier once established (20.2).
+export function updateCompetencies(rec, format, evidence) {
+  rec.profile = rec.profile || {};
+  const P = rec.profile[format] || (rec.profile[format] = {});
+  for (const [k, v] of Object.entries(evidence)) {
+    if (!COMPETENCIES.includes(k) || !Number.isFinite(v)) continue;
+    const c = P[k] || (P[k] = { s: 0.5, n: 0 });
+    const rate = Math.max(0.08, 1 / (c.n + 2));
+    c.s = clamp01(c.s + rate * (v - c.s));
+    c.n++;
+  }
+  return P;
+}
+// Confidence in a competency: 0 with no evidence, approaching 1 with many matches.
+export const competencyConfidence = (c) => (c ? 1 - 1 / Math.sqrt(1 + c.n / 3) : 0);

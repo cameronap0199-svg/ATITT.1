@@ -856,3 +856,20 @@ body.dnd-pool .builder .b-right, body.dnd-deck .builder .b-pool { outline: 2px d
 .notice-row.unseen { border-color: rgba(246, 217, 139, .55); background: rgba(246, 217, 139, .07); }
 .notice-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 2px; }
 .notice-text { font-size: 13.5px; line-height: 1.4; }
+
+/* Milestone stamps on the results (14.10): pressed in one after another. */
+.res-stamp-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.res-stamp { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 112px; padding: 8px 6px; border-radius: 12px; background: rgba(255, 255, 255, .04); border: 1px solid var(--edge); text-align: center; cursor: pointer; }
+.res-stamp .rs-seal { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; font-size: 22px; font-weight: 900; color: #1a140a;
+  background: radial-gradient(circle at 40% 30%, #f6e3a8, #b8892e); box-shadow: 0 0 0 3px rgba(246, 217, 139, .35), 0 3px 10px rgba(0, 0, 0, .5);
+  animation: res-stamp-in calc(.45s * var(--anim, 1)) ease-out both; animation-delay: calc(var(--d, 0) * .18s * var(--anim, 1)); }
+.res-stamp.t25 .rs-seal { background: radial-gradient(circle at 40% 30%, #e8eef2, #8796a0); }
+.res-stamp.t75 .rs-seal { background: radial-gradient(circle at 40% 30%, #c9f6ff, #3fa7c2); }
+.res-stamp.player .rs-seal { font-size: 16px; background: radial-gradient(circle at 40% 30%, #d7f5c8, #4f9a5c); }
+.res-stamp.final { border-color: rgba(200, 107, 255, .6); background: rgba(200, 107, 255, .08); }
+.res-stamp.final .rs-seal { width: 54px; height: 54px; background: radial-gradient(circle at 40% 30%, #f1d6ff, #8a3fd0); box-shadow: 0 0 0 3px rgba(200, 107, 255, .45), 0 0 22px rgba(200, 107, 255, .55); }
+@keyframes res-stamp-in { 0% { transform: scale(1.9) rotate(-24deg); opacity: 0; } 70% { transform: scale(.94) rotate(4deg); opacity: 1; } 100% { transform: scale(1) rotate(0); opacity: 1; } }
+
+/* The starter deck's card types during the introduction (19.4) */
+.type-intro { margin-bottom: 12px; padding: 10px 12px; border-radius: 12px; background: rgba(246, 217, 139, .07); border: 1px solid rgba(246, 217, 139, .35); }
+.type-intro-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 4px 14px; margin-top: 6px; }

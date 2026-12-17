@@ -109,6 +109,24 @@ export default {
         lines.length > 24 ? el('div.tiny.muted', `…and ${lines.length - 24} more.`) : null);
     }
 
+    // Milestones (GDD 14.10): a card reaching level 25, 50, 75 or 100 gets its own stamp
+    // reveal (100 is the final mastery), and the player's emblem advances every 25 levels.
+    // They follow one another briefly and never hold up the rest of the results.
+    const stamps = [];
+    for (const l of R.cardLines || []) for (let L = Math.floor(l.before / 25) * 25 + 25; L <= l.after; L += 25) stamps.push({ id: l.id, level: L });
+    const pAfter = PG.playerLevel(A.xp).level, pBefore = PG.playerLevel(Math.max(0, A.xp - (R.xp || 0))).level;
+    const emblems = [];
+    for (let L = Math.floor(pBefore / 25) * 25 + 25; R.eligible && L <= pAfter; L += 25) emblems.push(L);
+    const miles = stamps.length || emblems.length ? el('div.panel.res-miles', { 'data-res-stamps': stamps.length },
+      el('div.panel-title', '🏵 Milestones'),
+      el('div.res-stamp-row', [
+        ...emblems.map((L, i) => el('div.res-stamp.player', { style: { '--d': i }, 'data-tip': `Your player emblem advances at level ${L}` }, el('span.rs-seal', String(L)), el('b.small', 'Player emblem'), el('span.tiny.muted', `Level ${L}`))),
+        ...stamps.map((x, i) => {
+          const c = getCard(x.id);
+          return el('div.res-stamp' + (x.level === 100 ? '.final' : '.t' + x.level), { style: { '--d': emblems.length + i }, role: 'button', tabindex: 0, onclick: () => inspectCard(x.id, { mode: 'codex' }) },
+            el('span.rs-seal', emoji(c.emoji)), el('b.small', c.name), el('span.tiny' + (x.level === 100 ? '.gold-text' : '.muted'), x.level === 100 ? 'Final mastery · Level 100' : `Stamp · Level ${x.level}`));
+        })])) : null;
+
     // discoveries (GDD 9.13 / 19.6) ---------------------------------------------------
     const found = (R.discoveries || []).filter((id) => getCard(id));
     const disc = el('div.panel', el('div.panel-title', '📖 Codex discoveries', el('span.grow'), found.length ? el('span.pill.tear', `${found.length} new`) : null));
@@ -129,17 +147,25 @@ export default {
       : R.mode === 'quest' ? questAgain(R, go)
         : R.mode === 'experimental' ? el('button.btn', { onclick: () => go('play', { tab: 'quick', experiment: true }, { replace: true }) }, '↻ Play the experiment again')
           : el('button.btn', { onclick: () => go('play', R.mode === 'practice' ? { tab: 'custom', sub: 'practice' } : { tab: R.mode === 'competitive' ? 'competitive' : 'quick' }, { replace: true }) }, R.mode === 'practice' ? '↻ Practice again' : '↻ Play again');
+    // Rewards waiting in the Mailbox (A.10): a pointer, not a claim screen.
+    const A2 = store.acct();
+    const waiting = (R.newMail || []).map((id) => A2.mailbox.find((m) => m.id === id)).filter((m) => m && !m.claimed);
+    if (waiting.length) prog.append(el('div.row.small', { 'data-res-mail': waiting.length, style: { marginTop: '8px', gap: '8px' } },
+      el('span', waiting.length === 1 ? `📬 ${waiting[0].subject}: waiting in the Mailbox` : `📬 ${waiting.length} rewards from this match are waiting in the Mailbox`),
+      el('button.btn.tiny.ghost', { onclick: () => go('mailbox', { tab: 'mail' }) }, 'Open Mailbox')));
+    const deck = R.deckId && !R.tutorial && !R.spectate ? A2.decks.find((d) => d.id === R.deckId) : null;
     const actions = el('div.row', { style: { justifyContent: 'center', marginTop: '6px' } },
       found.length ? el('button.btn.tear', { onclick: () => go('codex', { tab: 'cards', highlight: found }) }, '📖 View in Codex') : null,
       again,
       R.archiveId ? el('button.btn', { 'data-act': 'match-report', onclick: () => go('report', { id: R.archiveId }) }, '📜 Match Report') : !R.tutorial && !R.spectate ? el('button.btn.ghost', { onclick: () => go('profile', { tab: 'history' }) }, '🗂 Match history') : null,
+      deck ? el('button.btn.ghost', { 'data-act': 'modify-deck', onclick: () => go('builder', { deckId: deck.id }), 'data-tip': `Open ${deck.name} in the Deck Builder` }, '🗂 Modify Deck') : null,
       el('button.btn.gold', { 'data-act': 'main-menu', onclick: () => go('home', {}, { replace: true }) }, R.tutorial ? 'Continue to the Main Menu' : 'Main Menu'));
 
     // The equipped match conclusion effect (GDD 8.3), once, when the match has just ended.
     if (R.finale && !R.finalePlayed) { R.finalePlayed = true; setTimeout(() => playFinale(R.finale, document.body, { screen: true }), 120); }
     return el('div.results',
       el('div.res-hero', el('div.res-icon', o.icon), el('h1.' + (o.cls || 'gold-text'), o.title), o.sub ? el('p.muted', o.sub) : null, facts),
-      el('div.res-grid', el('div.col', players, prog, cards), el('div.col', questResults(R.quests, { go }), disc)),
+      el('div.res-grid', el('div.col', players, prog, miles, cards), el('div.col', questResults(R.quests, { go }), disc)),
       actions);
   },
 };

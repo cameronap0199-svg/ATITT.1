@@ -113,3 +113,16 @@ export function openHistory({ go } = {}) {
   markAllSeen();
   return p.then((v) => { if (v === 'settings' && go) go(); return v; });
 }
+
+// Announcements from the game server (GDD A.8), kept on this device for Mailbox →
+// Announcements: the same text is kept once, with when it was first seen.
+const SKEY = 'atitt.serverNotices';
+export function serverNotices() { try { const l = JSON.parse(localStorage.getItem(SKEY) || '[]'); return Array.isArray(l) ? l : []; } catch { return []; } }
+export function keepServerNotice(text) {
+  const t = String(text || '').trim();
+  if (!t) return;
+  const l = serverNotices();
+  if (l.some((n) => n.text === t)) return;
+  l.unshift({ text: t, at: Date.now() });
+  try { localStorage.setItem(SKEY, JSON.stringify(l.slice(0, 20))); } catch { /* best effort */ }
+}

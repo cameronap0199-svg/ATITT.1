@@ -7,7 +7,7 @@ import * as store from './store.js';
 import * as router from './router.js';
 import * as PG from '../../shared/progression.js';
 import { PODCAST } from '../../shared/radio.js';
-import { notify } from './notify.js';
+import { notify, keepServerNotice } from './notify.js';
 import * as social from './social.js';
 import * as net from './net.js';
 
@@ -118,7 +118,7 @@ export function initAlerts() {
     if (router.currentName() === 'home') { startupSummary(); seasonReminder(); }
   });
   // Announcements from the game server, sent as a player connects.
-  net.on('welcome', (m) => { if (m.announcement) notify('announcements', `📣 ${m.announcement}`, { life: 8 }); });
+  net.on('welcome', (m) => { if (m.announcement) { keepServerNotice(m.announcement); notify('announcements', `📣 ${m.announcement}`, { life: 8 }); } });
   newEpisodes();
   setInterval(() => { check(); newEpisodes(); }, 10 * 60 * 1000); // a day can roll over while the game is open
 }

@@ -12,7 +12,7 @@ import { Game } from '../../../shared/engine.js';
 import { getCard, cardText, setDraftCards, publishedCard, sharedFor } from '../../../shared/cards/index.js';
 import { applyDraft } from '../../../shared/cards/draft.js';
 import { tileKey, keyXY, cheb, pathTo } from '../../../shared/board.js';
-import { updateSkill, advanceCycle, seedFromTutorial } from '../../../shared/opponents.js';
+import { updateSkill, advanceCycle, seedFromTutorial, competencyEvidence, updateCompetencies } from '../../../shared/opponents.js';
 import { cardEl, inspectCard, statRow, kwText, keywordNotes } from '../cardView.js';
 import { portraitIcon, frameColor, cardBack } from '../art.js';
 import { BoardView } from './render.js';
@@ -42,6 +42,9 @@ import { t as tx } from '../i18n.js';
 import { ruleLines } from '../../../shared/variants.js';
 import { padBattle } from './padBattle.js';
 import { updatePrompts } from '../gamepad.js';
+
+// Card types in a match-time deck list (ids), for the deck-construction competency.
+const deckTypeCount = (ids) => (ids && ids.length ? new Set(ids.map((id) => (getCard(id) || {}).type).filter(Boolean)).size : null);
 
 const PHASE_ICON = { draw: '🂠', zone: '🗺️', build: '🏗️', summon: '✨', equip: '🛡️', combat: '⚔️', end: '⏹' };
 const REVEAL = new Set(['summon', 'zone', 'capture', 'build', 'attach', 'cardDeclare', 'consumeDeclare', 'trigger']);
@@ -119,6 +122,7 @@ class Battle {
     this.unread = 0;
     this.muted = new Set();    // seats muted for this match (chat, pings, emotes)
     this.pingMode = null;      // a chosen ping kind waiting for its tile
+    this.mailSeen = new Set(store.acct().mailbox.map((m) => m.id)); // to tell results what this match sent to the Mailbox
     this.plans = [];           // noncommitted plans made while waiting (17.12): drawings only
     this.planMode = false;
     this.planPick = null;      // { u } or { card } chosen for the next plan
@@ -1526,6 +1530,7 @@ class Battle {
     }
     if (!this.spectator && this.me != null) {
       const won = !!(result && result.winners && result.winners.some((q) => V.allied(q, this.me)));
+      out.deckId = st.deckId || null;
       out.won = won; out.draw = !!(result && result.draw); out.noContest = !!(result && result.noContest);
       out.placement = V.s.players[this.me].place || (out.players.find((P) => P.idx === this.me) || {}).place || null;
       if (st.tutorial) {
@@ -1542,6 +1547,7 @@ class Battle {
           if (st.eligible && st.aiSkill != null && (st.mode === 'quick' || st.mode === 'competitive')) {
             const outcome = out.draw ? 0.5 : st.format === 'ffa4' ? (out.placement === 1 ? 1 : out.placement === 2 ? 0.66 : out.placement === 3 ? 0.33 : 0) : won ? 1 : 0;
             updateSkill(a.ai, st.mode, st.format, outcome, st.aiSkill);
+            updateCompetencies(a.ai, st.format, competencyEvidence(sum, { deckTypes: deckTypeCount(st.players[this.me].deck) }));
             advanceCycle(a.ai, st.mode, meta.id);
             if (st.mode === 'competitive') { const opp = 1000 + Math.round((st.aiSkill - 0.35) * 600); r.ratingDelta = PG.applyRating(a, st.format, outcome, opp); r.rating = a.rating[st.format].r; noteRating(a, meta.id, r.ratingDelta); }
           }
@@ -1554,6 +1560,8 @@ class Battle {
         recordRecent(V.s.players.filter((P) => P.idx !== this.me).map((P) => ({ code: P.code, name: P.name, avatar: P.avatar, title: P.title, frame: P.frame, ai: !!P.ai })), st.mode, V.s.format);
         const res = store.mutate((a) => {
           const r = PG.applyMatch(a, remoteSummary);
+          // Matches against people refine the private competency profile too (20.2/20.8).
+          if (remoteSummary.eligible && (st.mode === 'quick' || st.mode === 'competitive') && a.ai) updateCompetencies(a.ai, remoteSummary.format, competencyEvidence(remoteSummary, { deckTypes: deckTypeCount(remoteSummary.deckList) }));
           // Ranked on a server: the server rates the match (6.3) and this device mirrors it.
           const R = remoteSummary.rated;
           if (R && st.mode === 'competitive') {
@@ -1575,6 +1583,8 @@ class Battle {
       try { await this.archiveMatch(out, remoteSummary); } catch (e) { console.warn('Match archive:', e); }
     }
     dropSavedMatch();
+    // Rewards this match sent to the Mailbox (A.10): listed on the results, never forced.
+    out.newMail = store.acct().mailbox.filter((m) => !this.mailSeen.has(m.id) && !m.claimed && m.rewards.length).map((m) => m.id);
     sfx(out.won ? 'victory' : out.spectate ? 'confirm' : 'loss');
     router.go('results', out, { replace: true, force: true });
   }

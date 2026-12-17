@@ -54,7 +54,7 @@ The first launch plays a short opening; click or press any key to skip it. Setti
 - **Planning while you wait:** on another player's turn, **📝 Plan** marks moves, attacks and card placements on the battlefield as dashed notes. Plans are never sent or played for you; ones the battlefield no longer allows are removed with a notice, and the rest stay as reminders on your turn until you clear them.
 - **Keeping track:** hover a changed stat to see each modifier behind it. Combat, captures and defeats off-screen raise a notice with a Jump button, and the camera can follow them instead (Settings → Gameplay).
 - **Saving and leaving:** a match in progress is saved; resume or abandon it from Home. If you're knocked out of a 2v2 or Free-for-All, you can keep watching or skip to the result.
-- **Match Reports:** the end screen offers Play Again, the Match Report and the Main Menu. Reports also open from Profile → History. Each one has three tabs:
+- **Match Reports:** the end screen offers Play Again, Modify Deck (the deck you played, in the Deck Builder), the Match Report and the Main Menu. It points to rewards the match sent to the Mailbox, and stamps each milestone reached: a card at level 25, 50 or 75, its final mastery at 100, and a new player emblem every 25 player levels. Reports also open from Profile → History. Each one has three tabs:
   - **Results:** every participant's statistics side by side.
   - **Decks & Cards:** your list at match time, which opens in the Deck Builder, and the cards each player played.
   - **Timeline:** highlights (start, territory, Structures, major Events, eliminations and the conclusion) and the full Round Log by round, with category filters and search.
@@ -67,8 +67,8 @@ The first launch plays a short opening; click or press any key to skip it. Setti
 
 ### Ways to play
 
-- **Guided introduction:** a real 1v1 with your own starter deck. A coach explains each step at the moment it becomes legal, and you take every action yourself.
-- **Quick Play and Competitive:** Competitive has a ranked ladder from Bronze to Champion. Offline, computer opponents fill the match after a short search, and the game tells you before that happens. With a game server connected, it looks for human opponents first.
+- **Guided introduction:** a real 1v1 with your own starter deck. A coach explains each step at the moment it becomes legal, and you take every action yourself. Before it, Saved Decks highlights the starter deck you claimed, and its overview introduces the seven card types; nothing has to be inspected, and you go on when ready.
+- **Quick Play and Competitive:** Competitive has a ranked ladder from Bronze to Champion. Besides the hidden skill estimate that sets difficulty, the game keeps a private profile of twelve competencies per format (GDD 20.2). Each eligible match updates only what it gave a chance to show, quickly at first and then steadily. It is never shown, and nothing rewards it. Offline, computer opponents fill the match after a short search, and the game tells you before that happens. With a game server connected, it looks for human opponents first.
 - **Custom Games:**
   - Create a lobby: pick the format, fill seats with friends or computer opponents, and in 2v2 arrange the teams or have them drawn at random.
   - **Rules:** play the standard rules, pick a preset (Skirmish, Blitz, Land Rush, Settled Lands, Highlander, Humble Beginnings), or open **Advanced Rules**:
@@ -177,6 +177,8 @@ The workspace is kept in the browser. **Load workspace** and **Export workspace*
     - A faction page shows its members, its other cards, the stories that feature it, your progress and its rewards.
   - **Progress:** what you have discovered, own now and have ever obtained, by region, faction, card type and rarity. Each group opens the cards you are missing.
 - **Progression:** player levels, quests (below), Faction mastery tracks and a Mailbox for rewards.
+  - Mail filters: All, Unread, Unclaimed, Claimed and Archived, with counts. **Select** claims several messages at once; Archive moves a message out of the inbox, but never one with unclaimed rewards.
+  - **Announcements:** notices from the game server, what is on now and coming up (seasonal and limited Shop windows, and the end of the Competitive season), and the game's update notes (`shared/updates.js`).
 - **92 Awards** (232 tiers) in six categories: Career, Gameplay, Competitive, Collection, Special and Mastery.
   - Profile → Awards shows your earned count, completion by category, recent unlocks and the Awards you are nearest to.
   - Filter by category, status or reward, or search.
@@ -431,7 +433,7 @@ The server only serves `index.html`, `favicon.svg`, `client/`, `shared/` and `do
 npm test
 ```
 
-This runs 274 tests:
+This runs 279 tests:
 - the rules engine
 - the Custom Game rules and deck restrictions, including whole computer matches under every preset
 - cards
@@ -456,6 +458,7 @@ This runs 274 tests:
 - controllers: button mapping and swaps, controller families and their button names, sticks and dead zones, held-direction repeat and directional focus
 - collection and deck tools: acquisition labels in reveal order, Open all, a deck's own cosmetics and folders, saved filters, comparison that hides undiscovered cards, and the public profile rule
 - the notification history: shown, held and switched-off alerts kept in order, its size limit, and the third audit's Spanish
+- the hidden competency profile (evidence only from what a match showed, gradual updates, formats kept apart), the game update notes, and the fourth audit's Spanish
 - the translation layer and the Spanish dictionary, the strong-language filter and key bindings
 
 The whole run takes about a minute.
@@ -571,12 +574,13 @@ shared/                 used by both the browser and the server
   cardSheet.js          card spreadsheets: CSV export and import by card ID
   cardWorkspace.js      drafts, versions, review, approval and publication
   ai.js                 computer opponent policy
-  opponents.js          difficulty director and opponent generator
+  opponents.js          difficulty director, opponent generator and the hidden competency profile
   decks.js              deck rules, starter and practice decks, opening risk
   variants.js           Custom Game rules, deck restrictions and presets
   packs.js              booster generation
   gifts.js              the products players can give each other, their prices and rewards
   liveops.js            when each product is on sale: limited, seasonal, coming and retired; collections
+  updates.js            the game update notes shown in Mailbox → Announcements
   catalog.js            the Shop's catalog: products, Featured, New Releases, search and bundle prices
   redeem.js             pack codes: their format, check character and products
   replay.js             match recordings and replays

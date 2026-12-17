@@ -90,6 +90,8 @@ export function applyGuide() {
     if (route !== 'mailbox') { target = '[data-nav="mailbox"]'; text = '<b>Welcome!</b> A free starter deck is waiting in your <b>Mailbox</b>. Open it to claim the deck.'; }
   } else if (st === 'claimed') {
     if (route !== 'decks' && route !== 'builder') { target = route === 'home' ? '[data-home="decks"]' : '[data-nav="decks"]'; text = 'Your starter deck is saved. Open <b>Decks</b> and look it over at your own pace.'; }
+    // On Saved Decks the starter deck itself is highlighted (GDD 19.4).
+    else if (route === 'decks') { const d = A.decks.find((x) => x.starter && !x.archived); if (d) { target = `[data-deck="${d.id}"]`; text = 'This is your <b>Starter Deck</b>. Open it to see all sixty cards.'; } }
   } else if (st === 'inspected' || st === 'tutorial') {
     if (route !== 'play' && route !== 'battle') { target = route === 'home' ? '[data-home="play"]' : '[data-nav="play"]'; text = 'Ready? Choose <b>Play</b>, then <b>1v1</b>, for your first guided match against a computer opponent.'; }
   }
