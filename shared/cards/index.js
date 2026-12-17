@@ -17,6 +17,8 @@ import { EVENTS } from './events.js';
 import { TOKENS as TOKEN_DATA } from './tokens.js';
 import { sharedFor, allShared } from './shared.js';
 import { CARD_ART } from './art.js';
+import { applyDraft } from './draft.js';
+import { PATCHES } from './patches.js';
 
 export { sharedFor, allShared };
 
@@ -107,6 +109,20 @@ for (const [type, list] of SOURCES) {
   }
 }
 
+// Published Card Editor changes, applied over the data in order (the last version of a card wins).
+const PATCH_ERRORS = [];
+export const PUBLISHED = [];
+for (const p of PATCHES) {
+  const base = BY_ID.get(p.id);
+  if (!base || !p.draft || p.draft.id !== p.id || (p.draft.type && p.draft.type !== base.type)) { PATCH_ERRORS.push(`patch ${p.id} v${p.version}: does not match a card of this set`); continue; }
+  const card = applyDraft(base, p.draft, sharedFor);
+  BY_ID.set(card.id, card);
+  BY_NAME.delete(base.name.toLowerCase());
+  BY_NAME.set(card.name.toLowerCase(), card);
+  LIST[LIST.indexOf(base)] = card;
+  PUBLISHED.push({ id: p.id, version: p.version, publishedAt: p.publishedAt, author: p.author, approvedBy: p.approvedBy, note: p.note || '' });
+}
+
 export const TOKENS = TOKEN_DATA.map((t) => {
   const card = {
     id: t.id, num: 0, set: 'TK', name: t.n, type: 'Identity', cls: 'Understory', classIndex: 2, rarity: 'Base', tier: 0,
@@ -119,7 +135,14 @@ export const TOKENS = TOKEN_DATA.map((t) => {
 });
 
 // ---- lookup -----------------------------------------------------------------------
-export function getCard(id) { return BY_ID.get(id) || null; }
+// The Card Editor's test battlefield and test cases run unpublished drafts on the real engine:
+// while drafts are set, lookups by id see them. Nothing else sets them.
+const DRAFTS = new Map();
+export function setDraftCards(cards = []) { DRAFTS.clear(); for (const c of cards) DRAFTS.set(c.id, c); }
+export function draftCardIds() { return [...DRAFTS.keys()]; }
+export function draftCards() { return [...DRAFTS.values()]; }
+export function publishedCard(id) { return BY_ID.get(id) || null; }
+export function getCard(id) { return DRAFTS.get(id) || BY_ID.get(id) || null; }
 export function findCard(name) { return BY_NAME.get(String(name).toLowerCase()) || null; }
 export function allCards() { return LIST; }
 export function cardsOfType(type) { return LIST.filter((c) => c.type === type); }
@@ -142,14 +165,14 @@ export function plainText(card) {
 }
 
 // ---- validation -------------------------------------------------------------------
-const TARGET_KINDS = new Set(['unit', 'struct', 'any', 'tile', 'lane', 'stack']);
-const ANCHORS = new Set(['self', 'bearer', 'T0', 'T1', 'ev.unit', 'ev.source', 'ev.target', 'ev.killer', 'ev.targets', 'ev.enemyTargets', 'controller']);
-const FX_KINDS = new Set(['stat', 'attack', 'defense', 'cost', 'immune', 'housing', 'rangeBonus', 'healBonus', 'retalCost', 'lastStand', 'refuse', 'noRetal', 'forcedReduce']);
-const TRIGGER_EVENTS = new Set(['turnStart', 'turnEnd', 'play', 'capture', 'zone', 'build', 'destroy', 'eliminate', 'actStart', 'actEnd', 'summon', 'move', 'forced', 'forcedEnemy',
+export const TARGET_KINDS = new Set(['unit', 'struct', 'any', 'tile', 'lane', 'stack']);
+export const ANCHORS = new Set(['self', 'bearer', 'T0', 'T1', 'ev.unit', 'ev.source', 'ev.target', 'ev.killer', 'ev.targets', 'ev.enemyTargets', 'controller']);
+export const FX_KINDS = new Set(['stat', 'attack', 'defense', 'cost', 'immune', 'housing', 'rangeBonus', 'healBonus', 'retalCost', 'lastStand', 'refuse', 'noRetal', 'forcedReduce']);
+export const TRIGGER_EVENTS = new Set(['turnStart', 'turnEnd', 'play', 'capture', 'zone', 'build', 'destroy', 'eliminate', 'actStart', 'actEnd', 'summon', 'move', 'forced', 'forcedEnemy',
   'attack', 'attacked', 'attackDone', 'damage', 'structDamage', 'dealt', 'kill', 'defeat', 'ability', 'mpSpent', 'mpZero', 'consume', 'heal', 'attach', 'detach']);
 
 export function validateCards() {
-  const errors = [];
+  const errors = [...PATCH_ERRORS];
   const err = (c, m) => errors.push(`${c ? `${c.id} ${c.name}` : 'set'}: ${m}`);
   if (LIST.length !== C.SET.size) err(null, `expected ${C.SET.size} cards, found ${LIST.length}`);
   for (const type of C.CARD_TYPES) {
