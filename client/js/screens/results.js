@@ -2,7 +2,9 @@
 // earned, card XP, rating change and new Codex discoveries. Everything shown here was
 // already granted when the match ended; this screen only reports it, so revisiting it
 // can never grant twice.
-import { el, emoji, fmt, fmtDuration } from '../ui.js';
+import { el, emoji, fmt, fmtDuration, modal, confirmBox, toast } from '../ui.js';
+import * as social from '../social.js';
+import * as net from '../net.js';
 import * as store from '../store.js';
 import * as C from '../../../shared/constants.js';
 import * as PG from '../../../shared/progression.js';
@@ -14,6 +16,42 @@ import { questResults } from '../questUi.js';
 import * as Q from '../../../shared/quests.js';
 import { placeText } from '../tourney.js';
 import { playFinale } from '../finale.js';
+
+// Parts joined by dots, each translated on its own.
+const dots = (parts) => parts.filter(Boolean).flatMap((x, i) => (i ? [' · ', x] : [x]));
+// A participant's public details and social actions (6.9), as the in-match Player Card
+// shows them: only what that player shares, never hands, decks or hidden information.
+function participant(P, R) {
+  const card = P.card || {};
+  const rating = card.rating ? card.rating[R.format] : null;
+  const rank = rating != null ? PG.rankOf(rating) : null;
+  const featured = card.featured ? getCard(card.featured) : null;
+  const title = P.title ? ((PG.unlockable(P.title) || {}).name || P.title) : null;
+  const code = P.code;
+  const box = el('div.col', { 'data-participant': P.idx, style: { gap: '8px' } });
+  const draw = () => {
+    const friend = code && social.isFriend(code), blocked = code && social.isBlocked(code);
+    box.replaceChildren(
+      el('div.row.nowrap', el('div.avatar.lg', portraitIcon(P.avatar) || '🙂'),
+        el('div.grow', el('b', { style: { fontSize: '16px' } }, P.name), el('div.small.gold-text', P.ai ? 'Computer-controlled' : title || 'Player'),
+          el('div.tiny.muted', dots([R.format === '2v2' ? `Team ${P.team + 1}` : null, P.surrendered ? 'Surrendered' : null])))),
+      el('div.chipset',
+        ...(card.level ? [el('span.pill.small.gold', `Level ${fmt(card.level)}`)] : []),
+        ...(rank ? [el('span.pill.small', { 'data-tip': `${C.FORMATS[R.format].name} rating ${fmt(rating)}` }, `🏆 ${rank.rank} ${rank.div}`.trim())] : []),
+        ...(card.faction ? [el('span.pill.small', { 'data-tip': 'Affiliation' }, `${(C.FACTION_INFO[card.faction] || {}).icon || ''} ${card.faction}`)] : []),
+        ...(P.ai ? [el('span.pill.small', '🤖 Computer')] : [])),
+      ...(featured ? [el('div.small', 'Featured Identity: ', el('b.linkish', { onclick: () => inspectCard(featured.id, { mode: 'codex' }) }, `${featured.emoji} ${featured.name}`))] : []),
+      P.ai ? el('p.tiny.muted', 'Computer-controlled participants cannot be befriended or reported.')
+        : !code ? el('p.tiny.muted', 'This player has no friend code on this server.')
+          : el('div.row', { style: { gap: '6px', flexWrap: 'wrap' } },
+            ...(friend ? [el('span.pill.small.good', '👥 Friend')] : !blocked ? [el('button.btn.small.gold', { 'data-act': 'add-friend', disabled: !net.connected(), 'data-tip': net.connected() ? 'Send a friend request' : 'You are offline', onclick: async () => { try { await social.sendRequest(code); toast('Friend request sent'); } catch (e) { toast(e.message, 'bad', 4); } } }, '＋ Add Friend')] : []),
+            ...(blocked ? [el('span.pill.small.bad', 'Blocked')] : [el('button.btn.small.ghost', { 'data-act': 'block', onclick: async () => { if (await confirmBox(`Block ${P.name}? They cannot message, invite or send you requests. Public matchmaking is unaffected.`, { yes: 'Block', danger: true })) { social.block(code, P.name); draw(); } } }, 'Block')]),
+            el('button.btn.small.ghost', { 'data-act': 'report', onclick: () => social.report({ code, name: P.name }) }, 'Report')),
+      el('p.tiny.muted', 'Hands, decks and private details are never shown.'));
+  };
+  draw();
+  modal({ title: 'Participant', body: box, actions: [{ label: 'Close', value: null, cls: 'ghost' }] });
+}
 
 const ORD = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
 
@@ -57,9 +95,10 @@ export default {
 
     const players = el('div.res-players', [...R.players].sort((a, b) => (a.place || 99) - (b.place || 99)).map((P) => {
       const won = R.result && R.result.winners && R.result.winners.includes(P.idx);
-      return el('div.res-player' + (P.idx === R.me ? '.me' : '') + (won ? '.won' : ''),
+      const other = P.idx !== R.me && !R.tutorial;
+      return el('div.res-player' + (P.idx === R.me ? '.me' : '') + (won ? '.won' : '') + (other ? '.clickable' : ''), other ? { role: 'button', tabindex: 0, 'data-res-player': P.idx, 'data-tip': 'Player details, friend request, block or report', onclick: () => participant(P, R), onkeydown: (e) => { if (e.key === 'Enter') participant(P, R); } } : {},
         el('div.avatar.sm', portraitIcon(P.avatar) || '🙂'),
-        el('div.grow', el('b', P.name + (P.idx === R.me ? ' (you)' : '')), el('div.tiny.muted', [P.ai ? 'Computer-controlled' : 'Player', R.format === '2v2' ? `Team ${P.team + 1}` : null].filter(Boolean).join(' · '))),
+        el('div.grow', el('b', P.name + (P.idx === R.me ? ' (you)' : '')), el('div.tiny.muted', dots([P.ai ? 'Computer-controlled' : 'Player', R.format === '2v2' ? `Team ${P.team + 1}` : null, P.surrendered ? 'Surrendered' : null]))),
         won ? el('span.pill.gold', '🏆 Winner') : P.place ? el('span.pill', ORD(P.place)) : P.playing ? el('span.pill', 'Still playing') : R.tutorial && !R.result ? el('span.pill', '🎓') : null);
     }));
 

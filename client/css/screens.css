@@ -873,3 +873,5 @@ body.dnd-pool .builder .b-right, body.dnd-deck .builder .b-pool { outline: 2px d
 /* The starter deck's card types during the introduction (19.4) */
 .type-intro { margin-bottom: 12px; padding: 10px 12px; border-radius: 12px; background: rgba(246, 217, 139, .07); border: 1px solid rgba(246, 217, 139, .35); }
 .type-intro-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 4px 14px; margin-top: 6px; }
+.res-player.clickable { cursor: pointer; }
+.res-player.clickable:hover, .res-player.clickable:focus-visible { background: rgba(255,255,255,.09); }

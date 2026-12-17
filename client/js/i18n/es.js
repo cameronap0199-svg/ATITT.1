@@ -3441,6 +3441,11 @@ const exact = {
   "The match ended before you took part, so it earned no progression": "La partida terminó antes de que participaras, así que no otorgó progresión",
   "W–L–D": "V–D–E",
   "Surrendered": "Rendición",
+  // Results: participants
+  "Participant": "Participante",
+  "Player details, friend request, block or report": "Detalles del jugador, solicitud de amistad, bloquear o denunciar",
+  "This player has no friend code on this server.": "Este jugador no tiene código de amigo en este servidor.",
+  "Featured Identity: ": "Identidad destacada: ",
 };
 
 // Patterns: {name} is copied as it is, {~name} is translated too and {#n} matches only a

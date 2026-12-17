@@ -1527,7 +1527,9 @@ class Battle {
     const duration = (remoteSummary && remoteSummary.duration) || Math.round((Date.now() - (st.startedAt || Date.now())) / 1000);
     const V = this.V;
     const localId = `local-${st.seed}-${st.startedAt || 0}`;
-    const out = { mode: st.mode, format: V.s.format, result, players: V.s.players.map((P) => ({ name: P.name, ai: !!P.ai, team: P.team, place: P.place, alive: P.alive, idx: P.idx, avatar: P.avatar, surrendered: !!P.surrendered })), me: this.me, discoveries: [...this.found], rounds: V.s.round, turns: V.s.turn, duration, tutorial: !!st.tutorial, spectate: this.spectator };
+    const out = { mode: st.mode, format: V.s.format, result, players: V.s.players.map((P) => ({ name: P.name, ai: !!P.ai, team: P.team, place: P.place, alive: P.alive, idx: P.idx, avatar: P.avatar, surrendered: !!P.surrendered,
+      // For inspecting participants from the results (6.9): public details only, as in the Player Card.
+      code: P.ai ? null : P.code || null, title: P.title || null, card: P.card || (st.players && P.slot != null && st.players[P.slot] ? st.players[P.slot].card || null : null) })), me: this.me, discoveries: [...this.found], rounds: V.s.round, turns: V.s.turn, duration, tutorial: !!st.tutorial, spectate: this.spectator };
     // The player's match conclusion effect plays over the results, won or lost (GDD 8.3).
     if (!this.spectator && !st.tutorial && this.me != null) out.finale = this.cos.finale || null;
     // Custom Games: the rules the match was played under, and the way back to its lobby.
