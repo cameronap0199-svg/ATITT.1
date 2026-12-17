@@ -11,7 +11,8 @@
     "sim": "node tests/simulate.js",
     "fuzz": "node tests/fuzz.js",
     "trials": "node tests/trials-sim.js",
-    "codes": "node tools/codes.js"
+    "codes": "node tools/codes.js",
+    "cards": "node tools/cards.js"
   },
   "engines": {
     "node": ">=18"

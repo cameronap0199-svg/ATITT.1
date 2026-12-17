@@ -135,3 +135,88 @@ test('a draft stands in for its card only while it runs, and an existing overlay
     assert.deepEqual(draftCardIds(), ['KF-001']);
   } finally { setDraftCards([]); }
 });
+
+test('the sheet round-trips the set by stable ID and refuses bad cells, unknown IDs and type changes', async () => {
+  const { exportSheet, importSheet, parseCsv, toCsv } = await import('../shared/cardSheet.js');
+  const csv = exportSheet();
+  const back = importSheet(csv);
+  assert.equal(back.errors.length, 0);
+  assert.equal(back.rows.length, 0);
+  assert.equal(back.unchanged, released().length);
+  const t = parseCsv(csv), H = t[0];
+  const set = (id, h, v) => { t.find((r) => r[0] === id)[H.indexOf(h)] = v; };
+  set(GAR, 'BP', '1300');
+  set(GAR, 'Rules Text', 'A line, with a comma and "quotes"\nand a second line');
+  set('KF-001', 'SP', 'lots');
+  set('KF-121', 'SP', '20');
+  set('KF-002', 'Type', 'Zone');
+  t.push(['KF-999', 'Identity'], [GAR]);
+  const res = importSheet(toCsv(t));
+  assert.deepEqual(res.rows.map((r) => r.id), [GAR]);
+  assert.deepEqual(res.rows[0].changes.map((c) => c.path).sort(), ['stats.bp', 'text']);
+  assert.equal(res.rows[0].draft.text, 'A line, with a comma and "quotes"\nand a second line');
+  const errs = res.errors.map((e) => `${e.column}: ${e.msg}`);
+  assert.equal(errs.length, 5, errs.join('\n'));
+  assert.ok(errs.some((e) => /SP must be a whole number/.test(e)));
+  assert.ok(errs.some((e) => /SP does not apply to a Structure/.test(e)));
+  assert.ok(errs.some((e) => /type cannot change/.test(e)));
+  assert.ok(errs.some((e) => /KF-999 is not a card in the set/.test(e)));
+  assert.ok(errs.some((e) => /already appears on line/.test(e)));
+  // a partial sheet changes only its own columns; unknown columns are named and ignored
+  const part = importSheet('id,BP,Notes\nKF-028,1300,keep an eye on it\n');
+  assert.deepEqual(part.rows[0].changes.map((c) => c.path), ['stats.bp']);
+  assert.deepEqual(part.columns.ignored, ['Notes']);
+  assert.match(importSheet('Name,BP\nX,1\n').errors[0].msg, /needs an ID column/);
+});
+
+test('workspace: versions, review, approval by someone else, and publication to a patch', async () => {
+  const W = await import('../shared/cardWorkspace.js');
+  const ws = W.newWorkspace();
+  const base = getCard(GAR);
+  const d = draftOf(base);
+  d.stats.bp = 1300;
+  assert.throws(() => W.saveDraft(ws, d, { card: base }), /who is saving/);
+  W.saveDraft(ws, d, { author: 'ana', card: base, note: 'BP pass' });
+  assert.equal(W.saveDraft(ws, d, { author: 'ana' }).saved, false, 'an identical save is not a new version');
+  assert.deepEqual(W.changesOf(ws, GAR).map((c) => c.path), ['stats.bp']);
+  const gate = publishGate(d);
+  assert.ok(gate.ok, gate.reasons.join('; '));
+  assert.throws(() => W.approve(ws, GAR, { by: 'ben', gate }), /not in review/);
+  W.requestReview(ws, GAR, { by: 'ana', gate });
+  assert.throws(() => W.approve(ws, GAR, { by: 'Ana', gate }), /someone other than its author/);
+  assert.throws(() => W.publishEntry(ws, GAR, { by: 'ben', gate }), /only an approved version/);
+  W.approve(ws, GAR, { by: 'ben', gate });
+  // a change after approval sends it back
+  const d2 = W.currentDraft(ws, GAR); d2.stats.bp = 1350;
+  W.saveDraft(ws, d2, { author: 'ana' });
+  assert.equal(W.entryOf(ws, GAR).status, 'editing');
+  assert.equal(W.entryOf(ws, GAR).approval, null);
+  W.restoreVersion(ws, GAR, 1, { author: 'ana' });
+  assert.equal(W.currentDraft(ws, GAR).stats.bp, 1300);
+  assert.deepEqual(W.entryOf(ws, GAR).versions.map((v) => v.n), [1, 2, 3]);
+  W.requestReview(ws, GAR, { by: 'ana', gate });
+  W.approve(ws, GAR, { by: 'ben', gate });
+  const blocked = { ok: false, reasons: ['Test case failed: x'] };
+  assert.throws(() => W.publishEntry(ws, GAR, { by: 'ben', gate: blocked }), /cannot be published/);
+  const patch = W.publishEntry(ws, GAR, { by: 'ben', gate, published: [{ id: GAR }], at: Date.UTC(2026, 0, 1) });
+  assert.equal(patch.version, 2);
+  assert.equal(patch.author, 'ana');
+  assert.equal(patch.approvedBy, 'ben');
+  assert.deepEqual(patch.changes, ['stats.bp']);
+  assert.equal(W.entryOf(ws, GAR), null, 'a published draft leaves the workspace');
+  assert.deepEqual(ws.log.map((l) => l.action), ['save', 'review', 'approve', 'save', 'save', 'review', 'approve', 'publish']);
+  // the patch module source is valid and carries the entry
+  const src = W.patchesSource([patch]);
+  const mod = await import(`data:text/javascript,${encodeURIComponent(src)}`);
+  assert.deepEqual(mod.PATCHES, [patch]);
+});
+
+test('every published patch matches a card and passes the publication gate', async () => {
+  const { PATCHES } = await import('../shared/cards/patches.js');
+  for (const p of PATCHES) {
+    assert.ok(getCard(p.id), `${p.id}: no such card`);
+    assert.ok(p.author && p.approvedBy && p.author !== p.approvedBy, `${p.id} v${p.version}: needs an author and a different approver`);
+    const g = publishGate(p.draft);
+    assert.ok(g.ok, `${p.id} v${p.version}: ${g.reasons.join('; ')}`);
+  }
+});
