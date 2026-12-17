@@ -3430,11 +3430,26 @@ const exact = {
   "Tactical Trials, Battle Gauntlets and deck testing tools under Practice.": "Pruebas tácticas, Desafíos de batalla y herramientas para probar mazos en Práctica.",
   "Custom Games offer rule variants, deck restrictions and saved lobby presets.": "Las Partidas personalizadas ofrecen variantes de reglas, restricciones de mazo y configuraciones de sala guardadas.",
   "The game is available in Spanish.": "El juego está disponible en español.",
+  // Meaningful participation and surrenders
+  "Your Competitive rating changes as it would for any defeat.": "Tu puntuación Competitiva cambia como en cualquier derrota.",
+  "You have not taken part yet, so it earns no XP, Awards or quest progress.": "Aún no has participado, así que no otorga XP, Galardones ni progreso de misiones.",
+  "You still earn XP for taking part, without the victory bonus.": "Sigues ganando la XP por participar, sin la bonificación de victoria.",
+  "Defeat (surrendered)": "Derrota (rendición)",
+  "Surrenders": "Rendiciones",
+  "Tracked apart from other defeats": "Se cuentan aparte de las demás derrotas",
+  "No progression": "Sin progresión",
+  "The match ended before you took part, so it earned no progression": "La partida terminó antes de que participaras, así que no otorgó progresión",
+  "W–L–D": "V–D–E",
+  "Surrendered": "Rendición",
 };
 
 // Patterns: {name} is copied as it is, {~name} is translated too and {#n} matches only a
 // number. Earlier patterns win.
 const patterns = [
+  // Participation additions
+  ["No progression: the match ended before you took part ({#n} actions are needed). It still counts in your statistics and history.", "Sin progresión: la partida terminó antes de que participaras (hacen falta {n} acciones). Sigue contando en tus estadísticas y tu historial."],
+  ["Including {#n} surrendered", "Incluidas {n} rendiciones"],
+  ["Victories ÷ decided matches ({#a} of {#b}); draws and no contests are not counted", "Victorias ÷ partidas decididas ({a} de {b}); no se cuentan los empates ni las partidas anuladas"],
   // Fourth audit additions
   ["{~a}: waiting in the Mailbox", "{a}: te espera en el Buzón"],
   ["{#n} rewards from this match are waiting in the Mailbox", "{n} recompensas de esta partida te esperan en el Buzón"],

@@ -726,6 +726,18 @@ export function claimAll(acct) {
 // ---------------------------------------------------------------------------
 // Match results -> progression. summary comes from summarizeMatch() below.
 // ---------------------------------------------------------------------------
+// Meaningful participation (GDD 2.5, 13.2, 20.9): an eligible match earns progression
+// only once the player has taken part. Three actions of any kind (deploying, claiming,
+// building, moving, attacking, abilities, cards, responses) are enough; damage alone
+// never decides it. A match that ends sooner, by a surrender on either side, a
+// disconnection or inactivity, is still recorded, but earns no XP, Awards or quest progress.
+export const PARTICIPATION_MIN = 3;
+const PARTICIPATION_STATS = ['summons', 'zones', 'builds', 'attacks', 'abilities', 'actions', 'events', 'equips', 'consumables', 'retaliations', 'responses'];
+export function participationActions(st = {}) {
+  return PARTICIPATION_STATS.reduce((n, k) => n + (st[k] || 0), 0) + ((st.tiles || 0) > 0 ? 1 : 0);
+}
+export const participated = (sum) => !sum.noContest && participationActions(sum.stats) >= PARTICIPATION_MIN;
+
 export function summarizeMatch(G, seat, meta = {}) {
   const s = G.s;
   const P = s.players[seat];
@@ -774,7 +786,7 @@ export function summarizeMatch(G, seat, meta = {}) {
     id: meta.id || `match-${s.seed}-${s.turn}`,
     at: meta.at || Date.now(),
     mode: meta.mode || 'practice', format: s.format, eligible: !!meta.eligible,
-    won, draw, noContest: !!res.noContest, placement, team, seat,
+    won, draw, noContest: !!res.noContest, placement, team, seat, surrendered: !!P.surrendered,
     rounds: s.round, turns: s.turn, duration: meta.duration || 0, rules: s.rulesVersion || C.RULES_VERSION,
     deckName: meta.deckName || 'Deck', deckList: meta.deckList || null, deckSize: meta.deckSize || null,
     opponents: meta.opponents || [], band: meta.band || null, aiSkill: meta.aiSkill,
@@ -812,11 +824,13 @@ export function applyMatch(acct, sum, now = Date.now()) {
     id: sum.id, at: sum.at, mode: sum.mode, format: sum.format, won: sum.won, draw: sum.draw, noContest: sum.noContest,
     placement: sum.placement, rounds: sum.rounds, duration: sum.duration, deckName: sum.deckName, deckList: sum.deckList,
     opponents: sum.opponents, stats: sum.stats, saved: false, eligible: sum.eligible, seat: sum.seat, rules: sum.rules, replay: sum.replay || null,
+    surrendered: !!sum.surrendered, ...(sum.eligible && !sum.noContest && !participated(sum) ? { noProgress: true } : {}),
   });
   if (acct.history.length > 200) acct.history = acct.history.filter((h, i) => i < 150 || h.saved);
   // Per-mode statistics are kept for every mode; progression only for eligible matches.
   const bm = acct.stats.byMode[sum.mode] || (acct.stats.byMode[sum.mode] = { matches: 0, wins: 0, losses: 0, draws: 0, time: 0, streak: 0, best: 0 });
   bm.matches++; bm.time += sum.duration || 0;
+  if (sum.surrendered) bm.surrenders = (bm.surrenders || 0) + 1; // tracked apart from other defeats (2.3)
   if (sum.won) { bm.wins++; bm.streak++; bm.best = Math.max(bm.best, bm.streak); } else if (sum.draw) { bm.draws++; } else { bm.losses++; bm.streak = 0; }
   for (const [id, u] of Object.entries(sum.used)) {
     const cs = acct.stats.cards[id] || (acct.stats.cards[id] = { used: 0, matches: 0, wins: 0 });
@@ -826,6 +840,10 @@ export function applyMatch(acct, sum, now = Date.now()) {
   }
   // Quests read every match; each objective decides which modes count (shared/quests.js).
   if (!sum.eligible || sum.noContest) return { lines, cardLines, xp: 0, quests: questMatch(acct, sum, [], now) };
+  if (!participated(sum)) {
+    lines.push(`No progression: the match ended before you took part (${PARTICIPATION_MIN} actions are needed). It still counts in your statistics and history.`);
+    return { lines, cardLines, xp: 0, noProgress: true, quests: questMatch(acct, { ...sum, eligible: false }, [], now) };
+  }
   // Player XP
   const xp = PLAYER_XP.match + (sum.won ? PLAYER_XP.win : 0);
   addPlayerXp(acct, xp, lines);

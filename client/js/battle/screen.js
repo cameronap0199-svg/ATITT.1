@@ -567,6 +567,17 @@ class Battle {
   // while another player acts. Plans are local drawings from information the player can
   // already see; they are never sent, and they are checked again whenever the state changes.
   // ---------------------------------------------------------------------------
+  // What surrendering does to this match's outcome, rating and progression (GDD 17 / 20.9).
+  surrenderText() {
+    const su = this.setup || {};
+    const V = this.V;
+    const mine = V && V.s && V.s.stats ? V.s.stats[this.me] : null;
+    const parts = ['Surrender this match? It counts as a defeat.'];
+    if (su.eligible && su.mode === 'competitive') parts.push('Your Competitive rating changes as it would for any defeat.');
+    if (su.eligible && mine && PG.participationActions(mine) < PG.PARTICIPATION_MIN) parts.push('You have not taken part yet, so it earns no XP, Awards or quest progress.');
+    else if (su.eligible) parts.push('You still earn XP for taking part, without the victory bonus.');
+    return el('span', parts.flatMap((x, i) => (i ? [' ', x] : [x])));
+  }
   canPlan() {
     const V = this.V;
     return !!V && !this.spectator && !this.replay && !V.s.over && !this.myTurn() && !!V.s.players[this.me] && V.s.players[this.me].alive !== false;
@@ -1129,7 +1140,7 @@ class Battle {
         : this.setup.tutorial ? [{ label: 'Skip Introduction', value: 'skip', cls: 'ghost' }, { label: 'Leave (resume later)', value: 'leave' }]
         : [...(this.setup.mode === 'practice' && !this.setup.gauntlet ? [{ label: '⟲ Retry this turn', value: 'rewind', disabled: !this.canRetryTurn() }] : []), { label: 'Leave', value: 'leave' }, { label: 'Surrender', value: 'surrender', cls: 'red' }]),
     ] });
-    if (v === 'surrender') { if (await confirmBox('Surrender this match? It counts as a defeat.', { yes: 'Surrender', danger: true, title: 'Surrender' })) { this.host.surrender(); } }
+    if (v === 'surrender') { if (await confirmBox(this.surrenderText(), { yes: 'Surrender', danger: true, title: 'Surrender' })) { this.host.surrender(); } }
     if (v === 'leave') { if (this.spectator) { this.finished = true; router.back({ force: true }); } else router.back(); }
     if (v === 'exit-replay') this.exitReplay();
     if (v === 'rules') this.openUtil('reference', null, true);
@@ -1546,8 +1557,12 @@ class Battle {
           if (deck) { deck.stats.matches++; if (won) deck.stats.wins++; deck.lastPlayed = Date.now(); }
           if (st.eligible && st.aiSkill != null && (st.mode === 'quick' || st.mode === 'competitive')) {
             const outcome = out.draw ? 0.5 : st.format === 'ffa4' ? (out.placement === 1 ? 1 : out.placement === 2 ? 0.66 : out.placement === 3 ? 0.33 : 0) : won ? 1 : 0;
-            updateSkill(a.ai, st.mode, st.format, outcome, st.aiSkill);
-            updateCompetencies(a.ai, st.format, competencyEvidence(sum, { deckTypes: deckTypeCount(st.players[this.me].deck) }));
+            // A match the player never took part in says nothing about their skill, so it
+            // cannot lower the estimate (20.9); the cycle still moves on, as for any surrender (20.8).
+            if (PG.participated(sum)) {
+              updateSkill(a.ai, st.mode, st.format, outcome, st.aiSkill);
+              updateCompetencies(a.ai, st.format, competencyEvidence(sum, { deckTypes: deckTypeCount(st.players[this.me].deck) }));
+            }
             advanceCycle(a.ai, st.mode, meta.id);
             if (st.mode === 'competitive') { const opp = 1000 + Math.round((st.aiSkill - 0.35) * 600); r.ratingDelta = PG.applyRating(a, st.format, outcome, opp); r.rating = a.rating[st.format].r; noteRating(a, meta.id, r.ratingDelta); }
           }
@@ -1561,7 +1576,7 @@ class Battle {
         const res = store.mutate((a) => {
           const r = PG.applyMatch(a, remoteSummary);
           // Matches against people refine the private competency profile too (20.2/20.8).
-          if (remoteSummary.eligible && (st.mode === 'quick' || st.mode === 'competitive') && a.ai) updateCompetencies(a.ai, remoteSummary.format, competencyEvidence(remoteSummary, { deckTypes: deckTypeCount(remoteSummary.deckList) }));
+          if (remoteSummary.eligible && (st.mode === 'quick' || st.mode === 'competitive') && a.ai && PG.participated(remoteSummary)) updateCompetencies(a.ai, remoteSummary.format, competencyEvidence(remoteSummary, { deckTypes: deckTypeCount(remoteSummary.deckList) }));
           // Ranked on a server: the server rates the match (6.3) and this device mirrors it.
           const R = remoteSummary.rated;
           if (R && st.mode === 'competitive') {

@@ -179,6 +179,7 @@ The workspace is kept in the browser. **Load workspace** and **Export workspace*
 - **Progression:** player levels, quests (below), Faction mastery tracks and a Mailbox for rewards.
   - Mail filters: All, Unread, Unclaimed, Claimed and Archived, with counts. **Select** claims several messages at once; Archive moves a message out of the inbox, but never one with unclaimed rewards.
   - **Announcements:** notices from the game server, what is on now and coming up (seasonal and limited Shop windows, and the end of the Competitive season), and the game's update notes (`shared/updates.js`).
+- **Taking part:** an eligible match earns XP, card XP, Awards and quest progress only once you have taken three actions of any kind (deploying, claiming, building, moving, attacking, abilities, cards or responses). A match that ends sooner, by a surrender on either side, a disconnection or inactivity, still counts in your statistics and history, marked No progression. It does not lower the hidden skill estimate, but it does move the opponent cycle on and counts as a Competitive defeat. Surrender's confirmation says what it will cost. Profile → Statistics counts surrenders apart and gives win rate over decided matches, with the count it is taken from.
 - **92 Awards** (232 tiers) in six categories: Career, Gameplay, Competitive, Collection, Special and Mastery.
   - Profile → Awards shows your earned count, completion by category, recent unlocks and the Awards you are nearest to.
   - Filter by category, status or reward, or search.
@@ -433,7 +434,7 @@ The server only serves `index.html`, `favicon.svg`, `client/`, `shared/` and `do
 npm test
 ```
 
-This runs 279 tests:
+This runs 285 tests:
 - the rules engine
 - the Custom Game rules and deck restrictions, including whole computer matches under every preset
 - cards
@@ -459,6 +460,7 @@ This runs 279 tests:
 - collection and deck tools: acquisition labels in reveal order, Open all, a deck's own cosmetics and folders, saved filters, comparison that hides undiscovered cards, and the public profile rule
 - the notification history: shown, held and switched-off alerts kept in order, its size limit, and the third audit's Spanish
 - the hidden competency profile (evidence only from what a match showed, gradual updates, formats kept apart), the game update notes, and the fourth audit's Spanish
+- meaningful participation: what counts as taking part, matches recorded without progression (surrenders on either side), surrenders tracked apart, and the engine's surrender flag
 - the translation layer and the Spanish dictionary, the strong-language filter and key bindings
 
 The whole run takes about a minute.

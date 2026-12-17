@@ -1,7 +1,7 @@
 // Player Profile (GDD 02): Overview, Customize, Statistics, History and Awards.
 // Statistics report what the authoritative match summaries recorded; Customize only
 // changes cosmetics; nothing here affects gameplay.
-import { el, emoji, fmt, pct, fmtDuration, tabs, timeAgo, toast, modal, promptBox, confirmBox, copyText, closeAllModals, fmtDate, fmtDateTime } from '../ui.js';
+import { el, emoji, fmt, pct, fmtDuration, tabs, timeAgo, toast, modal, promptBox, confirmBox, copyText, closeAllModals, fmtDate, fmtDateTime, raw } from '../ui.js';
 import * as router from '../router.js';
 import * as archive from '../archive.js';
 import * as net from '../net.js';
@@ -120,7 +120,7 @@ function outcomeOf(h) {
   if (h.noContest) return { k: 'nc', label: 'No contest', short: 'NC', cls: 'res-draw' };
   if (h.draw) return { k: 'd', label: 'Drawn', short: 'D', cls: 'res-draw' };
   if (h.format === 'ffa4' && h.placement) return { k: h.placement === 1 ? 'w' : 'l', label: `${ORD(h.placement)} place`, short: ORD(h.placement), cls: h.placement === 1 ? 'res-win' : 'res-loss' };
-  return h.won ? { k: 'w', label: 'Victory', short: 'W', cls: 'res-win' } : { k: 'l', label: 'Defeat', short: 'L', cls: 'res-loss' };
+  return h.won ? { k: 'w', label: 'Victory', short: 'W', cls: 'res-win' } : { k: 'l', label: h.surrendered ? 'Defeat (surrendered)' : 'Defeat', short: 'L', cls: 'res-loss' };
 }
 function filtered(A, f) {
   const now = Date.now();
@@ -128,16 +128,21 @@ function filtered(A, f) {
   return A.history.filter((h) => (f.mode === 'public' ? PUBLIC.includes(h.mode) : h.mode === f.mode) && (f.format === 'all' || h.format === f.format) && h.at >= since);
 }
 function totals(list) {
-  let wins = 0, losses = 0, draws = 0, time = 0, streak = 0, best = 0, cur = 0;
+  let wins = 0, losses = 0, draws = 0, time = 0, streak = 0, best = 0, cur = 0, surrenders = 0;
   for (const h of [...list].reverse()) {
     const o = outcomeOf(h);
     time += h.duration || 0;
+    if (h.surrendered) surrenders++;
     if (o.k === 'w') { wins++; cur++; best = Math.max(best, cur); } else if (o.k === 'd' || o.k === 'nc') { draws++; } else { losses++; cur = 0; }
   }
   streak = cur;
-  return { matches: list.length, wins, losses, draws, time, best, streak };
+  return { matches: list.length, wins, losses, draws, time, best, streak, surrenders };
 }
-const tileStat = (v, label, onclick) => el('div.stat-tile', { onclick, style: { cursor: onclick ? 'pointer' : 'default' } }, el('b', v), el('span', label));
+const tileStat = (v, label, onclick, tip) => el('div.stat-tile', { onclick, 'data-tip': tip || null, style: { cursor: onclick ? 'pointer' : 'default' } }, el('b', v), el('span', label));
+// Win rate over decided matches (2.3): draws and no contests are left out, and the
+// denominator is shown with it.
+const decided = (t) => t.wins + t.losses;
+const wrTip = (t) => `Victories ÷ decided matches (${t.wins} of ${decided(t)}); draws and no contests are not counted`;
 const wr = (w, n) => (n ? pct(w / n) : '—');
 // A match opens its Match Report (GDD 2.4): results, decks and cards, timeline and replay.
 function openMatch(h) { router.go('report', { id: h.id, at: h.at }); }
@@ -157,7 +162,7 @@ function overview(ctx) {
   const A = store.acct();
   const pub = A.history.filter((h) => PUBLIC.includes(h.mode));
   const byMode = PUBLIC.map((m) => A.stats.byMode[m]).filter(Boolean);
-  const matches = byMode.reduce((n, b) => n + b.matches, 0), wins = byMode.reduce((n, b) => n + b.wins, 0);
+  const matches = byMode.reduce((n, b) => n + b.matches, 0), wins = byMode.reduce((n, b) => n + b.wins, 0), losses = byMode.reduce((n, b) => n + b.losses, 0);
   const f = A.lastFormat || '1v1';
   const rk = A.rating[f] && A.rating[f].games ? PG.rankOf(A.rating[f].r) : null;
   const aff = A.affiliation;
@@ -167,7 +172,7 @@ function overview(ctx) {
   const meter = PG.awardMeter(A);
   return el('div.col',
     el('div.row', el('h3', { style: { margin: 0 } }, 'Career snapshot'), el('span.tiny.muted', 'Quick Play and Competitive · lifetime')),
-    el('div.stat-grid', tileStat(fmt(matches), 'Matches played', toStats), tileStat(fmt(wins), 'Victories', toStats), tileStat(wr(wins, matches), 'Win rate', toStats), tileStat(rk ? `${rk.rank} ${rk.div}`.trim() : '—', `Rank · ${C.FORMATS[f].name}`, () => { state.tab = 'stats'; state.sv = 'competitive'; refresh(); })),
+    el('div.stat-grid', tileStat(fmt(matches), 'Matches played', toStats), tileStat(fmt(wins), 'Victories', toStats), tileStat(wr(wins, wins + losses), 'Win rate', toStats, wrTip({ wins, losses })), tileStat(rk ? `${rk.rank} ${rk.div}`.trim() : '—', `Rank · ${C.FORMATS[f].name}`, () => { state.tab = 'stats'; state.sv = 'competitive'; refresh(); })),
     pub.length ? el('div.row.small', el('span.muted', 'Latest results'), pub.slice(0, 10).map((h) => { const o = outcomeOf(h); return el('span.pill', { style: { cursor: 'pointer' }, onclick: () => openMatch(h), 'data-tip': `${o.label} · ${MODES[h.mode]} · ${timeAgo(h.at)}` }, el('b.' + o.cls, o.short)); })) : el('p.small.muted', 'Play Quick Play or Competitive to build your career record. Custom Games and Practice are recorded separately.'),
     el('div.three-col',
       el('div.panel', el('div.panel-title', '⭐ Featured Identity'),
@@ -283,7 +288,7 @@ function statSummary(ctx, A, list, f) {
   if (f.period === 'all' && f.format === 'all') {
     const ms = f.mode === 'public' ? PUBLIC : [f.mode];
     const b = ms.map((m) => A.stats.byMode[m]).filter(Boolean);
-    if (b.length) T = { ...T, matches: b.reduce((n, x) => n + x.matches, 0), wins: b.reduce((n, x) => n + x.wins, 0), losses: b.reduce((n, x) => n + x.losses, 0), draws: b.reduce((n, x) => n + x.draws, 0), time: b.reduce((n, x) => n + x.time, 0), best: Math.max(...b.map((x) => x.best)) };
+    if (b.length) T = { ...T, matches: b.reduce((n, x) => n + x.matches, 0), wins: b.reduce((n, x) => n + x.wins, 0), losses: b.reduce((n, x) => n + x.losses, 0), draws: b.reduce((n, x) => n + x.draws, 0), time: b.reduce((n, x) => n + x.time, 0), best: Math.max(...b.map((x) => x.best)), surrenders: b.reduce((n, x) => n + (x.surrenders || 0), 0) };
   }
   const longest = [...list].sort((a, b) => (b.duration || 0) - (a.duration || 0))[0];
   const deckCount = {};
@@ -296,7 +301,7 @@ function statSummary(ctx, A, list, f) {
   const perFormat = C.FORMAT_IDS.map((fm) => ({ fm, t: totals(list.filter((h) => h.format === fm)) })).filter((x) => x.t.matches);
   const ffa = list.filter((h) => h.format === 'ffa4' && h.placement);
   return el('div.col',
-    el('div.stat-grid', tileStat(fmt(T.matches), 'Matches'), tileStat(fmt(T.wins), 'Victories'), tileStat(fmt(T.losses), 'Defeats'), tileStat(wr(T.wins, T.matches), 'Win rate'), tileStat(fmtDuration(T.time), 'Match time'), tileStat(fmt(T.best), 'Best win streak')),
+    el('div.stat-grid', tileStat(fmt(T.matches), 'Matches'), tileStat(fmt(T.wins), 'Victories'), tileStat(fmt(T.losses), 'Defeats', null, T.surrenders ? `Including ${T.surrenders} surrendered` : null), tileStat(wr(T.wins, decided(T)), 'Win rate', null, wrTip(T)), tileStat(fmt(T.surrenders || 0), 'Surrenders', null, 'Tracked apart from other defeats'), tileStat(fmtDuration(T.time), 'Match time'), tileStat(fmt(T.best), 'Best win streak')),
     list.length ? el('div.row.small', el('span.muted', 'Latest ten'), list.slice(0, 10).map((h) => { const o = outcomeOf(h); return el('span.pill', { style: { cursor: 'pointer' }, onclick: () => openMatch(h), 'data-tip': `${o.label} · ${timeAgo(h.at)}` }, el('b.' + o.cls, o.short)); }), el('span.grow'), el('span.tiny.muted', `Current streak: ${T.streak}`)) : el('p.small.muted', 'No matches recorded for these filters yet.'),
     el('div.three-col',
       el('div.panel', el('div.panel-title', 'Highlights'),
@@ -305,7 +310,7 @@ function statSummary(ctx, A, list, f) {
         el('div.small', '🗂 Most played deck: ', topDeck ? `${topDeck[0]} (${topDeck[1]})` : '—'),
         el('div.small', '⏱ Longest match: ', longest ? el('a', { href: '#', onclick: (e) => { e.preventDefault(); openMatch(longest); } }, `${fmtDuration(longest.duration || 0)} · ${longest.rounds} rounds`) : '—'),
         el('div.small', '⌛ Average match: ', T.matches ? fmtDuration(Math.round(T.time / T.matches)) : '—')),
-      el('div.panel', el('div.panel-title', 'By format'), perFormat.length ? el('table.list-table', el('tr', el('th', 'Format'), el('th', 'Matches'), el('th', 'W–L–D'), el('th', 'Win rate')), perFormat.map(({ fm, t }) => el('tr', el('td', C.FORMATS[fm].name), el('td', fmt(t.matches)), el('td', `${t.wins}–${t.losses}–${t.draws}`), el('td', wr(t.wins, t.matches))))) : el('p.small.muted', 'No matches yet.'),
+      el('div.panel', el('div.panel-title', 'By format'), perFormat.length ? el('table.list-table', el('tr', el('th', 'Format'), el('th', 'Matches'), el('th', 'W–L–D'), el('th', 'Win rate')), perFormat.map(({ fm, t }) => el('tr', el('td', C.FORMATS[fm].name), el('td', fmt(t.matches)), el('td', `${t.wins}–${t.losses}–${t.draws}`), el('td', { 'data-tip': wrTip(t) }, wr(t.wins, decided(t)))))) : el('p.small.muted', 'No matches yet.'),
         el('p.tiny.muted', 'Team results follow the authoritative team outcome; formats are never combined without a label.')),
       el('div.panel', el('div.panel-title', 'Free-for-All placements'), ffa.length ? [1, 2, 3, 4].map((pl) => { const n = ffa.filter((h) => h.placement === pl).length; return el('div', el('div.row.small', el('span', ORD(pl)), el('span.grow'), `${n}`), el('div.bar', el('i', { style: { width: (n / ffa.length) * 100 + '%' } }))); }) : el('p.small.muted', 'No Free-for-All matches in this view.'))),
     f.mode !== 'public' && !PUBLIC.includes(f.mode) ? el('p.tiny.muted', 'Custom Game, Practice, quest battle and experiment records are kept separately and never inflate public career totals.') : null);
@@ -318,7 +323,7 @@ function statCompetitive(ctx, A) {
       const rk = PG.rankOf(R.r), pk = PG.rankOf(R.peak);
       const t = totals(comp.filter((h) => h.format === fm));
       return el('div.panel', el('div.panel-title', C.FORMATS[fm].name, el('span.grow'), R.games ? el('span.pill.gold', `${rk.rank} ${rk.div}`.trim()) : el('span.pill', 'Unranked')),
-        el('div.stat-grid', tileStat(fmt(R.r), 'Rating'), tileStat(fmt(R.peak), `Peak · ${pk.rank} ${pk.div}`.trim()), tileStat(fmt(R.games), 'Ranked matches'), tileStat(wr(t.wins, t.matches), 'Win rate'), tileStat(`${t.wins}–${t.losses}`, 'Wins–defeats'), tileStat(`${t.streak} / ${t.best}`, 'Current / best streak')),
+        el('div.stat-grid', tileStat(fmt(R.r), 'Rating'), tileStat(fmt(R.peak), `Peak · ${pk.rank} ${pk.div}`.trim()), tileStat(fmt(R.games), 'Ranked matches'), tileStat(wr(t.wins, decided(t)), 'Win rate', null, wrTip(t)), tileStat(`${t.wins}–${t.losses}`, 'Wins–defeats'), tileStat(`${t.streak} / ${t.best}`, 'Current / best streak')),
         el('div.tiny.muted', `Season ${R.season}. Placement uses a provisional rating model.`));
     })),
     el('p.tiny.muted', 'Competitive shows ranked data only. Ranking and seasonal rules remain subject to the Competitive design.'));
@@ -375,9 +380,10 @@ function history(ctx) {
     list.length ? el('div', list.slice(0, 120).map((h) => {
       const o = outcomeOf(h);
       return el('div.hist-row', { role: 'button', tabindex: 0, onclick: () => openMatch(h), onkeydown: (e) => { if (e.key === 'Enter') openMatch(h); } },
-        el('b.' + o.cls, o.label),
-        el('div', { style: { minWidth: 0 } }, el('div', `${MODES[h.mode] || h.mode} · ${C.FORMATS[h.format] ? C.FORMATS[h.format].name : h.format} · ${h.deckName}`, h.replay ? el('span.tiny', { 'data-tip': h.replay === 'server' ? 'Replay kept on the game server' : 'Replay kept on this device', style: { marginLeft: '6px' } }, '🎬') : null), el('div.tiny.muted', `vs ${(h.opponents || []).map((p) => p.name + (p.ai ? ' 🤖' : '')).join(', ') || '—'} · ${h.rounds || '?'} rounds · ${fmtDuration(h.duration || 0)}`)),
-        el('span.tiny.muted', timeAgo(h.at)),
+        // The outcome column is narrow: a surrender gets its own line under the result.
+        el('div', el('b.' + o.cls, h.surrendered && o.k === 'l' && h.format !== 'ffa4' ? 'Defeat' : o.label), h.surrendered ? el('div.tiny.muted', 'Surrendered') : null),
+        el('div', { style: { minWidth: 0 } }, el('div', `${MODES[h.mode] || h.mode} · ${C.FORMATS[h.format] ? C.FORMATS[h.format].name : h.format} · ${h.deckName}`, h.replay ? el('span.tiny', { 'data-tip': h.replay === 'server' ? 'Replay kept on the game server' : 'Replay kept on this device', style: { marginLeft: '6px' } }, '🎬') : null), el('div.tiny.muted', raw(`vs ${(h.opponents || []).map((p) => p.name + (p.ai ? ' 🤖' : '')).join(', ') || '—'}`), ' · ', h.rounds === 1 ? '1 round' : `${h.rounds || 0} rounds`, ' · ', fmtDuration(h.duration || 0))),
+        el('span.tiny.muted', h.noProgress ? [el('span.pill.tiny', { 'data-tip': 'The match ended before you took part, so it earned no progression' }, 'No progression'), ' '] : null, timeAgo(h.at)),
         el('button.icon-btn', { style: { width: '32px', height: '32px', fontSize: '15px' }, 'aria-label': h.saved ? 'Remove bookmark' : 'Bookmark this match', 'data-tip': h.saved ? 'Bookmarked: kept beyond the usual limits' : 'Bookmark this match', onclick: (e) => { e.stopPropagation(); bookmark(h); } }, h.saved ? '★' : '☆'));
     })) : el('div.empty', el('span.big', '🗂️'), 'No matches here yet.'),
     el('p.tiny.muted', `History keeps your newest 150 matches. Full reports and timelines are kept for the newest ${archive.LOG_KEEP}, offline replays for the newest ${archive.REPLAY_KEEP}; bookmarked matches keep both. Online replays stay on the game server for about a day (a week when bookmarked).`));
