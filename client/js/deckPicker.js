@@ -1,10 +1,12 @@
 // The universal deck selector (GDD 6.6) and deck readiness (7.3.3), shared by Play,
 // Custom Game lobbies, Practice and Decks so legality is explained the same way everywhere.
-import { el, emoji, fmt } from './ui.js';
+import { el, emoji, fmt, modal, pct, timeAgo } from './ui.js';
 import * as store from './store.js';
 import * as C from '../../shared/constants.js';
 import { getCard } from '../../shared/cards/index.js';
-import { validateDeck, deckFactions, deckSize } from '../../shared/decks.js';
+import { validateDeck, deckFactions, deckSize, deckTypeCounts } from '../../shared/decks.js';
+import * as PG from '../../shared/progression.js';
+import { inspectCard, miniLine } from './cardView.js';
 import { deckRules } from '../../shared/variants.js';
 import { cardArt } from './art.js';
 import { sfx } from './sfx.js';
@@ -67,14 +69,38 @@ export function explain(r) {
   return lines.join('<br>') || 'Ready';
 }
 
+// Card preview from any deck selector (GDD 6.6): the list by type, what is missing, and the
+// deck's record, without leaving the mode the player is choosing a deck for.
+export function deckPreview(d, { go = null, restrict = null, custom = null } = {}) {
+  const A = store.acct();
+  const r = readiness(d, restrict, custom);
+  const t = deckTypeCounts(d.cards);
+  const ids = Object.keys(d.cards).sort((a, b) => C.CARD_TYPES.indexOf(getCard(a).type) - C.CARD_TYPES.indexOf(getCard(b).type) || getCard(a).num - getCard(b).num);
+  const st = d.stats || { matches: 0, wins: 0 };
+  const body = el('div.col.deck-preview', { style: { gap: '10px' }, 'data-deck-preview': d.id },
+    el('div.row.small', { style: { flexWrap: 'wrap', gap: '8px' } },
+      el('span.pill.' + r.cls, r.icon + ' ' + r.label), el('span', `${deckSize(d.cards)} cards`), factionIcons(d.cards, 8),
+      ...(d.folder ? [el('span.muted', '📁 ' + d.folder)] : []),
+      el('span.muted', st.matches ? `${st.wins} wins in ${st.matches} matches (${pct(st.wins / st.matches)})` : 'Not played yet'),
+      ...(d.lastPlayed ? [el('span.muted', `Last played ${timeAgo(d.lastPlayed)}`)] : [])),
+    ...(r.ok ? [] : [el('div.val-list.small', explainLines(r, 6).map((x) => el('span.w', x)))]),
+    el('div.deck-list', C.CARD_TYPES.filter((ty) => t[ty]).map((ty) => [el('h5', el('span', `${C.TYPE_ICONS[ty]} ${ty}`), el('span', t[ty])),
+      ...ids.filter((cid) => getCard(cid).type === ty).map((cid) => miniLine(cid, d.cards[cid], { owned: PG.owned(A, cid), state: store.discoveryState(cid), onClick: () => inspectCard(cid, { mode: 'owned', list: ids }) }))])));
+  const actions = [{ label: 'Close', value: null, cls: 'gold' }];
+  if (go) actions.unshift({ label: 'Edit in Deck Builder', value: 'edit', cls: 'ghost' });
+  return modal({ title: d.name, body, cls: 'wide', actions }).then((v) => { if (v === 'edit') go('builder', { deckId: d.id }); return v; });
+}
+
 // A selector strip with search and sorting. opts: { selected, onSelect, go, filter }
 export function deckSelector({ selected, onSelect, go, title = 'Deck', restrict = null, custom = null }) {
   const A = store.acct();
   const wrap = el('div.deck-selector');
   let q = '';
   let sort = 'recent';
+  let folder = '';
   const draw = () => {
     let list = A.decks.filter((d) => !d.archived);
+    if (folder) list = list.filter((d) => folder === '∅' ? !d.folder : d.folder === folder);
     if (q) list = list.filter((d) => d.name.toLowerCase().includes(q.toLowerCase()));
     const ord = { recent: (a, b) => (b.lastPlayed || b.updated) - (a.lastPlayed || a.updated), name: (a, b) => a.name.localeCompare(b.name), wins: (a, b) => (b.stats.wins || 0) - (a.stats.wins || 0) };
     list.sort((a, b) => (b.favorite - a.favorite) || ord[sort](a, b));
@@ -86,6 +112,7 @@ export function deckSelector({ selected, onSelect, go, title = 'Deck', restrict 
     if (cur) {
       const r = readiness(cur, restrict, custom);
       info.append(el('div.row.small', el('b', cur.name), el('span.pill.' + r.cls, r.icon + ' ' + r.label), el('span.grow'),
+        el('button.btn.tiny.ghost', { 'data-act': 'deck-preview', onclick: () => deckPreview(cur, { go, restrict, custom }) }, '🃏 Cards'),
         el('button.btn.tiny.ghost', { onclick: () => go('decks', { deck: cur.id }) }, 'Overview'),
         el('button.btn.tiny', { onclick: () => go('builder', { deckId: cur.id }) }, 'Edit')));
       if (!r.ok) info.appendChild(el('div.val-list.small', r.legal.errors.map((e) => el('span.e', '⛔ ' + e)), r.missing.slice(0, 4).map((m) => el('span.w', `🧩 ${getCard(m.id).name}: you own ${m.have} of ${m.need}`)), r.missing.length > 4 ? el('span.w', `…${r.missing.length - 4} more missing`) : null,
@@ -93,10 +120,13 @@ export function deckSelector({ selected, onSelect, go, title = 'Deck', restrict 
       else if (r.warnings.length) info.appendChild(el('div.val-list.small', r.warnings.map((w) => el('span.w', { 'data-tip': 'Strategic observation — never blocks play' }, '💡 ' + w))));
     }
   };
+  const folders = store.deckFolders();
   const strip = el('div.deck-strip');
   const info = el('div', { style: { marginTop: '4px' } });
   wrap.append(el('div.row', el('b', title), el('span.grow'),
     el('input.field', { placeholder: 'Search decks', style: { width: '160px', minHeight: '30px', padding: '4px 8px' }, oninput: (e) => { q = e.target.value; draw(); } }),
+    ...(folders.length ? [el('select.field', { 'aria-label': 'Folder', 'data-picker-folder': '', style: { minHeight: '30px', padding: '4px 8px' }, onchange: (e) => { folder = e.target.value; draw(); } },
+      el('option', { value: '' }, 'All folders'), ...folders.map((f) => el('option', { value: f }, '📁 ' + f)), el('option', { value: '∅' }, 'Not in a folder'))] : []),
     el('select.field', { style: { minHeight: '30px', padding: '4px 8px' }, onchange: (e) => { sort = e.target.value; draw(); } }, el('option', { value: 'recent' }, 'Recent'), el('option', { value: 'name' }, 'Name'), el('option', { value: 'wins' }, 'Wins'))), strip, info);
   draw();
   return wrap;

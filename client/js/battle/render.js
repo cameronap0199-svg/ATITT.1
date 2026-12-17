@@ -678,6 +678,20 @@ export class BoardView {
       g.beginPath(); g.arc(q.x, q.y, s * 0.62 + pulse * 2, 0, 7); g.stroke();
       g.setLineDash([]);
     };
+    // Plans made while waiting (GDD 17.12): dashed, translucent and marked 📝 so they never
+    // read as confirmed state. They are only drawings; nothing here is sent to the match.
+    for (const pl of h.plans || []) {
+      const a = pl.from && this.toScreen(pl.from.x + 0.5, pl.from.y + 0.5), b = this.toScreen(pl.to.x + 0.5, pl.to.y + 0.5), q = this.toScreen(pl.to.x, pl.to.y);
+      g.save();
+      g.strokeStyle = pl.kind === 'attack' ? 'rgba(255,170,120,.85)' : 'rgba(150,210,255,.85)'; g.lineWidth = Math.max(1.5, s * 0.08); g.setLineDash([s * 0.14, s * 0.12]);
+      if (a) { g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke(); }
+      g.strokeRect(q.x + 2, q.y + 2, s - 4, s - 4); g.setLineDash([]);
+      g.globalAlpha = 0.55; g.font = `${Math.round(s * 0.5)}px ${EMOJI_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      if (pl.icon) g.fillText(pl.icon, b.x, b.y);
+      g.globalAlpha = 0.95; g.font = `${Math.round(Math.max(10, s * 0.34))}px ${EMOJI_FONT}`;
+      g.fillText('📝', q.x + s * 0.82, q.y + s * 0.2);
+      g.restore();
+    }
     for (const r of h.attack || []) ring(r, pal.attack, false);
     for (const r of h.targets || []) ring(r, pal.target, true);
     for (const r of h.chosen || []) ring(r, '#ffffff', false);

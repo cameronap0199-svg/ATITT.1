@@ -2,7 +2,7 @@
 // off in Settings → General. Essential match, transaction and security alerts always show.
 // Do Not Disturb during matches holds the rest until the match ends, without changing
 // the player's online status; held alerts are then summarised once.
-import { toast, el } from './ui.js';
+import { toast, el, modal, timeAgo, raw } from './ui.js';
 import * as store from './store.js';
 import { sfx } from './sfx.js';
 
@@ -18,15 +18,59 @@ export const KINDS = {
   decks: 'Online Decks: new decks and updates from creators you follow',
   announcements: 'Announcements from the game server',
 };
+// Short names for the history list; null is an essential alert.
+export const KIND_LABEL = {
+  friends: 'Friends', gifts: 'Gifts', progression: 'Progression', awards: 'Awards', competitive: 'Competitive',
+  shop: 'Shop', codex: 'Codex', radio: 'Radio', decks: 'Online Decks', announcements: 'Announcements',
+};
 const held = [];
+
+// Centralized notification history (GDD 11.10): every alert lands here, whether it was
+// shown, held for Do Not Disturb or belongs to a category switched off in Settings, so
+// routine updates stay findable without interrupting. Kept on this device, newest last.
+const LKEY = 'atitt.notices';
+export const HISTORY_MAX = 60;
+let log = null;
+const subs = new Set();
+function load() {
+  if (log) return log;
+  try { log = JSON.parse(localStorage.getItem(LKEY) || '[]'); } catch { log = []; }
+  if (!Array.isArray(log)) log = [];
+  return log;
+}
+function save() { try { localStorage.setItem(LKEY, JSON.stringify(log)); } catch { /* storage full: history is best effort */ } }
+function changed() { save(); for (const f of [...subs]) try { f(); } catch (e) { console.error(e); } }
+// An alert built from elements (a heading and lines) is kept as plain text, one part per
+// line joined with " · "; its buttons are left out, as the history only lists alerts.
+function plain(n) {
+  if (n == null) return '';
+  if (typeof n !== 'object') return String(n);
+  if (n.tagName === 'BUTTON') return '';
+  const kids = [...(n.children || [])];
+  if (!kids.length) return (n.textContent || '').trim();
+  return kids.map(plain).filter(Boolean).join(' · ');
+}
+export function record(kind, text, how = 'shown') {
+  // Text from elements is already in the player's language; a plain string is the English
+  // source and is translated when shown.
+  load().push({ kind: kind || null, text: plain(text), at: Date.now(), how, read: false, ...(typeof text === 'object' && text ? { shown: true } : {}) });
+  if (log.length > HISTORY_MAX) log.splice(0, log.length - HISTORY_MAX);
+  changed();
+}
+export const history = () => load().slice().reverse();
+export const unseenCount = () => load().filter((n) => !n.read).length;
+export function markAllSeen() { if (!load().some((n) => !n.read)) return; for (const n of log) n.read = true; changed(); }
+export function clearHistory() { load().length = 0; changed(); }
+export function onNotices(fn) { subs.add(fn); return () => subs.delete(fn); }
 const inMatch = () => document.body.classList.contains('in-battle');
 export const holding = () => !!(store.settings().general.dndInMatch && inMatch());
 
 // kind: a KINDS key, or null for an essential alert. Returns true when shown now.
 export function notify(kind, text, { tone = '', life = 3, sound = null, essential = false } = {}) {
   const G = store.settings().general;
-  if (!essential && kind && G.notify && G.notify[kind] === false) return false;
-  if (!essential && holding()) { held.push({ kind, text, at: Date.now() }); if (held.length > 30) held.shift(); return false; }
+  if (!essential && kind && G.notify && G.notify[kind] === false) { record(kind, text, 'off'); return false; }
+  if (!essential && holding()) { held.push({ kind, text, at: Date.now() }); if (held.length > 30) held.shift(); record(kind, text, 'held'); return false; }
+  record(essential ? null : kind, text);
   toast(text, tone, life);
   if (sound) sfx(sound);
   return true;
@@ -39,3 +83,33 @@ export function releaseHeld() {
   toast(el('div', el('b', `While you played: ${list.length} notifications`), el('div.tiny', list.slice(-4).map((h) => el('div', h.text)))), '', 6);
 }
 export const heldCount = () => held.length;
+
+// The history panel, opened from the 🔔 button in the top bar. Opening it marks
+// everything seen; nothing here acts on the alerts, it only lists them.
+const HOW = { held: 'Held during a match', off: 'Category switched off' };
+export function openHistory({ go } = {}) {
+  let filter = '';
+  const list = el('div.notice-list');
+  const draw = () => {
+    const all = history();
+    const rows = all.filter((n) => !filter || (filter === 'essential' ? !n.kind : n.kind === filter));
+    list.replaceChildren(...(rows.length ? rows.map((n) => el('div.notice-row' + (n.read ? '' : '.unseen'), { 'data-notice': n.kind || 'essential' },
+      el('div.notice-meta', el('b', n.kind ? KIND_LABEL[n.kind] || n.kind : 'Important'), el('span.muted', timeAgo(n.at)), ...(HOW[n.how] ? [el('span.pill.tiny', HOW[n.how])] : [])),
+      el('div.notice-text', n.shown ? raw(n.text) : n.text)))
+      : [el('div.empty', el('span.big', '🔔'), all.length ? 'Nothing in this category.' : 'No notifications yet. Alerts you receive are kept here, including ones held during matches.')]));
+  };
+  const kinds = [...new Set(history().map((n) => n.kind || 'essential'))];
+  const pick = el('select.field', { 'aria-label': 'Category', 'data-notice-filter': '', onchange: (e) => { filter = e.target.value; draw(); } },
+    el('option', { value: '' }, 'All categories'),
+    ...kinds.map((k) => el('option', { value: k }, k === 'essential' ? 'Important' : KIND_LABEL[k] || k)));
+  draw();
+  const body = el('div.col', { style: { gap: '10px' } },
+    el('p.tiny.muted', 'Recent alerts on this device, newest first. Choose which categories pop up in Settings → General.'),
+    el('div.row', pick), list);
+  const p = modal({ title: '🔔 Notifications', body, cls: 'notice-modal', actions: [
+    { label: 'Clear history', cls: 'ghost', onClick: () => { clearHistory(); draw(); return false; } },
+    { label: 'Notification settings', cls: 'ghost', value: 'settings' },
+    { label: 'Close', value: null, cls: 'gold' }] });
+  markAllSeen();
+  return p.then((v) => { if (v === 'settings' && go) go(); return v; });
+}

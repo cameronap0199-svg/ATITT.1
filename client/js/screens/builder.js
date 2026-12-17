@@ -97,6 +97,26 @@ export default {
       sfx('back');
       changed();
     }
+    // Drag and drop (GDD 11.6): drag a card from the pool onto the deck to add one copy, or a
+    // deck line back onto the pool to remove one. Clicking does the same, so nothing needs it.
+    let dragging = null;
+    const DND = 'application/x-atitt-card';
+    function dragCard(node, id, from) {
+      node.draggable = true;
+      node.addEventListener('dragstart', (e) => {
+        dragging = { id, from };
+        e.dataTransfer.setData(DND, id);
+        e.dataTransfer.setData('text/plain', getCard(id).name);
+        e.dataTransfer.effectAllowed = from === 'pool' ? 'copy' : 'move';
+        document.body.classList.add('dnd-' + from);
+      });
+      node.addEventListener('dragend', () => { dragging = null; document.body.classList.remove('dnd-pool', 'dnd-deck'); document.querySelectorAll('.drop-ok').forEach((n) => n.classList.remove('drop-ok')); });
+    }
+    function dropZone(node, accepts, onDrop) {
+      node.addEventListener('dragover', (e) => { if (!dragging || dragging.from !== accepts) return; e.preventDefault(); e.dataTransfer.dropEffect = accepts === 'pool' ? 'copy' : 'move'; node.classList.add('drop-ok'); });
+      node.addEventListener('dragleave', (e) => { if (!node.contains(e.relatedTarget)) node.classList.remove('drop-ok'); });
+      node.addEventListener('drop', (e) => { if (!dragging || dragging.from !== accepts) return; e.preventDefault(); node.classList.remove('drop-ok'); const { id } = dragging; dragging = null; onDrop(id); });
+    }
     // The analysis and the compatibility explorer add cards through this.
     const deck = { add: (id) => add(id), count: (id) => w.cards[id] || 0 };
     const openLab = (tab) => go('lab', { ...(dirty() || !w.id ? { cards: { ...w.cards }, name: w.name, deckId: w.id } : { deckId: w.id }), ...(tab ? { tab } : {}) });
@@ -119,6 +139,7 @@ export default {
 
     // ---- pool ---------------------------------------------------------------
     const pool = el('div.b-pool', { 'data-scroll-keep': '' });
+    dropZone(pool, 'deck', (id) => remove(id));
     const poolGrid = el('div');
     const more = el('div.center', { style: { padding: '14px' } });
     const selBar = el('div.sel-bar', { hidden: true, role: 'toolbar', 'aria-label': 'Selected cards' });
@@ -258,6 +279,7 @@ export default {
           el('span.pc-count', ''),
           el('button.btn.tiny.ghost', { onclick: () => add(c.id), 'aria-label': 'Add one ' + c.name }, '+'),
           el('button.btn.tiny.ghost', { onclick: () => inspectCard(c.id, { mode: 'codex', list: filtered.map((x) => x.id), deck }), 'aria-label': 'Inspect ' + c.name, 'data-tip': 'Inspect' }, '🔍')));
+      dragCard(row, c.id, 'pool');
       tiles.set(c.id, row);
       setTileCount(c.id);
       return row;
@@ -271,6 +293,7 @@ export default {
         el('span.pc-count', ''),
         el('button.btn.tiny.ghost', { onclick: () => add(c.id), 'aria-label': 'Add one ' + c.name }, '+'),
         el('button.btn.tiny.ghost', { onclick: () => inspectCard(c.id, { mode: 'codex', list: filtered.map((x) => x.id), deck }), 'aria-label': 'Inspect ' + c.name, 'data-tip': 'Inspect' }, '🔍'));
+      dragCard(card, c.id, 'pool');
       wrap.append(card, ctl);
       if (state.selMode) wrap.append(selBox(c));
       tiles.set(c.id, wrap);
@@ -354,6 +377,7 @@ export default {
 
     // ---- deck panel ---------------------------------------------------------
     const right = el('div.b-right');
+    dropZone(right, 'pool', (id) => add(id));
     function drawDeck() {
       const size = deckSize(w.cards);
       const t = deckTypeCounts(w.cards);
@@ -373,9 +397,10 @@ export default {
           el('button.btn.small.ghost', { onclick: async () => { if (size && await confirmBox('Remove every card from this deck? (Undo is available.)', { yes: 'Clear' })) { snapshot(); w.cards = {}; changed(); } } }, 'Clear'),
           el('button.btn.small.ghost', { onclick: () => codeMenu() }, '🔗 Code'),
           el('button.btn.small', { 'data-act': 'test-deck', onclick: () => openLab(), 'data-tip': 'Deck testing: practice, opening hands, matchups, simulation and the sandbox, with the deck as it stands now. Testing never grants cards or progression.' }, '🧪 Test')));
-      const list = el('div.panel', el('div.panel-title', 'Deck list', el('span.grow'), el('span.small.muted', 'Click a card to remove one')),
+      const list = el('div.panel', el('div.panel-title', 'Deck list', el('span.grow'), el('span.small.muted', 'Click a card to remove one, or drag it back to the pool')),
         ids.length ? el('div.deck-list', C.CARD_TYPES.filter((ty) => t[ty]).map((ty) => [el('h5', el('span', `${C.TYPE_ICONS[ty]} ${ty}`), el('span', t[ty])), ...ids.filter((id) => getCard(id).type === ty).map((id) => {
           const line = miniLine(id, w.cards[id], { owned: PG.owned(A, id), onClick: () => remove(id) });
+          dragCard(line, id, 'deck');
           line.appendChild(el('button.btn.tiny.ghost', { onclick: (e) => { e.stopPropagation(); add(id); }, 'aria-label': 'Add one' }, '+'));
           line.appendChild(el('button.btn.tiny.ghost', { onclick: (e) => { e.stopPropagation(); inspectCard(id, { mode: 'owned', list: ids, deck }); }, 'aria-label': 'Inspect' }, '🔍'));
           return line;

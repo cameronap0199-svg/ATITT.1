@@ -119,6 +119,9 @@ class Battle {
     this.unread = 0;
     this.muted = new Set();    // seats muted for this match (chat, pings, emotes)
     this.pingMode = null;      // a chosen ping kind waiting for its tile
+    this.plans = [];           // noncommitted plans made while waiting (17.12): drawings only
+    this.planMode = false;
+    this.planPick = null;      // { u } or { card } chosen for the next plan
     this.sent = { chat: [], ping: [], emote: [] };
     this.found = [];          // new Codex discoveries this match
     this.speed = 1;
@@ -303,10 +306,16 @@ class Battle {
     if (evs.length) {
       this.view.playEvents(evs, { onFloat: (p, text, cls) => { if (!this.S.interface.floatingNumbers) return; const c = this.view.clientPos(p.x, p.y); floatText(c.x, c.y - 10, text, 'float-num ' + cls); }, onEvent: (e) => { this.sound(e); this.noteEvent(e); } });
       this.noteDiscoveries(evs);
-      if (evs.some((e) => e.t === 'turn' && e.p === this.me)) { this.discard.clear(); this.sel = null; sfx('turn'); }
+      if (evs.some((e) => e.t === 'turn' && e.p === this.me)) {
+        this.discard.clear(); this.sel = null; sfx('turn');
+        // Plans never act on their own: planning ends and they stay as reminders.
+        if (this.planMode || this.planPick) { this.planMode = false; this.planPick = null; }
+        if (this.plans.length) this.planNoteTurn = true;
+      }
     }
     // keep the selection only while it is still valid
     this.validateSelection();
+    this.checkPlans();
     this.render();
     if (this.tutor) this.tutor.update(evs);
     if (this.lesson) this.lesson.update(evs);
@@ -407,6 +416,7 @@ class Battle {
   myTurn() { const d = this.host.myDecision(); return d && d.kind === 'turn'; }
   selectCard(iid) {
     const V = this.V, p = this.me;
+    if (this.planMode) { this.planPick = this.planPick && this.planPick.card === iid ? null : { card: iid }; sfx('select'); this.render(); return; }
     if (this.sel && this.sel.mode === 'discard') { if (this.discard.has(iid)) this.discard.delete(iid); else this.discard.add(iid); sfx('toggle'); this.render(); return; }
     const d = V.def(V.s.inst[iid].cardId);
     const dec = this.host.myDecision();
@@ -459,6 +469,7 @@ class Battle {
     const V = this.V;
     if (!V || this.finished) return;
     if (this.pingMode) { this.sendPing(t); return; }
+    if (this.planMode) { this.planTile(t); return; }
     const ent = V.at(t.x, t.y);
     const lane = V.laneAt(t.x, t.y);
     const s = this.sel;
@@ -547,8 +558,85 @@ class Battle {
   }
   inspectCardId(id) { inspectCard(id, { mode: 'battle' }); }
 
+  // ---------------------------------------------------------------------------
+  // Opponent-turn planning (GDD 17.12 / 17.17): sketch moves, attacks and card placements
+  // while another player acts. Plans are local drawings from information the player can
+  // already see; they are never sent, and they are checked again whenever the state changes.
+  // ---------------------------------------------------------------------------
+  canPlan() {
+    const V = this.V;
+    return !!V && !this.spectator && !this.replay && !V.s.over && !this.myTurn() && !!V.s.players[this.me] && V.s.players[this.me].alive !== false;
+  }
+  togglePlan() {
+    if (!this.planMode && !this.canPlan()) return;
+    this.planMode = !this.planMode;
+    this.planPick = null;
+    this.sel = null;
+    sfx('toggle');
+    this.render();
+  }
+  clearPlans() { this.plans = []; this.planPick = null; sfx('toggle'); this.render(); }
+  planTile(t) {
+    const V = this.V, ent = V.at(t.x, t.y), pick = this.planPick;
+    const add = (p) => {
+      this.plans = this.plans.filter((x) => !(x.kind === p.kind && ((p.u != null && x.u === p.u) || (p.card != null && x.card === p.card))));
+      this.plans.push(p);
+      if (this.plans.length > 12) this.plans.shift();
+      this.planPick = null;
+      sfx('tap');
+      this.render();
+    };
+    if (ent && ent.kind === 'unit' && ent.owner === this.me && !(pick && pick.card != null)) { this.planPick = { u: ent.iid }; this.inspect = { u: ent.iid }; sfx('select'); this.render(); return; }
+    if (pick && pick.u != null) {
+      const u = V.unit(pick.u);
+      if (!u) { this.planPick = null; this.render(); return; }
+      if (ent && V.foes(ent.owner, this.me)) return add({ kind: 'attack', u: u.iid, target: { [ent.kind === 'unit' ? 'u' : 's']: ent.iid } });
+      if (!ent) return add({ kind: 'move', u: u.iid, to: { x: t.x, y: t.y } });
+      return this.miss('Plan a move to an empty tile, or an attack on an opposing piece.');
+    }
+    if (pick && pick.card != null) {
+      if (!ent) return add({ kind: 'card', card: pick.card, to: { x: t.x, y: t.y } });
+      return this.miss('Choose an empty tile for this card.');
+    }
+    if (ent) { this.inspect = ent.kind === 'unit' ? { u: ent.iid } : { s: ent.iid }; this.render(); return; }
+    this.miss('Select one of your Identities, or a card in your hand, first.');
+  }
+  // Drop plans the battlefield no longer allows (the piece left, the card left the hand,
+  // the tile was taken) and say so, rather than keeping a stale intention on screen.
+  checkPlans() {
+    const V = this.V;
+    if (!V || !this.plans.length) { this.planNoteTurn = false; return; }
+    const hand = (V.s.players[this.me] || {}).hand || [];
+    const ok = (p) => {
+      if (p.u != null) { const u = V.unit(p.u); if (!u || u.owner !== this.me) return false; }
+      if (p.card != null && !hand.includes(p.card)) return false;
+      if (p.kind === 'attack') { const e = p.target.u != null ? V.unit(p.target.u) : V.s.structs[p.target.s]; if (!e) return false; }
+      if (p.to) { const e = V.at(p.to.x, p.to.y); if (e && !(p.u != null && e.iid === p.u)) return false; }
+      return true;
+    };
+    const before = this.plans.length;
+    this.plans = this.plans.filter(ok);
+    if (this.planPick && ((this.planPick.u != null && !V.unit(this.planPick.u)) || (this.planPick.card != null && !hand.includes(this.planPick.card)))) this.planPick = null;
+    const gone = before - this.plans.length;
+    if (gone) toast(gone === 1 ? '📝 A plan no longer fits the battlefield and was removed.' : `📝 ${gone} plans no longer fit the battlefield and were removed.`, 'warn', 3);
+    if (this.planNoteTurn && this.plans.length) toast('📝 Your plans are still marked. Nothing was played for you: carry them out yourself, or clear them.', '', 4);
+    this.planNoteTurn = false;
+  }
+  planMarks() {
+    const V = this.V, out = [];
+    const posOf = (r) => { const e = r.u != null ? V.unit(r.u) : r.s != null ? V.s.structs[r.s] : null; return e ? { x: e.x, y: e.y } : null; };
+    for (const p of this.plans) {
+      if (p.kind === 'move') { const f = posOf({ u: p.u }); if (f) out.push({ kind: 'move', from: f, to: p.to, icon: V.def(V.unit(p.u).cardId).emoji }); }
+      if (p.kind === 'attack') { const f = posOf({ u: p.u }), to = posOf(p.target); if (f && to) out.push({ kind: 'attack', from: f, to, icon: '⚔️' }); }
+      if (p.kind === 'card') { const inst = V.s.inst[p.card]; if (inst) out.push({ kind: 'card', from: null, to: p.to, icon: V.def(inst.cardId).emoji }); }
+    }
+    return out;
+  }
+
   highlights() {
     const h = this.selectionHighlights();
+    if (this.plans.length) h.plans = this.planMarks();
+    if (this.planMode && this.planPick && this.planPick.u != null) h.selected = this.planPick.u;
     const goal = this.lesson && this.lesson.goalTiles();
     if (goal) h.goal = goal;
     return h;
@@ -645,6 +733,12 @@ class Battle {
     const box = clear(this.prompt);
     const line = (...kids) => box.appendChild(el('div.bp-line', ...kids));
     if (s.over) return;
+    if (this.planMode) {
+      const pk = this.planPick, who = pk && (pk.u != null ? V.unit(pk.u) : V.s.inst[pk.card]);
+      line(el('b', '📝 Planning:'), ' ', who ? (pk.u != null ? `${V.cname(who)}: select an empty tile to move to, or an opposing piece to attack.` : `${V.cname(who)}: select the tile you have in mind.`)
+        : 'select one of your Identities or a card in your hand, then a tile. Plans are notes for you alone: nothing is sent, and they are checked again on your turn.',
+        el('button.btn.small.ghost', { 'data-act': 'plan-done', onclick: () => this.togglePlan() }, 'Done'));
+    }
     if (this.pingMode) { const pg = pingOf(this.pingMode); line(el('b', `${pg.icon} ${pg.label}:`), ' select a tile, Identity, Structure or Lane for your teammate.', el('button.btn.small.ghost', { onclick: () => { this.pingMode = null; this.render(); } }, 'Cancel')); }
     if (sel && sel.mode !== 'unit' && sel.mode !== 'discard') {
       const name = sel.card ? V.cname(V.s.inst[sel.card]) : sel.label;
@@ -663,8 +757,12 @@ class Battle {
     if (sel && sel.mode === 'discard') {
       const ready = V.unitsOf(p).filter((u) => u.actState === 'ready' && !V.hasMod(u, 'stun') && (V.curMp(u) >= C.ATTACK_COST || V.apLeft(u) > 0));
       const refill = V.custom.draw ? `Your next Draw Phase draws ${V.custom.draw === 1 ? 'one card' : 'two cards'}, up to ${V.handSize()}.` : `Your hand refills to ${V.handSize()} at your next Draw Phase.`;
-      line(el('b', `End turn: select cards to discard (optional). ${refill}`),
-        el('button.btn.small.gold', { 'data-act': 'confirm-end', onclick: () => { const dis = [...this.discard]; this.discard.clear(); this.sel = null; this.act({ t: 'endTurn', discard: dis }); } }, this.discard.size ? `Discard ${this.discard.size} & end turn` : 'End turn'),
+      const hand = V.s.players[p].hand, allPicked = hand.length > 0 && hand.every((iid) => this.discard.has(iid));
+      line(el('b', `End turn: keep your hand, or select cards to discard. ${refill}`),
+        // End Phase choices (GDD 17.11): Keep Hand, Discard Selected or Discard All. Choosing
+        // only previews (the cards lift in the hand); the gold button is the one commitment.
+        el('button.btn.small.ghost', { 'data-act': 'discard-all', 'aria-pressed': String(allPicked), onclick: () => { if (allPicked) this.discard.clear(); else for (const iid of hand) this.discard.add(iid); sfx('toggle'); this.render(); } }, allPicked ? 'Keep all' : 'Discard all'),
+        el('button.btn.small.gold', { 'data-act': 'confirm-end', onclick: () => { const dis = [...this.discard]; this.discard.clear(); this.sel = null; this.act({ t: 'endTurn', discard: dis }); } }, this.discard.size ? `Discard ${this.discard.size} & end turn` : 'Keep hand & end turn'),
         el('button.btn.small.ghost', { onclick: () => { this.discard.clear(); this.sel = null; this.render(); } }, 'Cancel'));
       // End-turn warnings (Settings → Gameplay). Doing nothing at all is critical and always shown.
       const W = this.S.gameplay.endTurnWarnings, P = V.s.players[p];
@@ -753,11 +851,11 @@ class Battle {
       if (!inst) return;
       const d = getCard(inst.cardId);
       const why = dec ? V.whyNot(this.me, iid) : 'Not your decision.';
-      const selected = this.sel && this.sel.card === iid;
+      const selected = (this.sel && this.sel.card === iid) || (this.planMode && this.planPick && this.planPick.card === iid);
       const disc = this.discard.has(iid);
       const click = () => {
         if (this.dropAt && performance.now() - this.dropAt < 400) return; // the click that ends a drag
-        if (how === 'drag' && !discarding) { this.inspectCardId(d.id); return; }
+        if (how === 'drag' && !discarding && !this.planMode) { this.inspectCardId(d.id); return; }
         this.selectCard(iid);
       };
       const own = store.acct().collection[d.id];
@@ -767,7 +865,7 @@ class Battle {
       if (this.drag && this.drag.iid === iid) node.classList.add('dragging');
       if (selected) node.classList.add('selected');
       if (disc) node.classList.add('discarding');
-      if (why && !discarding) { node.classList.add('unplayable'); node.dataset.tip = `<b>${d.name}</b><br>${tx(why)}`; }
+      if (why && !discarding && !this.planMode) { node.classList.add('unplayable'); node.dataset.tip = `<b>${d.name}</b><br>${tx(why)}`; }
       const coach = this.tutor || this.lesson;
       if (coach && coach.glowType() === d.type && !why) node.classList.add('coach-glow');
       node.style.setProperty('--i', i);
@@ -840,6 +938,8 @@ class Battle {
     const ready = turn ? V.unitsOf(this.me).filter((u) => canStillAct(V, u)).length : 0;
     append(box, [
       el('div.small.muted.row.nowrap', { style: { gap: '6px' } }, el('span.cardback.mini', { html: cardBack(this.cos.cardBack), 'aria-hidden': 'true' }), `Deck ${s.players[this.me].deck.length} · Discard ${s.players[this.me].discard.length}`),
+      !turn && this.canPlan() ? el('button.btn.small' + (this.planMode ? '.gold' : '.ghost'), { 'data-act': 'plan', 'aria-pressed': String(this.planMode), onclick: () => this.togglePlan(), 'data-tip': 'Plan your next turn while you wait: mark moves, attacks and card placements. Plans are never sent or played for you.' }, '📝 Plan') : null,
+      this.plans.length ? el('button.btn.small.ghost', { 'data-act': 'clear-plans', onclick: () => this.clearPlans(), 'data-tip': 'Remove every 📝 plan mark' }, `Clear plans (${this.plans.length})`) : null,
       turn && ready ? el('button.btn.small.ghost', { 'data-act': 'next-identity', onclick: () => this.nextReady(1), 'data-tip': K.tip('Select the next Identity that can still act. Selecting never activates it.', 'next') }, `🧍 Next Identity (${ready})`) : null,
       turn && next && next !== 'end' ? el('button.btn.small', { 'data-act': 'advance', onclick: () => this.act({ t: 'advance' }), 'data-tip': 'Skip to the next phase. Earlier phases cannot be revisited this turn.' }, `▸ ${C.PHASE_NAMES[next].replace(' Phase', '')}`) : null,
       el('button.btn.gold' + (turn ? '' : '.disabled') + (turn && (this.tutor || this.lesson) && (this.tutor || this.lesson).glowEnd() ? '.coach-glow' : ''), { 'data-act': 'end-turn', disabled: !turn, onclick: () => this.endTurnFlow() }, '⏹ End Turn')]);
@@ -997,6 +1097,7 @@ class Battle {
   escape() {
     if (this.pop) { this.closePop(); return; }
     if (this.pingMode) { this.pingMode = null; this.render(); return; }
+    if (this.planMode) { if (this.planPick) this.planPick = null; else this.planMode = false; this.render(); return; }
     if (this.sel) { this.sel = null; this.render(); return; }
     if (this.inspect) { this.inspect = null; this.render(); return; }
     if (this.util.tab) { this.openUtil(null); return; }

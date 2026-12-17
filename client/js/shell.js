@@ -11,6 +11,7 @@ import { queueState, cancelQueue } from './matchmaking.js';
 import { sfx } from './sfx.js';
 import { totalUnread as socialUnread } from './social.js';
 import { toggleHelp, helpOpen } from './help.js';
+import { openHistory, unseenCount, onNotices } from './notify.js';
 
 export const PRIMARY = [
   { id: 'play', label: 'Play', icon: '⚔️' },
@@ -48,6 +49,7 @@ export function renderTopbar() {
     q ? el('div.queue-chip', { 'data-tip': 'Matchmaking continues while you browse. ' + (q.note || '') }, el('span.spin'), `${q.label} · ${fmtSecs(q.elapsed)}`, el('button.btn.tiny.ghost', { onclick: () => cancelQueue() }, 'Cancel Search')) : null,
     el('span.cur', { 'data-tip': `<b>${CURRENCY.lesser.name}</b> — ${CURRENCY.lesser.desc}` }, emoji(CURRENCY.lesser.icon), fmt(A.currency.lesser)),
     el('span.cur', { 'data-tip': `<b>${CURRENCY.primary.name}</b> — ${CURRENCY.primary.desc}` }, emoji(CURRENCY.primary.icon), fmt(A.currency.primary)),
+    el('button.icon-btn', { 'data-nav': 'notices', onclick: () => openHistory({ go: () => router.go('settings', { group: 'general' }) }), 'aria-label': 'Notifications', 'data-tip': 'Notifications: recent alerts, including ones held during matches' }, emoji('🔔'), noticeBadge()),
     el('button.icon-btn', { 'data-nav': 'mailbox', onclick: () => router.go('mailbox'), 'aria-label': 'Mailbox', 'data-tip': 'Mailbox: rewards and quests' }, emoji('📬'), unread ? el('span.badge', unread > 99 ? '99+' : unread) : null),
     el('button.icon-btn', { 'data-nav': 'friends', onclick: () => router.go('friends'), 'aria-label': 'Friends', 'data-tip': 'Friends' }, emoji('👥'), socialUnread() ? el('span.badge', socialUnread()) : null),
     el('button.icon-btn.help-btn' + (helpOpen() ? '.on' : ''), { 'data-nav': 'help', onclick: () => toggleHelp(), 'aria-label': 'About this screen', 'data-tip': 'About this screen · Rules · Lessons' }, '?'),
@@ -58,6 +60,15 @@ export function renderTopbar() {
   ));
   if (onboarding || tipNode) applyGuide(); // a tip left from a stage that has since ended is removed too
 }
+// The 🔔 badge counts alerts not yet seen in the history; it updates in place.
+function noticeBadge() { const n = unseenCount(); return n ? el('span.badge', n > 99 ? '99+' : n) : null; }
+onNotices(() => {
+  const b = document.querySelector('#topbar [data-nav="notices"]');
+  if (!b) return;
+  b.querySelector('.badge')?.remove();
+  const n = noticeBadge();
+  if (n) b.appendChild(n);
+});
 function fmtSecs(s) { s = Math.floor(s); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
 
 // ---------------------------------------------------------------------------

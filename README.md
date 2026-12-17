@@ -50,6 +50,8 @@ The first launch plays a short opening; click or press any key to skip it. Setti
   - the lasting Events in play and when each ends (also shown as chips under the phase track);
   - a filterable match log, an Activity panel (quests and Awards this match can advance, with pins), and a searchable rules reference that opens at the topic you're looking at;
   - Player Cards: select a portrait for level, featured Identity, faction, showcased Awards and ratings, with Add Friend, Mute, Block and Report.
+- **Ending a turn:** End Turn offers Keep Hand, a selection to discard, or Discard All. Choosing only marks the cards in your hand; the gold button is the one commitment.
+- **Planning while you wait:** on another player's turn, **📝 Plan** marks moves, attacks and card placements on the battlefield as dashed notes. Plans are never sent or played for you; ones the battlefield no longer allows are removed with a notice, and the rest stay as reminders on your turn until you clear them.
 - **Keeping track:** hover a changed stat to see each modifier behind it. Combat, captures and defeats off-screen raise a notice with a Jump button, and the camera can follow them instead (Settings → Gameplay).
 - **Saving and leaving:** a match in progress is saved; resume or abandon it from Home. If you're knocked out of a 2v2 or Free-for-All, you can keep watching or skip to the result.
 - **Match Reports:** the end screen offers Play Again, the Match Report and the Main Menu. Reports also open from Profile → History. Each one has three tabs:
@@ -146,6 +148,7 @@ The workspace is kept in the browser. **Load workspace** and **Export workspace*
 - **Booster packs:** each holds 9 core cards, 2 flex and 1 wildcard, with foil and colour variants. There are Standard, Themed and Collector packs, plus a starter deck bundle.
 - **Deck builder:**
   - Decks hold 60 to 120 cards, with at most 3 copies of a card.
+  - Add cards by clicking or by dragging them from the pool onto the deck; drag a deck line back to the pool to remove a copy.
   - It checks legality and warns about opening risk.
   - It shows sample opening hands and can fill a deck for you.
   - **Filters:** search, ownership, faction, Class, card type, rarity and favourites. **More filters** adds region, Archetype, keyword, kind of ability (active, static, triggered, Response), role, owned palettes or foils, minimum and maximum BP, SP, MP, AP, RP and Housing, and **Works with this deck**. Keyword, ability, role and statistic filters match only cards you have discovered. **Save filters** keeps up to 12 named presets on your account.
@@ -162,6 +165,7 @@ The workspace is kept in the browser. **Load workspace** and **Export workspace*
   - **Deck assistant:** observations about possible weaknesses, each with its reason, such as few Zones, too little Housing, or a rule with nothing to work with. They only explain and are never required. Turn it off in the panel or in Settings → Gameplay.
   - **Compatibility explorer:** 🧩 Compatibility on any inspected card (in the Codex too) shows what its rules work with, which cards' rules ask for it, the tokens it creates and the Identities that share its ability. Suggestions that share only a faction or Archetype are listed apart and marked as speculative. From the Deck Builder, + adds a copy directly.
 - **Compare cards:** ⚖️ Compare in any card inspector (or a selection in the Deck Builder) gathers up to four cards in a tray at the bottom of the screen; Compare shows them side by side. Statistics, roles and rules show only for cards you have discovered, and ▲ marks the highest value in each row.
+- **Choosing a deck:** the deck selector in Play, lobbies, Practice and tournaments has search, sorting, a folder filter and **🃏 Cards**, which lists the selected deck by type with what you are missing and its record, without leaving the mode.
 - **Saved Decks:** search, sort, tags and favourites, and folders: Manage → Folder puts a deck in one, and the folder menu shows one folder at a time. Manage → Customize gives a deck its own card back, battlefield and Match conclusion effect for its matches; anything left on Account default follows what you have equipped.
 - **Codex:** every card, with its stats, level and mastery, and an encyclopedia of the world:
   - **Cards:** filters, grid or list, **Recently viewed** (newest first) and saved filters.
@@ -300,6 +304,7 @@ Settings has eight groups. Changes apply and save at once, and a gold dot marks 
   - A summary at startup of the rewards, quests and messages waiting.
   - Confirm before leaving a match, sound while the game is in the background, and a frame limit for the background.
   - Which notifications appear, and Do Not Disturb during matches.
+  - The 🔔 button in the top bar keeps the recent notifications on this device, newest first and by category, including ones held during a match or from categories you switched off.
   - Internal tools: the Card Editor.
 - **Gameplay:** passing response windows automatically, end-of-turn warnings, how much is confirmed, highlight and tutorial help, the computer's speed, damage previews and response timers.
 - **Interface:** text and interface scale, card preview size and delay, tooltips, how much ability text shows, the minimap, coordinates and the first-visit notes.
@@ -426,7 +431,7 @@ The server only serves `index.html`, `favicon.svg`, `client/`, `shared/` and `do
 npm test
 ```
 
-This runs 271 tests:
+This runs 274 tests:
 - the rules engine
 - the Custom Game rules and deck restrictions, including whole computer matches under every preset
 - cards
@@ -450,6 +455,7 @@ This runs 271 tests:
 - deck analysis: rules links taken only from card rules, nothing shown for undiscovered cards, a card's own copy never counting for its own rule, suggestions kept apart from rules links, and the assistant's observations
 - controllers: button mapping and swaps, controller families and their button names, sticks and dead zones, held-direction repeat and directional focus
 - collection and deck tools: acquisition labels in reveal order, Open all, a deck's own cosmetics and folders, saved filters, comparison that hides undiscovered cards, and the public profile rule
+- the notification history: shown, held and switched-off alerts kept in order, its size limit, and the third audit's Spanish
 - the translation layer and the Spanish dictionary, the strong-language filter and key bindings
 
 The whole run takes about a minute.
