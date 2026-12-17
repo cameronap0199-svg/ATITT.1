@@ -33,7 +33,7 @@ export const DEFAULT_SETTINGS = {
     notify: Object.fromEntries(NOTIFY_KINDS.map((k) => [k, true])),
     dndInMatch: false,          // hold nonessential alerts and invitations until a match ends
   },
-  gameplay: { autoPass: true, endTurnWarnings: 'standard', confirmations: 'standard', highlightAssist: false, tutorialAssist: 'contextual', skipCosmetic: false, aiSpeed: 1, damagePreview: true, eventFollow: false, responseTimer: true, nextIdentity: true },
+  gameplay: { deckAssistant: true, autoPass: true, endTurnWarnings: 'standard', confirmations: 'standard', highlightAssist: false, tutorialAssist: 'contextual', skipCosmetic: false, aiSpeed: 1, damagePreview: true, eventFollow: false, responseTimer: true, nextIdentity: true },
   interface: { textScale: 1, uiScale: 1, previewSize: 'medium', previewDelay: 250, tooltipDelay: 250, abilityText: 'detailed', keywordHelp: true, identityStats: 'standard', resources: 'both', floatingNumbers: true, logDetail: 'expanded', uiAnimations: true, cosmeticFx: 'all', showCoords: false, compactHand: false, showLogTimes: false, cardTilt: true, minimap: true, eventChips: true, firstVisitTips: true },
   graphics: { quality: 'high', renderScale: 1, fps: 60, shadows: true, effects: 'high', envFx: true, particles: true, shake: 0.6, ambientBg: true },
   audio: { master: 0.8, music: 0.55, audiobooks: 0.9, podcast: 0.9, effects: 0.7, interface: 0.55, ambience: 0.4, announcer: 0.7, emotes: 0.6, muted: false, duck: true, pauseSpokenInMatch: false, radioInMatch: true, radioAutoplay: true, crossfade: false, outputDevice: 'default' },

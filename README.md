@@ -133,6 +133,16 @@ Each card has stats, abilities written in a shared effect language, flavour text
   - Decks hold 60 to 120 cards, with at most 3 copies of a card.
   - It checks legality and warns about opening risk.
   - It shows sample opening hands and can fill a deck for you.
+  - **Analysis:** a panel with six tabs, following the territory progression (Lane → Zone → Structure → Identity):
+    - **Distribution:** card types, rarity, factions, archetypes, regions and classes.
+    - **Territory:** Zones and Structures, Housing, Structure BP, the odds of establishing in time, spares to replace losses, and the cards that repair, strengthen, add Housing or recover.
+    - **Identities:** how many have each capability (offense, defense, mobility, range, support, control) and the spread of each stat.
+    - **Synergy:** each rule that names what it works with (a faction, Class, card type or effect) and the cards in the deck that satisfy it; shared abilities; and which factions the rules reward.
+    - **Compatibility:** who carries each Equipment and Consumable, what it targets, and which Identities suit it.
+    - **Consistency:** exact odds over the first 7, 11 and 14 cards, and a deal-seven simulator.
+  - **Undiscovered cards stay hidden:** mechanical figures use only cards you have discovered, and each view says how many it left out.
+  - **Deck assistant:** observations about possible weaknesses, each with its reason, such as few Zones, too little Housing, or a rule with nothing to work with. They only explain and are never required. Turn it off in the panel or in Settings → Gameplay.
+  - **Compatibility explorer:** 🧩 Compatibility on any inspected card (in the Codex too) shows what its rules work with, which cards' rules ask for it, the tokens it creates and the Identities that share its ability. Suggestions that share only a faction or Archetype are listed apart and marked as speculative. From the Deck Builder, + adds a copy directly.
 - **Codex:** every card, with its stats, level and mastery, and an encyclopedia of the world:
   - **Card entries:** an Identity has a bestiary entry (temperament, habitat, anatomy, movement and behavior); other cards have an encyclopedia entry. Each entry also lists the stories that feature the card. The entry and the flavour text unlock when you obtain the card. A field nobody has written yet says "Not yet recorded": nothing is made up.
   - **History:** when you first met a card in a match, first obtained it, and first and last played it.
@@ -364,7 +374,7 @@ The server only serves `index.html`, `favicon.svg`, `client/`, `shared/` and `do
 npm test
 ```
 
-This runs 230 tests:
+This runs 239 tests:
 - the rules engine
 - the Custom Game rules and deck restrictions, including whole computer matches under every preset
 - cards
@@ -384,6 +394,7 @@ This runs 230 tests:
 - the Shop's live operations: availability windows and seasons across the year boundary, buying and giving only while on sale, bundle prices, Featured, New Releases and search
 - codes from physical packs: the code format and its check character, the codes tool, previews, claims, exact contents, rate limits, restarts and the client's recovery of an interrupted opening
 - the Codex encyclopedia: entries that hold only written facts, the links between cards, stories, tokens, regions, factions and collections, and the dates in each card's history
+- deck analysis: rules links taken only from card rules, nothing shown for undiscovered cards, a card's own copy never counting for its own rule, suggestions kept apart from rules links, and the assistant's observations
 - the translation layer and the Spanish dictionary, the strong-language filter and key bindings
 
 The whole run takes about a minute.
@@ -456,6 +467,7 @@ client/
     finale.js           Match conclusion effects
     redeem.js redeemUi.js  codes from physical packs: the Redeem Code panel, receipts and exact packs
     deckPicker.js       deck selection
+    deckTools.js        the Deck Builder's analysis tabs and deck assistant, and the compatibility explorer
     rulesPanel.js       a lobby's rules: presets, Advanced Rules, deck restrictions, saved and shared presets
     questUi.js          quest cards, rewards, pinned trackers and each quest's direct entry
     questNotice.js      quest progress notices after matches and activities
@@ -496,6 +508,7 @@ shared/                 used by both the browser and the server
   lessons.js            the Practice lessons: scenarios, steps, partners and the step tracker
   trials.js             Tactical Trials, Battle Gauntlets, their objectives, records and rewards
   sandbox.js            the Battlefield Sandbox: editing, templates, share codes, the Ability Laboratory
+  deckAnalysis.js       deck analysis: distribution, territory, Identities, rules links, compatibility, observations, the explorer
   odds.js               exact opening-hand odds
   labsim.js             deck-testing simulations: matchups, seats and confidence intervals
   rng.js                seeded randomness

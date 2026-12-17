@@ -729,3 +729,30 @@ button.gift-product:hover, button.gift-product:focus-visible { border-color: var
 .bundle .bundle-price { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .cos-detail .cos-prev { width: 100%; }
 .cos-detail .profile-head.mini { width: 100%; }
+
+/* Deck analysis (7.3.5): tabs, blocks, rules links, the assistant and the explorer */
+.ana-tabs { margin: 8px 0 10px; }
+.ana-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px 16px; }
+.ana-block h5, .ana-panel h5 { margin: 0 0 6px; }
+.ana-block h6 { margin: 4px 0; font-size: 12px; color: var(--ink-mute); }
+.ana-block.wide { grid-column: 1 / -1; }
+.ana-tiles { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
+.ana-tiles .stat-tile b { font-size: 18px; }
+.ana-note { margin: 2px 0 0; }
+.ana-links { gap: 8px; }
+.ana-link { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border-radius: 10px; background: rgba(0,0,0,.18); }
+.ana-link > .card-chip { align-self: flex-start; }
+.ana-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.chips-wrap { gap: 4px; }
+.card-chip { font-size: 12px; padding: 3px 8px; }
+.card-chip.locked { opacity: .75; border-style: dashed; }
+.chip-add { display: inline-flex; align-items: center; gap: 2px; }
+.chip-add .btn.tiny { padding: 2px 6px; min-width: 24px; }
+.small-hist { height: 48px; margin-bottom: 16px; }
+.compat-facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; }
+.assistant-list { gap: 8px; }
+.obs { padding: 8px 10px; border-radius: 10px; background: rgba(0,0,0,.2); border-left: 3px solid var(--gold); }
+.obs.warn { border-left-color: var(--warn); }
+.obs p { margin: 4px 0 0; }
+.explorer .explore-sect h4 { margin: 0 0 4px; }
+.explorer .explore-sect > p { margin: 0 0 6px; }

@@ -3,19 +3,19 @@
 // and revision tools are expandable panels. Drafts autosave and are recoverable; leaving
 // with unsaved changes asks first. Theorycrafting with unowned cards is allowed and is
 // clearly distinguished from legality.
-import { el, emoji, fmt, toast, modal, confirmBox, promptBox, pct, debounce, copyText, fmtDateTime } from '../ui.js';
+import { el, toast, modal, confirmBox, debounce, copyText, fmtDateTime } from '../ui.js';
 import * as store from '../store.js';
 import * as C from '../../../shared/constants.js';
 import * as PG from '../../../shared/progression.js';
 import { getCard, allCards, plainText } from '../../../shared/cards/index.js';
-import { deckSize, deckTypeCounts, deckFactions, deckHousing, validateDeck, openingRisk, sampleOpening, autoFill } from '../../../shared/decks.js';
+import { deckSize, deckTypeCounts, validateDeck, autoFill } from '../../../shared/decks.js';
+import { analysisPanel, assistantPanel } from '../deckTools.js';
 import { cardEl, inspectCard, miniLine } from '../cardView.js';
 import { readiness } from '../deckPicker.js';
 import { sfx } from '../sfx.js';
 import { t as tx } from '../i18n.js';
 
 const DRAFT_KEY = 'atitt.draft.v1';
-const TYPE_COLOR = { Identity: '#c98d5a', Zone: '#5fb38a', Structure: '#a08060', Equipment: '#7f8fa6', Consumable: '#b06fd1', Action: '#e07a5f', Event: '#4ea8de' };
 const PAGE = 48;
 const SORTS = {
   num: (a, b) => a.num - b.num,
@@ -86,6 +86,9 @@ export default {
       sfx('back');
       changed();
     }
+    // The analysis and the compatibility explorer add cards through this.
+    const deck = { add: (id) => add(id), count: (id) => w.cards[id] || 0 };
+    const openLab = (tab) => go('lab', { ...(dirty() || !w.id ? { cards: { ...w.cards }, name: w.name, deckId: w.id } : { deckId: w.id }), ...(tab ? { tab } : {}) });
     function undo() { if (!state.undo.length) return; state.redo.push(JSON.stringify(w.cards)); w.cards = JSON.parse(state.undo.pop()); changed(); }
     function redo() { if (!state.redo.length) return; state.undo.push(JSON.stringify(w.cards)); w.cards = JSON.parse(state.redo.pop()); changed(); }
     function saveDeck(asCopy = false) {
@@ -156,7 +159,7 @@ export default {
         el('button.btn.tiny.ghost', { onclick: () => remove(c.id), 'aria-label': 'Remove one ' + c.name }, '−'),
         el('span.pc-count', ''),
         el('button.btn.tiny.ghost', { onclick: () => add(c.id), 'aria-label': 'Add one ' + c.name }, '+'),
-        el('button.btn.tiny.ghost', { onclick: () => inspectCard(c.id, { mode: 'codex', list: filtered.map((x) => x.id) }), 'aria-label': 'Inspect ' + c.name, 'data-tip': 'Inspect' }, '🔍'));
+        el('button.btn.tiny.ghost', { onclick: () => inspectCard(c.id, { mode: 'codex', list: filtered.map((x) => x.id), deck }), 'aria-label': 'Inspect ' + c.name, 'data-tip': 'Inspect' }, '🔍'));
       wrap.append(card, ctl);
       tiles.set(c.id, wrap);
       setTileCount(c.id);
@@ -214,56 +217,19 @@ export default {
           el('button.btn.small.ghost', { onclick: () => { snapshot(); w.cards = autoFill(w.cards, A.collection); changed(); toast('Filled to 60 from cards you own.'); }, 'data-tip': 'Fill to 60 cards using only cards you own, keeping a balanced mix' }, '✨ Auto-fill'),
           el('button.btn.small.ghost', { onclick: async () => { if (size && await confirmBox('Remove every card from this deck? (Undo is available.)', { yes: 'Clear' })) { snapshot(); w.cards = {}; changed(); } } }, 'Clear'),
           el('button.btn.small.ghost', { onclick: () => codeMenu() }, '🔗 Code'),
-          el('button.btn.small', { 'data-act': 'test-deck', onclick: () => go('lab', dirty() || !w.id ? { cards: { ...w.cards }, name: w.name, deckId: w.id } : { deckId: w.id }), 'data-tip': 'Deck testing: practice, opening hands, matchups, simulation and the sandbox, with the deck as it stands now. Testing never grants cards or progression.' }, '🧪 Test')));
+          el('button.btn.small', { 'data-act': 'test-deck', onclick: () => openLab(), 'data-tip': 'Deck testing: practice, opening hands, matchups, simulation and the sandbox, with the deck as it stands now. Testing never grants cards or progression.' }, '🧪 Test')));
       const list = el('div.panel', el('div.panel-title', 'Deck list', el('span.grow'), el('span.small.muted', 'Click a card to remove one')),
         ids.length ? el('div.deck-list', C.CARD_TYPES.filter((ty) => t[ty]).map((ty) => [el('h5', el('span', `${C.TYPE_ICONS[ty]} ${ty}`), el('span', t[ty])), ...ids.filter((id) => getCard(id).type === ty).map((id) => {
           const line = miniLine(id, w.cards[id], { owned: PG.owned(A, id), onClick: () => remove(id) });
           line.appendChild(el('button.btn.tiny.ghost', { onclick: (e) => { e.stopPropagation(); add(id); }, 'aria-label': 'Add one' }, '+'));
-          line.appendChild(el('button.btn.tiny.ghost', { onclick: (e) => { e.stopPropagation(); inspectCard(id, { mode: 'owned', list: ids }); }, 'aria-label': 'Inspect' }, '🔍'));
+          line.appendChild(el('button.btn.tiny.ghost', { onclick: (e) => { e.stopPropagation(); inspectCard(id, { mode: 'owned', list: ids, deck }); }, 'aria-label': 'Inspect' }, '🔍'));
           return line;
         })])) : el('p.small.muted', 'Click cards on the left to add them. A deck needs 60–120 cards with at most three copies of each card. Any mix of types, factions and rarities is allowed.'));
       const val = el('div.panel', el('div.panel-title', 'Validation'), el('div.val-list',
         r.legal.errors.length ? r.legal.errors.map((e) => el('span.e', '⛔ ' + e)) : el('span.ok', '✓ Construction rules satisfied'),
         r.missing.length ? [el('span.w', `🧩 ${r.missing.length} card${r.missing.length > 1 ? 's' : ''} missing from your collection (ordinary play needs owned copies):`), ...r.missing.slice(0, 8).map((m) => el('span.small', `· ${getCard(m.id).name} — own ${m.have} of ${m.need}`)), r.missing.length > 8 ? el('span.small.muted', `…and ${r.missing.length - 8} more`) : null, el('span', el('button.btn.tiny', { onclick: () => go('shop', { tab: 'packs' }) }, 'Find in Shop'))] : size ? el('span.ok', '✓ You own every copy') : null,
         r.warnings.map((x) => el('span.w', { 'data-tip': 'Strategic observation — never blocks an eligible deck' }, '💡 ' + x))));
-      right.replaceChildren(head, val, analysis(w.cards), list);
-    }
-
-    function analysis(cards) {
-      const size = deckSize(cards);
-      const t = deckTypeCounts(cards);
-      const ids = Object.keys(cards);
-      const idents = ids.map(getCard).filter((c) => c.type === 'Identity');
-      const nI = idents.reduce((a, c) => a + cards[c.id], 0);
-      const avg = (k) => nI ? Math.round(idents.reduce((a, c) => a + c.stats[k] * cards[c.id], 0) / nI) : 0;
-      const risk = size >= C.HAND_SIZE ? openingRisk(cards) : 1;
-      const fac = Object.entries(deckFactions(cards)).sort((a, b) => b[1] - a[1]);
-      const rar = Object.fromEntries(C.RARITIES.map((x) => [x, 0]));
-      for (const id of ids) rar[getCard(id).rarity] += cards[id];
-      const maxR = Math.max(1, ...Object.values(rar));
-      const hand = el('div.hand-sim');
-      const handNote = el('div.small.muted');
-      const deal = () => {
-        if (size < C.HAND_SIZE) { handNote.textContent = tx('Add at least seven cards to deal a sample opening.'); return; }
-        const h = sampleOpening(cards);
-        hand.replaceChildren(...h.map((id) => cardEl(id, { size: 'mini', onClick: () => inspectCard(id, { mode: 'owned' }) })));
-        const z = h.some((id) => getCard(id).type === 'Zone'), s = h.some((id) => getCard(id).type === 'Structure'), i = h.some((id) => getCard(id).type === 'Identity');
-        handNote.textContent = tx(z && s ? (i ? 'Establishes on turn one: Zone, Structure and an Identity to summon.' : 'Zone and Structure in hand: territory on turn one.') : !z ? 'No Zone: this hand cannot claim a Lane yet.' : 'No Structure: a Lane but nowhere to summon yet.');
-        sfx('flip');
-      };
-      const box = el('details.panel', { open: state.anaOpen !== false, ontoggle: (e) => { state.anaOpen = e.target.open; } },
-        el('summary.panel-title', '📈 Analysis: territory progression'),
-        el('p.tiny.muted', 'Lane → Zone → Structure → Identity. Equipment, Consumables, Actions and Events support that progression.'),
-        el('div.type-bars', C.CARD_TYPES.map((ty) => el('div.type-bar', { style: { '--tc': TYPE_COLOR[ty] } }, el('span', `${C.TYPE_ICONS[ty]} ${ty}`), el('div.bar', el('i', { style: { width: size ? (t[ty] / size) * 100 + '%' : 0 } })), el('span', `${t[ty]} · ${size ? Math.round((t[ty] / size) * 100) : 0}%`)))),
-        el('div.stat-grid', { style: { marginTop: '10px' } },
-          [['🏠 Housing', deckHousing(cards)], ['Opening risk', size >= C.HAND_SIZE ? pct(risk) : '—'], ['Avg BP', fmt(avg('bp'))], ['Avg SP', fmt(avg('sp'))], ['Avg AP', avg('ap')], ['Avg RP', avg('rp')]].map(([k, v]) => el('div.stat-tile', { 'data-tip': k === 'Opening risk' ? 'Chance a shuffled deck fails to place a Zone in your Home Lane and a Structure on it by the end of your second turn, when opening protection ends. More Zones and Structures lower it.' : null }, el('b', v), el('span', k)))),
-        el('h5', 'Rarity'),
-        el('div.hist-chart', C.RARITIES.map((x) => el('div.hc', { style: { height: (rar[x] / maxR) * 100 + '%' }, 'data-tip': `${x}: ${rar[x]}` }, el('span', x.slice(0, 3))))),
-        el('h5', { style: { marginTop: '22px' } }, 'Factions (Identities)'),
-        fac.length ? el('div.row.small', fac.map(([k, n]) => el('span.pill', `${C.FACTION_INFO[k].icon} ${k} ${n}`))) : el('p.tiny.muted', 'No Identities yet.'),
-        el('h5', 'Opening-hand simulator'),
-        el('div.row', el('button.btn.small', { onclick: deal }, '🎴 Deal seven'), handNote), hand);
-      return box;
+      right.replaceChildren(head, val, assistantPanel(w.cards, { state, refresh: drawDeck }) || '', analysisPanel(w.cards, { state, deck, openLab: (tab) => openLab(tab) }), list);
     }
 
     async function codeMenu() {

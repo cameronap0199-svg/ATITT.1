@@ -10,6 +10,7 @@ import { cardArt } from './art.js';
 import * as store from './store.js';
 import { sfx } from './sfx.js';
 import { questNotice } from './questNotice.js';
+import { explorerDialog } from './deckTools.js';
 
 export const GLOSSARY = {
   BP: '<b>Body (BP)</b> — health. Damage persists until healed. At 0 the Identity is defeated.',
@@ -157,7 +158,7 @@ export function statRow(stats, cur = null, mods = null) {
 // Inspector. mode: 'codex' (discovery gated), 'battle' (full mechanics, lore gated),
 // 'owned' (full). list: optional array of ids for previous/next navigation.
 // ---------------------------------------------------------------------------
-export function inspectCard(id, { mode = 'codex', list = null, extra = null, actions = [], variant = 0, foil = false } = {}) {
+export function inspectCard(id, { mode = 'codex', list = null, extra = null, actions = [], variant = 0, foil = false, deck = null } = {}) {
   const A = store.acct();
   let idx = list ? list.indexOf(id) : -1;
   const body = el('div.inspector');
@@ -222,6 +223,9 @@ export function inspectCard(id, { mode = 'codex', list = null, extra = null, act
     const row = el('div.row.insp-actions');
     if (!c.token && (own || state !== 'undiscovered')) row.appendChild(el('button.btn.small.ghost', { onclick: () => { toggleFav(id); render(); } }, A.favorites.includes(id) ? '★ Favorite' : '☆ Favorite'));
     if (!c.token && (!own || own.n === 0)) row.appendChild(el('button.btn.small.ghost', { onclick: () => { toggleWish(id); render(); } }, A.wishlist.includes(id) ? '💜 On wishlist' : '🤍 Wishlist'));
+    // The compatibility explorer (7.3.5); from the Deck Builder it can add cards directly.
+    if (!c.token && mode !== 'battle') row.appendChild(el('button.btn.small.ghost', { 'data-act': 'explore', 'data-tip': 'What this card works with: rules links, shared abilities and suggestions', onclick: () => explorerDialog(c.id, deck) }, '🧩 Compatibility'));
+    if (deck && !c.token && mode !== 'battle') row.appendChild(el('button.btn.small', { 'data-act': 'insp-add', disabled: deck.count(c.id) >= C.COPY_LIMIT, onclick: () => { deck.add(c.id); render(); } }, deck.count(c.id) ? `+ Add to deck (${deck.count(c.id)})` : '+ Add to deck'));
     for (const a of actions) row.appendChild(el('button.btn.small' + (a.cls ? '.' + a.cls : ''), { onclick: () => a.onClick(c, close) }, a.label));
     right.appendChild(row);
     if (list && list.length > 1) {

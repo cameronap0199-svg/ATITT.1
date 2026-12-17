@@ -229,6 +229,45 @@ test('Spanish: every Custom Game rule, option, preset and rule line is translate
   localStorage.removeItem('atitt.i18n.collect');
 });
 
+test('Spanish: deck analysis labels, observations and their reasons are translated', async () => {
+  localStorage.setItem('atitt.i18n.collect', '1');
+  await I.setLanguage('es');
+  globalThis.__i18nMissing.clear();
+  const D = await import('../shared/deckAnalysis.js');
+  const { starterDeck } = await import('../shared/decks.js');
+  const { allCards } = await import('../shared/cards/index.js');
+  const texts = [];
+  const keys = new Set();
+  for (const c of allCards()) for (const w of D.wantsOf(c)) keys.add(w.key);
+  for (const c of allCards()) for (const k of [...D.givesOf(c).public, ...D.givesOf(c).rules]) keys.add(k);
+  // every key a rule can name has a label (a Card Type itself is only ever asked for through its label)
+  for (const k of keys) if (!/^type:/.test(k) || D.WANT_LABELS[k]) texts.push(D.wantLabel(k));
+  // observations from many decks, and from a deck short of territory
+  const idents = allCards().filter((c) => c.type === 'Identity' && !c.token && c.stats.rp === 1).slice(0, 18);
+  const poor = Object.fromEntries(idents.map((c) => [c.id, 3]));
+  poor[allCards().find((c) => c.type === 'Zone').id] = 3;
+  poor[allCards().find((c) => c.type === 'Structure').id] = 3;
+  poor[allCards().find((c) => c.name === 'Sling').id] = 3;
+  const seen = new Set();
+  for (const deck of [poor, ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => starterDeck(n))]) {
+    for (const o of D.observations(deck)) {
+      seen.add(o.key.split(':')[0]);
+      // an unsupported rule's title is a card and ability name, which stay in English
+      if (!o.key.startsWith('unsupported:')) texts.push(o.text);
+      texts.push(o.why);
+    }
+  }
+  for (const k of ['establish', 'spare-zones', 'spare-structures', 'housing', 'range', 'best', 'unsupported', 'repair', 'mobility', 'singles']) assert.ok(seen.has(k), k);
+  for (const s of texts) I.t(s);
+  assert.ok(texts.length > 40);
+  assert.deepEqual([...globalThis.__i18nMissing].filter((s) => !/^[A-Z][\w-]+$/.test(s)), []);
+  assert.equal(I.t('Rewards Knot-Bot Identities'), 'Premia a las Identidades Knot-Bot');
+  assert.equal(I.t('Works with your Structures, but none of the cards it works with is in this deck.'), 'Funciona con tus Estructuras, pero ninguna de las cartas con las que funciona está en este mazo.');
+  assert.equal(I.t('No Identity attacks from range.'), 'Ninguna Identidad ataca a distancia.');
+  assert.equal(I.t('Show all 35'), 'Mostrar las 35');
+  localStorage.removeItem('atitt.i18n.collect');
+});
+
 // ---- strong-language filter ----------------------------------------------------------------
 test('the strong-language filter masks whole words, disguised or not, in English and Spanish', () => {
   assert.equal(P.mask('what the fuck'), 'what the f•••');
