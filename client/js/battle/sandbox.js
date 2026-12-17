@@ -26,7 +26,8 @@ export class SandboxBar {
   reset() { this.b.finished = true; router.go('battle', { setup: { ...this.b.setup, startedAt: null } }, { replace: true, force: true }); }
   edit() {
     this.b.finished = true;
-    if (router.previousName() === 'lab') router.back({ force: true });
+    if (router.previousName() === 'lab' || router.previousName() === 'cardEditor') router.back({ force: true });
+    else if (this.b.setup.cardDrafts) router.go('cardEditor', { id: this.b.setup.cardDrafts[0].id }, { replace: true, force: true });
     else router.go('lab', { deckId: this.b.setup.deckId || null, tab: 'sandbox' }, { replace: true, force: true });
   }
   leave() { this.edit(); }

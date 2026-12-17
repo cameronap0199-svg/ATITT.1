@@ -101,7 +101,7 @@ export const FX_SCHEMA = {
   healBonus: ['n', 'mp', 'when', 'srcWhen', 'to', 'first'], retalCost: ['n', 'when', 'srcWhen', 'first'], lastStand: ['label', 'when', 'srcWhen'],
   refuse: ['mp', 'when', 'srcWhen'], noRetal: ['when', 'srcWhen', 'to'], forcedReduce: ['n', 'when', 'srcWhen', 'first'],
 };
-const ABILITY_KEYS = {
+export const ABILITY_KEYS = {
   active: ['kind', 'name', 'cost', 'targets', 'ops', 'text', 'recipe', 'limit', 'limitKey', 'response'],
   trigger: ['kind', 'name', 'on', 'who', 'when', 'ev', 'ops', 'text', 'limit', 'limitKey', 'near', 'inLane', 'sameFaction', 'shared', 'recipe'],
   static: ['kind', 'name', 'fx', 'text', 'shared'],

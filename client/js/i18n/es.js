@@ -3168,6 +3168,14 @@ const exact = {
   "Add to the deck": "Añadir al mazo",
   "+ Add to deck": "+ Añadir al mazo",
   "What this card works with: rules links, shared abilities and suggestions": "Con qué funciona esta carta: vínculos de reglas, habilidades compartidas y sugerencias",
+  // The Card Editor's entry points (the editor itself is English only)
+  "Internal tools": "Herramientas internas",
+  "Development tools. They are shown in English.": "Herramientas de desarrollo. Se muestran en inglés.",
+  "Card Editor": "Editor de cartas",
+  "Show the Card Editor on the Main Menu and in the card inspector: edit, test and review card rules before publication.": "Muestra el Editor de cartas en el Menú principal y en el inspector de cartas: edita, prueba y revisa las reglas de las cartas antes de publicarlas.",
+  "Internal tool: edit, test and review card rules.": "Herramienta interna: edita, prueba y revisa las reglas de las cartas.",
+  "Open the Card Editor": "Abrir el Editor de cartas",
+  "Edit this card in the Card Editor (internal tool)": "Editar esta carta en el Editor de cartas (herramienta interna)",
 };
 
 // Patterns: {name} is copied as it is, {~name} is translated too and {#n} matches only a

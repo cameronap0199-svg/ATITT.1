@@ -226,6 +226,7 @@ export function inspectCard(id, { mode = 'codex', list = null, extra = null, act
     // The compatibility explorer (7.3.5); from the Deck Builder it can add cards directly.
     if (!c.token && mode !== 'battle') row.appendChild(el('button.btn.small.ghost', { 'data-act': 'explore', 'data-tip': 'What this card works with: rules links, shared abilities and suggestions', onclick: () => explorerDialog(c.id, deck) }, '🧩 Compatibility'));
     if (deck && !c.token && mode !== 'battle') row.appendChild(el('button.btn.small', { 'data-act': 'insp-add', disabled: deck.count(c.id) >= C.COPY_LIMIT, onclick: () => { deck.add(c.id); render(); } }, deck.count(c.id) ? `+ Add to deck (${deck.count(c.id)})` : '+ Add to deck'));
+    if (!c.token && mode !== 'battle' && store.settings().general.internalTools && router.currentName() !== 'cardEditor') row.appendChild(el('button.btn.small.ghost', { 'data-act': 'card-editor', 'data-tip': 'Edit this card in the Card Editor (internal tool)', onclick: () => { close(); router.go('cardEditor', { id: c.id }); } }, '✎ Card Editor'));
     for (const a of actions) row.appendChild(el('button.btn.small' + (a.cls ? '.' + a.cls : ''), { onclick: () => a.onClick(c, close) }, a.label));
     right.appendChild(row);
     if (list && list.length > 1) {

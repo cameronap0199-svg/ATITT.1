@@ -1,5 +1,4 @@
-// Published card changes (GDD 18.21). Each entry is a reviewed, approved Card Editor draft,
-// written here by `node tools/cards.js publish <patch.json>` once its diagnostics and test
-// cases pass. They are applied over the card data at load and validated with the rest.
-// Entry: { id, version, publishedAt, author, approvedBy, note, draft }
+// Published card patches (GDD 18.21), written by the cards tool (npm run cards -- publish).
+// Each entry is an approved draft applied over the card at load, in order; edit cards through the
+// Card Editor or the cards tool, not by hand.
 export const PATCHES = [];

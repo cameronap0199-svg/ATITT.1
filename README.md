@@ -126,6 +126,21 @@ There are 280 cards in Knotwood Forest, plus 7 tokens:
 
 Each card has stats, abilities written in a shared effect language, flavour text, and lore for Identities.
 
+#### The Card Editor (internal)
+
+The Card Editor is the tool for changing card rules (GDD 18.21). Turn it on in **Settings → General → Internal tools**; it then appears on the Main Menu and as **✎ Card Editor** in the card inspector. It is a development tool, so it is always in English.
+
+- **Every rules field** can be edited in a form or as the whole draft in JSON: name, Class, faction, archetype, rarity, tier, stats, Housing, animations, card text, each ability (kind, cost, targets, operations, triggers and their filters, limits, static effects), and the Play and Use blocks. Shared Class and archetype abilities are shown but not edited per card. Type and ID are fixed by the set plan; art, lore and flavour stay with the card.
+- **Live checks.** As you type, the diagnostics mark the field at fault: unknown targets or operations, missing costs or timings, durations that are not stated, counts the engine would misread, displacement without a direction, rarities that break the set plan, and text that disagrees with the data. Warnings and the rules that will apply (displacement, durations, defaults) are listed too.
+- **Test cases on the real engine.** Each draft gets generated cases: its printed values, each ability on a staged board (checking the MP spent and what each operation did to whom), each trigger fired by its own event, play, use, responses, placement and the automatic lethal trigger. Authored cases add exact expectations, such as "Target 1 BP changes by -520" or "the user MP changes by -3".
+- **The publication gate.** No card is published with a diagnostic error (an undefined target, timing, cost or exception behaviour) or a failing case. Skipped cases do not block, but are listed for the reviewer.
+- **A test battlefield.** **▶ Try on a test battlefield** opens the Ability Laboratory's board with the draft standing in for the published card in that match only. **✎ Edit** returns to the editor.
+- **Spreadsheets.** Export the set (or the set with your drafts) as CSV, edit it anywhere, and import it back. Rows are matched by card ID; a sheet cannot add cards, change an ID or change a Card Type. The import shows each card's changes and errors before anything is saved, and missing columns keep their values.
+- **Versions and review.** Every save is a version with its author, time and note, and any version can be compared or restored. A draft goes to review, and someone other than the version's author approves it; any later change sends it back to editing.
+- **Publication.** The browser cannot write the game's files, so an approved workspace is exported as JSON and published with the cards tool (see [Tests and tools](#tests-and-tools)).
+
+The workspace is kept in the browser. **Load workspace** and **Export workspace** move it between devices or to the cards tool.
+
 ### Collection and progression
 
 - **Booster packs:** each holds 9 core cards, 2 flex and 1 wildcard, with foil and colour variants. There are Standard, Themed and Collector packs, plus a starter deck bundle.
@@ -277,6 +292,7 @@ Settings has eight groups. Changes apply and save at once, and a gold dot marks 
   - A summary at startup of the rewards, quests and messages waiting.
   - Confirm before leaving a match, sound while the game is in the background, and a frame limit for the background.
   - Which notifications appear, and Do Not Disturb during matches.
+  - Internal tools: the Card Editor.
 - **Gameplay:** passing response windows automatically, end-of-turn warnings, how much is confirmed, highlight and tutorial help, the computer's speed, damage previews and response timers.
 - **Interface:** text and interface scale, card preview size and delay, tooltips, how much ability text shows, the minimap, coordinates and the first-visit notes.
 - **Graphics:** quality presets, render scale, frame rate, shadows, effects, particles and camera shake. Display changes go back after ten seconds unless you keep them.
@@ -374,7 +390,7 @@ The server only serves `index.html`, `favicon.svg`, `client/`, `shared/` and `do
 npm test
 ```
 
-This runs 239 tests:
+This runs 255 tests:
 - the rules engine
 - the Custom Game rules and deck restrictions, including whole computer matches under every preset
 - cards
@@ -394,6 +410,7 @@ This runs 239 tests:
 - the Shop's live operations: availability windows and seasons across the year boundary, buying and giving only while on sale, bundle prices, Featured, New Releases and search
 - codes from physical packs: the code format and its check character, the codes tool, previews, claims, exact contents, rate limits, restarts and the client's recovery of an interrupted opening
 - the Codex encyclopedia: entries that hold only written facts, the links between cards, stories, tokens, regions, factions and collections, and the dates in each card's history
+- the Card Editor: drafts that round-trip every card, diagnostics (the published set has none, broken drafts are caught), every released card's generated test cases passing on the engine, authored cases, spreadsheet import and export, versions, review, approval and publication, published patches, the test battlefield's draft and the English-only screen
 - deck analysis: rules links taken only from card rules, nothing shown for undiscovered cards, a card's own copy never counting for its own rule, suggestions kept apart from rules links, and the assistant's observations
 - the translation layer and the Spanish dictionary, the strong-language filter and key bindings
 
@@ -427,6 +444,16 @@ This estimates each Tactical Trial's difficulty: the computer plays it from eigh
 npm run codes -- make standard 24 --batch KF1 --box 24 --out KF1.csv
 npm run codes -- activate KF1
 ```
+
+```bash
+npm run cards -- export --out cards.csv
+npm run cards -- import cards.csv --author ana --note "Body pass"
+npm run cards -- review KF-028 --by ana
+npm run cards -- approve KF-028 --by ben
+npm run cards -- publish KF-028 --by ben
+```
+
+The cards tool is the Card Editor without a screen, for spreadsheets and publication. `export` writes the sheet; `import` checks a sheet and saves each changed card as a draft version (`--dry-run` only reports). `merge FILE` takes the drafts from a workspace exported by the Card Editor. `status`, `show ID`, `test ID|all` and `history [ID]` report; `review`, `approve`, `send-back` and `discard` move a draft along, and the approver must differ from the version's author. `publish ID` (or `--approved`) runs the diagnostics and every test case again, writes `shared/cards/patches.js`, then loads the whole set in a fresh process and restores the previous file if anything fails. The workspace is `card-workspace.json` in `DATA_DIR`.
 
 The codes tool makes the codes and manifests of physical packs and changes their state, for production and support. `make` takes `standard`, `themed:<Faction>`, `collector`, `promo:<card id>` or `deck:<starter deck id>` and a count. It prints one line per pack (batch, box, pack, product and code) to the terminal or to `--out`: that list is for the printer, and the codes file keeps only a digest of each code. Each pack's manifest is drawn with secure randomness and never changes. Packs start inactive until `activate` (or `make --activate`); `quarantine` holds unclaimed packs back and `void` cancels them for good. `status` shows a code's or a pack's state (and its contents with `--manifest`), `list` counts each batch's packs by state and claims, and `audit` lists every change, with who made it and when. The tool reads `DATA_DIR` like the server.
 
@@ -478,6 +505,7 @@ client/
     screens/            title, home, play, lobby, decks, builder, shop, codex,
                         profile, mailbox, friends, radio, results, settings, rules,
                         practice trials, deck testing (lab), sandbox editor and Ability Laboratory,
+                        the internal Card Editor (cardEditor),
                         the Mailbox's Quests tab (mailQuests) and the seasonal activities (seasonQuests),
                         match reports, tournaments and Online Decks, and the Codex's
                         region, faction, Class and Archetype pages (codexWorld)
@@ -486,7 +514,12 @@ shared/                 used by both the browser and the server
   engine.js             the authoritative rules engine
   board.js              battlefield geometry, movement and pathfinding
   effects.js            the effect language cards are written in
-  cards/                the 280 cards, tokens, shared Class/Archetype abilities, art map
+  cards/                the 280 cards, tokens, shared Class/Archetype abilities, art map,
+                        draft.js (a card's editable rules record) and patches.js (published card patches)
+  cardEditor.js         the Card Editor's schema and diagnostics
+  cardTests.js          card test cases on the engine and the publication gate
+  cardSheet.js          card spreadsheets: CSV export and import by card ID
+  cardWorkspace.js      drafts, versions, review, approval and publication
   ai.js                 computer opponent policy
   opponents.js          difficulty director and opponent generator
   decks.js              deck rules, starter and practice decks, opening risk
@@ -523,6 +556,7 @@ server/
   redeem.js             codes from physical packs: previews, claims and exact openings
   data.js               saving to DATA_DIR
 tools/codes.js          the codes tool for physical packs
+tools/cards.js          the cards tool: spreadsheets, review and publication of card patches
 tests/                  node:test suites, simulate.js, fuzz.js and trials-sim.js
 docs/RULES.md           the rules reference (the game shows it in matches and checks its version)
 ```
@@ -533,7 +567,7 @@ Everything below is data or a single file, so you can replace it without touchin
 
 | To replace | Edit |
 |------------|------|
-| Cards (names, stats, abilities, text) | `shared/cards/<type>.js`. Each file starts with a legend of its fields. Card IDs (KF-001 to KF-280) follow file order. |
+| Cards (names, stats, abilities, text) | The Card Editor or the cards tool, which check and test every change and publish it as a patch in `shared/cards/patches.js`. The cards themselves are in `shared/cards/<type>.js`; each file starts with a legend of its fields. Card IDs (KF-001 to KF-280) follow file order. |
 | Card stat formulas | The stat framework in `shared/constants.js`: stat budget, Class weights, scales and Housing |
 | Card art | `shared/cards/art.js`: map a card ID to an image path or URL. Unmapped cards keep their generated art. |
 | Music | `shared/radio.js`: give a track `src` (audio file path or URL) and `duration` (seconds) to use a recording instead of the synthesizer |
@@ -557,7 +591,8 @@ Files you add under `client/` (for example `client/img/` or `client/audio/`) are
 
 - **Accounts live in each player's browser.** The server saves only the leaderboards, tournaments, published decks, gifts, redeemed pack codes and friend-code owners (see `DATA_DIR`); restarting it clears lobbies, parties, matches in progress and the replays of online matches. The server can't see a player's collection or currencies: it checks that a deck is legal but not that the player owns the cards, and a gift is paid for by the sender's browser. Matches themselves are always simulated on the server.
 - **Redeemed packs are opened by the browser.** The server ties a code to the account that redeemed it and answers a repeated opening with the same cards, so that an interrupted opening can finish. The browser adds those cards once, but a copy of the same account in another browser could add them again.
-- **Not built yet:** the internal Card Editor and real purchases.
+- **Not built yet:** real purchases.
+- **The Card Editor publishes through the cards tool.** The browser keeps drafts, versions and approvals, but only the cards tool can write `shared/cards/patches.js`, so publication happens where the game's files are.
 - **Spoken Radio** depends on the voices the browser and operating system provide. When there is no voice, the transcript advances on a timer instead.
 - **Onboarding order:** GDD 19.1 step 2 says to highlight the Shop, but step 3 claims the starter deck from the Mailbox. The build follows Appendix A.1.2 (Mailbox → Decks → Play).
 - **The starter deck** follows the GDD's starter template, which fails to place both a Zone and a Structure by the end of your second turn in about 17% of openings. The deck builder shows this warning for it, as the rules allow; no deck ratios are enforced.

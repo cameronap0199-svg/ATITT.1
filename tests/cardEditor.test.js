@@ -220,3 +220,62 @@ test('every published patch matches a card and passes the publication gate', asy
     assert.ok(g.ok, `${p.id} v${p.version}: ${g.reasons.join('; ')}`);
   }
 });
+
+test('the test battlefield plays the draft, and only while its match runs', async () => {
+  const { labSandbox, sandboxDesc, checkSandbox } = await import('../shared/sandbox.js');
+  const { buildScenario } = await import('../shared/scenario.js');
+  const { Game } = await import('../shared/engine.js');
+  const id = 'KF-001';
+  const published = getCard(id).stats.bp;
+  const d = draftOf(getCard(id));
+  d.stats.bp = published + 300;
+  // the editor builds the board with the draft in place, as the battle screen then plays it
+  const sb = withDraft(d, () => labSandbox(id));
+  assert.ok(checkSandbox(sb, { fill: false }).ok);
+  const desc = sandboxDesc(sb, { myDeck: [], seed: 7 });
+  setDraftCards([cardFromDraft(d)]);
+  try {
+    const G = new Game(buildScenario(desc));
+    const u = G.unitsOf(0).find((x) => x.cardId === id);
+    assert.ok(u, 'the drafted card is on the board');
+    assert.equal(G.maxBp(u), published + 300);
+  } finally { setDraftCards([]); }
+  // once the match ends, every other screen sees the published card again
+  assert.equal(getCard(id).stats.bp, published);
+  const G2 = new Game(buildScenario(desc));
+  assert.equal(G2.maxBp(G2.unitsOf(0).find((x) => x.cardId === id)), published);
+});
+
+test('the Card Editor screen is registered, switched on in Settings and drawn in English only', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (f) => readFileSync(new URL(`../client/js/${f}`, import.meta.url), 'utf8');
+  assert.match(read('main.js'), /import cardEditor from '\.\/screens\/cardEditor\.js'/);
+  assert.match(read('main.js'), /\bcardEditor, /, 'in the screen list');
+  assert.match(read('store.js'), /internalTools: false/, 'off unless turned on');
+  assert.match(read('screens/settings.js'), /k: 'internalTools'/);
+  // the battle screen applies the draft for its match and clears it after
+  const battle = read('battle/screen.js');
+  assert.match(battle, /setDraftCards\(params\.setup\.cardDrafts\.map/);
+  assert.match(battle, /ctx\.cleanup\(\(\) => setDraftCards\(\[\]\)\)/);
+  // English only: the screen renders inside inEnglish, and every dialog or notice goes through
+  // the English wrappers (a bare toast, modal, confirmBox or promptBox call would be translated).
+  const src = read('screens/cardEditor.js');
+  assert.match(src, /render\(ctx\) \{ return inEnglish\(\(\) => view\(ctx\)\); \}/);
+  const bare = src.split('\n').filter((l) => /(^|[^.\w])(toast|modal|confirmBox|promptBox)\(/.test(l) && !/=> inEnglish\(\(\) => (toast|modal|confirmBox|promptBox)\(/.test(l));
+  assert.deepEqual(bare, []);
+  // functions that draw outside the render are wrapped too
+  for (const f of ['compareDialog', 'exportSheetDialog', 'importDialog']) assert.match(src, new RegExp(`const ${f} = \\(.*\\) => inEnglish\\(`), f);
+});
+
+test('inEnglish keeps text in English while it runs, even when it throws', async () => {
+  globalThis.localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
+  const I = await import('../client/js/i18n.js');
+  I.install({ exact: { Settings: 'Ajustes', 'Card Editor': 'Editor de cartas' }, patterns: [] }, 'es');
+  try {
+    assert.equal(I.t('Settings'), 'Ajustes');
+    assert.equal(I.inEnglish(() => I.t('Settings')), 'Settings');
+    assert.equal(I.inEnglish(() => I.inEnglish(() => I.tHtml('<b>Settings</b>')) + I.t('Card Editor')), '<b>Settings</b>Card Editor');
+    assert.throws(() => I.inEnglish(() => { throw new Error('x'); }));
+    assert.equal(I.t('Settings'), 'Ajustes', 'translation resumes afterwards');
+  } finally { I.install({ exact: {}, patterns: [] }, 'en'); }
+});

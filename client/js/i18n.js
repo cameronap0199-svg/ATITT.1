@@ -62,8 +62,11 @@ export function compile([src, out]) {
   const lits = src.split(/\{[~#]?\w+\}/).filter(Boolean).sort((a, b) => b.length - a.length);
   return { src, re: new RegExp('^' + body + '$', 's'), out, keys, lit: lits[0] || '' };
 }
+// Internal tools (the Card Editor) are English only: while one draws, nothing is translated.
+let english = 0;
+export function inEnglish(fn) { english++; try { return fn(); } finally { english--; } }
 export function t(s) {
-  if (code === 'en' || typeof s !== 'string' || !exact) return s;
+  if (code === 'en' || english || typeof s !== 'string' || !exact) return s;
   const hit = cache.get(s);
   if (hit !== undefined) return hit;
   const out = translate(s);
@@ -108,7 +111,7 @@ function byPattern(s) {
 }
 // Text inside HTML tooltips: translate whole strings, or the text between tags.
 export function tHtml(s) {
-  if (code === 'en' || typeof s !== 'string' || !exact) return s;
+  if (code === 'en' || english || typeof s !== 'string' || !exact) return s;
   if (!s.includes('<')) return t(s);
   const key = '\u0001' + s;
   const hit = cache.get(key);

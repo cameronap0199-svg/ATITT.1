@@ -9,7 +9,8 @@ import * as C from '../../../shared/constants.js';
 import * as PG from '../../../shared/progression.js';
 import * as FX from '../../../shared/effects.js';
 import { Game } from '../../../shared/engine.js';
-import { getCard, cardText } from '../../../shared/cards/index.js';
+import { getCard, cardText, setDraftCards, publishedCard, sharedFor } from '../../../shared/cards/index.js';
+import { applyDraft } from '../../../shared/cards/draft.js';
 import { tileKey, keyXY, cheb, pathTo } from '../../../shared/board.js';
 import { updateSkill, advanceCycle, seedFromTutorial } from '../../../shared/opponents.js';
 import { cardEl, inspectCard, statRow, kwText, keywordNotes } from '../cardView.js';
@@ -70,6 +71,11 @@ export default {
     document.body.classList.add('in-battle');
     ctx.cleanup(() => document.body.classList.remove('in-battle', 'dock-open'));
     const root = el('div.battle');
+    // The Card Editor's test battlefield: its draft stands in for the published card for this match only.
+    if (params.setup && Array.isArray(params.setup.cardDrafts) && params.setup.cardDrafts.length) {
+      setDraftCards(params.setup.cardDrafts.map((d) => applyDraft(publishedCard(d.id), d, sharedFor)));
+      ctx.cleanup(() => setDraftCards([]));
+    }
     let host;
     try {
       if (params.replay) host = params.replay.matchId ? new RemoteReplayHost(params.replay) : new LocalReplayHost(params.replay);

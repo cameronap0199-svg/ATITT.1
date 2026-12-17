@@ -68,6 +68,8 @@ const GROUPS = [
     { head: 'Notifications', desc: 'Essential match, purchase and security alerts are always shown.' },
     ...Object.entries(KINDS).map(([k, label]) => ({ k: 'notify.' + k, label, type: 'toggle' })),
     { k: 'dndInMatch', label: 'Do Not Disturb during matches', desc: 'Hold other alerts and invitations until the match ends, then show them together. Your online status does not change.', type: 'toggle' },
+    { head: 'Internal tools', desc: 'Development tools. They are shown in English.' },
+    { k: 'internalTools', label: 'Card Editor', desc: 'Show the Card Editor on the Main Menu and in the card inspector: edit, test and review card rules before publication.', type: 'toggle' },
   ] },
   { id: 'gameplay', title: 'Gameplay', icon: '⚔️', preset: true, rows: [
     { k: 'confirmations', label: 'Action confirmations', desc: 'Extended also asks before moving, attacking and playing a card. Destructive and irreversible actions always ask.', type: 'select', opts: [['standard', 'Standard'], ['extended', 'Extended']] },

@@ -36,6 +36,7 @@ import results from './screens/results.js';
 import report from './screens/report.js';
 import rules from './screens/rules.js';
 import lab from './screens/lab.js';
+import cardEditor from './screens/cardEditor.js';
 import { tournaments, tournament } from './screens/tournaments.js';
 import { onlineDeck } from './screens/onlineDecks.js';
 import * as help from './help.js';
@@ -52,7 +53,7 @@ import { releaseHeld } from './notify.js';
 import { initAlerts } from './alerts.js';
 import { playOpening } from './cinematic.js';
 
-const SCREENS = { title, home, play, lobby, decks, builder, shop, codex, radio: radioScreen, profile, mailbox, friends, settings, battle, results, report, rules, lab, tournaments, tournament, 'decks-online': onlineDeck };
+const SCREENS = { title, home, play, lobby, decks, builder, shop, codex, radio: radioScreen, profile, mailbox, friends, settings, battle, results, report, rules, lab, cardEditor, tournaments, tournament, 'decks-online': onlineDeck };
 
 async function boot() {
   store.loadAll();

@@ -173,6 +173,8 @@ function chooseTargets(G, specs, ctx, prefer) {
 // Expectations from a draft's operations
 // ---------------------------------------------------------------------------
 const MOD_OF = { stat: 'stat', lose: 'stat', shield: 'shield', guard: 'guard', mark: 'mark', root: 'root', stun: 'stun', untargetable: 'untargetable', noHeal: 'noHeal', unanswerable: 'unanswerable', healCut: 'healCut', discount: 'discount', nextAttack: 'nextAttack' };
+// The lasting effects an authored case can expect a piece to gain.
+export const STATUS_EFFECTS = [...new Set(Object.values(MOD_OF))];
 const VERB = { damage: 'hits', heal: 'restores BP to', repair: 'repairs', push: 'pushes', pull: 'pulls', teleport: 'moves', steps: 'grants steps to', mp: 'restores MP to', refresh: 'refreshes', drain: 'drains MP from', detach: 'removes an attachment from', attachFromHand: 'attaches a card from the hand to' };
 const ANY_PIECE = new Set(['damage', 'heal', 'repair', 'shield', 'guard', 'mark', 'untargetable']);
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;

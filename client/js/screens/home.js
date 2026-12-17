@@ -60,9 +60,11 @@ export default {
       el('div.media-row', { onclick: () => go('radio', { tab: 'audiobooks', open: book.id }) }, el('div.media-cover', { style: { background: book.cover.css } }, emoji(book.cover.icon)), el('div', el('b', A.radio.progress[book.id] ? 'Continue: ' + book.title : book.title), el('div.small.muted', book.author))),
       el('div.media-row', { onclick: () => go('radio', { tab: 'podcast', open: ep.id }) }, el('div.media-cover', { style: { background: 'linear-gradient(135deg,#2a2040,#6b4fa8)' } }, emoji('🎙️')), el('div', el('b', ep.title), el('div.small.muted', 'Dev Team Podcast · latest episode'))),
       el('button.btn.small.ghost', { onclick: () => radio.playAlbum('al-canopy') }, '▶ Play the default soundtrack'));
+    // The internal Card Editor (GDD 18.21), when Settings → General → Internal tools is on.
+    const tools = store.settings().general.internalTools ? el('div.panel.home-resume', el('b', '✎ Card Editor'), el('p.small.muted', 'Internal tool: edit, test and review card rules.'), el('button.btn.small', { 'data-home': 'cardEditor', onclick: () => go('cardEditor') }, 'Open the Card Editor')) : null;
     const node = el('div.home',
       left,
-      el('div.home-right', featured, cont, el('div.home-cols', qp, rp)));
+      el('div.home-right', featured, cont, tools, el('div.home-cols', qp, rp)));
     return node;
   },
 };
