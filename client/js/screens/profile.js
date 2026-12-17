@@ -16,6 +16,7 @@ import { cosPreview, isEquipped, equipCosmetic, MAX_EMOTES } from '../catalogUi.
 import { availText } from '../avail.js';
 import * as L from '../../../shared/liveops.js';
 import { sfx } from '../sfx.js';
+import { visibleProfile } from '../../../shared/privacy.js';
 
 const MODES = { quick: 'Quick Play', competitive: 'Competitive', tournament: 'Tournament', custom: 'Custom Game', practice: 'Practice', quest: 'Quest battle', experimental: 'Experiment' };
 const PUBLIC = ['quick', 'competitive', 'tournament'];
@@ -41,6 +42,48 @@ export default {
 };
 
 // ---------------------------------------------------------------------------
+// Public profile preview (2.6): what someone else receives, for each kind of viewer, under the
+// current privacy settings. The server applies the same rule (shared/privacy.js).
+// ---------------------------------------------------------------------------
+function publicPreview(ctx) {
+  const A = store.acct();
+  const so = store.settings().social;
+  const privacy = { card: so.profileVisibility || 'public', stats: so.statsVisibility || 'public' };
+  const mine = { name: A.name, avatar: A.equipped.portrait, title: A.equipped.title, banner: A.equipped.banner, frame: A.equipped.frame, card: store.publicCard() };
+  const LEVEL = { public: 'Everyone', friends: 'Friends only', private: 'Only me' };
+  let viewer = 'public';
+  const body = el('div.col', { style: { gap: '10px' } });
+  const draw = () => {
+    const P = visibleProfile(mine, privacy, viewer);
+    const featured = P.card && P.card.featured ? getCard(P.card.featured) : null;
+    const showcase = P.card ? (P.card.showcase || []).map(PG.awardById).filter(Boolean) : [];
+    const ratings = P.ratings ? Object.entries(P.ratings) : [];
+    body.replaceChildren(
+      el('div.chipset', { role: 'radiogroup', 'aria-label': 'Viewer' }, [['public', '🌐 Any player'], ['friend', '👥 A friend'], ['self', '🙂 You']].map(([v, l]) =>
+        el('button.chip' + (viewer === v ? '.on' : ''), { role: 'radio', 'aria-checked': String(viewer === v), 'data-viewer': v, onclick: () => { viewer = v; draw(); } }, l))),
+      el('div.profile-head', { 'data-preview-viewer': viewer, style: { background: bannerCss(P.banner), minHeight: 0 } },
+        el('div.avatar.lg', { style: { borderColor: frameColor(P.frame), borderWidth: '4px' } }, portraitIcon(P.avatar)),
+        el('div.col', { style: { gap: '4px', flex: 1 } },
+          el('h2', { style: { margin: 0 } }, P.name),
+          el('div.gold-text', titleName(P.title)),
+          P.card ? el('div.chipset', { 'data-preview-card': '' },
+            el('span.pill.small.gold', `Level ${fmt(P.card.level)}`),
+            P.card.faction ? el('span.pill.small', `${(C.FACTION_INFO[P.card.faction] || {}).icon || ''} ${P.card.faction}`) : null,
+            featured ? el('span.pill.small', `${featured.emoji} ${featured.name}`) : null) : el('div.small', { 'data-preview-card': 'hidden' }, '🔒 Player Card details hidden'),
+          showcase.length ? el('div.small', showcase.map((a, i) => el('span', i ? ' · ' : '', '🏅 ', a.name))) : null,
+          P.ratings ? el('div.small', { 'data-preview-ratings': '' }, ratings.length ? ratings.map(([f, r], i) => { const rk = PG.rankOf(r); return el('span', i ? ' · ' : '', `🏆 ${C.FORMATS[f] ? C.FORMATS[f].name : f}: ${rk.rank} ${rk.div}`.trim()); }) : 'Unranked')
+            : el('div.small', { 'data-preview-ratings': 'hidden' }, '🔒 Ratings hidden'))),
+      el('p.small.muted', el('span', 'Player Card details:'), ' ', el('b', LEVEL[privacy.card]), ' · ', el('span', 'Ratings:'), ' ', el('b', LEVEL[privacy.stats]), ' · ',
+        el('span', 'Your name, portrait, title, banner and frame are always visible to players you meet. Your match history and collection stay private; a deck is shared only when you publish it.')));
+  };
+  draw();
+  modal({ title: '👁 Your public profile', body, cls: 'wide', actions: [
+    { label: 'Privacy settings', value: 'settings', cls: 'ghost' },
+    { label: 'Close', value: null, cls: 'gold' },
+  ] }).then((v) => { if (v === 'settings') ctx.go('settings', { group: 'social' }); });
+}
+
+// ---------------------------------------------------------------------------
 // Player Card (2.1): banner, framed icon, name, title, level emblem and rank
 // ---------------------------------------------------------------------------
 function emblem(level) {
@@ -63,7 +106,8 @@ function playerCard(A, ctx, preview = null) {
       el('div.gold-text', titleName(eq.title)),
       el('div.row.small', { style: { marginTop: '4px' } }, emblem(L.level), el('span', `Level ${L.level}`),
         el('div.bar', { style: { width: '170px' } }, el('i', { style: { width: Math.round((L.into / L.need) * 100) + '%' } })), el('span.tiny', `${L.into}/${L.need} XP`)),
-      el('div.tiny', { style: { opacity: 0.8 } }, `Member since ${fmtDate(A.created)}`, ' · ', `Friend code ${A.friendCode}`)),
+      el('div.tiny', { style: { opacity: 0.8 } }, `Member since ${fmtDate(A.created)}`, ' · ', `Friend code ${A.friendCode}`),
+      own ? el('div', el('button.btn.tiny.ghost', { 'data-act': 'public-preview', style: { marginTop: '4px' }, 'data-tip': 'See your profile as other players see it under your privacy settings', onclick: () => publicPreview(ctx) }, '👁 Preview public profile')) : null),
     el('div.col', { style: { gap: '6px', alignItems: 'flex-end' } },
       rk ? el('span.pill.gold', { style: { fontSize: '14px', padding: '4px 12px' } }, `🏆 ${rk.rank} ${rk.div}`.trim()) : el('span.pill', 'Unranked'),
       el('span.tiny', `${C.FORMATS[f].name} · rating ${fmt(R ? R.r : 1000)}`)));

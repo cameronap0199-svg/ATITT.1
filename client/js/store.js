@@ -98,6 +98,7 @@ function migrate(a) {
   a.newCards = a.newCards || {};
   a.affiliation = a.affiliation || { identity: null, faction: null, region: 'Knotwood Forest' };
   a.codexRecent = a.codexRecent || [];
+  a.filterPresets = a.filterPresets || {};
   a.cosmeticFavs = a.cosmeticFavs || [];
   a.friends = a.friends || []; a.requests = a.requests || []; a.blocked = a.blocked || []; a.recentPlayers = a.recentPlayers || [];
   a.messages = a.messages || {}; a.unreadDm = a.unreadDm || {}; a.presence = a.presence || 'online';
@@ -222,6 +223,26 @@ export function resetAccount() {
   saveNow(); emit('account');
 }
 
+// What each pulled card means for the collection, worked out before the cards are added and in
+// reveal order (GDD 8.2.2): the first lifetime copy (New), the first copy in a palette never held
+// (New palette), a copy of a card already owned (Duplicate), a card owned before and since
+// recycled (Reacquired), and Gold-or-higher copies, which arrive protected.
+export function acquisitionTags(cards, a = A) {
+  const seen = {};
+  return cards.map((c) => {
+    let s = seen[c.id];
+    if (!s) {
+      const e = a.collection[c.id];
+      s = seen[c.id] = { n: e ? e.n : 0, ever: !!e, v: new Set([...Object.keys((e && e.vseen) || {}), ...Object.keys((e && e.variants) || {})].map(Number)) };
+    }
+    const d = getCard(c.id);
+    const v = c.variant | 0;
+    const t = { isNew: !s.ever, newPalette: s.ever && !s.v.has(v), duplicate: s.n > 0, reacquired: s.ever && s.n === 0, protected: !!d && C.RARITY_RANK[d.rarity] >= C.RARITY_RANK[C.PROTECTED_RARITY] };
+    s.ever = true; s.n++; s.v.add(v);
+    return t;
+  });
+}
+
 // Collection additions keep Gold+ copies protected on acquisition (GDD 13.6.1).
 export function grantCards(list, lines = []) {
   for (const c of list) {
@@ -296,6 +317,19 @@ export function coverFor(cards) {
   return ids[0] ? ids[0].id : null;
 }
 export function getDeck(id) { return A.decks.find((d) => d.id === id) || null; }
+// Gameplay cosmetics a deck uses (GDD 2.2, 7.2.1): the account's equipped defaults, except where
+// the deck overrides one with an item the player still owns.
+export const DECK_COSMETIC_KINDS = ['cardBack', 'board', 'finale'];
+export function deckCosmetics(deck, a = A) {
+  const out = {};
+  for (const k of DECK_COSMETIC_KINDS) {
+    const o = deck && deck.cosmetics && deck.cosmetics[k];
+    out[k] = o && a.unlocks.includes(o) ? o : a.equipped[k] || null;
+  }
+  return out;
+}
+// The folders the player has filed decks into, in name order.
+export const deckFolders = (a = A) => [...new Set(a.decks.map((d) => d.folder).filter(Boolean))].sort((x, y) => x.localeCompare(y));
 export const deckById = getDeck;
 export function saveDeck(deck) {
   const i = A.decks.findIndex((d) => d.id === deck.id);
@@ -398,6 +432,22 @@ export function buyPack(kind, faction, n = 1) {
   save();
   return true;
 }
+// Bulk opening (GDD 8.8): every unopened pack of the given keys (all common packs when none are
+// given), one at a time through openPack, with consolidated pulls. Returns the pulls and the
+// number of packs opened.
+export function openAllPacks(keys = null) {
+  const list = keys || Object.keys(A.inventory.packs);
+  const pulls = []; let opened = 0;
+  for (const key of list) {
+    while (A.inventory.packs[key] > 0) {
+      const p = openPack(key);
+      if (!p) break;
+      opened++;
+      pulls.push(...p.map((c) => ({ ...c, pack: key })));
+    }
+  }
+  return { pulls, opened };
+}
 export function openPack(key) {
   if (!A.inventory.packs[key]) return null;
   A.seq = (A.seq || 0) + 1;
@@ -405,9 +455,9 @@ export function openPack(key) {
   const cards = openProduct(rand, key);
   A.inventory.packs[key]--;
   if (!A.inventory.packs[key]) delete A.inventory.packs[key];
-  const before = new Set(Object.keys(A.collection));
+  const tags = acquisitionTags(cards);
   grantCards(cards.map((c) => ({ id: c.id, n: 1, variant: c.variant, foil: c.foil })));
-  const pulls = cards.map((c) => ({ ...c, isNew: !before.has(c.id) }));
+  const pulls = cards.map((c, i) => ({ ...c, ...tags[i] }));
   PG.bump(A, 'packsOpened', 1);
   PG.checkAwards(A);
   save();
@@ -425,10 +475,10 @@ export function grantExact(claim, product, cards) {
   if (book.granted[claim]) { drop(); save(); return null; }
   const info = productInfo(product);
   const list = (Array.isArray(cards) ? cards : []).filter((c) => c && getCard(c.id) && !getCard(c.id).token).map((c) => ({ id: c.id, variant: c.variant | 0, foil: !!c.foil }));
-  const before = new Set(Object.keys(A.collection));
+  const tags = acquisitionTags(list);
   grantCards(list.map((c) => ({ id: c.id, n: 1, variant: c.variant, foil: c.foil })));
   const booster = !!info && info.kind === 'booster';
-  const pulls = list.map((c, i) => { const d = getCard(c.id); return { ...c, rarity: d.rarity, type: d.type, slot: booster && i === list.length - 1 ? 'Wildcard' : null, isNew: !before.has(c.id) }; });
+  const pulls = list.map((c, i) => { const d = getCard(c.id); return { ...c, rarity: d.rarity, type: d.type, slot: booster && i === list.length - 1 ? 'Wildcard' : null, ...tags[i] }; });
   if (booster) PG.bump(A, 'packsOpened', 1);
   if (info && info.kind === 'deck' && list.length) {
     const comp = {};

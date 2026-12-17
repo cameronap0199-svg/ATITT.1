@@ -10,12 +10,22 @@ import * as PG from '../../../shared/progression.js';
 import { getCard, allCards, plainText } from '../../../shared/cards/index.js';
 import { deckSize, deckTypeCounts, validateDeck, autoFill } from '../../../shared/decks.js';
 import { analysisPanel, assistantPanel } from '../deckTools.js';
-import { cardEl, inspectCard, miniLine } from '../cardView.js';
+import { cardEl, inspectCard, miniLine, KEYWORDS } from '../cardView.js';
+import { wantsOf, givesOf, rolesOf, ROLES } from '../../../shared/deckAnalysis.js';
+import { RELEASED_REGIONS, regionOf } from '../../../shared/lore.js';
+import { presetControls } from '../filterPresets.js';
+import { setCompare, COMPARE_MAX, openCompare } from '../compare.js';
 import { readiness } from '../deckPicker.js';
 import { sfx } from '../sfx.js';
 import { t as tx } from '../i18n.js';
 
 const DRAFT_KEY = 'atitt.draft.v1';
+// Every filter the builder offers (7.3.1). Ranges are [min, max] with null for open ends.
+const STAT_KEYS = ['bp', 'sp', 'mp', 'ap', 'rp', 'housing'];
+const defaultFilters = () => ({ q: '', types: [], rarities: [], faction: '', cls: '', own: 'all', sort: 'num', fav: false,
+  region: '', archetype: '', kw: '', kind: '', role: '', variant: '', compat: false, ranges: {} });
+const statOf = (c, k) => (k === 'housing' ? c.housing : c.stats && c.stats[k]);
+const ABILITY_KINDS = [['active', 'Active ability'], ['static', 'Static ability'], ['trigger', 'Triggered ability'], ['response', 'Response']];
 const PAGE = 48;
 const SORTS = {
   num: (a, b) => a.num - b.num,
@@ -41,7 +51,8 @@ export default {
       else state.w = { id: null, name: 'New Deck', cards: {} };
       state.saved = JSON.stringify(state.w.cards) + state.w.name;
       state.undo = []; state.redo = [];
-      state.f = { q: '', types: [], rarities: [], faction: '', cls: '', own: 'all', sort: 'num', fav: false };
+      state.f = defaultFilters();
+      state.view = 'grid'; state.sel = [];
       // A quest's Open Deck Builder (GDD 13.5.8): matching cards filtered.
       const pf = params.filter;
       if (pf) Object.assign(state.f, { q: pf.q || '', types: pf.type ? [pf.type] : [], faction: pf.faction || '', cls: pf.cls || '' });
@@ -108,9 +119,12 @@ export default {
 
     // ---- pool ---------------------------------------------------------------
     const pool = el('div.b-pool', { 'data-scroll-keep': '' });
-    const poolGrid = el('div.card-grid');
+    const poolGrid = el('div');
     const more = el('div.center', { style: { padding: '14px' } });
-    pool.append(poolGrid, more);
+    const selBar = el('div.sel-bar', { hidden: true, role: 'toolbar', 'aria-label': 'Selected cards' });
+    pool.append(selBar, poolGrid, more);
+    const sel = new Set(state.sel || []);
+    const keepSel = () => { state.sel = [...sel]; };
     let filtered = [];
     let shown = 0;
     const tiles = new Map();
@@ -126,6 +140,22 @@ export default {
       if (f.own === 'unowned' && e && e.n) return false;
       if (f.own === 'avail' && !(e && e.n > (w.cards[c.id] || 0))) return false;
       if (f.own === 'indeck' && !w.cards[c.id]) return false;
+      if (f.region && regionOf(c) !== f.region) return false;
+      if (f.archetype && c.archetype !== f.archetype) return false;
+      // Owned cosmetic variants (7.3.1): another palette than the original, or a foil copy.
+      if (f.variant === 'alt' && !(e && Object.entries(e.variants || {}).some(([v, n]) => v !== '0' && n > 0))) return false;
+      if (f.variant === 'foil' && !(e && e.foil > 0)) return false;
+      // Mechanical filters reveal nothing about undiscovered cards: they simply do not match.
+      const known = disc !== 'undiscovered';
+      if ((f.kw || f.kind || f.role || Object.keys(f.ranges || {}).length) && !known) return false;
+      if (f.kw) { const k = KEYWORDS.find((x) => x.label === f.kw); if (k && !plainText(c).match(new RegExp(k.re.source, 'i'))) return false; }
+      if (f.kind && !(f.kind === 'response' ? c.response || (c.abilities || []).some((a) => a.response) : (c.abilities || []).some((a) => a.kind === f.kind))) return false;
+      if (f.role && !rolesOf(c).includes(f.role)) return false;
+      for (const [k, [lo, hi]] of Object.entries(f.ranges || {})) {
+        const v = statOf(c, k);
+        if (v == null || (lo != null && v < lo) || (hi != null && v > hi)) return false;
+      }
+      if (f.compat && !(compat && compat(c))) return false;
       if (f.q) {
         const q = f.q.toLowerCase();
         // rules text, stats and abilities are searchable only once mechanically discovered (7.3.1)
@@ -135,32 +165,114 @@ export default {
       }
       return true;
     }
+    // Works with this deck (7.3.1 compatibility): the card's known rules ask for something the
+    // deck brings, or it brings something the deck's known rules ask for.
+    let compat = null;
+    function buildCompat() {
+      const known = (id) => store.discoveryState(id) !== 'undiscovered';
+      const ids = Object.keys(w.cards);
+      const gives = new Set(); const wants = new Set(); const kin = new Set();
+      for (const id of ids) {
+        const d = getCard(id);
+        for (const k of givesOf(d).public) gives.add(k);
+        if (known(id)) { for (const k of givesOf(d).rules) gives.add(k); for (const x of wantsOf(d)) { if (x.key === 'sameFaction') { if (d.faction) kin.add(d.faction); } else wants.add(x.key); } }
+        if (d.type === 'Identity' && d.faction) gives.add('faction:' + d.faction);
+      }
+      return (c) => {
+        if (w.cards[c.id] || !ids.length) return false;
+        const mine = [...givesOf(c).public, ...(known(c.id) ? givesOf(c).rules : [])];
+        if (mine.some((k) => wants.has(k))) return true;
+        if (c.type === 'Identity' && c.faction && kin.has(c.faction)) return true;
+        return known(c.id) && wantsOf(c).some((x) => (x.key === 'sameFaction' ? c.faction && gives.has('faction:' + c.faction) : gives.has(x.key)));
+      };
+    }
     function drawPool() {
       const sorter = SORTS[f.sort] || SORTS.num;
-      filtered = allCards().filter(matches).sort(sorter);
+      compat = f.compat ? buildCompat() : null;
+      filtered = allCards().filter((c) => !c.token).filter(matches).sort(sorter);
       shown = 0;
       tiles.clear();
+      poolGrid.className = state.view === 'list' ? 'pool-list' : 'card-grid';
+      poolGrid.dataset.view = state.view;
       poolGrid.replaceChildren();
+      drawSelBar();
       resultCount.textContent = tx(`${filtered.length} card${filtered.length === 1 ? '' : 's'}`);
       showMore();
     }
     function showMore() {
       const next = filtered.slice(shown, shown + PAGE);
-      for (const c of next) poolGrid.appendChild(poolTile(c));
+      for (const c of next) poolGrid.appendChild(state.view === 'list' ? poolRow(c) : poolTile(c));
       shown += next.length;
       more.replaceChildren(shown < filtered.length ? el('button.btn.small.ghost', { onclick: showMore }, `Show more (${filtered.length - shown})`) : filtered.length ? el('span.tiny.muted', 'End of results') : el('div.empty', 'No cards match these filters.'));
     }
     pool.addEventListener('scroll', () => { if (shown < filtered.length && pool.scrollTop + pool.clientHeight > pool.scrollHeight - 300) showMore(); });
+    // Multi-select (7.7): while selecting, a click picks cards instead of adding them.
+    function pick(id, on = !sel.has(id)) {
+      if (on) sel.add(id); else sel.delete(id);
+      keepSel();
+      const t = tiles.get(id);
+      if (t) { t.classList.toggle('picked', on); const box = t.querySelector('.pc-sel'); if (box) box.checked = on; }
+      drawSelBar();
+    }
+    const selBox = (c) => (state.selMode ? el('input.pc-sel', { type: 'checkbox', checked: sel.has(c.id), 'aria-label': 'Select ' + c.name, onclick: (e) => { e.stopPropagation(); pick(c.id, e.target.checked); } }) : null);
+    const clickCard = (c, e) => { if (state.selMode) pick(c.id); else if (e && (e.shiftKey || e.altKey)) remove(c.id); else add(c.id); };
+    function drawSelBar() {
+      selBar.hidden = !state.selMode;
+      if (!state.selMode) { selBar.replaceChildren(); return; }
+      const ids = [...sel].filter((id) => getCard(id));
+      const n = ids.length;
+      const bulk = (fn) => () => {
+        if (!n) return;
+        snapshot();
+        const before = deckSize(w.cards);
+        for (const id of ids) fn(id);
+        const diff = deckSize(w.cards) - before;
+        if (JSON.stringify(w.cards) === state.undo[state.undo.length - 1]) state.undo.pop(); // nothing changed: no undo step
+        changed();
+        toast(diff > 0 ? `Added ${diff} card${diff === 1 ? '' : 's'}.` : diff < 0 ? `Removed ${-diff} card${diff === -1 ? '' : 's'}.` : 'Nothing changed.', diff ? 'good' : '');
+      };
+      const room = () => C.DECK_MAX - deckSize(w.cards);
+      selBar.replaceChildren(
+        el('b.small', n === 1 ? '1 selected' : `${n} selected`),
+        el('button.btn.tiny', { disabled: !n, 'data-act': 'sel-add', onclick: bulk((id) => { if ((w.cards[id] || 0) < C.COPY_LIMIT && room() > 0) w.cards[id] = (w.cards[id] || 0) + 1; }) }, '+1 each'),
+        el('button.btn.tiny', { disabled: !n, 'data-act': 'sel-fill', onclick: bulk((id) => { while ((w.cards[id] || 0) < C.COPY_LIMIT && room() > 0) w.cards[id] = (w.cards[id] || 0) + 1; }) }, `Up to ${C.COPY_LIMIT} each`),
+        el('button.btn.tiny', { disabled: !n, 'data-act': 'sel-remove', onclick: bulk((id) => { delete w.cards[id]; }) }, 'Remove from deck'),
+        el('button.btn.tiny', { disabled: n < 2 || n > COMPARE_MAX, 'data-tip': n > COMPARE_MAX ? `Compare at most ${COMPARE_MAX} cards` : null, 'data-act': 'sel-compare', onclick: () => { setCompare(ids); openCompare(ids); } }, '⚖️ Compare'),
+        el('span.grow'),
+        el('button.btn.tiny.ghost', { onclick: () => { for (const c of filtered) sel.add(c.id); keepSel(); drawPool(); } }, `Select all ${filtered.length}`),
+        el('button.btn.tiny.ghost', { disabled: !n, onclick: () => { sel.clear(); keepSel(); drawPool(); } }, 'Clear selection'));
+    }
+    // The compact list view (7.3): one line per card, with the same quantity controls.
+    function poolRow(c) {
+      const known = store.discoveryState(c.id) !== 'undiscovered';
+      const st = (k, label) => { const v = statOf(c, k); return v == null ? null : el('span.tiny', { 'data-tip': label }, `${k === 'housing' ? '🏠' : k.toUpperCase()} ${known ? fmtN(v) : '?'}`); };
+      const row = el('div.pool-row' + (sel.has(c.id) ? '.picked' : ''), { dataset: { id: c.id }, role: 'group', 'aria-label': c.name },
+        selBox(c),
+        el('button.pr-main', { onclick: (e) => clickCard(c, e), oncontextmenu: (e) => { e.preventDefault(); remove(c.id); }, 'aria-label': state.selMode ? 'Select ' + c.name : 'Add one ' + c.name },
+          el('span.emoji', { 'aria-hidden': 'true' }, c.emoji), ' ', el('b', c.name), A.newCards[c.id] ? el('span.pill.gold.tiny', 'New') : null),
+        el('span.small.muted.pr-type', `${C.TYPE_ICONS[c.type]} ${c.type}`),
+        el('span.small.pr-rar', el('span.gem.r-' + c.rarity), ' ', c.rarity),
+        el('span.pr-stats', STAT_KEYS.map((k) => st(k, k === 'housing' ? 'Housing' : k.toUpperCase()))),
+        el('span.row.nowrap.small', { style: { gap: '4px' } },
+          el('button.btn.tiny.ghost', { onclick: () => remove(c.id), 'aria-label': 'Remove one ' + c.name }, '−'),
+          el('span.pc-count', ''),
+          el('button.btn.tiny.ghost', { onclick: () => add(c.id), 'aria-label': 'Add one ' + c.name }, '+'),
+          el('button.btn.tiny.ghost', { onclick: () => inspectCard(c.id, { mode: 'codex', list: filtered.map((x) => x.id), deck }), 'aria-label': 'Inspect ' + c.name, 'data-tip': 'Inspect' }, '🔍')));
+      tiles.set(c.id, row);
+      setTileCount(c.id);
+      return row;
+    }
     function poolTile(c) {
       const disc = store.discoveryState(c.id);
-      const wrap = el('div.pool-card', { dataset: { id: c.id } });
-      const card = cardEl(c, { size: 'small', state: disc === 'undiscovered' ? 'undiscovered' : 'full', newBadge: !!A.newCards[c.id], onClick: (_, e) => { if (e && (e.shiftKey || e.altKey)) remove(c.id); else add(c.id); }, onContext: () => remove(c.id), tilt: false });
+      const wrap = el('div.pool-card' + (sel.has(c.id) ? '.picked' : ''), { dataset: { id: c.id } });
+      const card = cardEl(c, { size: 'small', state: disc === 'undiscovered' ? 'undiscovered' : 'full', newBadge: !!A.newCards[c.id], onClick: (_, e) => clickCard(c, e), onContext: () => remove(c.id), tilt: false });
       const ctl = el('div.row.nowrap.small', { style: { justifyContent: 'center', gap: '4px', marginTop: '4px' } },
         el('button.btn.tiny.ghost', { onclick: () => remove(c.id), 'aria-label': 'Remove one ' + c.name }, '−'),
         el('span.pc-count', ''),
         el('button.btn.tiny.ghost', { onclick: () => add(c.id), 'aria-label': 'Add one ' + c.name }, '+'),
         el('button.btn.tiny.ghost', { onclick: () => inspectCard(c.id, { mode: 'codex', list: filtered.map((x) => x.id), deck }), 'aria-label': 'Inspect ' + c.name, 'data-tip': 'Inspect' }, '🔍'));
       wrap.append(card, ctl);
+      if (state.selMode) wrap.append(selBox(c));
       tiles.set(c.id, wrap);
       setTileCount(c.id);
       return wrap;
@@ -189,11 +301,54 @@ export default {
           el('select.field', { onchange: (e) => { f.cls = e.target.value; drawPool(); } }, el('option', { value: '' }, 'Any class'), classes.map((x) => el('option', { value: x, selected: f.cls === x }, x))),
           el('select.field', { onchange: (e) => { f.sort = e.target.value; drawPool(); }, 'aria-label': 'Sort' }, [['num', 'Number'], ['name', 'Name'], ['type', 'Type'], ['rarity', 'Rarity'], ['bp', 'Body (BP)'], ['sp', 'Soul (SP)'], ['ap', 'Agility (AP)'], ['rp', 'Range (RP)']].map(([v, l]) => el('option', { value: v, selected: f.sort === v }, 'Sort: ' + l))),
           resultCount),
+        el('div.row', { style: { gap: '6px' } },
+          el('button.btn.small.ghost', { 'data-act': 'more-filters', 'aria-expanded': String(!!state.more), onclick: () => { state.more = !state.more; drawFilters(); } }, el('span', { 'aria-hidden': 'true' }, state.more ? '▾ ' : '▸ '), 'More filters', advCount() ? ` (${advCount()})` : ''),
+          presetControls('builder', { current: () => f, apply: (p) => { Object.assign(f, defaultFilters(), p); drawFilters(); drawPool(); } }),
+          el('span.grow'),
+          el('button.btn.small.ghost', { 'data-act': 'pool-view', 'aria-label': state.view === 'list' ? 'Show cards as a grid' : 'Show cards as a list', onclick: () => { state.view = state.view === 'list' ? 'grid' : 'list'; drawFilters(); drawPool(); } }, state.view === 'list' ? '▦ Grid' : '☰ List'),
+          el('button.btn.small' + (state.selMode ? '.gold' : '.ghost'), { 'data-act': 'select-mode', 'aria-pressed': String(!!state.selMode), 'data-tip': 'Select several cards to add, remove or compare together', onclick: () => { state.selMode = !state.selMode; drawFilters(); drawPool(); } }, state.selMode ? '✓ Selecting' : '☑ Select')),
+        ...(state.more ? [advancedFilters()] : []),
         el('div.row', { style: { gap: '10px' } },
           el('div.chipset', C.CARD_TYPES.map((t) => chip(`${C.TYPE_ICONS[t]} ${t}`, f.types.includes(t), () => { toggle(f.types, t); f.cls = ''; drawFilters(); drawPool(); }))),
           el('div.chipset', C.RARITIES.map((r) => chip(el('span', el('span.gem.r-' + r), ' ', r), f.rarities.includes(r), () => { toggle(f.rarities, r); drawFilters(); drawPool(); }))),
           chip('★ Favorites', f.fav, () => { f.fav = !f.fav; drawFilters(); drawPool(); }),
-          chip('Reset', false, () => { Object.assign(f, { q: '', types: [], rarities: [], faction: '', cls: '', own: 'all', sort: 'num', fav: false }); drawFilters(); drawPool(); })));
+          chip('Reset', false, () => { Object.assign(f, defaultFilters()); drawFilters(); drawPool(); })));
+    }
+    // How many of the expandable filters are in use, shown on the toggle when it is closed.
+    const advCount = () => ['region', 'archetype', 'kw', 'kind', 'role', 'variant'].filter((k) => f[k]).length + (f.compat ? 1 : 0) + Object.keys(f.ranges || {}).length;
+    function advancedFilters() {
+      const all = allCards();
+      const sel = (key, label, opts) => el('label.adv-f', el('span.tiny.muted', label),
+        el('select.field', { 'data-filter': key, onchange: (e) => { f[key] = e.target.value; drawFilters(); drawPool(); } },
+          el('option', { value: '' }, 'Any'), opts.map(([v, l]) => el('option', { value: v, selected: f[key] === v }, l))));
+      const archetypes = [...new Set(all.map((c) => c.archetype).filter(Boolean))].sort();
+      const range = (k) => {
+        const [lo, hi] = (f.ranges && f.ranges[k]) || [null, null];
+        const set = (i, v) => {
+          const r = [...((f.ranges && f.ranges[k]) || [null, null])];
+          r[i] = v === '' ? null : Number(v);
+          f.ranges = { ...(f.ranges || {}) };
+          if (r[0] == null && r[1] == null) delete f.ranges[k]; else f.ranges[k] = r;
+          drawPool();
+        };
+        const name = k === 'housing' ? 'Housing' : k.toUpperCase();
+        return el('span.adv-range', { 'data-range': k }, el('span.tiny.muted', name),
+          el('input.field', { type: 'number', min: 0, value: lo ?? '', placeholder: 'min', 'aria-label': `${name} at least`, onchange: (e) => set(0, e.target.value) }),
+          el('span.tiny.muted', '–'),
+          el('input.field', { type: 'number', min: 0, value: hi ?? '', placeholder: 'max', 'aria-label': `${name} at most`, onchange: (e) => set(1, e.target.value) }));
+      };
+      return el('div.panel.flat.adv-filters', { 'data-adv-filters': '' },
+        el('div.row', { style: { gap: '8px', flexWrap: 'wrap' } },
+          sel('region', 'Region', RELEASED_REGIONS.map((r) => [r, r])),
+          sel('archetype', 'Archetype', archetypes.map((a) => [a, a])),
+          sel('kw', 'Keyword', KEYWORDS.map((k) => [k.label, k.label])),
+          sel('kind', 'Ability', ABILITY_KINDS),
+          sel('role', 'Role', ROLES.map((r) => [r, r[0].toUpperCase() + r.slice(1)])),
+          sel('variant', 'Owned variants', [['alt', 'Another palette owned'], ['foil', 'Foil copy owned']])),
+        el('div.row', { style: { gap: '10px', flexWrap: 'wrap', marginTop: '6px' } }, STAT_KEYS.map(range)),
+        el('div.row', { style: { gap: '8px', marginTop: '6px' } },
+          chip('🧩 Works with this deck', f.compat, () => { f.compat = !f.compat; drawFilters(); drawPool(); }, 'Cards whose known rules ask for something this deck brings, or that bring what its cards ask for'),
+          el('span.tiny.muted.grow', 'Keyword, ability, role and statistic filters match only cards you have discovered.')));
     }
     const toggle = (arr, v) => { const i = arr.indexOf(v); if (i >= 0) arr.splice(i, 1); else arr.push(v); };
 
@@ -245,7 +400,7 @@ export default {
     function drawAll() { drawFilters(); drawPool(); drawDeck(); }
     const onKey = (e) => {
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
       if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) { e.preventDefault(); redo(); }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveDeck(); }
     };
@@ -262,5 +417,6 @@ export default {
   },
 };
 
+const fmtN = (n) => Number(n).toLocaleString();
 function readDraft() { try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null'); } catch { return null; } }
 function clearDraft() { try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignore */ } }

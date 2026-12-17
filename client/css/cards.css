@@ -104,3 +104,4 @@
 .kw-notes { margin-top: 8px; padding: 6px 9px; border-left: 2px solid rgba(246,217,139,.45); background: rgba(246,217,139,.05); border-radius: 0 8px 8px 0; font-size: 12px; }
 .kw-notes p { margin: 2px 0; }
 .kw-notes b { color: var(--gold); }
+.cardback.mini { --w: 16px; border-radius: 3px; border-width: 1px; box-shadow: none; flex: none; }

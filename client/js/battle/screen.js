@@ -14,7 +14,7 @@ import { applyDraft } from '../../../shared/cards/draft.js';
 import { tileKey, keyXY, cheb, pathTo } from '../../../shared/board.js';
 import { updateSkill, advanceCycle, seedFromTutorial } from '../../../shared/opponents.js';
 import { cardEl, inspectCard, statRow, kwText, keywordNotes } from '../cardView.js';
-import { portraitIcon, frameColor } from '../art.js';
+import { portraitIcon, frameColor, cardBack } from '../art.js';
 import { BoardView } from './render.js';
 import { LocalHost, RemoteHost, savedMatch, dropSavedMatch } from './host.js';
 import { LocalReplayHost, RemoteReplayHost } from './replayHost.js';
@@ -107,6 +107,8 @@ class Battle {
     this.me = host.me;
     this.spectator = host.spectator;
     this.setup = host.setup;
+    // The deck's own card back, battlefield and conclusion effect, or the account defaults (7.2.1).
+    this.cos = store.deckCosmetics(this.setup && this.setup.deckId ? store.getDeck(this.setup.deckId) : null);
     this.replay = !!host.replay; // watching a finished match (GDD 2.4)
     this.sel = null;          // current selection / targeting state
     this.inspect = null;      // ref shown in the side panel
@@ -149,7 +151,7 @@ class Battle {
       tool('📻', 'Radio', 'Radio player', () => { document.body.classList.toggle('dock-open'); import('../radio/dock.js').then((m) => m.renderDock()); }),
       tool('☰', 'Match menu', 'Menu <span class=kbd>Esc</span>', () => this.menu()));
     this.view = new BoardView(this.canvas, {
-      format: this.setup.format || (this.host.V && this.host.V.format) || '1v1', me: this.me, spectator: this.spectator, theme: (PG.unlockable(store.acct().equipped.board) || {}).theme || 'forest', prefs: () => store.settings().controls, settings: () => store.settings(),
+      format: this.setup.format || (this.host.V && this.host.V.format) || '1v1', me: this.me, spectator: this.spectator, theme: (PG.unlockable(this.cos.board) || {}).theme || 'forest', prefs: () => store.settings().controls, settings: () => store.settings(),
       onTile: (t, e) => this.clickTile(t, e), onHover: (t) => this.hoverTile(t), onContext: (t) => this.contextTile(t),
     });
     // Left edge: coach (introduction), the utility drawer, and the minimap with its tabs.
@@ -837,7 +839,7 @@ class Battle {
     const next = C.PHASES[cur + 1];
     const ready = turn ? V.unitsOf(this.me).filter((u) => canStillAct(V, u)).length : 0;
     append(box, [
-      el('div.small.muted', `Deck ${s.players[this.me].deck.length} · Discard ${s.players[this.me].discard.length}`),
+      el('div.small.muted.row.nowrap', { style: { gap: '6px' } }, el('span.cardback.mini', { html: cardBack(this.cos.cardBack), 'aria-hidden': 'true' }), `Deck ${s.players[this.me].deck.length} · Discard ${s.players[this.me].discard.length}`),
       turn && ready ? el('button.btn.small.ghost', { 'data-act': 'next-identity', onclick: () => this.nextReady(1), 'data-tip': K.tip('Select the next Identity that can still act. Selecting never activates it.', 'next') }, `🧍 Next Identity (${ready})`) : null,
       turn && next && next !== 'end' ? el('button.btn.small', { 'data-act': 'advance', onclick: () => this.act({ t: 'advance' }), 'data-tip': 'Skip to the next phase. Earlier phases cannot be revisited this turn.' }, `▸ ${C.PHASE_NAMES[next].replace(' Phase', '')}`) : null,
       el('button.btn.gold' + (turn ? '' : '.disabled') + (turn && (this.tutor || this.lesson) && (this.tutor || this.lesson).glowEnd() ? '.coach-glow' : ''), { 'data-act': 'end-turn', disabled: !turn, onclick: () => this.endTurnFlow() }, '⏹ End Turn')]);
@@ -1411,7 +1413,7 @@ class Battle {
     const localId = `local-${st.seed}-${st.startedAt || 0}`;
     const out = { mode: st.mode, format: V.s.format, result, players: V.s.players.map((P) => ({ name: P.name, ai: !!P.ai, team: P.team, place: P.place, alive: P.alive, idx: P.idx, avatar: P.avatar, surrendered: !!P.surrendered })), me: this.me, discoveries: [...this.found], rounds: V.s.round, turns: V.s.turn, duration, tutorial: !!st.tutorial, spectate: this.spectator };
     // The player's match conclusion effect plays over the results, won or lost (GDD 8.3).
-    if (!this.spectator && !st.tutorial && this.me != null) out.finale = A.equipped.finale || null;
+    if (!this.spectator && !st.tutorial && this.me != null) out.finale = this.cos.finale || null;
     // Custom Games: the rules the match was played under, and the way back to its lobby.
     const R = V.s.rules || {};
     if (R.custom || R.restrict) out.ruleLines = ruleLines(R.custom, R.restrict, V.s.format);

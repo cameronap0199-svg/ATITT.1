@@ -148,6 +148,9 @@ The workspace is kept in the browser. **Load workspace** and **Export workspace*
   - Decks hold 60 to 120 cards, with at most 3 copies of a card.
   - It checks legality and warns about opening risk.
   - It shows sample opening hands and can fill a deck for you.
+  - **Filters:** search, ownership, faction, Class, card type, rarity and favourites. **More filters** adds region, Archetype, keyword, kind of ability (active, static, triggered, Response), role, owned palettes or foils, minimum and maximum BP, SP, MP, AP, RP and Housing, and **Works with this deck**. Keyword, ability, role and statistic filters match only cards you have discovered. **Save filters** keeps up to 12 named presets on your account.
+  - **Grid or list view**, and **Select** to pick several cards: add one of each, fill each to three, remove them from the deck, or compare them.
+  - Undo and redo: ↶ ↷, Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z.
   - **Analysis:** a panel with six tabs, following the territory progression (Lane → Zone → Structure → Identity):
     - **Distribution:** card types, rarity, factions, archetypes, regions and classes.
     - **Territory:** Zones and Structures, Housing, Structure BP, the odds of establishing in time, spares to replace losses, and the cards that repair, strengthen, add Housing or recover.
@@ -158,7 +161,10 @@ The workspace is kept in the browser. **Load workspace** and **Export workspace*
   - **Undiscovered cards stay hidden:** mechanical figures use only cards you have discovered, and each view says how many it left out.
   - **Deck assistant:** observations about possible weaknesses, each with its reason, such as few Zones, too little Housing, or a rule with nothing to work with. They only explain and are never required. Turn it off in the panel or in Settings → Gameplay.
   - **Compatibility explorer:** 🧩 Compatibility on any inspected card (in the Codex too) shows what its rules work with, which cards' rules ask for it, the tokens it creates and the Identities that share its ability. Suggestions that share only a faction or Archetype are listed apart and marked as speculative. From the Deck Builder, + adds a copy directly.
+- **Compare cards:** ⚖️ Compare in any card inspector (or a selection in the Deck Builder) gathers up to four cards in a tray at the bottom of the screen; Compare shows them side by side. Statistics, roles and rules show only for cards you have discovered, and ▲ marks the highest value in each row.
+- **Saved Decks:** search, sort, tags and favourites, and folders: Manage → Folder puts a deck in one, and the folder menu shows one folder at a time. Manage → Customize gives a deck its own card back, battlefield and Match conclusion effect for its matches; anything left on Account default follows what you have equipped.
 - **Codex:** every card, with its stats, level and mastery, and an encyclopedia of the world:
+  - **Cards:** filters, grid or list, **Recently viewed** (newest first) and saved filters.
   - **Card entries:** an Identity has a bestiary entry (temperament, habitat, anatomy, movement and behavior); other cards have an encyclopedia entry. Each entry also lists the stories that feature the card. The entry and the flavour text unlock when you obtain the card. A field nobody has written yet says "Not yet recorded": nothing is made up.
   - **History:** when you first met a card in a match, first obtained it, and first and last played it.
   - **Related:** links to the card's region, faction, Class and Archetype, the tokens it creates, and its collection in the Shop. A token's page lists the cards that create it.
@@ -175,10 +181,12 @@ The workspace is kept in the browser. **Load workspace** and **Export workspace*
 - **131 unlockables:** 23 portraits, 17 banners, 10 card backs, 22 frames, 28 titles, 7 battlefields, 7 menu backgrounds, 12 emotes and 5 Match conclusion effects. A Match conclusion effect plays over the results when a match ends, whether you win or lose; Settings → Accessibility → Reduce cosmetic effects turns it off.
 - **Currency:** Acorns are earned by playing; Tearstones are the scarce currency. Nothing here costs real money.
 - **Recycling:** extra copies can be recycled for Acorns. Copies of Gold rarity or higher are protected (favorited) when you get them.
+- **Public profile preview:** Profile → 👁 Preview public profile shows what any player, a friend and you see under your privacy settings. The game server applies the same rule (`shared/privacy.js`).
 
 ### The Shop
 
 - **Tabs:** Featured, New Releases, Packs (your unopened packs, the boosters with their published odds, and the starter decks), Cosmetics, Audio, Wishlist, Redeem Code and Purchases (purchases, gifts sent and gifts received). The search box looks through the whole Shop; Cosmetics and Audio can hide what you own and sort by catalog order, newest, price or name.
+- **Opening packs:** **Open all (N)** opens every unopened pack at once into one summary. Each card is labelled New card, New palette, Reacquired, Duplicate or Protected, with the copies you now own. **Manage Collection** is one click from the summary; nothing is recycled during opening. **📜 Cards** on a booster lists every card it can contain, with your completion, filters by type, rarity and ownership, inspection and the wishlist.
 - **Featured:** what is on for a limited time, ending soonest first; new collections; four picks from the permanent catalog, chosen again every Monday; and what is coming soon or returning.
 - **New Releases:** what came out in the last 60 days, by day. When nothing has, it shows the most recent releases instead.
 - **Availability:** every product is permanent, limited (on sale until a date, and it says whether it may return in a later event), seasonal (on sale in the same window every year: Midwinter from December 10 to January 6, the Harvest Moon from September 22 to November 2), coming soon, or retired. Tiles show when a product ends or returns. Whoever owns an item keeps it after it leaves the Shop, and an item that is not on sale cannot be bought or given (the server checks gifts against its own clock). The windows are whole days in UTC, kept in `shared/liveops.js`.
@@ -418,7 +426,7 @@ The server only serves `index.html`, `favicon.svg`, `client/`, `shared/` and `do
 npm test
 ```
 
-This runs 264 tests:
+This runs 271 tests:
 - the rules engine
 - the Custom Game rules and deck restrictions, including whole computer matches under every preset
 - cards
@@ -441,6 +449,7 @@ This runs 264 tests:
 - the Card Editor: drafts that round-trip every card, diagnostics (the published set has none, broken drafts are caught), every released card's generated test cases passing on the engine, authored cases, spreadsheet import and export, versions, review, approval and publication, published patches, the test battlefield's draft and the English-only screen
 - deck analysis: rules links taken only from card rules, nothing shown for undiscovered cards, a card's own copy never counting for its own rule, suggestions kept apart from rules links, and the assistant's observations
 - controllers: button mapping and swaps, controller families and their button names, sticks and dead zones, held-direction repeat and directional focus
+- collection and deck tools: acquisition labels in reveal order, Open all, a deck's own cosmetics and folders, saved filters, comparison that hides undiscovered cards, and the public profile rule
 - the translation layer and the Spanish dictionary, the strong-language filter and key bindings
 
 The whole run takes about a minute.
@@ -526,6 +535,8 @@ client/
     finale.js           Match conclusion effects
     redeem.js redeemUi.js  codes from physical packs: the Redeem Code panel, receipts and exact packs
     deckPicker.js       deck selection
+    compare.js          side-by-side card comparison and its tray
+    filterPresets.js    saved filter presets (Deck Builder and Codex)
     deckTools.js        the Deck Builder's analysis tabs and deck assistant, and the compatibility explorer
     rulesPanel.js       a lobby's rules: presets, Advanced Rules, deck restrictions, saved and shared presets
     questUi.js          quest cards, rewards, pinned trackers and each quest's direct entry
@@ -569,6 +580,7 @@ shared/                 used by both the browser and the server
   questSeason.js        the seasonal activities: Expedition, Creature Hunt, Reconstruction, Community Campaign
   radio.js              the Radio catalog (tracks, albums, audiobooks, podcast)
   lore.js               the Codex encyclopedia: card entries, regions, factions and their links
+  privacy.js            what other players see of a profile (shared by Profile's preview and the server)
   tutorial.js           data for the introduction scenario
   scenario.js           builds a match state from a description (lessons, scenarios)
   lessons.js            the Practice lessons: scenarios, steps, partners and the step tracker

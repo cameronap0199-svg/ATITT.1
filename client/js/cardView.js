@@ -11,6 +11,7 @@ import * as store from './store.js';
 import { sfx } from './sfx.js';
 import { questNotice } from './questNotice.js';
 import { explorerDialog } from './deckTools.js';
+import { toggleCompare, inCompare } from './compare.js';
 
 export const GLOSSARY = {
   BP: '<b>Body (BP)</b> — health. Damage persists until healed. At 0 the Identity is defeated.',
@@ -225,6 +226,8 @@ export function inspectCard(id, { mode = 'codex', list = null, extra = null, act
     if (!c.token && (!own || own.n === 0)) row.appendChild(el('button.btn.small.ghost', { onclick: () => { toggleWish(id); render(); } }, A.wishlist.includes(id) ? '💜 On wishlist' : '🤍 Wishlist'));
     // The compatibility explorer (7.3.5); from the Deck Builder it can add cards directly.
     if (!c.token && mode !== 'battle') row.appendChild(el('button.btn.small.ghost', { 'data-act': 'explore', 'data-tip': 'What this card works with: rules links, shared abilities and suggestions', onclick: () => explorerDialog(c.id, deck) }, '🧩 Compatibility'));
+    // Side-by-side comparison (9.3): the tray gathers up to four cards from anywhere.
+    if (!c.token && mode !== 'battle') row.appendChild(el('button.btn.small.ghost', { 'data-act': 'insp-compare', 'aria-pressed': String(inCompare(id)), onclick: () => { toggleCompare(id); render(); } }, inCompare(id) ? '⚖️ In comparison' : '⚖️ Compare'));
     if (deck && !c.token && mode !== 'battle') row.appendChild(el('button.btn.small', { 'data-act': 'insp-add', disabled: deck.count(c.id) >= C.COPY_LIMIT, onclick: () => { deck.add(c.id); render(); } }, deck.count(c.id) ? `+ Add to deck (${deck.count(c.id)})` : '+ Add to deck'));
     if (!c.token && mode !== 'battle' && store.settings().general.internalTools && router.currentName() !== 'cardEditor') row.appendChild(el('button.btn.small.ghost', { 'data-act': 'card-editor', 'data-tip': 'Edit this card in the Card Editor (internal tool)', onclick: () => { close(); router.go('cardEditor', { id: c.id }); } }, '✎ Card Editor'));
     for (const a of actions) row.appendChild(el('button.btn.small' + (a.cls ? '.' + a.cls : ''), { onclick: () => a.onClick(c, close) }, a.label));
@@ -297,11 +300,18 @@ function toggleFav(id) { store.mutate((a) => { const i = a.favorites.indexOf(id)
 function toggleWish(id) { store.mutate((a) => { const i = a.wishlist.indexOf(id); if (i >= 0) a.wishlist.splice(i, 1); else { a.wishlist.push(id); toast('Added to your wishlist.'); } }); }
 // Reading a card's Codex entry counts toward Codex quests (once per card).
 const readToday = new Set();
+// Every view also moves the card to the front of the Codex's Recently viewed list (9.9).
 function noteCodexRead(id) {
-  if (readToday.has(id)) return;
+  const first = !readToday.has(id);
+  if (!first && store.acct().codexRecent[0] === id) return;
   readToday.add(id);
-  const rep = store.mutate((a) => { a.codexRead[id] = Date.now(); a.codexRecent = [id, ...a.codexRecent.filter((x) => x !== id)].slice(0, 20); return bump(a, 'codexReads', 1, Date.now(), { card: id }); });
-  questNotice(rep);
+  const rep = store.mutate((a) => {
+    a.codexRecent = [id, ...a.codexRecent.filter((x) => x !== id)].slice(0, 20);
+    if (!first) return null;
+    a.codexRead[id] = Date.now();
+    return bump(a, 'codexReads', 1, Date.now(), { card: id });
+  });
+  if (rep) questNotice(rep);
 }
 
 export function cardName(id) { const c = getCard(id); return c ? c.name : id; }

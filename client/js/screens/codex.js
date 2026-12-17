@@ -15,9 +15,10 @@ import { cardBack, bannerCss, portraitIcon } from '../art.js';
 import { availBadge } from '../avail.js';
 import * as W from './codexWorld.js';
 import { RELEASED_REGIONS, REGION_INFO, regionOf, factionMembers } from '../../../shared/lore.js';
+import { presetControls } from '../filterPresets.js';
 
 const PAGE = 60;
-const DEFAULT_F = () => ({ q: '', type: null, region: null, faction: null, rarity: null, disc: null, cls: null, archetype: null, sort: 'set', view: 'grid', fav: false, wish: false, fresh: false, missing: false, only: null });
+const DEFAULT_F = () => ({ q: '', type: null, region: null, faction: null, rarity: null, disc: null, cls: null, archetype: null, sort: 'set', view: 'grid', fav: false, wish: false, fresh: false, missing: false, recent: false, only: null });
 const STATE_LABEL = { undiscovered: '🔒 Undiscovered', encountered: '👁 Encountered', obtained: '✓ Obtained' };
 
 export default {
@@ -76,6 +77,7 @@ function catalog(ctx) {
   if (f.wish) list = list.filter((c) => A.wishlist.includes(c.id));
   if (f.fresh) list = list.filter((c) => A.newCards[c.id]);
   if (f.missing) list = list.filter((c) => !(A.collection[c.id] && A.collection[c.id].n > 0));
+  if (f.recent) list = list.filter((c) => A.codexRecent.includes(c.id));
   if (q) {
     // names, IDs and classification for everything; rules text only once discovered
     list = list.filter((c) => {
@@ -92,7 +94,8 @@ function catalog(ctx) {
     type: (a, b) => C.CARD_TYPES.indexOf(a.type) - C.CARD_TYPES.indexOf(b.type) || a.num - b.num,
     acquired: (a, b) => ((A.collection[b.id] || {}).acquired || 0) - ((A.collection[a.id] || {}).acquired || 0) || a.num - b.num,
   };
-  list.sort(sorters[f.sort] || sorters.set);
+  // Recently viewed lists cards most recent first, whatever the sort (9.9).
+  list.sort(f.recent ? (a, b) => A.codexRecent.indexOf(a.id) - A.codexRecent.indexOf(b.id) : sorters[f.sort] || sorters.set);
   const ids = list.map((c) => c.id);
   const set = (k, v) => { f[k] = f[k] === v ? null : v; state.limit = PAGE; refresh(); };
   const search = el('input.field', { type: 'search', placeholder: 'Search names, IDs and discovered rules…', value: f.q, 'aria-label': 'Search cards', style: { minWidth: '260px', flex: 1 } });
@@ -102,6 +105,8 @@ function catalog(ctx) {
     search,
     el('select.field', { 'aria-label': 'Sort', onchange: (e) => { f.sort = e.target.value; refresh(); } }, [['set', 'Set order'], ['name', 'Name'], ['rarity', 'Rarity'], ['type', 'Card type'], ['acquired', 'Recently acquired']].map(([v, l]) => el('option', { value: v, selected: f.sort === v }, l))),
     el('button.btn.small.ghost', { onclick: () => { f.view = f.view === 'grid' ? 'list' : 'grid'; refresh(); }, 'aria-label': 'Toggle grid or list view' }, f.view === 'grid' ? '☰ List' : '▦ Grid'),
+    // Saved filters (9.9); a highlighted set of cards from elsewhere is never saved.
+    presetControls('codex', { current: () => f, apply: (p) => { state.f = { ...DEFAULT_F(), ...p, q: p.q || '' }; state.limit = PAGE; refresh(); }, omit: ['only'] }),
     Object.keys(A.newCards).length ? el('button.btn.small.ghost', { onclick: () => { store.markAllSeen(); refresh(); } }, 'Mark all as seen') : null);
   const filters = el('div.col', { style: { gap: '6px', marginBottom: '10px' } },
     el('div.chipset', C.CARD_TYPES.map((t) => chip(`${C.TYPE_ICONS[t]} ${t}`, f.type === t, () => { f.cls = null; f.archetype = null; set('type', t); }))),
@@ -113,6 +118,7 @@ function catalog(ctx) {
       el('span', { style: { width: '12px' } }),
       ['undiscovered', 'encountered', 'obtained'].map((d) => chip(STATE_LABEL[d], f.disc === d, () => set('disc', d))),
       chip('★ Favorites', f.fav, () => { f.fav = !f.fav; refresh(); }), chip('💜 Wishlist', f.wish, () => { f.wish = !f.wish; refresh(); }), chip('✨ New', f.fresh, () => { f.fresh = !f.fresh; refresh(); }),
+      chip('🕘 Recently viewed', f.recent, () => { f.recent = !f.recent; state.limit = PAGE; refresh(); }, A.codexRecent.length ? 'The cards you opened most recently, newest first' : 'Cards you open in the Codex appear here'),
       chip('∅ Missing', f.missing, () => { f.missing = !f.missing; state.limit = PAGE; refresh(); }, 'Cards you do not own a copy of right now')),
     f.only ? el('div.row.small', el('span.pill.tear', `Showing ${f.only.length} highlighted cards`), el('button.btn.tiny.ghost', { onclick: () => { f.only = null; refresh(); } }, 'Show all')) : null);
   const shown = list.slice(0, state.limit);

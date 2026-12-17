@@ -6,6 +6,7 @@
 // public on every list, friends on their friends' lists, private only on their own screen.
 import * as C from '../shared/constants.js';
 import { ratingChange, rollSeason, seasonKey, RATING_START } from '../shared/progression.js';
+import { canSee } from '../shared/privacy.js';
 
 export const REGIONS = C.LADDER_REGION_IDS;
 export const SCOPES = ['global', 'region', 'friends'];
@@ -171,7 +172,7 @@ export function installLadder(X) {
   function cardFor(c, R) {
     const self = R.id === c.accountId;
     const friend = friendsWith(c, R);
-    const see = (lvl) => self || lvl === 'public' || (lvl === 'friends' && friend);
+    const see = (lvl) => canSee(lvl, self ? 'self' : friend ? 'friend' : 'public'); // the rule Profile's preview shows (2.6)
     const out = { code: R.code, name: R.name, avatar: R.avatar, title: R.title, frame: R.frame, banner: R.banner, region: see(R.stats) ? R.region : null, friend, self, card: see(R.card) ? R.pcard : null, ratings: null, seasons: null };
     if (see(R.stats)) {
       out.ratings = {};

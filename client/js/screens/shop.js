@@ -17,7 +17,8 @@ import * as L from '../../../shared/liveops.js';
 import { FOUNDATION, ENHANCED, PREMIUM, WILDCARD, FLEX_WEIGHTS, FOIL_CHANCE, VARIANTS } from '../../../shared/packs.js';
 import { PRACTICE_DECKS, practiceDeck, deckTypeCounts } from '../../../shared/decks.js';
 import { trackDuration } from '../../../shared/radio.js';
-import { getCard } from '../../../shared/cards/index.js';
+import { getCard, allCards } from '../../../shared/cards/index.js';
+import * as router from '../router.js';
 import { cardEl, inspectCard } from '../cardView.js';
 import { cardBack } from '../art.js';
 import { sfx } from '../sfx.js';
@@ -184,6 +185,7 @@ function boosterTile(P, ctx) {
       P.themed ? el('div.chipset', C.FACTIONS.map((f) => el('button.chip' + (f === state.faction ? '.on' : ''), { onclick: () => { state.faction = f; refresh(); }, 'data-tip': C.FACTION_INFO[f].blurb }, C.FACTION_INFO[f].icon, ' ', f))) : null,
       el('span.grow'),
       el('div.row', priceEl(price), el('span.grow'),
+        el('button.btn.small.ghost', { 'data-act': 'pack-pool', 'data-tip': 'Every card this pack can contain, and how much of it you own', onclick: () => poolDialog(P, faction) }, '📜 Cards'),
         giftButton(P.themed ? `pack:themed:${faction}` : `pack:${P.id}`),
         el('button.btn.gold' + (afford ? '' : '.disabled'), { disabled: !afford, 'data-buy': P.id, 'data-tip': afford ? null : 'Not enough currency', onclick: async () => {
           if (!(await confirmBox(`Buy ${state.qty} × ${P.name}${faction ? ' (' + faction + ')' : ''} for ${priceText(price)}?`, { yes: 'Buy', title: 'Confirm purchase' }))) return;
@@ -197,7 +199,9 @@ function packs(ctx) {
   state.qty = state.qty || 1;
   const inv = Object.entries(A.inventory.packs).filter(([, n]) => n > 0);
   const exact = redeem.exactPacks();
-  const invPanel = el('div.panel', el('div.panel-title', '📦 Your unopened packs', el('span.grow'), inv.length || exact.length ? el('span.small.muted', 'Opening is permanent and adds every card to your collection.') : null),
+  const common = inv.reduce((a, [, n]) => a + n, 0);
+  const invPanel = el('div.panel', el('div.panel-title', '📦 Your unopened packs', el('span.grow'), inv.length || exact.length ? el('span.small.muted', 'Opening is permanent and adds every card to your collection.') : null,
+    common > 1 ? el('button.btn.small.gold', { 'data-act': 'open-all', style: { marginLeft: '8px' }, onclick: () => openAll(refresh) }, `Open all (${common})`) : null),
     inv.length || exact.length ? el('div.inv-row',
       inv.map(([key, n]) => {
         const [kind, f] = key.split(':');
@@ -219,6 +223,47 @@ function packs(ctx) {
     starterSection(ctx));
 }
 
+// A pack's full potential card pool (8.2): owned copies, unowned cards and completion, with
+// filters; any card can be inspected and unowned ones wished for. Undiscovered cards show only
+// their public name and classification, as everywhere else.
+function poolDialog(P, faction) {
+  const A = store.acct();
+  const cards = allCards().filter((c) => !c.token).sort((a, b) => a.num - b.num);
+  const f = { type: '', rarity: '', own: '' };
+  const ownedN = (id) => PG.owned(A, id);
+  const body = el('div.col', { style: { gap: '10px' } });
+  const draw = () => {
+    const have = cards.filter((c) => ownedN(c.id) > 0).length;
+    let list = cards;
+    if (f.type) list = list.filter((c) => c.type === f.type);
+    if (f.rarity) list = list.filter((c) => c.rarity === f.rarity);
+    if (f.own === 'owned') list = list.filter((c) => ownedN(c.id) > 0);
+    if (f.own === 'missing') list = list.filter((c) => !ownedN(c.id));
+    if (f.own === 'wish') list = list.filter((c) => A.wishlist.includes(c.id));
+    const sel = (key, label, opts) => el('select.field', { 'aria-label': label, onchange: (e) => { f[key] = e.target.value; draw(); } }, el('option', { value: '' }, label), opts.map(([v, l]) => el('option', { value: v, selected: f[key] === v }, l)));
+    body.replaceChildren(
+      el('p.small', P.themed && faction ? `Any released Knotwood Forest card can appear. Identity slots favour the ${faction} faction; other factions still appear.` : 'Any released Knotwood Forest card can appear, with the rarity odds shown under Odds & contents. Infinite rarity is always an Identity.'),
+      el('div.row', { 'data-pool-progress': `${have}/${cards.length}` }, el('b', `${have} / ${cards.length} cards owned`), el('div.bar.grow', el('i', { style: { width: (have / cards.length * 100).toFixed(1) + '%' } })), el('span.small.muted', `${cards.length - have} missing`)),
+      el('div.row', { style: { gap: '6px', flexWrap: 'wrap' } },
+        sel('type', 'Any type', C.CARD_TYPES.map((t) => [t, `${C.TYPE_ICONS[t]} ${t}`])),
+        sel('rarity', 'Any rarity', C.RARITIES.map((r) => [r, r])),
+        sel('own', 'Owned and missing', [['owned', 'Owned'], ['missing', 'Missing'], ['wish', 'On your wishlist']]),
+        el('span.small.muted', `${list.length} shown`)),
+      el('div.pool-list', { style: { maxHeight: '52vh', overflow: 'auto' } }, list.length ? list.map((c) => {
+        const n = ownedN(c.id);
+        const wished = A.wishlist.includes(c.id);
+        return el('div.pool-row', { 'data-pool-card': c.id },
+          el('button.pr-main', { onclick: () => inspectCard(c.id, { mode: 'codex', list: list.map((x) => x.id) }), 'aria-label': 'Inspect ' + c.name }, el('span.emoji', { 'aria-hidden': 'true' }, c.emoji), ' ', el('b', c.name)),
+          el('span.small.muted.pr-type', `${C.TYPE_ICONS[c.type]} ${c.type}`),
+          el('span.small.pr-rar', el('span.gem.r-' + c.rarity), ' ', c.rarity),
+          el('span.small' + (n ? '' : '.muted'), n ? `✓ own ${n}` : '✗ not owned'),
+          n ? el('span') : el('button.btn.tiny.ghost', { 'aria-pressed': String(wished), onclick: () => { store.mutate((a) => { const i = a.wishlist.indexOf(c.id); if (i >= 0) a.wishlist.splice(i, 1); else a.wishlist.push(c.id); }); draw(); } }, wished ? '💜 Wished' : '🤍 Wish'));
+      }) : el('div.empty', 'No cards match these filters.')));
+  };
+  draw();
+  modal({ title: `📜 ${P.name}${P.themed && faction ? ` (${faction})` : ''}: card pool`, body, cls: 'wide', actions: [{ label: 'Close', value: null, cls: 'gold' }] });
+}
+
 function showOdds() {
   const pct = (table) => { const tot = Object.values(table).reduce((a, b) => a + b, 0); return Object.entries(table).map(([r, w]) => `${r} ${(w / tot * 100).toFixed(w / tot < 0.1 ? 1 : 0)}%`).join(' · '); };
   const flexTot = Object.values(FLEX_WEIGHTS).reduce((a, b) => a + b, 0);
@@ -233,6 +278,17 @@ function showOdds() {
     el('p.small', `Flex slots draw a card type with weights: ${Object.entries(FLEX_WEIGHTS).map(([t, w]) => `${t} ${(w / flexTot * 100).toFixed(0)}%`).join(' · ')}.`),
     el('p.small', `Each card independently has a ${(FOIL_CHANCE * 100).toFixed(0)}% chance to be foil and rolls one of ${VARIANTS} cosmetic variants. Collector Boosters make every card foil. Themed Boosters re-draw Identity slots from the chosen Faction when a card of that rarity exists. Variants and foils never change mechanics.`),
     el('p.small.muted', 'Duplicates beyond three copies can be recycled for Acorns in Decks → Manage Collection.')) });
+}
+
+// Bulk opening (8.8): every common unopened pack at once, straight to one consolidated summary.
+// Packs redeemed from codes keep their own exact openings.
+async function openAll(refresh) {
+  const n = Object.values(store.acct().inventory.packs).reduce((a, b) => a + b, 0);
+  if (!(await confirmBox(`Open all ${n} unopened packs now? Opening is permanent; you will see every card in one summary.`, { yes: 'Open all', title: 'Open all packs' }))) return;
+  const { pulls, opened } = store.openAllPacks();
+  if (!opened) { toast('No packs to open.', 'warn'); refresh(); return; }
+  sfx('tear');
+  showOpening({ pulls, label: `${opened} packs opened`, css: store.PACKS.standard.css, icon: '📦', refresh, list: true, next: null });
 }
 
 // The four-stage opening (GDD 8.2.1): presentation → tear → face-down reveal → summary.
@@ -298,7 +354,7 @@ function showOpening({ pulls, label, css, icon, refresh, next, list = false, not
       const front = cardEl(d, { size: 'small', variant: c.variant, foil: c.foil, onClick: () => inspectCard(c.id, { variant: c.variant, foil: c.foil }) });
       const t = el('div.reveal' + (c.slot === 'Wildcard' ? '.wild' : '') + (order[c.rarity] >= 3 ? '.glow-' + c.rarity : ''), { tabindex: 0, role: 'button', 'aria-label': `Card ${i + 1} of ${pulls.length}, face down` },
         el('div.rv-in', el('div.rv-back', el('div.cardback', { html: back })), el('div.rv-front', front)),
-        c.isNew ? el('span.pill.gold.small.rv-tag', { hidden: true }, 'NEW') : c.foil ? el('span.pill.tear.small.rv-tag', { hidden: true }, 'FOIL') : null,
+        revealTag(c),
         A.wishlist.includes(c.id) ? el('span.rv-wish', { hidden: true, 'aria-label': 'On your wishlist' }, '💜') : null); // a small wishlist mark (GDD 8.5)
       const flip = () => {
         if (shown.has(i)) return;
@@ -330,7 +386,7 @@ function showOpening({ pulls, label, css, icon, refresh, next, list = false, not
       [...groups.values()].sort((a, b) => order[b.c.rarity] - order[a.c.rarity]).map(({ c, n }) => {
         const d = getCard(c.id);
         return el('div.row.nowrap', { style: { padding: '5px 9px', borderRadius: '9px', background: 'rgba(0,0,0,.25)', cursor: 'pointer' }, onclick: () => inspectCard(c.id, { variant: c.variant, foil: c.foil }) },
-          n > 1 ? el('b.small', `${n} ×`) : null, emoji(d.emoji), el('b.grow', d.name), el('span.small.muted', `${c.rarity} ${d.type}`), c.foil ? el('span.pill.tear.small', 'Foil') : null, A.wishlist.includes(c.id) ? el('span.pill.small', { 'data-tip': 'On your wishlist' }, '💜') : null, c.isNew ? el('span.pill.gold.small', 'New') : el('span.pill.small', `×${PG.owned(store.acct(), c.id)}`));
+          n > 1 ? el('b.small', `${n} ×`) : null, emoji(d.emoji), el('b.grow', d.name), el('span.small.muted', `${c.rarity} ${d.type}`), c.foil ? el('span.pill.tear.small', 'Foil') : null, A.wishlist.includes(c.id) ? el('span.pill.small', { 'data-tip': 'On your wishlist' }, '💜') : null, pullPills(c), el('span.pill.small', { 'data-tip': 'Copies you own now' }, `own ${PG.owned(store.acct(), c.id)}`));
       }));
     clear(stage).append(top, el('div.col', { style: { alignItems: 'center', gap: '12px', marginTop: '46px' } },
       el('h2.gold-text', 'Pack opened'),
@@ -339,10 +395,28 @@ function showOpening({ pulls, label, css, icon, refresh, next, list = false, not
       rows,
       el('div.row', { style: { justifyContent: 'center' } },
         more ? el('button.btn', { onclick: () => { stage.remove(); document.removeEventListener('keydown', key2, true); more.go(); } }, more.text) : null,
+        // Nothing is recycled during opening; recycling stays a separate, explicit step (8.2.2).
+        el('button.btn.ghost', { 'data-act': 'manage-collection', onclick: () => { close(); router.go('decks', { view: 'collection' }); } }, '🧺 Manage Collection'),
         el('button.btn.gold', { onclick: close }, 'Done'))));
     sfx('reward');
   }
 }
+
+// The labels a pull carries (GDD 8.2.2): one on its face-down tile, all of them in the summary.
+// Text and symbol together, never colour alone; no palette rarity cues.
+const PULL_TAGS = [
+  ['isNew', '✨ New card', 'gold', 'Your first copy of this card ever'],
+  ['newPalette', '🎨 New palette', 'gold', 'The first copy you have held in this palette'],
+  ['reacquired', '↩ Reacquired', '', 'You owned this card before and had recycled every copy'],
+  ['duplicate', '⧉ Duplicate', '', 'You already owned a copy of this card'],
+  ['protected', '🛡 Protected', '', 'Gold-or-higher copies are protected from recycling on arrival'],
+];
+function revealTag(c) {
+  const t = PULL_TAGS.find(([k]) => c[k] && k !== 'duplicate' && k !== 'protected');
+  if (t) return el('span.pill.small.rv-tag' + (t[2] ? '.' + t[2] : ''), { hidden: true }, t[1]);
+  return c.foil ? el('span.pill.tear.small.rv-tag', { hidden: true }, 'FOIL') : null;
+}
+const pullPills = (c) => PULL_TAGS.filter(([k]) => c[k]).map(([, label, cls, tip]) => el('span.pill.small' + (cls ? '.' + cls : ''), { 'data-tip': tip, 'data-pull-tag': '' }, label));
 
 // Fixed starter products (GDD 8.2, 19.3: paid fixed starters stay separate from the free one).
 function starterTile(d, ctx) {

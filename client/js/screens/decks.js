@@ -10,6 +10,7 @@ import { deckSize, deckTypeCounts, deckHousing } from '../../../shared/decks.js'
 import { cardEl, inspectCard, miniLine } from '../cardView.js';
 import { readiness, coverSvg, factionIcons, deckTile, explain } from '../deckPicker.js';
 import { applyGuide } from '../shell.js';
+import { cosPreview } from '../catalogUi.js';
 import { sfx } from '../sfx.js';
 import * as router from '../router.js';
 import * as OD from '../onlineDecks.js';
@@ -43,6 +44,9 @@ function saved(ctx) {
   state.q = state.q || '';
   state.sort = state.sort || 'recent';
   state.tag = state.tag || '';
+  state.folder = state.folder || '';
+  const folders = store.deckFolders();
+  if (state.folder && state.folder !== '∅' && !folders.includes(state.folder)) state.folder = '';
   const tags = [...new Set(A.decks.flatMap((d) => d.tags || []))].sort();
   OD.checkCopies();
   ctx.cleanup(OD.onRevs(() => { if (router.current() === ctx.entry) refresh(); }));
@@ -50,6 +54,9 @@ function saved(ctx) {
     el('input.field', { placeholder: 'Search saved decks', value: state.q, oninput: (e) => { state.q = e.target.value; drawGrid(); } }),
     el('select.field', { onchange: (e) => { state.sort = e.target.value; drawGrid(); } }, ['recent', 'name', 'size', 'wins', 'created'].map((k) => el('option', { value: k, selected: state.sort === k }, { recent: 'Recently edited', name: 'Name', size: 'Card count', wins: 'Wins', created: 'Created' }[k]))),
     el('div.chipset', el('span.chip' + (!state.tag ? '.on' : ''), { onclick: () => { state.tag = ''; refresh(); } }, 'All'), el('span.chip' + (state.tag === '★' ? '.on' : ''), { onclick: () => { state.tag = '★'; refresh(); } }, '★ Favorites'), tags.map((t) => el('span.chip' + (state.tag === t ? '.on' : ''), { onclick: () => { state.tag = t; refresh(); } }, '#' + t)), el('span.chip' + (state.tag === '📦' ? '.on' : ''), { onclick: () => { state.tag = '📦'; refresh(); } }, '📦 Archived')),
+    // Folders (7.2): one folder per deck, alongside any number of tags.
+    folders.length ? el('select.field', { 'aria-label': 'Folder', 'data-folder-filter': '', onchange: (e) => { state.folder = e.target.value; drawGrid(); } },
+      el('option', { value: '' }, '📁 All folders'), folders.map((x) => el('option', { value: x, selected: state.folder === x }, '📁 ' + x)), el('option', { value: '∅', selected: state.folder === '∅' }, 'Not in a folder')) : null,
     el('span.grow'),
     el('button.btn.small', { 'data-act': 'import', onclick: importCode }, '⤓ Import code'));
   const grid = el('div.deck-grid');
@@ -57,6 +64,8 @@ function saved(ctx) {
     let list = A.decks.filter((d) => (state.tag === '📦' ? d.archived : !d.archived));
     if (state.tag === '★') list = list.filter((d) => d.favorite);
     else if (state.tag && state.tag !== '📦') list = list.filter((d) => (d.tags || []).includes(state.tag));
+    if (state.folder === '∅') list = list.filter((d) => !d.folder);
+    else if (state.folder) list = list.filter((d) => d.folder === state.folder);
     if (state.q) list = list.filter((d) => d.name.toLowerCase().includes(state.q.toLowerCase()) || (d.tags || []).some((t) => t.includes(state.q.toLowerCase())));
     const ord = { recent: (a, b) => b.updated - a.updated, name: (a, b) => a.name.localeCompare(b.name), size: (a, b) => deckSize(b.cards) - deckSize(a.cards), wins: (a, b) => b.stats.wins - a.stats.wins, created: (a, b) => b.created - a.created };
     list.sort((a, b) => (b.favorite - a.favorite) || ord[state.sort](a, b));
@@ -97,7 +106,7 @@ function deckCard(d, go) {
       el('b', d.name),
       el('div.row.small', el('span.muted', `${deckSize(d.cards)} cards`), factionIcons(d.cards), el('span.grow'), d.stats.matches ? el('span.muted', `${d.stats.wins}W ${d.stats.matches - d.stats.wins}L`) : null),
       el('span.pill.small.' + r.cls, { 'data-tip': explain(r), style: { alignSelf: 'flex-start' } }, r.icon + ' ' + r.label),
-      (d.tags || []).length ? el('div.tiny.muted', d.tags.map((t) => '#' + t).join(' ')) : null));
+      d.folder || (d.tags || []).length ? el('div.tiny.muted', d.folder ? `📁 ${d.folder}  ` : '', (d.tags || []).map((t) => '#' + t).join(' ')) : null));
 }
 
 // ---------------------------------------------------------------------------
@@ -197,13 +206,15 @@ async function manage(d, { go }) {
       el('p.small.muted', 'Cosmetic changes never create a mechanical revision.')),
     actions: [
       { label: 'Rename', value: 'rename' }, { label: 'Duplicate', value: 'dup' }, { label: d.favorite ? 'Unfavorite' : 'Favorite', value: 'fav' },
-      { label: 'Cover art', value: 'cover' }, { label: 'Tags', value: 'tags' }, { label: d.archived ? 'Unarchive' : 'Archive', value: 'arch' },
+      { label: 'Cover art', value: 'cover' }, { label: 'Customize', value: 'cosmetics' }, { label: 'Folder', value: 'folder' }, { label: 'Tags', value: 'tags' }, { label: d.archived ? 'Unarchive' : 'Archive', value: 'arch' },
       { label: 'Delete', value: 'del', cls: 'red' },
     ],
   });
   if (v === 'rename') { const n = await promptBox('Deck name', { value: d.name, max: 30, title: 'Rename deck' }); if (n && n.trim()) { d.name = n.trim(); store.save(); } }
-  if (v === 'dup') { const copy = store.saveDeck(store.newDeckRecord(d.name + ' (copy)', d.cards, { cover: d.cover, tags: [...(d.tags || [])], ...(d.source ? { source: { ...d.source }, author: d.author, imported: true } : {}) })); toast('Duplicated.'); go('decks', { deck: copy.id }); }
+  if (v === 'dup') { const copy = store.saveDeck(store.newDeckRecord(d.name + ' (copy)', d.cards, { cover: d.cover, tags: [...(d.tags || [])], folder: d.folder || null, ...(d.cosmetics ? { cosmetics: { ...d.cosmetics } } : {}), ...(d.source ? { source: { ...d.source }, author: d.author, imported: true } : {}) })); toast('Duplicated.'); go('decks', { deck: copy.id }); }
   if (v === 'fav') { d.favorite = !d.favorite; store.save(); }
+  if (v === 'folder') await folderDialog(d);
+  if (v === 'cosmetics') await deckCosmeticsDialog(d);
   if (v === 'arch') { d.archived = !d.archived; store.save(); toast(d.archived ? 'Archived. Find it under 📦 Archived.' : 'Unarchived.'); }
   if (v === 'tags') { const n = await promptBox('Tags, separated by commas', { value: (d.tags || []).join(', '), max: 80, title: 'Deck tags' }); if (n != null) { d.tags = [...new Set(n.split(',').map((x) => x.trim().toLowerCase().replace(/[^a-z0-9-]/g, '')).filter(Boolean))].slice(0, 6); store.save(); } }
   if (v === 'cover') {
@@ -213,6 +224,53 @@ async function manage(d, { go }) {
   if (v === 'del') {
     if (await confirmBox(`Delete “${d.name}”? It can be restored from Recently deleted for 7 days.`, { yes: 'Delete', danger: true })) { store.deleteDeck(d.id); toast('Deck deleted.'); go('decks', {}, { replace: true }); }
   }
+}
+
+// Move a deck into a folder: an existing one, a new one, or none.
+async function folderDialog(d) {
+  const folders = store.deckFolders();
+  const input = el('input.field', { value: d.folder || '', maxlength: 24, placeholder: 'New folder name', list: 'deck-folders', 'aria-label': 'Folder name', style: { width: '100%' } });
+  const v = await modal({ title: '📁 Folder', body: el('div.col', { style: { gap: '8px' } },
+    el('p.small.muted', `Choose a folder for “${d.name}”, or type a new name. A deck sits in one folder; tags can still group it in other ways.`),
+    folders.length ? el('div.chipset', folders.map((x) => el('button.chip' + (x === d.folder ? '.on' : ''), { onclick: () => { input.value = x; } }, '📁 ' + x))) : null,
+    input, el('datalist#deck-folders', folders.map((x) => el('option', { value: x })))),
+  actions: [{ label: 'Cancel', value: null, cls: 'ghost' }, d.folder ? { label: 'Remove from folder', value: 'none' } : null, { label: 'Move', cls: 'gold', onClick: (close) => { close('move'); return false; } }].filter(Boolean) });
+  if (v === 'none') { d.folder = null; store.save(); toast('Removed from its folder.'); }
+  if (v === 'move') {
+    const name = input.value.trim().replace(/\s+/g, ' ').slice(0, 24);
+    d.folder = name || null; store.save();
+    toast(name ? `Moved to 📁 ${name}.` : 'Removed from its folder.');
+  }
+}
+
+// Per-deck gameplay cosmetics (2.2, 7.2.1): each one follows the account default unless the
+// deck chooses its own. Only owned items are offered; nothing here changes the deck's cards.
+const DECK_COS_LABEL = { cardBack: 'Card back', board: 'Battlefield', finale: 'Match conclusion effect' };
+async function deckCosmeticsDialog(d) {
+  const A = store.acct();
+  const pick = { ...(d.cosmetics || {}) };
+  const body = el('div.col', { style: { gap: '12px' } });
+  const draw = () => body.replaceChildren(
+    el('p.small.muted', 'This deck uses your account’s equipped cosmetics unless you choose its own here. Cosmetics never change gameplay or create a deck revision.'),
+    ...store.DECK_COSMETIC_KINDS.map((kind) => {
+      const own = PG.UNLOCKABLES.filter((u) => u.kind === kind && A.unlocks.includes(u.id));
+      const def = PG.unlockable(A.equipped[kind]);
+      const cur = pick[kind] || '';
+      const shown = PG.unlockable(cur || A.equipped[kind]);
+      return el('div.row', { 'data-deck-cos': kind, style: { gap: '10px', alignItems: 'center' } },
+        el('div', { style: { width: '64px', flex: 'none' } }, shown ? cosPreview(shown, A) : null),
+        el('label.col', { style: { gap: '2px', flex: 1 } }, el('b.small', DECK_COS_LABEL[kind]),
+          el('select.field', { 'aria-label': DECK_COS_LABEL[kind], onchange: (e) => { if (e.target.value) pick[kind] = e.target.value; else delete pick[kind]; draw(); } },
+            el('option', { value: '' }, `Account default${def ? ` (${def.name})` : ''}`),
+            own.map((u) => el('option', { value: u.id, selected: cur === u.id }, u.name)))));
+    }));
+  draw();
+  const v = await modal({ title: `🎨 Customize “${d.name}”`, body, actions: [{ label: 'Cancel', value: null, cls: 'ghost' }, { label: 'Save', value: 'save', cls: 'gold' }] });
+  if (v !== 'save') return;
+  d.cosmetics = Object.keys(pick).length ? pick : undefined;
+  if (!d.cosmetics) delete d.cosmetics;
+  store.save();
+  toast('Deck cosmetics saved.', 'good');
 }
 
 // ---------------------------------------------------------------------------
