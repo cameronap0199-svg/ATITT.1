@@ -347,7 +347,7 @@ const exact = {
   'Pass automatically without a legal response': 'Pasar automáticamente si no hay respuesta legal', 'Skip response windows in which you have nothing you could play.': 'Omitir las ventanas de respuesta en las que no tienes nada que jugar.',
   'Show response timers': 'Mostrar temporizadores de respuesta', 'Display the countdown during response windows.': 'Mostrar la cuenta atrás durante las ventanas de respuesta.',
   'Select the next Identity after finishing one': 'Seleccionar la siguiente Identidad al terminar una', 'After you finish an activation, the next Identity that can still act is selected (never activated).': 'Al terminar una activación, se selecciona la siguiente Identidad que aún puede actuar (nunca se activa).',
-  'Automatic camera focus': 'Enfoque automático de la cámara', 'Move the camera to significant events elsewhere on the battlefield. Never while you are selecting, targeting or reading a window.': 'Mueve la cámara a los sucesos importantes en otras partes del campo de batalla. Nunca mientras seleccionas, eliges objetivos o lees una ventana.',
+  'Automatic camera focus': 'Enfoque automático de la cámara',
   'Skip nonessential animations': 'Omitir animaciones no esenciales', 'Summons, builds, defeats and Lane flashes appear at once. Movement and attacks still play, since they show what happened.': 'Las invocaciones, construcciones, derrotas y destellos de carril aparecen al instante. Los movimientos y ataques se siguen mostrando, porque enseñan lo que pasó.',
   'Computer opponent pace': 'Ritmo de los rivales de IA', 'How quickly computer-controlled turns are shown. Their decisions are unchanged.': 'Con qué rapidez se muestran los turnos de la IA. Sus decisiones no cambian.',
   'Relaxed': 'Pausado', 'Normal': 'Normal', 'Brisk': 'Ágil', 'Fast': 'Rápido', 'Instant': 'Instantáneo', 'Short': 'Corto', 'Long': 'Largo',
@@ -3446,11 +3446,25 @@ const exact = {
   "Player details, friend request, block or report": "Detalles del jugador, solicitud de amistad, bloquear o denunciar",
   "This player has no friend code on this server.": "Este jugador no tiene código de amigo en este servidor.",
   "Featured Identity: ": "Identidad destacada: ",
+  // Camera
+  "A Structure destroyed": "Estructura destruida",
+  "An Identity defeated": "Identidad derrotada",
+  "Showing the event.": "Mostrando el suceso.",
+  "Briefly show significant events elsewhere on the battlefield, then return to your view. Never while you are selecting, targeting, placing, planning or responding, and never after you move the camera yourself.": "Muestra brevemente los sucesos importantes de otras partes del campo de batalla y luego vuelve a tu vista. Nunca mientras seleccionas, eliges objetivos, colocas, planificas o respondes, ni después de que muevas la cámara tú mismo.",
+  "Edge scrolling while dragging": "Desplazamiento por los bordes al arrastrar",
+  "Move the camera when a card you are dragging reaches the edge of the battlefield.": "Mueve la cámara cuando una carta que arrastras llega al borde del campo de batalla.",
+  "Camera assistance": "Asistencia de cámara",
+  "With controller or touch": "Con mando o pantalla táctil",
+  "Always": "Siempre",
+  "Selecting an Identity brings it, its reachable tiles and its targets into view; cancelling returns to the earlier view. It never selects or plays anything for you.": "Al seleccionar una Identidad, la cámara muestra la Identidad, sus casillas alcanzables y sus objetivos; al cancelar vuelve a la vista anterior. Nunca selecciona ni juega nada por ti.",
 };
 
 // Patterns: {name} is copied as it is, {~name} is translated too and {#n} matches only a
 // number. Earlier patterns win.
 const patterns = [
+  // Camera
+  ["Structure destroyed: {a}", "Estructura destruida: {a}"],
+  ["Identity defeated: {a}", "Identidad derrotada: {a}"],
   // Participation additions
   ["No progression: the match ended before you took part ({#n} actions are needed). It still counts in your statistics and history.", "Sin progresión: la partida terminó antes de que participaras (hacen falta {n} acciones). Sigue contando en tus estadísticas y tu historial."],
   ["Including {#n} surrendered", "Incluidas {n} rendiciones"],

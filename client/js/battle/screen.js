@@ -29,6 +29,7 @@ import { trialById, trialScript, gauntletById } from '../../../shared/trials.js'
 import { SandboxBar, sandboxScript, sandboxStateFor } from './sandbox.js';
 import { shouldShow, markSeen, TIPS, pointsOf } from '../help.js';
 import { Minimap } from './minimap.js';
+import { inputMethod } from '../input.js';
 import { TABS, PINGS, pingOf, makeRoster, makeEvents, makeLog, makeChat, makeActivity, makeReference, playerCard, eventChips, canStillAct, chatChannels } from './panels.js';
 import * as social from '../social.js';
 import * as net from '../net.js';
@@ -150,8 +151,8 @@ class Battle {
     this.pingBtn = tool('📍', 'Team ping', K.tip('Ping a tile for your teammate', 'ping'), () => this.pingMenu(), { hidden: true });
     this.emoteBtn = tool('😊', 'Emotes', K.tip('Emotes', 'emote'), () => this.emoteMenu());
     this.tools = el('div.b-tools',
-      tool('＋', 'Zoom in', K.tip('Zoom in (mouse wheel)', 'zoomIn'), () => this.view.zoomBy(this.zoomStep())),
-      tool('－', 'Zoom out', K.tip('Zoom out', 'zoomOut'), () => this.view.zoomBy(1 / this.zoomStep())),
+      tool('＋', 'Zoom in', K.tip('Zoom in (mouse wheel)', 'zoomIn'), () => this.zoomAt(this.zoomStep())),
+      tool('－', 'Zoom out', K.tip('Zoom out', 'zoomOut'), () => this.zoomAt(1 / this.zoomStep())),
       tool('⤢', 'Fit battlefield', K.tip('Fit the battlefield', 'fit'), () => this.view.fit()),
       tool('⌂', 'Home Lanes', K.tip('Go to your Home Lanes', 'home'), () => this.goHome()),
       this.pingBtn, this.emoteBtn,
@@ -165,6 +166,7 @@ class Battle {
     // a phone keeps the minimap small so it covers little of the battlefield (GDD 16.4)
     this.minimap = new Minimap(this.view, { size: matchMedia('(max-width: 560px)').matches ? 100 : 164, selected: () => { const sel = this.sel && this.sel.unit ? { u: this.sel.unit } : this.inspect || {}; return { u: sel.u, s: sel.s }; } });
     this.view.afterDraw = () => this.minimap.request();
+    this.view.onFirstFit = () => this.initialView();
     this.drawerTitle = el('b.grow');
     this.drawerBody = el('div.b-util-body');
     this.drawer = el('div.b-util', { hidden: true, role: 'region', 'aria-label': 'Match utilities' },
@@ -272,7 +274,7 @@ class Battle {
     this.view.destroy();
     this.minimap.destroy();
     this.closePop();
-    clearTimeout(this.noticeT);
+    clearTimeout(this.noticeT); clearTimeout(this.emphT);
     clearTimeout(this.discT);
     this.hudObs.disconnect();
     document.body.style.removeProperty('--hud-top');
@@ -305,6 +307,7 @@ class Battle {
     if (!view || this.dead) return;
     this.V = new Game(view);
     this.view.setState(this.V);
+    if (!this.homed) this.initialView();
     // Skipping ahead after going out: no animation, sound or toasts, and at most one redraw a frame.
     if (this.skipping) { if (!this.skipFrame) this.skipFrame = requestAnimationFrame(() => { this.skipFrame = null; if (!this.dead) this.render(); }); return; }
     if (evs.length) {
@@ -467,6 +470,7 @@ class Battle {
     } else this.sel = null;
     sfx('select');
     this.render();
+    if (this.sel) this.assistFrame(u);
   }
 
   clickTile(t, e) {
@@ -695,6 +699,7 @@ class Battle {
   // ---------------------------------------------------------------------------
   render() {
     if (!this.V || this.dead) return;
+    if (!this.sel || this.sel.mode !== 'unit') this.assistBack = null;
     this.view.setHighlights(this.highlights());
     this.renderTop();
     this.renderPrompt();
@@ -914,6 +919,14 @@ class Battle {
           this.renderHand();
         }
         ghost.style.transform = `translate(${ev.clientX}px, ${ev.clientY}px) translate(-50%, -60%) rotate(-4deg)`;
+        // Edge-pan while dragging (17.22.1, Settings → Controls): armed once the card has left the
+        // edges, so lifting it out of the hand does not pan; the hand's top is the bottom edge.
+        {
+          const v = this.view, r = v.cv.getBoundingClientRect(), hb = this.handBox.getBoundingClientRect();
+          const p = { x: ev.clientX - r.left, y: ev.clientY - r.top, bottom: Math.min(r.height, hb.top - r.top) };
+          if (!D.armed && p.x > 60 && p.x < r.width - 60 && p.y > 60 && p.y < p.bottom - 60) D.armed = true;
+          v.dragPtr = D.armed ? p : null;
+        }
         const t = over(ev);
         const v = this.view;
         if ((t && t.x) !== (v.hover && v.hover.x) || (t && t.y) !== (v.hover && v.hover.y)) { v.hover = t; v.dirty = true; this.hoverTile(t); }
@@ -934,6 +947,7 @@ class Battle {
         removeEventListener('pointerup', up);
         removeEventListener('pointercancel', D.end);
         if (ghost) ghost.remove();
+        this.view.dragPtr = null;
         document.body.classList.remove('card-dragging');
         if (this.drag === D) this.drag = null;
         if (D.on && !this.dead) this.renderHand();
@@ -1080,13 +1094,13 @@ class Battle {
       this.openUtil(a);
       return;
     }
-    const pan = (dx, dy) => { const d = 3 * (this.S.controls.panSpeed || 1); this.view.cam.x += dx * d; this.view.cam.y += dy * d; this.view.clampCam(); this.view.dirty = true; };
+    const pan = (dx, dy) => { const d = 3 * (this.S.controls.panSpeed || 1); this.view.manual(); this.view.cam.x += dx * d; this.view.cam.y += dy * d; this.view.clampCam(); this.view.dirty = true; };
     const did = {
       fit: () => this.view.fit(),
       home: () => this.goHome(),
       locate: () => this.locateSelected(),
-      zoomIn: () => this.view.zoomBy(this.zoomStep()),
-      zoomOut: () => this.view.zoomBy(1 / this.zoomStep()),
+      zoomIn: () => this.zoomAt(this.zoomStep(), true),
+      zoomOut: () => this.zoomAt(1 / this.zoomStep(), true),
       panUp: () => pan(0, -1), panDown: () => pan(0, 1), panLeft: () => pan(-1, 0), panRight: () => pan(1, 0),
       endTurn: () => { if (this.myTurn() && !this.sel) this.endTurnFlow(); },
       pass: () => { const d = this.host.myDecision(); if (d && d.kind === 'response') this.act({ t: 'pass' }); else return false; },
@@ -1109,11 +1123,20 @@ class Battle {
     if (h && this.util.tab === h.id) this.openUtil(null);
   }
   zoomStep() { return 1 + 0.2 * (this.S.controls.zoomSpeed || 1); }
+  // Zoom keys and buttons zoom about the selected object while it is in view, else (keys) the
+  // mouse pointer over the battlefield, else the centre of the view (17.24.7).
+  zoomAt(f, keyboard = false) {
+    const v = this.view, V = this.V;
+    const ref = this.sel && this.sel.unit ? { u: this.sel.unit } : this.inspect;
+    const e = V && ref && !ref.lane ? V.entityRef(ref) : null;
+    const p = e && v.onScreen(e.x, e.y, 0) ? v.toScreen(e.x + 0.5, e.y + 0.5) : keyboard && v.ptr ? v.ptr : null;
+    v.zoomBy(f, p ? p.x : undefined, p ? p.y : undefined);
+  }
   escape() {
     if (this.pop) { this.closePop(); return; }
     if (this.pingMode) { this.pingMode = null; this.render(); return; }
     if (this.planMode) { if (this.planPick) this.planPick = null; else this.planMode = false; this.render(); return; }
-    if (this.sel) { this.sel = null; this.render(); return; }
+    if (this.sel) { this.sel = null; this.restoreAssist(); this.render(); return; }
     if (this.inspect) { this.inspect = null; this.render(); return; }
     if (this.util.tab) { this.openUtil(null); return; }
     this.menu();
@@ -1245,12 +1268,75 @@ class Battle {
   // ---------------------------------------------------------------------------
   // Camera helpers (17.13 / 17.21): Home Lanes, locate selected, next available Identity.
   // ---------------------------------------------------------------------------
-  goHome() {
+  goHome(opts = {}) {
     const V = this.V;
     if (!V) return;
     const rects = this.spectator ? [] : V.laneIds().filter((id) => V.s.lanes[id].homeOf === this.me).map((id) => this.view.topo.laneById[id].rect);
-    if (!rects.length) { this.view.fit(); return; }
-    this.view.fitRect(Math.min(...rects.map((r) => r.x0)), Math.min(...rects.map((r) => r.y0)), Math.max(...rects.map((r) => r.x1)), Math.max(...rects.map((r) => r.y1)));
+    if (!rects.length) { this.view.fit(undefined, opts); return; }
+    this.view.fitRect(Math.min(...rects.map((r) => r.x0)), Math.min(...rects.map((r) => r.y0)), Math.max(...rects.map((r) => r.x1)), Math.max(...rects.map((r) => r.y1)), undefined, { maxS: 56, ...opts });
+  }
+  // The opening view (17.13): centred on your own territory. Spectators and replays see the
+  // whole battlefield; the introduction, lessons and trials place the camera themselves.
+  initialView() {
+    if (this.homed || !this.V || !this.view.fitted) return;
+    this.homed = true;
+    if (this.spectator || this.replay || this.tutor || this.lesson || this.trial || this.setup.tutorial || this.setup.lesson || this.setup.trial) return;
+    if ((this.V.s.round || 0) > 1) return; // a resumed match keeps the overview
+    this.goHome({ instant: true });
+  }
+  // Camera assistance (17.22.1): with a controller or touch (or always, by setting), selecting
+  // an Identity on your turn brings it and its reachable tiles and targets into view, zooming
+  // out only as far as needed. Cancelling the selection returns to the view before it, unless
+  // you moved the camera meanwhile. It never selects or commits anything.
+  assistOn() { const m = this.S.controls.cameraAssist || 'auto'; return m === 'on' || (m === 'auto' && inputMethod() !== 'mouse'); }
+  assistFrame(u) {
+    const V = this.V, v = this.view, s = this.sel;
+    if (!this.assistOn() || !s || s.mode !== 'unit' || s.unit !== u.iid) return;
+    const pts = [{ x: u.x, y: u.y }, ...[...s.reach.keys()].map(keyXY)];
+    if (V.curMp(u) >= C.ATTACK_COST && !V.combatReady(u)) for (const r of V.attackTargets(u)) { const e = V.entityRef(r); if (e) pts.push(e); }
+    if (pts.every((p) => v.onScreen(p.x, p.y, 30))) return;
+    if (!this.assistBack) this.assistBack = { cam: v.camTarget(), manualAt: v.manualAt };
+    const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+    v.fitRect(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), undefined, { maxS: Math.max(v.minScale(), v.camTarget().s) });
+  }
+  restoreAssist() {
+    const B = this.assistBack;
+    this.assistBack = null;
+    if (B && this.view.manualAt === B.manualAt) this.view.camTo(B.cam.x, B.cam.y, B.cam.s);
+  }
+  // Temporary emphasis (17.4 / 17.21.1): automatic focus on an off-screen event returns to
+  // the earlier view after a moment, unless you navigated meanwhile. At most one every 1.5 s,
+  // and never while you are selecting, targeting, placing, planning, pinging or responding.
+  canFollow() {
+    if (!this.S.gameplay.eventFollow || this.sel || this.pingMode || this.planMode || this.drag || hasModal() || this.pop) return false;
+    const d = this.host.myDecision && this.host.myDecision();
+    if (d && d.kind !== 'turn') return false;
+    return !this.followAt || Date.now() - this.followAt > 1500 || !!this.emph;
+  }
+  follow(pos) {
+    const v = this.view;
+    this.followAt = Date.now();
+    if (!this.emph) this.emph = { cam: v.camTarget(), manualAt: v.manualAt };
+    v.centerOn(pos.x, pos.y);
+    clearTimeout(this.emphT);
+    this.emphT = setTimeout(() => this.endEmphasis(), 1800);
+  }
+  endEmphasis() {
+    const E = this.emph;
+    this.emph = null;
+    if (!E || this.dead) return;
+    if (this.view.manualAt !== E.manualAt || this.sel || this.drag || this.planMode) return; // the player took over
+    this.view.camTo(E.cam.x, E.cam.y, E.cam.s);
+  }
+  // "Jump to it" on an off-screen notice, with a way back to where you were (17.21.1).
+  jumpTo(pos) {
+    const v = this.view, back = v.camTarget();
+    v.centerOn(pos.x, pos.y);
+    append(clear(this.notice), [el('span', '📍 ', 'Showing the event.'),
+      el('button.btn.tiny', { 'data-act': 'jump-back', onclick: () => { v.camTo(back.x, back.y, back.s); this.notice.hidden = true; } }, '↩ Back')]);
+    this.notice.hidden = false;
+    clearTimeout(this.noticeT);
+    this.noticeT = setTimeout(() => { this.notice.hidden = true; this.noticeRank = 0; }, 6000);
   }
   locateSelected() {
     const V = this.V;
@@ -1298,14 +1384,14 @@ class Battle {
     if (!pos) return;
     this.minimap.mark(pos.x, pos.y, kind);
     if (this.view.onScreen(pos.x, pos.y)) return;
-    if (this.S.gameplay.eventFollow && !this.sel && !this.pingMode && !hasModal()) { this.view.centerOn(pos.x, pos.y); return; }
+    if (this.canFollow()) { this.follow(pos); return; }
     const name = e.cardId ? getCard(e.cardId).name : null;
-    const text = { destroy: `${name || 'A Structure'} destroyed`, defeat: `${name || 'An Identity'} defeated`, capture: 'A Lane was captured', combat: 'Combat' }[kind];
+    const text = { destroy: name ? `Structure destroyed: ${name}` : 'A Structure destroyed', defeat: name ? `Identity defeated: ${name}` : 'An Identity defeated', capture: 'A Lane was captured', combat: 'Combat' }[kind];
     const rank = { destroy: 3, capture: 3, defeat: 2, combat: 1 }[kind];
     if (this.noticeRank > rank && Date.now() - this.noticeAt < 2500) return;
     this.noticeRank = rank; this.noticeAt = Date.now();
     append(clear(this.notice), [el('span', kind === 'combat' ? '⚔️' : kind === 'capture' ? '🚩' : '💥', ' Off-screen: ', el('b', text)),
-      el('button.btn.tiny', { onclick: () => { this.view.centerOn(pos.x, pos.y); this.notice.hidden = true; } }, 'Jump to it')]);
+      el('button.btn.tiny', { 'data-act': 'jump-event', onclick: () => this.jumpTo(pos) }, 'Jump to it')]);
     this.notice.hidden = false;
     clearTimeout(this.noticeT);
     this.noticeT = setTimeout(() => { this.notice.hidden = true; this.noticeRank = 0; }, 5000);

@@ -23,6 +23,7 @@ export class Minimap {
       const r = this.cv.getBoundingClientRect();
       const b = this.view.bounds;
       const x = b.x0 + (e.clientX - r.left) / this.k, y = b.y0 + (e.clientY - r.top) / this.k;
+      this.view.manual();
       this.view.cam.x = x; this.view.cam.y = y;
       this.view.clampCam();
       this.view.dirty = true;

@@ -44,6 +44,7 @@ The first launch plays a short opening; click or press any key to skip it. Setti
 - **Three formats:** 1v1, 2v2 (teammates sit on opposite arms) and four-player Free-for-All.
 - **The rules:** the full GDD Section 18 rules on a 39 × 39 plus-shaped battlefield. That covers the eight-phase turn, Zone capture with rebuilding protection, automatic housing, simultaneous retaliation, a response stack, elimination and draws, opening protection, and the 30-second response and 120-second inactivity timers.
 - **On the battlefield:** a 2D view with zoom and pan, previews of moves, ranges and expected damage, floating damage numbers, and prompts for responses and retaliation.
+- **The camera:** a match opens on your own Home Lanes. Fit, Home Lanes, locate and Jump glide there in about 280 ms (or snap, with reduced motion), and any pan, drag, pinch, wheel or stick input takes over at once. The wheel zooms about the pointer, a pinch about your fingers, zoom keys and buttons about the selected object, and the controller's triggers about the board cursor. The farthest zoom always shows the whole battlefield, even on a small phone. A dragged card pans the view at the battlefield's edges (Settings → Controls). With a controller or touch, selecting an Identity brings it, its reach and its targets into view, and cancelling returns to where you were (Settings → Controls → Camera assistance: with controller or touch, always, or off). Hits give a 2–4 pixel recoil and heavy blows a short shake, both following the camera shake setting.
 - **Match utilities** (left edge, each with a key):
   - a minimap with lane control, Identities, Structures, the camera frame and markers where fights, captures and defeats happen;
   - an Identity roster with filters, a Next Identity button and a Finish button, so turns with many Identities stay quick;
@@ -52,7 +53,7 @@ The first launch plays a short opening; click or press any key to skip it. Setti
   - Player Cards: select a portrait for level, featured Identity, faction, showcased Awards and ratings, with Add Friend, Mute, Block and Report.
 - **Ending a turn:** End Turn offers Keep Hand, a selection to discard, or Discard All. Choosing only marks the cards in your hand; the gold button is the one commitment.
 - **Planning while you wait:** on another player's turn, **📝 Plan** marks moves, attacks and card placements on the battlefield as dashed notes. Plans are never sent or played for you; ones the battlefield no longer allows are removed with a notice, and the rest stay as reminders on your turn until you clear them.
-- **Keeping track:** hover a changed stat to see each modifier behind it. Combat, captures and defeats off-screen raise a notice with a Jump button, and the camera can follow them instead (Settings → Gameplay).
+- **Keeping track:** hover a changed stat to see each modifier behind it. Combat, captures and defeats off-screen raise a notice with a Jump button, then a Back button to return. The camera can instead show them briefly and come back by itself (Settings → Gameplay); it never moves while you are selecting, targeting, placing, planning or responding, and stays where you took it if you moved it meanwhile.
 - **Saving and leaving:** a match in progress is saved; resume or abandon it from Home. If you're knocked out of a 2v2 or Free-for-All, you can keep watching or skip to the result.
 - **Match Reports:** the end screen offers Play Again, Modify Deck (the deck you played, in the Deck Builder), the Match Report and the Main Menu. Select another participant for their public details (level, rank, affiliation, featured Identity) and Add Friend, Block or Report, as on the in-match Player Card; surrenders are marked. It points to rewards the match sent to the Mailbox, and stamps each milestone reached: a card at level 25, 50 or 75, its final mastery at 100, and a new player emblem every 25 player levels. Reports also open from Profile → History. Each one has three tabs:
   - **Results:** every participant's statistics side by side.
@@ -315,7 +316,7 @@ Settings has eight groups. Changes apply and save at once, and a gold dot marks 
 - **Audio:** a master volume and eight channels (music, audiobooks, podcast, effects, interface, ambience, announcer, emotes), lowering music under speech, and the Radio during matches. Voice chat has its own part: the preferred channel, microphone and output devices, push-to-talk or an open microphone, and a volume for each channel.
 - **Controls:**
   - Every match key can be rebound. Choosing a key that is already in use offers to swap the two.
-  - Edge panning, zoom direction and speed, and mouse, keyboard or both.
+  - Edge panning (also while dragging a card), camera assistance, zoom direction and speed, and mouse, keyboard or both.
   - Controller: turn it on or off, the button names (matching the controller, or Xbox, PlayStation or Nintendo), button prompts, how fast a held direction repeats, the stick dead zone and the camera stick's speed. Every controller action can be moved to another button; choosing a button that is in use swaps the two.
   - Touch: how long a press-and-hold takes.
 - **Accessibility:**
@@ -434,7 +435,7 @@ The server only serves `index.html`, `favicon.svg`, `client/`, `shared/` and `do
 npm test
 ```
 
-This runs 285 tests:
+This runs 291 tests:
 - the rules engine
 - the Custom Game rules and deck restrictions, including whole computer matches under every preset
 - cards
@@ -461,6 +462,7 @@ This runs 285 tests:
 - the notification history: shown, held and switched-off alerts kept in order, its size limit, and the third audit's Spanish
 - the hidden competency profile (evidence only from what a match showed, gradual updates, formats kept apart), the game update notes, and the fourth audit's Spanish
 - meaningful participation: what counts as taking part, matches recorded without progression (surrenders on either side), surrenders tracked apart, and the engine's surrender flag
+- the camera: smoothed focus transitions and reduced motion, immediate manual override, zoom about a focal point, the adaptive farthest zoom, capped framing, recoil and shake
 - the translation layer and the Spanish dictionary, the strong-language filter and key bindings
 
 The whole run takes about a minute.

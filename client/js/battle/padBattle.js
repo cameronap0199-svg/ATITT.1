@@ -152,9 +152,13 @@ export function padBattle(B) {
     },
     analog(cam, zo, zi, dt) {
       const sp = 14 * (B.S.controls.padCamera || 1) * dt;
-      if (cam.x || cam.y) { view.cam.x += cam.x * sp; view.cam.y += cam.y * sp; view.clampCam(); view.dirty = true; }
+      if (cam.x || cam.y) { view.manual(); view.cam.x += cam.x * sp; view.cam.y += cam.y * sp; view.clampCam(); view.dirty = true; }
       const z = zi - zo;
-      if (Math.abs(z) > 0.05) view.zoomBy(1 + z * 1.6 * dt);
+      // Triggers zoom about the cursor while it is on screen (17.24.7 focal point).
+      if (Math.abs(z) > 0.05) {
+        const c = view.cursor && view.onScreen(view.cursor.x, view.cursor.y, 0) ? view.toScreen(view.cursor.x + 0.5, view.cursor.y + 0.5) : null;
+        view.zoomBy(1 + z * 1.6 * dt, c ? c.x : undefined, c ? c.y : undefined);
+      }
     },
     prompts() {
       const ctx = contextLabel();

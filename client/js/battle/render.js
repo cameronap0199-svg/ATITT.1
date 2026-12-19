@@ -131,34 +131,63 @@ export class BoardView {
     this.cw = r.width; this.ch = r.height;
     this.cv.width = Math.max(1, Math.round(r.width * dpr));
     this.cv.height = Math.max(1, Math.round(r.height * dpr));
-    if (!this.fitted && r.width > 0) { this.fit(); this.fitted = true; }
+    if (!this.fitted && r.width > 0) { this.fit(undefined, { instant: true }); this.fitted = true; this.onFirstFit && this.onFirstFit(); }
     this.dirty = true;
   }
-  fit(margin = { top: 70, bottom: 170, left: 10, right: 10 }) {
+  // Camera (GDD 17.4 / 17.21.1 / 17.24.7): fixed orientation, continuous pan and zoom,
+  // smoothed focus transitions of about 280 ms (instant with reduced motion), and manual
+  // input that overrides any automatic motion at once.
+  static MAX_S = 90;
+  // The whole battlefield always fits at the farthest zoom, on any screen (strategic view).
+  boardScale(margin = { top: 70, bottom: 170, left: 10, right: 10 }) {
     const b = this.bounds;
-    const w = this.cw - margin.left - margin.right, h = this.ch - margin.top - margin.bottom;
-    this.cam.s = Math.max(8, Math.min(w / (b.x1 - b.x0), h / (b.y1 - b.y0)));
-    this.cam.x = (b.x0 + b.x1) / 2 - (margin.left - margin.right) / 2 / this.cam.s;
-    this.cam.y = (b.y0 + b.y1) / 2 - (margin.top - margin.bottom) / 2 / this.cam.s;
+    const w = Math.max(40, this.cw - margin.left - margin.right), h = Math.max(40, this.ch - margin.top - margin.bottom);
+    return Math.min(w / (b.x1 - b.x0), h / (b.y1 - b.y0));
+  }
+  minScale() { return Math.max(2, Math.min(8, this.boardScale() * 0.9)); }
+  clampS(s) { return Math.max(this.minScale(), Math.min(BoardView.MAX_S, s)); }
+  camTo(x, y, s = this.cam.s, { instant = false, ms = 280 } = {}) {
+    const b = this.bounds;
+    const to = { x: Math.max(b.x0, Math.min(b.x1, x)), y: Math.max(b.y0, Math.min(b.y1, y)), s: this.clampS(s) };
+    const same = Math.abs(to.x - this.cam.x) < 0.02 && Math.abs(to.y - this.cam.y) < 0.02 && Math.abs(to.s - this.cam.s) < 0.05;
+    if (instant || same || this.o.reduced || !this.cw) { this.glide = null; Object.assign(this.cam, to); this.dirty = true; return; }
+    this.glide = { from: { ...this.cam }, to, t0: performance.now(), dur: ms };
     this.dirty = true;
   }
-  centerOn(x, y, s = null) { this.cam.x = x + 0.5; this.cam.y = y + 0.5; if (s) this.cam.s = s; this.clampCam(); this.dirty = true; }
-  // Frame a rectangle of tiles (inclusive) inside the HUD margins.
-  fitRect(x0, y0, x1, y1, margin = { top: 90, bottom: 230, left: 20, right: 20 }) {
+  stepGlide(now) {
+    const G = this.glide;
+    if (!G) return;
+    const t = Math.min(1, Math.max(0, (now - G.t0) / G.dur)), k = 1 - (1 - t) ** 3; // ease out
+    this.cam.x = lerp(G.from.x, G.to.x, k); this.cam.y = lerp(G.from.y, G.to.y, k);
+    this.cam.s = Math.exp(lerp(Math.log(G.from.s), Math.log(G.to.s), k)); // even zoom speed
+    if (t >= 1) this.glide = null;
+    this.dirty = true;
+  }
+  // Where the camera is going (or is): what "the current view" means while a glide runs.
+  camTarget() { return this.glide ? { ...this.glide.to } : { ...this.cam }; }
+  // Any manual camera input: stop automatic motion, and remember when (to restore views only
+  // when the player has not navigated since).
+  manual() { this.glide = null; this.manualAt = performance.now(); }
+  fit(margin = { top: 70, bottom: 170, left: 10, right: 10 }, opts = {}) {
+    const b = this.bounds;
+    const s = Math.max(this.minScale(), this.boardScale(margin));
+    this.camTo((b.x0 + b.x1) / 2 - (margin.left - margin.right) / 2 / s, (b.y0 + b.y1) / 2 - (margin.top - margin.bottom) / 2 / s, s, opts);
+  }
+  centerOn(x, y, s = null, opts = {}) { this.camTo(x + 0.5, y + 0.5, s || this.camTarget().s, opts); }
+  // Frame a rectangle of tiles (inclusive) inside the HUD margins; maxS caps the zoom.
+  fitRect(x0, y0, x1, y1, margin = { top: 90, bottom: 230, left: 20, right: 20 }, { maxS = BoardView.MAX_S, ...opts } = {}) {
     const w = this.cw - margin.left - margin.right, h = this.ch - margin.top - margin.bottom;
     const tw = x1 - x0 + 1, th = y1 - y0 + 1;
-    this.cam.s = Math.max(8, Math.min(90, Math.min(w / tw, h / th)));
-    this.cam.x = (x0 + x1 + 1) / 2 - (margin.left - margin.right) / 2 / this.cam.s;
-    this.cam.y = (y0 + y1 + 1) / 2 - (margin.top - margin.bottom) / 2 / this.cam.s;
-    this.clampCam();
-    this.dirty = true;
+    const s = this.clampS(Math.min(maxS, w / tw, h / th));
+    this.camTo((x0 + x1 + 1) / 2 - (margin.left - margin.right) / 2 / s, (y0 + y1 + 1) / 2 - (margin.top - margin.bottom) / 2 / s, s, opts);
   }
   // Is a tile inside the part of the screen the HUD leaves free?
   onScreen(x, y, pad = 60) { const p = this.toScreen(x + 0.5, y + 0.5); return p.x > pad && p.x < this.cw - pad && p.y > pad + 40 && p.y < this.ch - 200; }
   ping(p) { this.pings.push({ dur: 6000, ...p, t0: performance.now() }); if (this.pings.length > 12) this.pings.shift(); this.dirty = true; }
   zoomBy(f, px = this.cw / 2, py = this.ch / 2) {
+    this.manual();
     const before = this.toWorld(px, py);
-    this.cam.s = Math.max(8, Math.min(90, this.cam.s * f));
+    this.cam.s = this.clampS(this.cam.s * f);
     const after = this.toWorld(px, py);
     this.cam.x += before.x - after.x; this.cam.y += before.y - after.y;
     this.clampCam();
@@ -185,7 +214,8 @@ export class BoardView {
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (drag && drag.hold) clearTimeout(drag.hold);
       drag = { x: e.clientX, y: e.clientY, cx: this.cam.x, cy: this.cam.y, moved: false, button: e.button };
-      if (pointers.size === 2) { const [a, b] = [...pointers.values()]; drag.pinch = Math.hypot(a.x - b.x, a.y - b.y); drag.s = this.cam.s; }
+      // Pinch zooms about the point between the fingers, which also pans (17.24.7).
+      if (pointers.size === 2) { const [a, b] = [...pointers.values()]; const r = cv.getBoundingClientRect(); this.manual(); drag.pinch = Math.hypot(a.x - b.x, a.y - b.y); drag.s = this.cam.s; drag.focus = this.toWorld((a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top); }
       // Touch has no right click: holding a tile still inspects what stands on it (GDD 16.5).
       else if (e.pointerType === 'touch') {
         const d = drag, at = { x: e.clientX, y: e.clientY };
@@ -205,11 +235,16 @@ export class BoardView {
       if (drag && pointers.size === 2 && drag.pinch) {
         const [a, b] = [...pointers.values()];
         const d = Math.hypot(a.x - b.x, a.y - b.y);
-        this.cam.s = Math.max(8, Math.min(90, drag.s * (d / drag.pinch)));
+        const r = cv.getBoundingClientRect();
+        this.cam.s = this.clampS(drag.s * (d / drag.pinch));
+        const now = this.toWorld((a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top);
+        this.cam.x += drag.focus.x - now.x; this.cam.y += drag.focus.y - now.y;
+        this.clampCam();
         drag.moved = true; this.dirty = true; return;
       }
       if (drag && (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 6 || drag.moved)) {
         if (drag.held) return; // a hold that inspected does not also pan
+        if (!drag.moved) this.manual();
         drag.moved = true;
         this.cam.x = drag.cx - (e.clientX - drag.x) / this.cam.s;
         this.cam.y = drag.cy - (e.clientY - drag.y) / this.cam.s;
@@ -296,6 +331,7 @@ export class BoardView {
         const ranged = cheb(att, tgt) > 1;
         const dur = T(ranged ? 420 : 320);
         this.add({ kind: ranged ? 'shot' : 'lunge', iid: e.unit || e.attacker, from: att, to: tgt, t0: now, dur, blocking: true, color: this.colorOf(this.ownerOfRef({ u: e.unit || e.attacker })) });
+        this.lastStrike = { from: att, to: tgt };
         return dur;
       }
       case 'damage': {
@@ -304,6 +340,7 @@ export class BoardView {
           this.add({ kind: 'hit', at: { ...p }, t0: now, dur: T(260), blocking: false });
           hooks.onFloat && hooks.onFloat(p, `−${e.amount}`, e.amount >= 600 ? 'dmg big' : 'dmg');
           if (e.amount >= 600) this.shakeAt(now, 0.5);
+          else this.recoilAt(now, p);
         }
         return T(140);
       }
@@ -342,11 +379,20 @@ export class BoardView {
       default: return 0;
     }
   }
+  // Camera recoil (17.24.7): a restrained 2-4 pixel nudge along the blow, with the shake
+  // setting; none with reduced motion or shake off.
+  recoilAt(now, at) {
+    const amt = this.o.shake, L = this.lastStrike;
+    if (!amt || this.o.reduced || !L || L.to.x !== at.x || L.to.y !== at.y) return;
+    const dx = L.to.x - L.from.x, dy = L.to.y - L.from.y, d = Math.hypot(dx, dy) || 1, mag = 2 + 2 * Math.min(1, amt);
+    this.recoil = { t0: now, dur: 140, dx: (dx / d) * mag, dy: (dy / d) * mag };
+    this.dirty = true;
+  }
   // Screen shake (Settings → Graphics) for heavy hits and destroyed Structures.
   shakeAt(now, power) {
     const amt = this.o.shake;
     if (!amt || this.o.reduced) return;
-    this.shake = { t0: now, dur: 320, mag: Math.min(12, 3 + this.cam.s * 0.12) * amt * power };
+    this.shake = { t0: now, dur: 80 + 70 * Math.min(1, power), mag: Math.min(12, 3 + this.cam.s * 0.12) * amt * power };
     this.dirty = true;
   }
   posOf(iid) { const V = this.V; if (!V) return null; const d = this.disp.get(iid); if (d) return d; const u = V.s.units[iid] || V.s.structs[iid]; return u ? { x: u.x, y: u.y } : this.lastSeen.get(iid) || null; }
@@ -362,12 +408,17 @@ export class BoardView {
     const dt = Math.min(0.05, (now - (this.lastFrame || now)) / 1000);
     this.lastFrame = now;
     const P = this.prefs();
-    if (P.edgePan && this.ptr) {
-      const m = 22, v = 16 * (P.panSpeed || 1) * dt;
-      const dx = this.ptr.x < m ? -v : this.ptr.x > this.cw - m ? v : 0;
-      const dy = this.ptr.y < m ? -v : this.ptr.y > this.ch - m ? v : 0;
-      if (dx || dy) { this.cam.x += dx; this.cam.y += dy; this.clampCam(); this.dirty = true; }
+    // While a card is dragged, the pointer near an edge pans too (17.22.1; Settings → Controls).
+    const edge = this.dragPtr && P.dragEdgePan !== false ? { p: this.dragPtr, m: 48 } : P.edgePan && this.ptr ? { p: this.ptr, m: 22 } : null;
+    if (edge) {
+      const m = edge.m, v = 16 * (P.panSpeed || 1) * dt;
+      const dx = edge.p.x < m ? -v : edge.p.x > this.cw - m ? v : 0;
+      // A dragged card's bottom edge is the top of the hand, and dropping back on the hand never pans.
+      const bot = edge.p.bottom != null ? edge.p.bottom : this.ch;
+      const dy = edge.p.y < m ? -v : edge.p.y > bot - m && edge.p.y <= bot ? v : 0;
+      if (dx || dy) { this.manual(); this.cam.x += dx; this.cam.y += dy; this.clampCam(); this.dirty = true; }
     }
+    this.stepGlide(now);
     this.startNext(now);
     // advance animations
     for (const a of this.anims) {
@@ -390,8 +441,9 @@ export class BoardView {
     this.pings = this.pings.filter((p) => now - p.t0 < p.dur);
     if (pinged !== this.pings.length) this.dirty = true;
     if (this.shake && now - this.shake.t0 > this.shake.dur) { this.shake = null; this.dirty = true; }
+    if (this.recoil && now - this.recoil.t0 > this.recoil.dur) { this.recoil = null; this.dirty = true; }
     const ambient = this.stepMotes(now);
-    const animating = this.anims.length || this.ghosts.length || this.flashes.length || this.queue.length || this.pings.length || this.shake || ambient;
+    const animating = this.anims.length || this.ghosts.length || this.flashes.length || this.queue.length || this.pings.length || this.shake || this.recoil || this.glide || ambient;
     if (!animating && was === 0 && !this.dirty && !(this.hl && this.hl.pulse)) {
       if (this.idleWaiters.length) { const w = this.idleWaiters; this.idleWaiters = []; w.forEach((f) => f()); }
       return;
@@ -422,6 +474,7 @@ export class BoardView {
     const g = this.g, V = this.V, s = this.cam.s, o = this.o;
     let sx = 0, sy = 0;
     if (this.shake) { const k = 1 - (now - this.shake.t0) / this.shake.dur; sx = Math.sin(now / 17) * this.shake.mag * k; sy = Math.cos(now / 23) * this.shake.mag * k; }
+    if (this.recoil) { const t = (now - this.recoil.t0) / this.recoil.dur, k = t < 0.3 ? t / 0.3 : 1 - (t - 0.3) / 0.7; sx += this.recoil.dx * k; sy += this.recoil.dy * k; }
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     g.clearRect(0, 0, this.cw, this.ch);
     if (!V) return;
