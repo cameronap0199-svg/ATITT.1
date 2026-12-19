@@ -40,3 +40,29 @@ Status: ✅ done · 🟡 partial (what remains is named) · ⬜ open · ➖ out 
 | 3.2 | Back from a tab the player switched to returns to the tab the page opened on, then to the caller | ✅ |
 | 3.2 | Invalid or stale routes fall back to a safe screen instead of failing | ✅ unknown routes go Home with a notice; a re-entrant refresh no longer breaks a screen |
 | 3.5 | Automated route reachability check | ✅ `tests/routes.test.js` |
+
+## 04 Settings
+
+| Section | Requirement | Status |
+|---|---|---|
+| 4.10 | Voice permissions: multiplayer voice everyone / friends / off, party voice on/off, auto-join toggles for each | ✅ a channel that does not join by itself is offered in the voice bar; friends-only voice connects only to friends |
+| 4.10 | Voice invitations: everyone / friends / nobody | ✅ server `voice.invite` between members of a channel, the invitee's choice enforced on the server; party voice lists members not yet in it |
+| 4.4 | VSync, display resolution, texture quality, anti-aliasing | ➖ a browser game cannot control these; the GDD says not to expose unsupported options |
+| 4.11 | Linked accounts, security and authentication, active sessions | ➖ real accounts are a placeholder |
+
+## 05 Friends
+
+| Section | Requirement | Status |
+|---|---|---|
+| 5.8 | Recent Players show mode, date and relationship status | ✅ friend, request sent / received, blocked or not friends |
+| 5.9 | Report categories: harassment, hate speech, inappropriate usernames or communication, cheating, exploiting, impersonation, spam, other misconduct | ✅ category list with optional details; reaches the moderation log with the match id when made from a match |
+| 5.10 | Notification behaviour by activity: standard in menus, nonintrusive in the Deck Builder, configurable on the Radio, minimal in Quick Play, suppressed in Competitive, queued silently under Do Not Disturb | ✅ invitations open as a dialog only in the menus; elsewhere they wait in Friends with a brief notice |
+| 5.10 | Accepting an invitation never silently abandons a match, a search or an unsaved deck | ✅ search: asks before cancelling; match and unsaved deck: the screens' own leave confirmations |
+
+## 06 Play
+
+| Section | Requirement | Status |
+|---|---|---|
+| 6.7 | Voluntary search expansion, never switching formats silently | ✅ after 30 s, Widen adds formats the player picks; the server keeps their place |
+| 6.7 | Transparent wait estimates when reliable | ✅ the server's median wait over recent matches of the mode, shown only with at least five in the last 30 minutes |
+| 6.7 | Resolve the active search before incompatible actions (editing the queued deck, entering another match) | ✅ also entering a Custom Game lobby; spectating and replays stay compatible |

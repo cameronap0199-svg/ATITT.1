@@ -8,12 +8,12 @@ import * as router from './router.js';
 import { el, toast, modal } from './ui.js';
 import { portraitIcon } from './art.js';
 import { sfx } from './sfx.js';
-import { notify as alert } from './notify.js';
+import { notify as alert, popupOk } from './notify.js';
 import { clean } from './profanity.js';
 import { FORMATS } from '../../shared/constants.js';
 import { deckToList } from '../../shared/decks.js';
 import { readiness } from './deckPicker.js';
-import { initNetQueue } from './matchmaking.js';
+import { initNetQueue, confirmLeaveQueue } from './matchmaking.js';
 
 export const PRIVACY = { friends: 'Friends Only', invite: 'Invite Only', closed: 'Closed' };
 export const PRIVACY_NOTE = { friends: 'Friends of the leader may join, and members may invite their own friends.', invite: 'Only invited players may join.', closed: 'Nobody new may join.' };
@@ -131,6 +131,7 @@ function closeCheck() { if (checkDlg && checkDlg.dlg.api) { const d = checkDlg.d
 // --- invitations -------------------------------------------------------------------
 async function offerJoin(inv) {
   if (party && party.id === inv.party) return;
+  if (!(await confirmLeaveQueue('Joining this party'))) return;
   if (party && !(await modal({ title: 'Switch parties?', body: el('p', `You are in a party already. Leave it to join ${inv.from.name}'s?`), actions: [{ label: 'Stay', value: false, cls: 'ghost' }, { label: 'Switch', value: true, cls: 'gold' }] }))) return;
   try { await join(inv.party); toast(`You joined ${inv.leader || inv.from.name}'s party.`, 'good'); } catch (e) { toast(e.message, 'bad', 4); }
 }
@@ -173,6 +174,7 @@ export function init() {
     changed();
     if (quiet()) return; // kept silently in Friends → Requests
     if (router.currentName() === 'battle') { alert('friends', `🎉 ${p.name} invites you to their party. It waits in Friends until the match ends.`, { life: 5 }); return; }
+    if (!popupOk()) { alert('friends', `🎉 ${p.name} invites you to their party. It waits in Friends → Requests.`, { life: 4 }); return; }
     sfx('alert', { cue: 'Party invitation' });
     modal({
       title: 'Party invitation',

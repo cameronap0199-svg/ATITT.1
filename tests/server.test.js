@@ -1123,3 +1123,58 @@ test('profile.view: a visitor sees identity always, career and ratings at the ow
   assert.deepEqual((await f.wait('profile.view')).career, { matches: 0, wins: 0, draws: 0, awards: 2 });
   for (const p of [o, f, s]) p.close();
 });
+
+test('widening a search adds formats in place; a typical wait is given only with enough recent matches (GDD 6.7)', async () => {
+  const a = await player('Widener', 'KW-720001');
+  a.send({ t: 'queue', mode: 'competitive', formats: ['2v2'], deck: DECK, aiFill: false, ratings: { '2v2': 1000 } });
+  const q1 = await a.wait('queued');
+  assert.deepEqual(q1.formats, ['2v2']);
+  assert.ok('estimate' in q1, 'the reply says whether a typical wait is known');
+  a.send({ t: 'queue', mode: 'competitive', formats: ['2v2', 'ffa4'], deck: DECK, aiFill: false, ratings: { '2v2': 1000, ffa4: 1000 }, widen: true });
+  const q2 = await a.wait((m) => m.t === 'queued' && m !== q1);
+  assert.deepEqual(q2.formats, ['2v2', 'ffa4']);
+  a.send({ t: 'unqueue' });
+  a.close();
+});
+
+test('voice invitations: members ask party members to join; the invitee chooses everyone, friends or nobody (GDD 4.10)', async () => {
+  const a = await named('Hawthorn', 'KW-730001');
+  const b = await named('Ivy', 'KW-730002');
+  const c = await named('Juniper', 'KW-730003');
+  const d = await named('Outsider', 'KW-730004');
+  await friends(a, b); await friends(a, c);
+  for (const p of [b, c]) {
+    a.send({ t: 'party.invite', to: p.code });
+    const inv = await p.wait('party.invite');
+    p.send({ t: 'party.join', party: inv.party });
+    await p.wait((m) => m.t === 'party' && m.party && m.party.members.some((x) => x.name === p.welcome.name || x.code === p.code));
+  }
+  const P = (await a.wait((m) => m.t === 'party' && m.party && m.party.members.length === 3)).party;
+  const pch = 'party:' + P.id;
+  a.send({ t: 'voice.invite', channel: pch, to: b.code });
+  assert.match((await a.wait((m) => m.t === 'error' && m.re === 'voice.invite')).msg, /Join that voice channel first/);
+  a.send({ t: 'voice.join', channel: pch });
+  await a.wait((m) => m.t === 'voice.roster' && m.channel === pch);
+  a.send({ t: 'voice.invite', channel: pch, to: d.code });
+  assert.match((await a.wait((m) => m.t === 'error' && m.re === 'voice.invite')).msg, /cannot join this voice channel/, 'only those who may use the channel');
+  a.send({ t: 'voice.invite', channel: pch, to: b.code });
+  const vi = await b.wait('voice.invite');
+  assert.deepEqual([vi.channel, vi.kind, vi.from.name], [pch, 'party', 'Hawthorn']);
+  await a.wait('voice.invite.ok');
+  b.send({ t: 'voice.join', channel: pch });
+  await b.wait((m) => m.t === 'voice.roster' && m.channel === pch);
+  a.send({ t: 'voice.invite', channel: pch, to: b.code });
+  assert.match((await a.wait((m) => m.t === 'error' && m.re === 'voice.invite')).msg, /already in this voice channel/);
+  // Ivy and Juniper are not friends: Juniper's default (friends) turns Ivy away; "everyone" lets her in.
+  b.send({ t: 'voice.invite', channel: pch, to: c.code });
+  assert.match((await b.wait((m) => m.t === 'error' && m.re === 'voice.invite')).msg, /not accepting voice invitations/);
+  c.send({ t: 'profile', name: 'Juniper', privacy: { voiceInvites: 'everyone' } });
+  await new Promise((r) => setTimeout(r, 50));
+  b.send({ t: 'voice.invite', channel: pch, to: c.code });
+  assert.equal((await c.wait('voice.invite')).from.name, 'Ivy');
+  c.send({ t: 'profile', name: 'Juniper', privacy: { voiceInvites: 'nobody' } });
+  await new Promise((r) => setTimeout(r, 50));
+  a.send({ t: 'voice.invite', channel: pch, to: c.code });
+  assert.match((await a.wait((m) => m.t === 'error' && m.re === 'voice.invite')).msg, /not accepting/, 'nobody means nobody, friends included');
+  for (const p of [a, b, c, d]) p.close();
+});

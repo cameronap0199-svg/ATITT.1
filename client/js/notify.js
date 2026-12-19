@@ -62,17 +62,40 @@ export const unseenCount = () => load().filter((n) => !n.read).length;
 export function markAllSeen() { if (!load().some((n) => !n.read)) return; for (const n of log) n.read = true; changed(); }
 export function clearHistory() { load().length = 0; changed(); }
 export function onNotices(fn) { subs.add(fn); return () => subs.delete(fn); }
-const inMatch = () => document.body.classList.contains('in-battle');
-export const holding = () => !!(store.settings().general.dndInMatch && inMatch());
+const body = () => (typeof document !== 'undefined' && document.body) || null;
+const inMatch = () => { const b = body(); return !!(b && b.classList.contains('in-battle')); };
+// What the player is doing decides how an alert is delivered (GDD 5.10):
+//   Main Menu / Shop / Codex: standard · Deck Builder: nonintrusive (brief, silent)
+//   Radio: configurable banner and sound · Quick Play: minimal (brief, silent)
+//   Competitive: nonessential alerts held · Do Not Disturb: queued silently in the history.
+const QUIET_ROUTES = { builder: 'builder', test: 'builder', radio: 'radio' };
+export function activity() {
+  let dnd = false;
+  try { dnd = store.acct().presence === 'dnd'; } catch { /* no account yet */ }
+  if (dnd) return 'dnd';
+  const b = body();
+  if (!b) return 'standard';
+  const d = b.dataset || {};
+  if (inMatch()) { const m = d.matchMode || ''; return m === 'competitive' ? 'competitive' : m === 'quick' ? 'quick' : 'match'; }
+  return QUIET_ROUTES[d.route] || 'standard';
+}
+// Whether an invitation may open as a dialog now; otherwise it waits in Friends with a banner.
+export const popupOk = () => activity() === 'standard';
+export const holding = () => { const a = activity(); return a === 'competitive' || ((a === 'quick' || a === 'match') && !!store.settings().general.dndInMatch); };
 
 // kind: a KINDS key, or null for an essential alert. Returns true when shown now.
 export function notify(kind, text, { tone = '', life = 3, sound = null, essential = false } = {}) {
   const G = store.settings().general;
   if (!essential && kind && G.notify && G.notify[kind] === false) { record(kind, text, 'off'); return false; }
-  if (!essential && holding()) { held.push({ kind, text, at: Date.now() }); if (held.length > 30) held.shift(); record(kind, text, 'held'); return false; }
+  const a = essential ? 'standard' : activity();
+  if (a === 'dnd') { record(kind, text, 'dnd'); return false; }
+  if (holding() && !essential) { held.push({ kind, text, at: Date.now() }); if (held.length > 30) held.shift(); record(kind, text, 'held'); return false; }
+  const radio = a === 'radio' ? (G.radioAlerts || 'both') : 'both';
+  if (radio === 'off') { record(kind, text, 'radio'); return false; }
   record(essential ? null : kind, text);
-  toast(text, tone, life);
-  if (sound) sfx(sound);
+  const brief = a === 'builder' || a === 'quick' || a === 'match';
+  toast(text, [tone, brief ? 'brief' : ''].filter(Boolean).join('.'), brief ? Math.min(life, 2.2) : life);
+  if (sound && !brief && radio !== 'visual') sfx(sound);
   return true;
 }
 // Called when a match screen closes: what arrived meanwhile, in one notice.
@@ -86,7 +109,7 @@ export const heldCount = () => held.length;
 
 // The history panel, opened from the 🔔 button in the top bar. Opening it marks
 // everything seen; nothing here acts on the alerts, it only lists them.
-const HOW = { held: 'Held during a match', off: 'Category switched off' };
+const HOW = { held: 'Held during a match', off: 'Category switched off', dnd: 'Held for Do Not Disturb', radio: 'Held while listening to the Radio' };
 export function openHistory({ go } = {}) {
   let filter = '';
   const list = el('div.notice-list');

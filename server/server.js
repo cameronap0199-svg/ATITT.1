@@ -187,11 +187,11 @@ function cleanCard(c) {
   return career ? { level, featured, faction, showcase, rating, career } : { level, featured, faction, showcase, rating };
 }
 // A player's privacy choices (GDD 4.9), enforced here: other players receive only what is allowed.
-const SEE = ['public', 'friends', 'private'], WHO = ['friends', 'favorites', 'nobody'], REQ = ['everyone', 'recent', 'nobody'];
+const SEE = ['public', 'friends', 'private'], WHO = ['friends', 'favorites', 'nobody'], REQ = ['everyone', 'recent', 'nobody'], VINV = ['everyone', 'friends', 'nobody'];
 function cleanPrivacy(p) {
   const o = p && typeof p === 'object' ? p : {};
   const pick = (v, list, d) => (list.includes(v) ? v : d);
-  return { card: pick(o.card, SEE, 'public'), stats: pick(o.stats, SEE, 'public'), invites: pick(o.invites, WHO, 'friends'), dms: pick(o.dms, WHO, 'friends'), requests: pick(o.requests, REQ, 'everyone'), watch: pick(o.watch, WHO, 'friends') };
+  return { card: pick(o.card, SEE, 'public'), stats: pick(o.stats, SEE, 'public'), invites: pick(o.invites, WHO, 'friends'), dms: pick(o.dms, WHO, 'friends'), requests: pick(o.requests, REQ, 'everyone'), watch: pick(o.watch, WHO, 'friends'), voiceInvites: pick(o.voiceInvites, VINV, 'friends') };
 }
 // May `from` reach `to` this way ('invites' or 'dms')? Friends only, favourites, or nobody.
 function reachable(to, from, kind) {
@@ -456,13 +456,15 @@ const HANDLERS = {
     const deck = deckFrom(m.deck);
     if (!deck.ok) return error(c, m.t, deck.msg);
     if (c.lobby) leaveLobby(c, 'left');
+    // Widening a search (6.7) adds formats and keeps the player's place in the queue.
+    const kept = m.widen === true && c.entry && !c.entry.members && c.entry.mode === m.mode ? c.entry.since : null;
     leaveQueue(c);
     if (c.found) return error(c, m.t, 'A match was just found for you: answer it first.');
     const ratings = {};
     for (const f of formats) { const r = m.ratings && +m.ratings[f]; ratings[f] = queueRating(c, m.mode, f, Number.isFinite(r) ? Math.max(0, Math.min(4000, r)) : 1000); }
-    c.entry = { cid: c.id, mode: m.mode, formats, deck: deck.list, deckName: str(m.deckName, 40) || 'Deck', aiFill: m.aiFill !== false, newcomer: m.mode === 'quick' && m.newcomer === true, ratings, since: Date.now() };
+    c.entry = { cid: c.id, mode: m.mode, formats, deck: deck.list, deckName: str(m.deckName, 40) || 'Deck', aiFill: m.aiFill !== false, newcomer: m.mode === 'quick' && m.newcomer === true, ratings, since: kept || Date.now() };
     queue.push(c.entry);
-    send(c, { t: 'queued', mode: m.mode, formats, humansAhead: queue.filter((e) => e !== c.entry && e.mode === m.mode).length });
+    send(c, { t: 'queued', mode: m.mode, formats, humansAhead: queue.filter((e) => e !== c.entry && e.mode === m.mode).length, estimate: waitEstimate(m.mode) });
   },
   unqueue(c) {
     if (c.found) foundFail(c.found, [c.id], 'A player cancelled.');
@@ -819,8 +821,19 @@ function matchmake() {
     }
   }
 }
+// Typical waits (6.7): the median time to a match over this mode's recent matches, shown
+// only when there are enough recent samples to be meaningful; otherwise none is given.
+const waits = { quick: [], competitive: [] };
+const WAIT_SAMPLES = 5, WAIT_WINDOW = 30 * 60 * 1000;
+function noteWait(mode, secs) { const l = waits[mode]; if (!l) return; l.push({ secs, at: Date.now() }); if (l.length > 25) l.shift(); }
+function waitEstimate(mode, now = Date.now()) {
+  const l = (waits[mode] || []).filter((w) => now - w.at <= WAIT_WINDOW).map((w) => w.secs).sort((a, b) => a - b);
+  if (l.length < WAIT_SAMPLES) return null;
+  return Math.round(l[Math.floor(l.length / 2)]);
+}
 function found(entries, mode, format, ai) {
   const ids = entries.flatMap(membersOf);
+  for (const e of entries) noteWait(mode, (Date.now() - e.since) / 1000);
   const F = { id: 'f-' + rid(6), mode, format, entries, ai, humans: ids.length, accepted: new Set() };
   F.timer = setTimeout(() => foundFail(F, ids.filter((id) => !F.accepted.has(id)), 'Not every player accepted in time.'), (CFG.acceptSeconds + 1) * 1000);
   queue = queue.filter((e) => !entries.includes(e));
@@ -907,7 +920,7 @@ function queueParty(P, K) {
   queue.push(e);
   P.queued = { mode: e.mode, format: K.format, since: e.since, entry: e };
   const ahead = queue.filter((x) => x !== e && x.mode === e.mode).length;
-  for (const id of members) send(clients.get(id), { t: 'queued', mode: e.mode, formats: e.formats, humansAhead: ahead, party: P.id });
+  for (const id of members) send(clients.get(id), { t: 'queued', mode: e.mode, formats: e.formats, humansAhead: ahead, party: P.id, estimate: waitEstimate(e.mode) });
   log(`[server] party ${P.id} queued for ${K.mode} ${K.format}`);
 }
 function unqueueParty(P, why) {

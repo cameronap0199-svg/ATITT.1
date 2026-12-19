@@ -16,7 +16,7 @@ const KINDS = ['party', 'lobby', 'match', 'team'];
 const MIC = new Set(['off', 'muted', 'on']);
 
 export function installVoice(X) {
-  const { HANDLERS, CFG, clients, send, error, allow, matches, lobbies } = X;
+  const { HANDLERS, CFG, clients, send, error, allow, matches, lobbies, clientByCode, mutual } = X;
   const channels = new Map(); // channel -> Map(client id -> { talk, listen })
 
   const seatOf = (M, c) => M.seats.findIndex((S) => S.kind === 'human' && S.cid === c.id);
@@ -114,6 +114,23 @@ export function installVoice(X) {
       if (isParty(ch)) X.partyChanged(c);
     },
     'voice.leave'(c, m) { if (typeof m.channel === 'string') leave(c, m.channel); },
+    // Voice invitations (GDD 4.10): a member of a channel asks someone who may join it, and is
+    // not in it yet, to come in. The invitee's choice decides: everyone, friends or nobody.
+    'voice.invite'(c, m) {
+      const ch = typeof m.channel === 'string' ? m.channel.slice(0, 80) : '';
+      if (!inChannel(c, ch)) return error(c, m.t, 'Join that voice channel first.');
+      const t = typeof m.to === 'string' ? clientByCode(m.to) : null;
+      if (!t || !t.ws || t === c) return error(c, m.t, 'That player is not online.');
+      if (blockedBetween(c, t)) return error(c, m.t, 'That player is not accepting voice invitations.');
+      const ok = rules(t, ch);
+      if (ok.no) return error(c, m.t, 'That player cannot join this voice channel.');
+      if (inChannel(t, ch)) return error(c, m.t, 'That player is already in this voice channel.');
+      const pref = (t.privacy && t.privacy.voiceInvites) || 'friends';
+      if (pref === 'nobody' || (pref === 'friends' && !mutual(t, c))) return error(c, m.t, 'That player is not accepting voice invitations.');
+      if (!allow(c.vinvRate || (c.vinvRate = { t: 0, n: 0 }), 6, 60000)) return error(c, m.t, 'Too many voice invitations: wait a moment.');
+      send(t, { t: 'voice.invite', channel: ch, kind: ch.split(':')[0], from: { code: c.code, name: c.profile.name, avatar: c.profile.avatar } });
+      send(c, { t: 'voice.invite.ok', to: t.code });
+    },
     // Connection set-up (offers, answers, network candidates) between two members of a channel.
     'voice.signal'(c, m) {
       const ch = typeof m.channel === 'string' ? m.channel : '';

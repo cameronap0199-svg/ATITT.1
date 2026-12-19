@@ -75,7 +75,7 @@ export default {
   render(ctx) {
     const { params, go, guard } = ctx;
     document.body.classList.add('in-battle');
-    ctx.cleanup(() => document.body.classList.remove('in-battle', 'dock-open'));
+    ctx.cleanup(() => { document.body.classList.remove('in-battle', 'dock-open'); delete document.body.dataset.matchMode; });
     const root = el('div.battle');
     // The Card Editor's test battlefield: its draft stands in for the published card for this match only.
     if (params.setup && Array.isArray(params.setup.cardDrafts) && params.setup.cardDrafts.length) {
@@ -94,6 +94,7 @@ export default {
       return el('div.empty', { style: { margin: '80px auto' } }, el('span.big', '⚠️'), e.message, el('button.btn', { onclick: () => go('home', {}, { replace: true, force: true }) }, 'Main Menu'));
     }
     const B = new Battle(root, host, ctx);
+    document.body.dataset.matchMode = (B.setup && B.setup.mode) || ''; // notification delivery (GDD 5.10)
     root.__battle = B; // for automated interface tests (DOM expando, not a global)
     live = B;
     ctx.cleanup(() => { B.destroy(); if (live === B) live = null; });

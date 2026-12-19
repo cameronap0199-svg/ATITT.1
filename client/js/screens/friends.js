@@ -105,10 +105,17 @@ function requests(ctx) {
       el('button.btn.tiny.ghost', { onclick: async (e) => { e.stopPropagation(); if (await confirmBox(`Block ${r.name}? They will not be able to message, invite or send you requests.`, { yes: 'Block', danger: true })) S.block(r.code, r.name); } }, 'Block')) })) : el('p.small.muted', 'No incoming requests.')),
     el('div.panel', el('div.panel-title', `Outgoing (${out.length})`), out.length ? out.map((r) => playerRow(r, ctx, { sub: `Waiting since ${timeAgo(r.at)}`, right: el('button.btn.tiny.ghost', { onclick: (e) => { e.stopPropagation(); S.cancelRequest(r.code); } }, 'Cancel') })) : el('p.small.muted', 'No outgoing requests.')));
 }
+// Relationship status for a Recent Players entry (5.8).
+function relation(A, code) {
+  if (S.isFriend(code)) return 'Friend';
+  if (A.blocked.some((b) => b.code === code)) return 'Blocked';
+  const r = A.requests.find((x) => x.code === code);
+  return r ? (r.dir === 'in' ? 'Request received' : 'Request sent') : 'Not friends';
+}
 function recent(ctx) {
   const A = store.acct();
   return el('div.col', { style: { gap: '4px' } },
-    A.recentPlayers.length ? A.recentPlayers.map((p) => playerRow(p, ctx, { sub: `${p.mode || 'Match'} · ${p.format || ''} · ${timeAgo(p.at)}${S.isFriend(p.code) ? ' · Friend' : ''}` }))
+    A.recentPlayers.length ? A.recentPlayers.map((p) => playerRow(p, ctx, { sub: `${p.mode || 'Match'} · ${p.format || ''} · ${timeAgo(p.at)}`, right: el('span.pill.tiny', { 'data-relationship': '' }, relation(A, p.code)) }))
       : el('div.empty', el('span.big', '🕘'), 'Players you meet in online matches appear here. Computer-controlled opponents never do.'));
 }
 

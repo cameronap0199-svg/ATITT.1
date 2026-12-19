@@ -11,7 +11,8 @@ import * as net from './net.js';
 import * as store from './store.js';
 import * as party from './party.js';
 import * as K from './keys.js';
-import { el, toast } from './ui.js';
+import { el, toast, modal } from './ui.js';
+import { notify as alert, popupOk } from './notify.js';
 import { audioCtx, duckVoice } from './sfx.js';
 
 export const KIND_LABEL = { party: 'Party', team: 'Team', match: 'Match', lobby: 'Lobby' };
@@ -71,20 +72,36 @@ export function setLobby(code) {
   refused.clear();
   sync();
 }
+// Voice permissions (Settings → Account & Social, GDD 4.10): multiplayer voice for everyone,
+// friends only or off; party voice on or off; and whether each joins on its own or only when
+// chosen from the voice bar.
+const social = () => store.settings().social;
+const MULTI = new Set(['match', 'lobby', 'team']);
+const chosen = new Set(); // kinds the player joined by hand this session
+let chosenOffer = null; // a channel someone invited this player to, offered first in the voice bar
 export function available() {
   const out = [];
+  const so = social();
   const P = party.current();
-  if (P) out.push({ ch: 'party:' + P.id, kind: 'party' });
+  if (P && so.partyVoice !== false) out.push({ ch: 'party:' + P.id, kind: 'party' });
   const M = ctx.match;
-  if (M && M.format === '2v2' && M.team != null) out.push({ ch: `team:${M.id}:${M.team}`, kind: 'team' });
-  if (M && M.mode !== 'competitive' && M.mode !== 'tournament') out.push({ ch: 'match:' + M.id, kind: 'match' });
-  if (ctx.lobby && !M) out.push({ ch: 'lobby:' + ctx.lobby, kind: 'lobby' });
+  if (so.matchVoice !== 'off') {
+    if (M && M.format === '2v2' && M.team != null) out.push({ ch: `team:${M.id}:${M.team}`, kind: 'team' });
+    if (M && M.mode !== 'competitive' && M.mode !== 'tournament') out.push({ ch: 'match:' + M.id, kind: 'match' });
+    if (ctx.lobby && !M) out.push({ ch: 'lobby:' + ctx.lobby, kind: 'lobby' });
+  }
   return out.filter((a) => !refused.has(a.ch));
+}
+// May this channel be joined without the player choosing it?
+function autoOk(a) {
+  const so = social();
+  if (a.kind === 'party') return so.autoJoinPartyVoice !== false || chosen.has('party');
+  return so.autoJoinMatchVoice !== false || chosen.has(a.kind) || (a.kind === 'lobby' && chosen.has('match'));
 }
 function pick() {
   const v = prefs();
   if (!v.enabled || v.channel === 'none' || !net.connected() || !supported()) return null;
-  const av = available();
+  const av = available().filter(autoOk);
   const order = ORDER[v.channel] || ORDER.party;
   // A paused party channel is used only when nothing else is available, to hear when it resumes.
   for (const k of order) { const a = av.find((x) => x.kind === k && x.ch !== pausedParty); if (a) return a; }
@@ -126,6 +143,8 @@ export const current = () => active;
 export const inKind = (kind) => !!(active && active.kind === kind);
 export const speaking = (id) => (id === myId() ? selfSpeaking : !!(peers.get(id) && peers.get(id).speaking));
 export function enable(kind = null) {
+  if (kind) chosen.add(kind === 'lobby' ? 'match' : kind);
+  chosenOffer = null;
   if (kind) store.setSetting('voice', 'channel', kind === 'lobby' ? 'match' : kind);
   if (!prefs().enabled) store.setSetting('voice', 'enabled', true);
   if (kind === 'party') pausedParty = null;
@@ -159,7 +178,11 @@ export function setPlayer(code, patch) {
 function wanted() {
   const me = mine();
   if (!me || !(me.talk || me.listen)) return [];
-  return roster.filter((p) => p.id !== me.id && (p.talk || p.listen) && (me.talk || p.talk));
+  // Friends-only multiplayer voice connects to friends alone (and party members, who chose you).
+  const friendsOnly = active && MULTI.has(active.kind) && social().matchVoice === 'friends';
+  const A = store.acct();
+  const ok = (p) => !friendsOnly || (p.code && A.friends.some((f) => f.code === p.code));
+  return roster.filter((p) => p.id !== me.id && (p.talk || p.listen) && (me.talk || p.talk) && ok(p));
 }
 function linkPeers() {
   const want = new Set(wanted().map((p) => p.id));
@@ -441,11 +464,15 @@ function renderBar() {
   if (holdRender) return;
   const v = prefs();
   const av = available();
-  const offer = !active && !v.enabled && av.length && net.connected() && supported();
+  // A channel that does not join on its own (Settings → Account & Social) is offered here.
+  const waiting = v.enabled ? av.filter((a) => !autoOk(a)) : av;
+  if (chosenOffer && !active) { const i = waiting.findIndex((a) => a.kind === chosenOffer); if (i > 0) waiting.unshift(...waiting.splice(i, 1)); }
+  const offer = !active && waiting.length && net.connected() && supported();
   if (!active && !offer) { bar.hidden = true; bar.replaceChildren(); return; }
   bar.hidden = false;
   if (!active) {
-    bar.replaceChildren(el('button.vb-join', { onclick: () => enable(), 'data-tip': 'Talk with your party, lobby or match. Your browser asks to use the microphone.' }, '🎙 Join voice'));
+    const k = v.enabled || chosenOffer ? waiting[0].kind : null;
+    bar.replaceChildren(el('button.vb-join', { 'data-voice-offer': k || 'any', onclick: () => enable(k), 'data-tip': 'Talk with your party, lobby or match. Your browser asks to use the microphone.' }, k ? `🎙 Join ${KIND_LABEL[k]} voice` : '🎙 Join voice'));
     return;
   }
   const kind = KIND_LABEL[active.kind];
@@ -456,6 +483,19 @@ function renderBar() {
     el('button.vb-btn' + (deafened ? '.on' : ''), { 'aria-pressed': String(deafened), 'aria-label': deafened ? 'Hear voice chat again' : 'Deafen: hear nobody and stop speaking', 'data-tip': deafened ? 'Hear voice chat again' : 'Deafen: hear nobody and stop speaking', onclick: () => toggleDeafen() }, deafened ? '🔕' : '🎧'));
   bar.replaceChildren(...[head, expanded ? panel() : null].filter(Boolean));
   live();
+}
+// Voice invitations (GDD 4.10): ask a party member who is not in party voice to join.
+// The invitee's Settings decide whether it reaches them (everyone, friends or nobody).
+export function inviteCandidates() {
+  if (!active || active.kind !== 'party') return [];
+  const P = party.current();
+  const me = store.acct().friendCode;
+  const inVoice = new Set(roster.map((p) => p.code).filter(Boolean));
+  return P ? P.members.filter((m) => m.code && m.code !== me && !inVoice.has(m.code)) : [];
+}
+export async function inviteToVoice(code) {
+  if (!active) throw new Error('Join a voice channel first.');
+  await net.request({ t: 'voice.invite', channel: active.ch, to: code }, 'voice.invite.ok');
 }
 function panel() {
   const av = available();
@@ -485,6 +525,9 @@ function panel() {
       av.map((a) => el('button.chip' + (a.ch === active.ch ? '.on' : ''), { 'data-kind': a.kind, 'aria-pressed': String(a.ch === active.ch), 'data-tip': K.tip('Switch voice channel', 'voiceChannel'), onclick: () => choose(a.kind) }, KIND_LABEL[a.kind]))) : null,
     pausedParty ? el('p.tiny.muted', { style: { margin: 0 } }, 'Party voice is paused while party members play against people outside the party.') : null,
     el('div.vb-people', people.length ? people : el('div.tiny.muted', 'Nobody else is here yet.')),
+    inviteCandidates().length ? el('div.col', { style: { gap: '2px' }, 'data-voice-invite-list': '' }, el('span.tiny.muted', 'In the party, not in voice:'),
+      inviteCandidates().map((m) => el('div.vb-person', el('span.vb-name', m.name), el('span.grow'),
+        el('button.btn.tiny', { 'data-act': 'vinvite', onclick: async (e) => { e.target.disabled = true; try { await inviteToVoice(m.code); toast(`Asked ${m.name} to join voice`, 'good'); } catch (err) { toast(err.message, 'warn', 4); e.target.disabled = false; } } }, '🎙 Ask to join')))) : null,
     el('div.row', { style: { gap: '6px' } },
       el('button.btn.tiny.ghost', { onclick: () => import('./router.js').then((R) => R.go('settings', { group: 'audio' })) }, '⚙️ Voice settings'),
       el('span.grow'),
@@ -524,6 +567,15 @@ export function init() {
     changed();
   });
   net.on('voice.signal', (m) => { onSignal(m); });
+  net.on('voice.invite', (m) => {
+    const kind = KIND_LABEL[m.kind] ? m.kind : null;
+    if (!kind || (active && active.ch === m.channel)) return;
+    const who = (m.from && m.from.name) || 'A player';
+    if (store.acct().blocked.some((b) => m.from && b.code === m.from.code)) return;
+    if (!popupOk()) { alert('friends', `🎙 ${who} asks you to join ${KIND_LABEL[kind]} voice. Join it from the voice bar.`, { life: 5 }); chosenOffer = kind; renderBar(); return; }
+    modal({ title: 'Voice invitation', body: el('p', `${who} asks you to join ${KIND_LABEL[kind]} voice. Your browser asks to use the microphone.`), actions: [{ label: 'Not now', value: false, cls: 'ghost' }, { label: 'Join voice', value: true, cls: 'gold' }] })
+      .then((ok) => { if (ok) enable(kind); });
+  });
   net.on('voice.state', (m) => { if (!active || m.channel !== active.ch) return; const r = roster.find((x) => x.id === m.id); if (r) { r.mic = m.mic; changed(); } });
   net.on('voice.left', (m) => {
     if (!active || m.channel !== active.ch) return;

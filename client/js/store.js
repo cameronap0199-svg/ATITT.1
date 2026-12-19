@@ -31,7 +31,8 @@ export const DEFAULT_SETTINGS = {
     bgAudio: true,              // keep sound playing while the game is in the background
     bgFps: 15,                  // frame limit while the window is in the background (0: none)
     notify: Object.fromEntries(NOTIFY_KINDS.map((k) => [k, true])),
-    dndInMatch: false,          // hold nonessential alerts and invitations until a match ends
+    dndInMatch: false,
+    radioAlerts: 'both',        // on the Radio screen: 'both' banner and sound, 'visual' banner only, 'off' history only (GDD 5.10)          // hold nonessential alerts and invitations until a match ends
     internalTools: false,       // show the internal Card Editor (GDD 18.21)
   },
   gameplay: { deckAssistant: true, autoPass: true, endTurnWarnings: 'standard', confirmations: 'standard', highlightAssist: false, tutorialAssist: 'contextual', skipCosmetic: false, aiSpeed: 1, damagePreview: true, eventFollow: false, responseTimer: true, nextIdentity: true },
@@ -44,7 +45,7 @@ export const DEFAULT_SETTINGS = {
   // Controllers and touch (GDD 16.5 / 16.6): padButtons maps action ids to button numbers.
   controls: { edgePan: false, dragEdgePan: true, cameraAssist: 'auto', invertZoom: false, panSpeed: 1, zoomSpeed: 1, interaction: 'both', utilityKeys: 'toggle', keys: {},
     padEnabled: true, padGlyphs: 'auto', padPrompts: true, padRepeat: 'normal', padDeadzone: 0.5, padCamera: 1, padButtons: {}, touchHold: 450 },
-  social: { aiFill: null, humanOnly: false, listeningStatus: true, friendRequests: 'everyone', invites: 'friends', dms: 'friends', spectators: 'friends', region: 'auto', profanityFilter: true, profileVisibility: 'public', statsVisibility: 'public', server: '', autoConnect: false, activityVisible: true, matchChat: 'all', pings: true, emotes: 'all', beginnerMatch: 'auto', partyPrivacy: 'friends', gifts: 'friends', wishlistVisibility: 'friends' },
+  social: { aiFill: null, humanOnly: false, listeningStatus: true, friendRequests: 'everyone', invites: 'friends', dms: 'friends', spectators: 'friends', region: 'auto', profanityFilter: true, profileVisibility: 'public', statsVisibility: 'public', server: '', autoConnect: false, activityVisible: true, matchChat: 'all', pings: true, emotes: 'all', beginnerMatch: 'auto', matchVoice: 'everyone', partyVoice: true, autoJoinMatchVoice: true, autoJoinPartyVoice: true, voiceInvites: 'friends', partyPrivacy: 'friends', gifts: 'friends', wishlistVisibility: 'friends' },
 };
 // Older saved settings: rename or reshape options that changed.
 function migrateSettings(S) {

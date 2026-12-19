@@ -9,9 +9,10 @@ import * as radio from './radio/engine.js';
 import { el, toast, modal } from './ui.js';
 import { portraitIcon } from './art.js';
 import { sfx } from './sfx.js';
-import { notify as alert } from './notify.js';
+import { notify as alert, popupOk } from './notify.js';
 import { clean } from './profanity.js';
 import * as party from './party.js';
+import { confirmLeaveQueue } from './matchmaking.js';
 import { FORMATS } from '../../shared/constants.js';
 
 export const STATUSES = { online: 'Online', away: 'Away', dnd: 'Do Not Disturb', invisible: 'Appear Offline' };
@@ -116,11 +117,22 @@ export function block(code, name) {
 }
 // Reports go to the server's moderators (5.6 / 17.18). Offline they cannot be delivered.
 export async function report(p) {
-  const reasons = ['Offensive name or profile', 'Harassment in messages', 'Abusive voice chat', 'Cheating or exploiting', 'Spam', 'Other'];
   // A report made from a match carries its match ID and the selected participant (3.4).
-  const v = await modal({ title: `Report ${p.name}`, body: el('div', el('p.small', 'Reports go to the server’s moderators when you are connected. Thank you for keeping Knotwood kind.'), p.match ? el('p.tiny.muted', { 'data-report-match': p.match }, `Match ${p.match} · ${p.name}`) : null), actions: [...reasons.map((r) => ({ label: r, value: r })), { label: 'Cancel', value: null, cls: 'ghost' }] });
-  if (!v) return;
-  if (net.connected()) net.send(p.match ? { t: 'report', code: p.code, reason: v, match: String(p.match).slice(0, 64) } : { t: 'report', code: p.code, reason: v });
+  let pick = null;
+  const note = el('textarea.field', { rows: 2, maxlength: 200, placeholder: 'What happened? (optional)', 'aria-label': 'Details', 'data-report-note': '' });
+  const send = { label: 'Send report', value: true, cls: 'gold', disabled: true };
+  const opts = el('div.col', { role: 'radiogroup', 'aria-label': 'Category', style: { gap: '4px' } }, REPORT_REASONS.map((r) => el('label.row.small', { style: { gap: '6px', cursor: 'pointer' } },
+    el('input', { type: 'radio', name: 'report-reason', value: r, 'data-report-reason': r, onchange: () => { pick = r; const b = document.querySelector('.modal [data-report-send]'); if (b) b.disabled = false; } }), r)));
+  const body = el('div.col', { style: { gap: '8px' } },
+    el('p.small', 'Reports go to the server’s moderators for review when you are connected. Thank you for keeping Knotwood kind.'),
+    p.match ? el('p.tiny.muted', { 'data-report-match': p.match }, `Match ${p.match} · ${p.name}`) : null,
+    el('b.small', 'Category'), opts, note,
+    el('p.tiny.muted', 'To stop contact as well, block the player. Reporting does not block them.'));
+  const v = await modal({ title: `Report ${p.name}`, body, onOpen: (box) => { const b = [...box.querySelectorAll('button')].find((x) => x.classList.contains('gold')); if (b) { b.dataset.reportSend = ''; b.disabled = true; } }, actions: [{ label: 'Cancel', value: null, cls: 'ghost' }, send] });
+  if (!v || !pick) return;
+  const detail = String(note.value || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const reason = detail ? `${pick}: ${detail}` : pick;
+  if (net.connected()) net.send(p.match ? { t: 'report', code: p.code, reason, match: String(p.match).slice(0, 64) } : { t: 'report', code: p.code, reason });
   toast(net.connected() ? 'Report sent' : 'Report noted. It will not be sent while you are offline.');
 }
 export function unblock(code) { store.mutate((a) => { a.blocked = a.blocked.filter((b) => b.code !== code); }, 'social'); watch(); notify(); }
@@ -152,7 +164,11 @@ export async function challenge(code, format = '1v1') {
   if (!presenceOf(code).online) throw new Error('Your friend is offline.');
   router.go('lobby', { format, invite: code });
 }
-export function acceptInvite(inv) {
+// Conduct report categories (GDD 5.9).
+export const REPORT_REASONS = ['Harassment', 'Hate speech', 'Inappropriate username or profile', 'Inappropriate communication', 'Cheating', 'Exploiting', 'Impersonation', 'Spam', 'Other misconduct'];
+export async function acceptInvite(inv) {
+  // The lobby route itself asks before leaving a match or unsaved deck (router guards).
+  if (!(await confirmLeaveQueue('Joining this lobby'))) return;
   const i = invites.indexOf(inv);
   if (i >= 0) invites.splice(i, 1);
   notify();
@@ -246,6 +262,7 @@ export function init() {
     if (quiet()) return; // queued silently
     const fmtName = FORMATS[m.format] ? FORMATS[m.format].name : '1v1';
     if (router.currentName() === 'battle') { alert('friends', `📨 ${p.name} invites you to a ${fmtName} Custom Game. It waits in Friends until the match ends.`, { life: 5 }); return; }
+    if (!popupOk()) { alert('friends', `📨 ${p.name} invites you to a ${fmtName} Custom Game. It waits in Friends → Requests.`, { life: 4 }); return; }
     sfx('alert', { cue: 'Match invitation' });
     modal({
       title: 'Match invitation',

@@ -11,6 +11,10 @@ let live = null; // { entry, node, cleanup, guard }
 const listeners = new Set();
 
 export function register(name, def) { routes[name] = def; }
+// Checks run before entering a route (for example, resolving a matchmaking search first);
+// each resolves true to continue. A forced navigation skips them.
+const enterChecks = {};
+export function beforeEnter(name, fn) { (enterChecks[name] = enterChecks[name] || []).push(fn); }
 export function onRoute(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 export function current() { return stack[stack.length - 1] || null; }
 export function currentName() { const c = current(); return c ? c.name : null; }
@@ -37,6 +41,7 @@ export async function go(name, params = {}, { replace = false, force = false } =
     toast('That screen is not available. Returning to the Main Menu.', 'warn', 3);
     return home({ force: true });
   }
+  if (!force) for (const f of enterChecks[name] || []) { try { if (!(await f(params || {}))) return false; } catch { return false; } }
   if (!force && !(await leaveOk())) return false;
   snapshot();
   const entry = { name, params, state: {} };

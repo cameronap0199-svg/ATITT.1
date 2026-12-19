@@ -51,6 +51,7 @@ The first launch plays a short opening; click or press any key to skip it. Setti
   - the lasting Events in play and when each ends (also shown as chips under the phase track);
   - a filterable match log, an Activity panel (quests and Awards this match can advance, with pins), and a searchable rules reference that opens at the topic you're looking at;
   - Player Cards: select a portrait for level, featured Identity, faction, showcased Awards and ratings, with Add Friend, Mute, Block and Report.
+  - Reports name a category (harassment, hate speech, an inappropriate username or profile, inappropriate communication, cheating, exploiting, impersonation, spam or other misconduct) with optional details; Recent Players shows each player's relationship to you (friend, request sent or received, blocked).
 - **Ending a turn:** End Turn offers Keep Hand, a selection to discard, or Discard All. Choosing only marks the cards in your hand; the gold button is the one commitment.
 - **Planning while you wait:** on another player's turn, **📝 Plan** marks moves, attacks and card placements on the battlefield as dashed notes. Plans are never sent or played for you; ones the battlefield no longer allows are removed with a notice, and the rest stay as reminders on your turn until you clear them.
 - **Keeping track:** hover a changed stat to see each modifier behind it. Combat, captures and defeats off-screen raise a notice with a Jump button, then a Back button to return. The camera can instead show them briefly and come back by itself (Settings → Gameplay); it never moves while you are selecting, targeting, placing, planning or responding, and stays where you took it if you moved it meanwhile.
@@ -70,6 +71,7 @@ The first launch plays a short opening; click or press any key to skip it. Setti
 
 - **Guided introduction:** a real 1v1 with your own starter deck. A coach explains each step at the moment it becomes legal, and you take every action yourself. Before it, Saved Decks highlights the starter deck you claimed, and its overview introduces the seven card types; nothing has to be inspected, and you go on when ready.
 - **Quick Play and Competitive:** Competitive has a ranked ladder from Bronze to Champion. Besides the hidden skill estimate that sets difficulty, the game keeps a private profile of twelve competencies per format (GDD 20.2). Each eligible match updates only what it gave a chance to show, quickly at first and then steadily. It is never shown, and nothing rewards it. Offline, computer opponents fill the match after a short search, and the game tells you before that happens. With a game server connected, it looks for human opponents first.
+  - The search continues while you browse. After half a minute you may widen it to more formats (it is never changed for you), and the server shows a typical wait once it has enough recent matches. Starting another match, entering a Custom Game lobby or editing the deck you are searching with asks first, and so does accepting an invitation.
 - **Custom Games:**
   - Create a lobby: pick the format, fill seats with friends or computer opponents, and in 2v2 arrange the teams or have them drawn at random.
   - **Rules:** play the standard rules, pick a preset (Skirmish, Blitz, Land Rush, Settled Lands, Highlander, Humble Beginnings), or open **Advanced Rules**:
@@ -269,6 +271,7 @@ With the game server running and connected (Settings → Account & Social):
   - Push-to-talk (B) or an open microphone, device choice with a level test, a volume for each channel, and muting any player.
   - Audio goes directly between browsers (WebRTC). The server only decides who belongs to each channel and relays the connection set-up; nothing is recorded.
   - A player who is out of a match listens without speaking there, and party voice pauses for a member whose match includes players outside the party's team.
+  - Settings → Account & Social → Voice permissions: multiplayer voice for everyone, friends only or off; party voice on or off; whether each joins by itself or waits in the voice bar; and who may send you voice invitations (everyone, friends or nobody). From party voice, ask a member who is not in it yet to join.
   - Players on the same network connect directly. Across the internet, give the server STUN or TURN servers in `ICE_SERVERS`.
 - **Spectating:**
   - Watch a friend's match from the Friends list, or a Custom Game from Browse Games or by its code when its host allows it.
@@ -318,6 +321,7 @@ Settings has eight groups. Changes apply and save at once, and a gold dot marks 
   - A summary at startup of the rewards, quests and messages waiting.
   - Confirm before leaving a match, sound while the game is in the background, and a frame limit for the background.
   - Which notifications appear, and Do Not Disturb during matches.
+  - Alerts follow what you are doing: brief and silent in the Deck Builder and Quick Play, held in Competitive matches, your choice on the Radio (banner and sound, banner only, or history only), and kept quietly in the history while your status is Do Not Disturb. Invitations wait in Friends instead of opening a dialog anywhere but the menus.
   - The 🔔 button in the top bar keeps the recent notifications on this device, newest first and by category, including ones held during a match or from categories you switched off.
   - Internal tools: the Card Editor.
 - **Gameplay:** passing response windows automatically, end-of-turn warnings, how much is confirmed, highlight and tutorial help, the computer's speed, damage previews and response timers.
@@ -445,7 +449,7 @@ The server only serves `index.html`, `favicon.svg`, `client/`, `shared/` and `do
 npm test
 ```
 
-This runs 303 tests:
+This runs 310 tests:
 - the rules engine
 - the Custom Game rules and deck restrictions, including whole computer matches under every preset
 - cards
@@ -473,6 +477,7 @@ This runs 303 tests:
 - the hidden competency profile (evidence only from what a match showed, gradual updates, formats kept apart), the game update notes, and the fourth audit's Spanish
 - meaningful participation: what counts as taking part, matches recorded without progression (surrenders on either side), surrenders tracked apart, and the engine's surrender flag
 - the camera: smoothed focus transitions and reduced motion, immediate manual override, zoom about a focal point, the adaptive farthest zoom, capped framing, recoil and shake
+- the GDD audit of sections 4–6: notifications by activity, voice invitations and their privacy, widening a search in place and the typical wait
 - the translation layer and the Spanish dictionary, the strong-language filter and key bindings
 
 The whole run takes about a minute.

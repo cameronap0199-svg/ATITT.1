@@ -11,7 +11,7 @@ import { PRACTICE_DIFFICULTY, makeProfile } from '../../../shared/opponents.js';
 import { PERSONALITY_NAMES } from '../../../shared/ai.js';
 import { makeRng, randomSeed } from '../../../shared/rng.js';
 import { deckSelector, readiness, explain } from '../deckPicker.js';
-import { startQueue, cancelQueue, queueState, onQueue, buildAiSetup } from '../matchmaking.js';
+import { startQueue, cancelQueue, queueState, onQueue, buildAiSetup, widenOptions, widenDialog } from '../matchmaking.js';
 import { startTutorial, resumeTutorial } from '../battle/tutorial.js';
 import { skipIntro } from '../shell.js';
 import { LESSONS, lessonSetup, lessonDone } from '../battle/lessons.js';
@@ -97,6 +97,15 @@ async function ensureConsent() {
   return true;
 }
 
+// The search in progress (6.7): elapsed time, a typical wait when the server has one,
+// voluntary widening after a while, and Cancel Search.
+function searchBox(q, refresh) {
+  const widen = widenOptions().length ? el('button.btn.small', { 'data-act': 'widen', onclick: async () => { if (await widenDialog()) refresh(); } }, '➕ Widen search') : null;
+  return el('div.search-box', el('div.loading', el('div.ring')), el('b', q.label),
+    el('span.small.muted', `${Math.floor(q.elapsed)} s elapsed`),
+    q.estimate != null ? el('span.small.muted', { 'data-wait-estimate': q.estimate }, `Usual wait about ${Math.max(1, Math.round(q.estimate))} s`) : null,
+    widen, el('button.btn.small.ghost', { onclick: () => { cancelQueue(); refresh(); } }, 'Cancel Search'));
+}
 function quick(ctx, onboarding) {
   const { state, go, refresh } = ctx;
   const A = store.acct();
@@ -131,7 +140,7 @@ function quick(ctx, onboarding) {
         el('label.check', el('input', { type: 'checkbox', checked: S.social.aiFill !== false && !S.social.humanOnly, onchange: (e) => { store.setSetting('social', 'aiFill', e.target.checked); store.setSetting('social', 'humanOnly', !e.target.checked); } }), ' Allow disclosed computer-controlled fill when humans are unavailable'),
         el('div.small.muted', net.connected() ? `Connected to ${net.serverName()}: human players are matched first.` : 'Offline: computer-controlled opponents complete the match after a short search. Connect to a server in Settings → Account & Social to meet people.'),
         el('div.small.muted', 'Quick Play grants player XP, card XP, quest progress and ordinary Awards. No rating changes.')),
-      q ? el('div.search-box', el('div.loading', el('div.ring')), el('b', q.label), el('span.small.muted', `${Math.floor(q.elapsed)} s elapsed`), el('button.btn.small.ghost', { onclick: () => { cancelQueue(); refresh(); } }, 'Cancel Search')) : find),
+      q ? searchBox(q, refresh) : find),
     questTracker({ go, max: 4, title: 'Quests', include: playable, empty: 'No quest needs a match right now. New daily quests arrive at 00:00 UTC.' }),
     experimentTeaser(ctx));
 }
@@ -210,7 +219,7 @@ function competitive(ctx) {
         el('div', `Rating ${fmt(R.r)} · Season peak ${fmt(R.seasonPeak ?? R.r)} · Career peak ${fmt(R.peak)}`),
         el('div.small.muted', `${LB.seasonName(PG.seasonKey())} · each format has its own rating, rank and leaderboard. Ratings reflect outcomes (and placement in Free-for-All) only.`),
         !familiar ? el('div.small.warn', 'Competitive unlocks after the guided introduction or three Quick Play matches — familiarity, never a purchase.') : null),
-      q ? el('div.search-box', el('div.loading', el('div.ring')), el('b', q.label), el('button.btn.small.ghost', { onclick: () => { cancelQueue(); refresh(); } }, 'Cancel Search'))
+      q ? searchBox(q, refresh)
         : el('button.btn.gold.big', { disabled: !familiar || !r || !r.ok, 'data-tip': !familiar ? 'Complete the introduction or three Quick Play matches' : r && !r.ok ? explain(r) : null, onclick: async () => {
           if (!(await ensureConsent())) return;
           startQueue({ mode: 'competitive', formats: [state.format], deckId: deck.id, net: net.connected() ? net : null, humanOnly: store.settings().social.humanOnly });

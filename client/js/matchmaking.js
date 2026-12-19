@@ -22,19 +22,70 @@ export const NEWCOMER_MATCHES = 15;
 export function onlineMatches(A = store.acct()) { const b = A.stats.byMode; return ((b.quick && b.quick.matches) || 0) + ((b.competitive && b.competitive.matches) || 0); }
 export const isNewcomer = () => store.settings().social.beginnerMatch !== 'off' && onlineMatches() < NEWCOMER_MATCHES;
 
+const queueLabel = (mode, formats) => `${mode === 'competitive' ? 'Ranked' : 'Quick Play'} · ${formats.length > 1 ? 'Any of ' + formats.map((f) => FORMATS[f].name).join(' / ') : FORMATS[formats[0]].name}`;
+
+// Voluntary search expansion (GDD 6.7): after a while the player may add formats they did
+// not choose. Nothing is added without their say, and the search keeps its place.
+export const WIDEN_AFTER = 30;
+export function widenOptions() {
+  if (!Q || Q.party || (Date.now() - Q.start) / 1000 < WIDEN_AFTER) return [];
+  return Object.keys(FORMATS).filter((f) => !Q.formats.includes(f));
+}
+export function widenSearch(add) {
+  const extra = (add || []).filter((f) => FORMATS[f] && Q && !Q.formats.includes(f));
+  if (!Q || !extra.length) return false;
+  Q.formats = [...Q.formats, ...extra];
+  Q.label = queueLabel(Q.mode, Q.formats);
+  if (Q.net) {
+    const deck = store.getDeck(Q.deckId);
+    if (deck) Q.net.send(queueMsg(Q.mode, Q.formats, deck, Q.humanOnly, true));
+  }
+  notify();
+  return true;
+}
+export async function widenDialog() {
+  const opts = widenOptions();
+  if (!opts.length) return false;
+  const picked = new Set();
+  const body = el('div.col', { style: { gap: '6px' } },
+    el('p.small', 'No match yet. Add formats to your search? Your current search and place stay as they are; nothing changes unless you choose it.'),
+    opts.map((f) => el('label.row.small', { style: { gap: '6px', cursor: 'pointer' } }, el('input', { type: 'checkbox', 'data-widen': f, onchange: (e) => { if (e.target.checked) picked.add(f); else picked.delete(f); } }), `${FORMATS[f].long} · ${FORMATS[f].players} players`)));
+  const ok = await modal({ title: 'Widen the search', body, actions: [{ label: 'Keep current search', value: false, cls: 'ghost' }, { label: 'Add to search', value: true, cls: 'gold' }] });
+  if (!ok || !picked.size) return false;
+  widenSearch([...picked]);
+  toast('Search widened.', 'good');
+  return true;
+}
+
+// Incompatible actions resolve the search first (GDD 6.7): starting another match, entering
+// a Custom Game lobby, or editing the deck the search uses.
+let guarded = false;
+function guardRoutes() {
+  if (guarded) return;
+  guarded = true;
+  import('./router.js').then((router) => {
+    router.beforeEnter('battle', (p) => (p.remote || p.replay || (p.setup && p.setup.mode === 'spectate') ? true : confirmLeaveQueue('Starting another match')));
+    router.beforeEnter('lobby', () => confirmLeaveQueue('Entering a Custom Game lobby'));
+    router.beforeEnter('builder', (p) => (Q && !Q.party && p.deckId && p.deckId === Q.deckId ? confirmLeaveQueue('Editing the deck you are searching with') : true));
+  });
+}
+
 export function queueState() { return Q ? { ...Q, elapsed: (Date.now() - Q.start) / 1000 } : null; }
 
+function queueMsg(mode, formats, deck, humanOnly, widen = false) {
+  const A = store.acct();
+  const ratings = Object.fromEntries(formats.map((f) => [f, (A.rating && A.rating[f] && A.rating[f].r) || 1000]));
+  return { t: 'queue', mode, formats, deck: deckToList(deck.cards), deckName: deck.name, aiFill: !humanOnly, ratings, newcomer: mode === 'quick' && isNewcomer(), profile: Q && Q.net ? Q.net.profile() : undefined, ...(widen ? { widen: true } : {}) };
+}
 export function startQueue({ mode, formats, deckId, net = null, humanOnly = false }) {
   if (Q) cancelQueue(true);
-  const fmtLabel = formats.length > 1 ? 'Any of ' + formats.map((f) => FORMATS[f].name).join(' / ') : FORMATS[formats[0]].name;
   const window = 3 + Math.random() * 5; // offline search window (seconds)
-  Q = { mode, formats, deckId, humanOnly, start: Date.now(), label: `${mode === 'competitive' ? 'Ranked' : 'Quick Play'} · ${fmtLabel}`, note: net ? (mode === 'quick' && isNewcomer() ? 'Searching for other new players first, then everyone.' : 'Searching for human players first.') : humanOnly ? 'Human players only: no game server is connected, so no match can be found offline.' : 'Offline: computer-controlled opponents fill the match after a short search.', window, net };
+  guardRoutes();
+  Q = { mode, formats, deckId, humanOnly, start: Date.now(), label: queueLabel(mode, formats), estimate: null, note: net ? (mode === 'quick' && isNewcomer() ? 'Searching for other new players first, then everyone.' : 'Searching for human players first.') : humanOnly ? 'Human players only: no game server is connected, so no match can be found offline.' : 'Offline: computer-controlled opponents fill the match after a short search.', window, net };
   if (net) {
     wireNet(net);
-    const A = store.acct();
     const deck = store.getDeck(deckId);
-    const ratings = Object.fromEntries(formats.map((f) => [f, (A.rating && A.rating[f] && A.rating[f].r) || 1000]));
-    net.send({ t: 'queue', mode, formats, deck: deckToList(deck.cards), deckName: deck.name, aiFill: !humanOnly, ratings, newcomer: mode === 'quick' && isNewcomer(), profile: net.profile() });
+    net.send(queueMsg(mode, formats, deck, humanOnly));
   }
   tick = setInterval(() => {
     notify();
@@ -42,6 +93,15 @@ export function startQueue({ mode, formats, deckId, net = null, humanOnly = fals
     if (!Q.net && !Q.humanOnly && (Date.now() - Q.start) / 1000 >= Q.window) matchFound(Q.formats[Math.floor(Math.random() * Q.formats.length)]);
   }, 1000);
   notify();
+}
+// Accepting an invitation must not silently abandon a search (GDD 5.10 / 3): ask first,
+// and cancel the search only when the player agrees. Resolves true when nothing blocks.
+export async function confirmLeaveQueue(what = 'Joining') {
+  if (!Q) return true;
+  const ok = await modal({ title: 'Leave the search?', body: el('div', el('p', 'You are searching for a match:'), el('p', el('b', Q.label)), el('p', `${what} cancels the search.`)), actions: [{ label: 'Keep searching', value: false, cls: 'ghost' }, { label: 'Cancel search and continue', value: true, cls: 'gold' }] });
+  if (!ok) return false;
+  cancelQueue(true);
+  return true;
 }
 export function cancelQueue(silent = false) {
   if (!Q) return;
@@ -64,10 +124,12 @@ function wireNet(net) {
   if (wired) return;
   wired = true;
   net.on('queued', (m) => {
-    if (!m.party || (Q && Q.party === m.party)) return;
+    // Our own search: the server reports a typical wait when it has enough recent matches.
+    if (!m.party) { if (Q && Q.net && !Q.party) { Q.estimate = Number.isFinite(m.estimate) ? m.estimate : null; notify(); } return; }
+    if (Q && Q.party === m.party) { Q.estimate = Number.isFinite(m.estimate) ? m.estimate : null; notify(); return; }
     if (Q) clearInterval(tick); // a search of their own gives way to the party's
     const fmtLabel = (m.formats || []).map((f) => (FORMATS[f] ? FORMATS[f].name : f)).join(' / ');
-    Q = { mode: m.mode, formats: m.formats || [], deckId: null, humanOnly: false, start: Date.now(), label: `🎉 Party · ${m.mode === 'competitive' ? 'Ranked' : 'Quick Play'} · ${fmtLabel}`, note: 'Searching as a party: you play on one team.', window: 0, net, party: m.party };
+    Q = { mode: m.mode, formats: m.formats || [], deckId: null, humanOnly: false, start: Date.now(), label: `🎉 Party · ${m.mode === 'competitive' ? 'Ranked' : 'Quick Play'} · ${fmtLabel}`, estimate: Number.isFinite(m.estimate) ? m.estimate : null, note: 'Searching as a party: you play on one team.', window: 0, net, party: m.party };
     tick = setInterval(() => notify(), 1000);
     notify();
   });

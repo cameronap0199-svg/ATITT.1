@@ -173,6 +173,7 @@ input[type=range] { accent-color: var(--gold); width: 100%; }
 .top .me .who span { font-size: 11px; color: var(--ink-mute); }
 .cur { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px; background: rgba(0,0,0,.3); border: 1px solid rgba(255,255,255,.1); font-weight: 800; font-size: 13.5px; }
 .queue-chip { display: inline-flex; align-items: center; gap: 8px; padding: 5px 11px; border-radius: 999px; background: rgba(180,140,255,.2); border: 1px solid rgba(180,140,255,.5); font-size: 13px; font-weight: 700; }
+.queue-chip .qc-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 280px; }
 .queue-chip .spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid #d8c4ff; border-top-color: transparent; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -207,6 +208,8 @@ body.in-battle #dock .dockbar { opacity: .92; }
 .toast.good { border-color: var(--good); }
 .toast.bad { border-color: var(--bad); }
 .toast.tear { border-color: var(--tear); }
+/* Nonintrusive delivery (Deck Builder, Quick Play): smaller and brief (GDD 5.10). */
+.toast.brief { padding: 6px 12px; font-size: 13px; font-weight: 600; opacity: .92; }
 @keyframes toastIn { from { transform: translateY(-14px); opacity: 0; } }
 @keyframes toastOut { to { transform: translateY(-10px); opacity: 0; } }
 

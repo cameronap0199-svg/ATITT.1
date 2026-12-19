@@ -7,7 +7,7 @@ import * as router from './router.js';
 import { CURRENCY, playerLevel } from '../../shared/progression.js';
 import { portraitIcon, frameColor, titleName } from './art.js';
 import { unlockable } from '../../shared/progression.js';
-import { queueState, cancelQueue } from './matchmaking.js';
+import { queueState, cancelQueue, widenOptions, widenDialog } from './matchmaking.js';
 import { sfx } from './sfx.js';
 import { totalUnread as socialUnread } from './social.js';
 import { toggleHelp, helpOpen } from './help.js';
@@ -46,7 +46,7 @@ export function renderTopbar() {
     // On narrow screens the five destinations fold into one button (GDD 16.4).
     el('button.icon-btn.nav-more', { 'aria-label': 'Destinations', 'data-tip': 'Play, Decks, Shop, Codex and Radio', onclick: () => navMenu(route) }, '☰'),
     el('span.grow'),
-    q ? el('div.queue-chip', { 'data-tip': 'Matchmaking continues while you browse. ' + (q.note || '') }, el('span.spin'), `${q.label} · ${fmtSecs(q.elapsed)}`, el('button.btn.tiny.ghost', { onclick: () => cancelQueue() }, 'Cancel Search')) : null,
+    q ? el('div.queue-chip', { 'data-tip': 'Matchmaking continues while you browse. ' + (q.note || '') + (q.estimate != null ? ` Usual wait about ${fmtSecs(q.estimate)}.` : '') }, el('span.spin'), el('span.qc-label', `${q.label} · ${fmtSecs(q.elapsed)}`), widenOptions().length ? el('button.btn.tiny', { 'data-act': 'widen', onclick: () => widenDialog() }, 'Widen') : null, el('button.btn.tiny.ghost', { onclick: () => cancelQueue() }, 'Cancel Search')) : null,
     el('span.cur', { 'data-tip': `<b>${CURRENCY.lesser.name}</b> — ${CURRENCY.lesser.desc}` }, emoji(CURRENCY.lesser.icon), fmt(A.currency.lesser)),
     el('span.cur', { 'data-tip': `<b>${CURRENCY.primary.name}</b> — ${CURRENCY.primary.desc}` }, emoji(CURRENCY.primary.icon), fmt(A.currency.primary)),
     el('button.icon-btn', { 'data-nav': 'notices', onclick: () => openHistory({ go: () => router.go('settings', { group: 'general' }) }), 'aria-label': 'Notifications', 'data-tip': 'Notifications: recent alerts, including ones held during matches' }, emoji('🔔'), noticeBadge()),
