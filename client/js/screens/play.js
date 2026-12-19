@@ -282,9 +282,8 @@ function ladderPanel(ctx) {
 }
 // Rank history (6.3): this season's progress, seasonal and career peaks, recent rating
 // changes and earlier seasons with the reward each one's peak earned (Section 02 records).
-function rankHistory(ctx) {
+export function rankHistory(ctx, f = ctx.state.format) {
   const A = store.acct();
-  const f = ctx.state.format;
   const R = A.rating[f];
   const recent = A.history.filter((h) => h.mode === 'competitive' && h.format === f && h.rated && h.rated.delta != null).slice(0, 12);
   const past = Object.entries((A.comp && A.comp.seasons) || {}).filter(([k, S]) => k !== R.season && S.rating && S.rating[f] != null).sort((a, b) => (a[0] < b[0] ? 1 : -1)).slice(0, 8);

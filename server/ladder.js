@@ -214,6 +214,34 @@ export function installLadder(X) {
       }
       send(c, { ...base, total: list.length, offset, rows, me });
     },
+    // A player's profile as a visitor sees it (2.1): from their connection when online, else
+    // from their Competitive record. Identity always; Player Card details, ratings, career
+    // totals and earlier seasons at the visibility the owner chose; presence to friends only.
+    'profile.view'(c, m) {
+      if (!allow(c.ladderRate || (c.ladderRate = { t: 0, n: 0 }), 30, 10000)) return error(c, m.t, 'Too many requests: try again shortly.');
+      const code = typeof m.code === 'string' && CODE_RE.test(m.code) ? m.code : null;
+      const o = code ? clientByCode(code) : null;
+      const R0 = code ? recs.get(codes.get(code)) : null;
+      const R = R0 && R0.code === code ? R0 : null;
+      if (!o && !R) return error(c, m.t, 'That player is not online and has no record on this server.');
+      const self = o ? o === c : R.id === c.accountId;
+      if (!self && ((o && ((c.code && o.blocked.has(c.code)) || c.blocked.has(o.code))) || (R && blockedEither(c, R)))) return error(c, m.t, 'That player’s profile is not available.');
+      const friend = !self && (o ? mutual(c, o) : friendsWith(c, R));
+      const viewer = self ? 'self' : friend ? 'friend' : 'public';
+      const out = R ? { ...cardFor(c, R) } : { code, region: null, card: null, ratings: null, seasons: null };
+      Object.assign(out, { friend, self, online: false, status: null, activity: null, career: null });
+      if (o) {
+        const P = o.profile || {}, pc = P.card || null, pv = o.privacy || {};
+        Object.assign(out, { name: P.name, avatar: P.avatar, title: P.title, frame: P.frame, banner: P.banner });
+        out.card = pc && canSee(pv.card || 'public', viewer) ? { level: pc.level, featured: pc.featured, faction: pc.faction, showcase: pc.showcase } : null;
+        if (pc && canSee(pv.stats || 'public', viewer)) {
+          out.career = pc.career || null;
+          if (!out.ratings) { out.ratings = {}; for (const [f, r] of Object.entries(pc.rating || {})) out.ratings[f] = { r, games: null }; }
+        }
+        if (friend || self) Object.assign(out, { online: true, status: o.status, activity: o.activity });
+      }
+      send(c, { t: 'profile.view', ...out });
+    },
     'ladder.card'(c, m) {
       if (!allow(c.ladderRate || (c.ladderRate = { t: 0, n: 0 }), 30, 10000)) return error(c, m.t, 'Too many requests: try again shortly.');
       const code = typeof m.code === 'string' && CODE_RE.test(m.code) ? m.code : null;

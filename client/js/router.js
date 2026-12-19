@@ -1,8 +1,9 @@
 // Screen router with a history stack (GDD 03): Back returns to the actual previous
 // screen with its tab, filters, selection and scroll restored; Home returns to the
 // Main Menu; Escape closes the topmost overlay first. Screens may guard departure
-// (for example unsaved deck changes).
-import { $, clear, el, closeTopModal, hasModal, hideTip } from './ui.js';
+// (for example unsaved deck changes). Back from a tab other than the one a screen opened on
+// returns to that landing tab first; an unknown route falls back to Home (GDD 3.2).
+import { $, clear, el, closeTopModal, hasModal, hideTip, toast } from './ui.js';
 
 const routes = {};
 let stack = [];
@@ -29,7 +30,13 @@ function snapshot() {
 }
 
 export async function go(name, params = {}, { replace = false, force = false } = {}) {
-  if (!routes[name]) throw new Error('No route ' + name);
+  if (!routes[name]) {
+    // An invalid or stale route never strands the player: report it and go Home.
+    console.warn('No route ' + name);
+    if (name === 'home') throw new Error('No route home');
+    toast('That screen is not available. Returning to the Main Menu.', 'warn', 3);
+    return home({ force: true });
+  }
   if (!force && !(await leaveOk())) return false;
   snapshot();
   const entry = { name, params, state: {} };
@@ -40,9 +47,16 @@ export async function go(name, params = {}, { replace = false, force = false } =
 }
 export async function back({ force = false } = {}) {
   if (hasModal()) { closeTopModal(); return; }
+  const top = current();
+  // Peer tabs add no history: Back from a non-landing tab returns to the landing tab.
+  if (top && top.landing !== undefined && top.state.tab !== undefined && top.state.tab !== top.landing) {
+    top.state.tab = top.landing;
+    top.state.__scroll = 0;
+    show(top, { soft: true });
+    return;
+  }
   if (stack.length <= 1) { if (currentName() !== 'home') return go('home', {}, { replace: true, force }); return; }
   if (!force && !(await leaveOk())) return;
-  const top = current();
   const def = routes[top.name];
   if (def && def.backTo) { stack.pop(); const t = def.backTo(top); if (t) return go(t.name, t.params || {}, { replace: false, force: true }); }
   stack.pop();
@@ -55,15 +69,23 @@ export async function home({ force = false } = {}) {
   return go('home', {}, { force: true });
 }
 // Re-render the live screen in place, keeping its state (after account changes).
+// A refresh asked for while a screen is being replaced (a field's change event fires as the
+// field is removed) runs once the current one has finished.
+let showing = false, again = false;
 export function refresh() {
   const c = current();
   if (!c) return;
+  if (showing) { if (!again) { again = true; queueMicrotask(() => { again = false; refresh(); }); } return; }
   snapshot();
   show(c, { soft: true });
 }
 export function setGuard(fn) { if (live) live.guard = fn; }
 
-function show(entry, { soft = false } = {}) {
+function show(entry, opts = {}) {
+  showing = true;
+  try { showNow(entry, opts); } finally { showing = false; }
+}
+function showNow(entry, { soft = false } = {}) {
   hideTip();
   const def = routes[entry.name];
   if (live && live.cleanup) { try { live.cleanup(); } catch (e) { console.error(e); } }
@@ -86,6 +108,8 @@ function show(entry, { soft = false } = {}) {
   app.appendChild(node);
   document.body.classList.toggle('has-top', def.chrome !== false);
   document.body.dataset.route = entry.name;
+  // The tab this screen opened on (its landing tab), once known.
+  if (entry.landing === undefined) { const l = def.landingTab ? def.landingTab(entry) : entry.state.tab; if (l !== undefined) entry.landing = l; }
   const scroller = node.querySelector('[data-scroll-keep]') || node;
   if (entry.state.__scroll) requestAnimationFrame(() => { scroller.scrollTop = entry.state.__scroll; });
   if (!soft) { const f = node.querySelector('[autofocus]'); if (f) f.focus(); }

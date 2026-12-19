@@ -16,12 +16,13 @@ import { questResults } from '../questUi.js';
 import * as Q from '../../../shared/quests.js';
 import { placeText } from '../tourney.js';
 import { playFinale } from '../finale.js';
+import { viewProfile } from '../ladder.js';
 
 // Parts joined by dots, each translated on its own.
 const dots = (parts) => parts.filter(Boolean).flatMap((x, i) => (i ? [' · ', x] : [x]));
 // A participant's public details and social actions (6.9), as the in-match Player Card
 // shows them: only what that player shares, never hands, decks or hidden information.
-function participant(P, R) {
+export function participant(P, R) {
   const card = P.card || {};
   const rating = card.rating ? card.rating[R.format] : null;
   const rank = rating != null ? PG.rankOf(rating) : null;
@@ -44,9 +45,11 @@ function participant(P, R) {
       P.ai ? el('p.tiny.muted', 'Computer-controlled participants cannot be befriended or reported.')
         : !code ? el('p.tiny.muted', 'This player has no friend code on this server.')
           : el('div.row', { style: { gap: '6px', flexWrap: 'wrap' } },
+            el('button.btn.small', { 'data-act': 'view-profile', disabled: !net.connected(), 'data-tip': net.connected() ? 'Their profile, as their privacy allows' : 'You are offline', onclick: () => viewProfile(code, { match: R.archiveId || null, fallback: { name: P.name, avatar: P.avatar, title: P.title } }) }, '👤 View Profile'),
+            ...(friend && !blocked ? [el('button.btn.small', { 'data-act': 'invite', disabled: !net.connected(), 'data-tip': 'Opens a private Custom Game lobby and invites them', onclick: async () => { try { await social.challenge(code, R.format === 'ffa4' || R.format === '2v2' ? R.format : '1v1'); } catch (e) { toast(e.message, 'bad', 4); } } }, '⚔️ Invite to Game')] : []),
             ...(friend ? [el('span.pill.small.good', '👥 Friend')] : !blocked ? [el('button.btn.small.gold', { 'data-act': 'add-friend', disabled: !net.connected(), 'data-tip': net.connected() ? 'Send a friend request' : 'You are offline', onclick: async () => { try { await social.sendRequest(code); toast('Friend request sent'); } catch (e) { toast(e.message, 'bad', 4); } } }, '＋ Add Friend')] : []),
             ...(blocked ? [el('span.pill.small.bad', 'Blocked')] : [el('button.btn.small.ghost', { 'data-act': 'block', onclick: async () => { if (await confirmBox(`Block ${P.name}? They cannot message, invite or send you requests. Public matchmaking is unaffected.`, { yes: 'Block', danger: true })) { social.block(code, P.name); draw(); } } }, 'Block')]),
-            el('button.btn.small.ghost', { 'data-act': 'report', onclick: () => social.report({ code, name: P.name }) }, 'Report')),
+            el('button.btn.small.ghost', { 'data-act': 'report', onclick: () => social.report({ code, name: P.name, match: R.archiveId || null }) }, 'Report')),
       el('p.tiny.muted', 'Hands, decks and private details are never shown.'));
   };
   draw();

@@ -218,7 +218,7 @@ export function inspectCard(id, { mode = 'codex', list = null, extra = null, act
         el('div.bar', el('i', { style: { width: (L.max ? 100 : (L.into / L.need) * 100) + '%' } })),
         el('div.small.muted', `Owned ×${own.n}${own.foil ? ` (${own.foil} foil)` : ''}${own.protect ? ` · ${own.protect} protected` : ''} · used in ${u.matches || 0} matches${u.wins ? `, ${u.wins} wins` : ''}`)));
     }
-    if (!c.token && state !== 'undiscovered' && mode !== 'battle') right.appendChild(historyBox(id));
+    if (!c.token && state !== 'undiscovered' && mode !== 'battle') right.appendChild(historyBox(id, () => close()));
     if (!c.token) { const rel = relatedRow(c, state, mode, () => close()); if (rel) right.appendChild(rel); }
     if (extra) right.appendChild(extra(c));
     const row = el('div.row.insp-actions');
@@ -272,14 +272,15 @@ function factValue(r) {
   return raw(r.value);
 }
 // Personal history (GDD 9.6): dates the account recorded; unknown ones are said to be.
-function historyBox(id) {
+function historyBox(id, close) {
   const H = cardHistory(store.acct(), id);
   const d = (t, none) => (t ? fmtDate(t) : none);
   const rows = [['First encountered', d(H.encountered, 'Not recorded')]];
   if (H.acquired) rows.push(['First obtained', d(H.acquired)]);
   rows.push(['First played', H.firstPlayed ? d(H.firstPlayed) : H.matches ? 'Not recorded' : 'Never']);
   if (H.lastPlayed) rows.push(['Last played', d(H.lastPlayed)]);
-  return el('div.history', el('h4', '🗓 History'), el('div.meta-grid.small', rows.map(([k, v]) => [el('span.muted', k), el('span', v)])));
+  return el('div.history', el('h4', '🗓 History'), el('div.meta-grid.small', rows.map(([k, v]) => [el('span.muted', k), el('span', v)])),
+    H.matches || H.encountered ? el('button.btn.tiny.ghost', { 'data-act': 'card-stats', style: { marginTop: '6px' }, onclick: () => { close(); router.go('profile', { tab: 'stats', sv: 'cards', card: id }); } }, '📊 Card statistics') : null);
 }
 // Links to the card's region, faction, Class and Archetype pages, the tokens its rules
 // create (once those rules are known) and its Shop collections. Not during a match.

@@ -435,6 +435,7 @@ export default {
     const node = el('div.builder-screen',
       el('div.screen-head', el('h1', 'Deck Builder'), el('span.crumb', w.id ? 'Editing a saved deck' : 'New deck'), el('span.grow'),
         el('span.tiny.muted', 'Click to add · Shift-click or right-click to remove · Ctrl+S saves'),
+        w.id ? el('button.btn.small.ghost', { 'data-act': 'deck-stats', 'data-tip': 'This deck’s results, by revision', onclick: () => go('profile', { tab: 'stats', sv: 'decks', deck: w.id }) }, '📊 Statistics') : null,
         el('button.btn.small.ghost', { onclick: () => go('decks', { view: 'collection' }) }, '🧺 Manage Collection')),
       el('div.builder', el('div.b-left', filterBar, pool), right));
     drawAll();

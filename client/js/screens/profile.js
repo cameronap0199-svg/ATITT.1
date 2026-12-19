@@ -17,6 +17,8 @@ import { availText } from '../avail.js';
 import * as L from '../../../shared/liveops.js';
 import { sfx } from '../sfx.js';
 import { visibleProfile } from '../../../shared/privacy.js';
+import { seasonName } from '../ladder.js';
+import { rankHistory } from './play.js';
 
 const MODES = { quick: 'Quick Play', competitive: 'Competitive', tournament: 'Tournament', custom: 'Custom Game', practice: 'Practice', quest: 'Quest battle', experimental: 'Experiment' };
 const PUBLIC = ['quick', 'competitive', 'tournament'];
@@ -30,6 +32,12 @@ export default {
     const { state, params, refresh } = ctx;
     state.tab = state.tab || params.tab || 'overview';
     if (params.kind && !state.kindApplied) { state.kindApplied = true; state.kind = params.kind; }
+    // Cross-links into Statistics (2.3): a deck's or a card's statistics.
+    if (params.sv && !state.svApplied) {
+      state.svApplied = true; state.sv = params.sv;
+      if (params.deck) state.deckSel = params.deck;
+      if (params.card && getCard(params.card)) state.cf2 = { q: getCard(params.card).name, view: 'cards' };
+    }
     const A = store.acct();
     const t = tabs([
       { id: 'overview', label: 'Overview', icon: '🪪' }, { id: 'customize', label: 'Customize', icon: '🎨' },
@@ -72,8 +80,9 @@ function publicPreview(ctx) {
             featured ? el('span.pill.small', `${featured.emoji} ${featured.name}`) : null) : el('div.small', { 'data-preview-card': 'hidden' }, '🔒 Player Card details hidden'),
           showcase.length ? el('div.small', showcase.map((a, i) => el('span', i ? ' · ' : '', '🏅 ', a.name))) : null,
           P.ratings ? el('div.small', { 'data-preview-ratings': '' }, ratings.length ? ratings.map(([f, r], i) => { const rk = PG.rankOf(r); return el('span', i ? ' · ' : '', `🏆 ${C.FORMATS[f] ? C.FORMATS[f].name : f}: ${rk.rank} ${rk.div}`.trim()); }) : 'Unranked')
-            : el('div.small', { 'data-preview-ratings': 'hidden' }, '🔒 Ratings hidden'))),
-      el('p.small.muted', el('span', 'Player Card details:'), ' ', el('b', LEVEL[privacy.card]), ' · ', el('span', 'Ratings:'), ' ', el('b', LEVEL[privacy.stats]), ' · ',
+            : el('div.small', { 'data-preview-ratings': 'hidden' }, '🔒 Ratings hidden'),
+          P.career ? el('div.small', { 'data-preview-career': '' }, `${fmt(P.career.matches)} matches · ${fmt(P.career.wins)} victories · ${fmt(P.career.awards)} Awards`) : null)),
+      el('p.small.muted', el('span', 'Player Card details:'), ' ', el('b', LEVEL[privacy.card]), ' · ', el('span', 'Ratings and career totals:'), ' ', el('b', LEVEL[privacy.stats]), ' · ',
         el('span', 'Your name, portrait, title, banner and frame are always visible to players you meet. Your match history and collection stay private; a deck is shared only when you publish it.')));
   };
   draw();
@@ -123,9 +132,11 @@ function outcomeOf(h) {
   return h.won ? { k: 'w', label: 'Victory', short: 'W', cls: 'res-win' } : { k: 'l', label: h.surrendered ? 'Defeat (surrendered)' : 'Defeat', short: 'L', cls: 'res-loss' };
 }
 function filtered(A, f) {
-  const now = Date.now();
+  const now = Date.now(), cur = PG.seasonKey(now);
   const since = f.period === '7' ? now - 7 * 864e5 : f.period === '30' ? now - 30 * 864e5 : 0;
-  return A.history.filter((h) => (f.mode === 'public' ? PUBLIC.includes(h.mode) : h.mode === f.mode) && (f.format === 'all' || h.format === f.format) && h.at >= since);
+  const season = f.period === 'season' ? cur : String(f.period || '').startsWith('S:') ? f.period.slice(2) : null;
+  const opp = (h) => (f.opp === 'human' ? (h.opponents || []).length > 0 && h.opponents.every((o) => !o.ai) : f.opp === 'ai' ? (h.opponents || []).some((o) => o.ai) : true);
+  return A.history.filter((h) => (f.mode === 'public' ? PUBLIC.includes(h.mode) : h.mode === f.mode) && (f.format === 'all' || h.format === f.format) && h.at >= since && (!season || PG.seasonKey(h.at) === season) && opp(h));
 }
 function totals(list) {
   let wins = 0, losses = 0, draws = 0, time = 0, streak = 0, best = 0, cur = 0, surrenders = 0;
@@ -185,7 +196,8 @@ function overview(ctx) {
         el('div.chipset', { style: { marginTop: '6px' } }, C.FACTIONS.map((x) => el('button.chip' + (aff.faction === x ? '.on' : ''), { 'data-tip': x, onclick: () => { store.mutate((a) => { a.affiliation.faction = a.affiliation.faction === x ? null : x; }); } }, C.FACTION_INFO[x].icon)))),
       el('div.panel', el('div.panel-title', '🗺 Region'), el('div', { style: { fontSize: '28px' } }, '🌳'), el('b', aff.region || 'Knotwood Forest'), el('p.tiny.muted', 'The first of the planned regions. More regions are ideas in development, not confirmed content.'))),
     el('div.panel', el('div.panel-title', '🏅 Award showcase', el('span.grow'), el('button.btn.tiny', { onclick: () => { state.tab = 'awards'; state.af = { ...(state.af || {}), show: 'earned' }; refresh(); } }, 'Manage')),
-      showcase.length ? el('div.award-grid', showcase.map((a) => awardTile(a, A, ctx, meter, true))) : el('p.small.muted', `Choose up to ${MAX_SHOWCASE} earned Awards to show here (Awards tab → Showcase).`)),
+      showcase.length ? el('div.award-grid', { 'data-showcase': '' }, showcase.map((a, i) => showcaseSlot(a, i, showcase.length, awardTile(a, A, ctx, meter, true), refresh))) : el('p.small.muted', `Choose up to ${MAX_SHOWCASE} earned Awards to show here (Awards tab → Showcase).`),
+      showcase.length > 1 ? el('p.tiny.muted', 'Drag an Award, or use its arrows, to change the order other players see.') : null),
     A.tracked.length ? el('div.panel', el('div.panel-title', '🎯 Tracked Awards'), el('div.award-grid', A.tracked.map(PG.awardById).filter(Boolean).map((a) => awardTile(a, A, ctx, meter)))) : null,
     el('div.row', el('button.btn', { onclick: () => { state.tab = 'customize'; refresh(); } }, '🎨 Customize'), el('button.btn.ghost', { onclick: () => go('friends') }, '👥 Friends'),
       el('button.btn.ghost', { onclick: async () => { await copyText(A.friendCode); toast('Friend code copied'); } }, `📋 Copy friend code ${A.friendCode}`)));
@@ -204,7 +216,7 @@ async function pickIdentity(ctx) {
 // ---------------------------------------------------------------------------
 // Customize (2.2): category nav, inventory grid, live preview and Equip
 // ---------------------------------------------------------------------------
-const CUST_KINDS = ['portrait', 'banner', 'frame', 'title', 'cardBack', 'board', 'menuBg', 'emote', 'finale'];
+const CUST_KINDS = ['portrait', 'banner', 'frame', 'title', 'cardBack', 'board', 'menuBg', 'emote', 'finale', 'announcer'];
 function requirement(u, A) {
   const s = u.source;
   if (s.type === 'default') return 'Available from the start';
@@ -270,25 +282,48 @@ function customize(ctx) {
 function stats(ctx) {
   const { state, refresh } = ctx;
   const A = store.acct();
-  const f = state.sf = state.sf || { mode: 'public', format: 'all', period: 'all' };
+  const f = state.sf = { mode: 'public', format: 'all', period: 'all', opp: 'all', ...(state.sf || {}) };
   state.sv = state.sv || 'summary';
-  const sel = (label, key, opts) => el('select.field', { 'aria-label': label, onchange: (e) => { f[key] = e.target.value; refresh(); } }, opts.map(([v, l]) => el('option', { value: v, selected: f[key] === v }, l)));
+  const sel = (label, key, opts) => el('select.field', { 'aria-label': label, 'data-filter': key, onchange: (e) => { f[key] = e.target.value; refresh(); } }, opts.map(([v, l]) => el('option', { value: v, selected: f[key] === v }, l)));
+  const cur = PG.seasonKey();
+  const past = seasonsIn(A).filter((k) => k !== cur);
   const filters = el('div.filters',
     sel('Mode', 'mode', [['public', 'Quick Play, Competitive and tournaments'], ['quick', 'Quick Play'], ['competitive', 'Competitive'], ['tournament', 'Tournaments'], ['custom', 'Custom Games'], ['practice', 'Practice'], ['quest', 'Quest battles'], ['experimental', 'Experiments']]),
     sel('Format', 'format', [['all', 'All formats'], ...C.FORMAT_IDS.map((x) => [x, C.FORMATS[x].name])]),
-    sel('Period', 'period', [['all', 'Lifetime'], ['30', 'Last 30 days'], ['7', 'Last 7 days']]));
+    sel('Period', 'period', [['all', 'Lifetime'], ['season', `This season (${seasonName(cur)})`], ...past.map((k) => ['S:' + k, seasonName(k)]), ['30', 'Last 30 days'], ['7', 'Last 7 days']]),
+    sel('Opponents', 'opp', [['all', 'All opponents'], ['human', 'Human opponents only'], ['ai', 'With computer-controlled opponents']]));
   const sub = tabs([{ id: 'summary', label: 'Summary' }, { id: 'competitive', label: 'Competitive' }, { id: 'gameplay', label: 'Gameplay' }, { id: 'decks', label: 'Decks' }, { id: 'cards', label: 'Cards' }], state.sv, (id) => { state.sv = id; refresh(); }, 'small');
   const list = filtered(A, f);
   const body = { summary: statSummary, competitive: statCompetitive, gameplay: statGameplay, decks: statDecks, cards: statCards }[state.sv](ctx, A, list, f);
-  return el('div.col', el('div.row', sub.node, el('span.grow'), state.sv === 'competitive' || state.sv === 'cards' || state.sv === 'decks' ? null : filters), body);
+  return el('div.col', el('div.row', sub.node, el('span.grow'), ['summary', 'gameplay'].includes(state.sv) ? filters : null), body);
+}
+// The seasons this account has recorded matches in, newest first.
+function seasonsIn(A) { return [...new Set(A.history.map((h) => PG.seasonKey(h.at)))].sort().reverse(); }
+// Sample sizes (2.3): fewer than this many matches is shown as limited data.
+const LIMITED = 10;
+const sample = (n) => (n === 0 ? el('span.pill.tiny', { 'data-tip': 'No eligible matches yet' }, 'No data') : n < LIMITED ? el('span.pill.tiny.warn', { 'data-tip': `Only ${n} ${n === 1 ? 'match' : 'matches'}: too few to say much` }, 'Limited data') : null);
+const wrCell = (w, n, d = 0) => el('td', { 'data-tip': `${w} of ${n - d} decided ${n - d === 1 ? 'match' : 'matches'}` }, wr(w, n - d), ' ', el('span.tiny.muted', `(${n})`), ' ', sample(n));
+function personalRecords(A) {
+  const R = A.records || {};
+  const kinds = [...PG.RECORD_KINDS, ['streak', 'Longest win streak']];
+  const shown = kinds.filter(([k]) => R[k]);
+  return el('div.panel', { 'data-records': '' }, el('div.panel-title', '🏆 Personal records', el('span.grow'), el('span.tiny.muted', 'Lifetime · public matches')),
+    shown.length ? el('table.list-table', shown.map(([k, label]) => {
+      const r = R[k];
+      const h = A.history.find((x) => x.id === r.id);
+      return el('tr', { style: { cursor: h ? 'pointer' : 'default' }, onclick: h ? () => openMatch(h) : null, 'data-tip': h ? 'Open the Match Report' : 'The report of this match is no longer kept' },
+        el('td', label), el('td', el('b', k === 'duration' ? fmtDuration(r.v) : fmt(r.v))),
+        el('td.small.muted', `${fmtDate(r.at)} · ${C.FORMATS[r.format] ? C.FORMATS[r.format].name : r.format} · ${r.deckName || ''}`));
+    })) : el('p.small.muted', 'Your bests from Quick Play, Competitive and tournament matches appear here, with the match each came from.'),
+    el('p.tiny.muted', 'Personal bests are records, not Awards.'));
 }
 function statSummary(ctx, A, list, f) {
   // Lifetime, all-format totals come from the authoritative per-mode ledger; filtered views from match records.
   let T = totals(list);
-  if (f.period === 'all' && f.format === 'all') {
+  if (f.period === 'all' && f.format === 'all' && f.opp === 'all') {
     const ms = f.mode === 'public' ? PUBLIC : [f.mode];
     const b = ms.map((m) => A.stats.byMode[m]).filter(Boolean);
-    if (b.length) T = { ...T, matches: b.reduce((n, x) => n + x.matches, 0), wins: b.reduce((n, x) => n + x.wins, 0), losses: b.reduce((n, x) => n + x.losses, 0), draws: b.reduce((n, x) => n + x.draws, 0), time: b.reduce((n, x) => n + x.time, 0), best: Math.max(...b.map((x) => x.best)), surrenders: b.reduce((n, x) => n + (x.surrenders || 0), 0) };
+    if (b.length) T = { ...T, matches: b.reduce((n, x) => n + x.matches, 0), wins: b.reduce((n, x) => n + x.wins, 0), losses: b.reduce((n, x) => n + x.losses, 0), draws: b.reduce((n, x) => n + x.draws + (x.noContest || 0), 0), time: b.reduce((n, x) => n + x.time, 0), best: Math.max(...b.map((x) => x.best)), surrenders: b.reduce((n, x) => n + (x.surrenders || 0), 0) };
   }
   const longest = [...list].sort((a, b) => (b.duration || 0) - (a.duration || 0))[0];
   const deckCount = {};
@@ -300,7 +335,9 @@ function statSummary(ctx, A, list, f) {
   const topFac = Object.entries(facUse).sort((a, b) => b[1] - a[1])[0];
   const perFormat = C.FORMAT_IDS.map((fm) => ({ fm, t: totals(list.filter((h) => h.format === fm)) })).filter((x) => x.t.matches);
   const ffa = list.filter((h) => h.format === 'ffa4' && h.placement);
+  const scope = `${f.mode === 'public' ? 'Quick Play, Competitive and tournaments' : MODES[f.mode]} · ${f.format === 'all' ? 'all formats' : C.FORMATS[f.format].name} · ${f.opp === 'human' ? 'human opponents only · ' : f.opp === 'ai' ? 'with computer-controlled opponents · ' : ''}${periodLabel(f.period)}`;
   return el('div.col',
+    el('div.tiny.muted', { 'data-scope': '' }, scope),
     el('div.stat-grid', tileStat(fmt(T.matches), 'Matches'), tileStat(fmt(T.wins), 'Victories'), tileStat(fmt(T.losses), 'Defeats', null, T.surrenders ? `Including ${T.surrenders} surrendered` : null), tileStat(wr(T.wins, decided(T)), 'Win rate', null, wrTip(T)), tileStat(fmt(T.surrenders || 0), 'Surrenders', null, 'Tracked apart from other defeats'), tileStat(fmtDuration(T.time), 'Match time'), tileStat(fmt(T.best), 'Best win streak')),
     list.length ? el('div.row.small', el('span.muted', 'Latest ten'), list.slice(0, 10).map((h) => { const o = outcomeOf(h); return el('span.pill', { style: { cursor: 'pointer' }, onclick: () => openMatch(h), 'data-tip': `${o.label} · ${timeAgo(h.at)}` }, el('b.' + o.cls, o.short)); }), el('span.grow'), el('span.tiny.muted', `Current streak: ${T.streak}`)) : el('p.small.muted', 'No matches recorded for these filters yet.'),
     el('div.three-col',
@@ -312,80 +349,224 @@ function statSummary(ctx, A, list, f) {
         el('div.small', '⌛ Average match: ', T.matches ? fmtDuration(Math.round(T.time / T.matches)) : '—')),
       el('div.panel', el('div.panel-title', 'By format'), perFormat.length ? el('table.list-table', el('tr', el('th', 'Format'), el('th', 'Matches'), el('th', 'W–L–D'), el('th', 'Win rate')), perFormat.map(({ fm, t }) => el('tr', el('td', C.FORMATS[fm].name), el('td', fmt(t.matches)), el('td', `${t.wins}–${t.losses}–${t.draws}`), el('td', { 'data-tip': wrTip(t) }, wr(t.wins, decided(t)))))) : el('p.small.muted', 'No matches yet.'),
         el('p.tiny.muted', 'Team results follow the authoritative team outcome; formats are never combined without a label.')),
-      el('div.panel', el('div.panel-title', 'Free-for-All placements'), ffa.length ? [1, 2, 3, 4].map((pl) => { const n = ffa.filter((h) => h.placement === pl).length; return el('div', el('div.row.small', el('span', ORD(pl)), el('span.grow'), `${n}`), el('div.bar', el('i', { style: { width: (n / ffa.length) * 100 + '%' } }))); }) : el('p.small.muted', 'No Free-for-All matches in this view.'))),
+      el('div.panel', el('div.panel-title', 'Free-for-All placements'), ffa.length ? [1, 2, 3, 4].map((pl) => { const n = ffa.filter((h) => h.placement === pl).length; return el('div', el('div.row.small', el('span', ORD(pl)), el('span.grow'), `${n}`), el('div.bar', { role: 'img', 'aria-label': `${ORD(pl)}: ${n} of ${ffa.length}` }, el('i', { style: { width: (n / ffa.length) * 100 + '%' } }))); }) : el('p.small.muted', 'No Free-for-All matches in this view.'))),
+    personalRecords(A),
     f.mode !== 'public' && !PUBLIC.includes(f.mode) ? el('p.tiny.muted', 'Custom Game, Practice, quest battle and experiment records are kept separately and never inflate public career totals.') : null);
 }
+function periodLabel(p) {
+  if (p === 'all') return 'lifetime';
+  if (p === 'season') return seasonName(PG.seasonKey());
+  if (String(p).startsWith('S:')) return seasonName(p.slice(2));
+  return p === '7' ? 'last 7 days' : 'last 30 days';
+}
 function statCompetitive(ctx, A) {
+  const { state, refresh } = ctx;
   const comp = A.history.filter((h) => h.mode === 'competitive');
+  state.cfmt = C.FORMAT_IDS.includes(state.cfmt) ? state.cfmt : A.lastFormat || '1v1';
   return el('div.col',
     el('div.three-col', C.FORMAT_IDS.map((fm) => {
       const R = A.rating[fm];
       const rk = PG.rankOf(R.r), pk = PG.rankOf(R.peak);
       const t = totals(comp.filter((h) => h.format === fm));
-      return el('div.panel', el('div.panel-title', C.FORMATS[fm].name, el('span.grow'), R.games ? el('span.pill.gold', `${rk.rank} ${rk.div}`.trim()) : el('span.pill', 'Unranked')),
-        el('div.stat-grid', tileStat(fmt(R.r), 'Rating'), tileStat(fmt(R.peak), `Peak · ${pk.rank} ${pk.div}`.trim()), tileStat(fmt(R.games), 'Ranked matches'), tileStat(wr(t.wins, decided(t)), 'Win rate', null, wrTip(t)), tileStat(`${t.wins}–${t.losses}`, 'Wins–defeats'), tileStat(`${t.streak} / ${t.best}`, 'Current / best streak')),
-        el('div.tiny.muted', `Season ${R.season}. Placement uses a provisional rating model.`));
+      return el('div.panel' + (fm === state.cfmt ? '.on' : ''), { style: { cursor: 'pointer' }, onclick: () => { state.cfmt = fm; refresh(); }, 'data-comp-format': fm }, el('div.panel-title', C.FORMATS[fm].name, el('span.grow'), R.games ? el('span.pill.gold', `${rk.rank} ${rk.div}`.trim()) : el('span.pill', 'Unranked')),
+        el('div.stat-grid', tileStat(fmt(R.r), 'Rating'), tileStat(fmt(R.seasonPeak ?? R.r), 'Season peak'), tileStat(fmt(R.peak), `Career peak · ${pk.rank} ${pk.div}`.trim()), tileStat(fmt(R.games), 'Ranked matches'), tileStat(fmt(t.wins), 'Victories'), tileStat(fmt(t.losses), 'Defeats'), tileStat(wr(t.wins, decided(t)), 'Win rate', null, wrTip(t)), tileStat(`${t.streak} / ${t.best}`, 'Current / best streak')),
+        el('div.tiny.muted', `${seasonName(R.season || PG.seasonKey())}. Placement uses a provisional rating model.`));
     })),
-    el('p.tiny.muted', 'Competitive shows ranked data only. Ranking and seasonal rules remain subject to the Competitive design.'));
+    rankHistory(ctx, state.cfmt),
+    el('p.tiny.muted', 'Competitive shows ranked data only. Select a format for its rating changes and earlier seasons.'));
 }
+const GAMEPLAY = [
+  ['⚔️ Combat', [['Identities deployed', 'summons'], ['Opposing Identities defeated', 'kills'], ['Identities lost', 'losses'], ['Damage dealt (actual)', 'dmgDealt'], ['Damage received (actual)', 'dmgTaken'], ['Healing (actual)', 'healed'], ['Damage prevented', 'prevented'], ['Attacks resolved', 'attacks'], ['Retaliations', 'retaliations'], ['Ability activations', 'abilities']]],
+  ['🗺 Territory', [['Zones placed', 'zones'], ['Lanes captured', 'captures'], ['Lanes lost', 'lanesLost'], ['Lanes reclaimed', 'reclaims']]],
+  ['🏗 Structures', [['Structures built', 'builds'], ['Opposing Structures destroyed', 'structKills'], ['Structures lost', 'structLost']]],
+  ['💧 Resources', [['MP spent on basic attacks', 'mpAttack'], ['MP spent on retaliation', 'mpRetal'], ['MP spent on abilities', 'mpAbility']]],
+  ['🃏 Card activity', [['Cards drawn', 'drawn'], ['Cards discarded', 'discarded'], ['Hands flushed', 'flushes'], ['Equipment attached', 'equips'], ['Consumables used', 'consumables'], ['Actions played', 'actions'], ['Events played', 'events'], ['Responses', 'responses']]],
+];
+const GAMEPLAY_DETAIL = [
+  ['🏠 Housing', [['Identities rehoused', 'rehoused'], ['Structures rebuilt on kept Zones', 'rebuilds'], ['Most Identities in play at once', 'peakUnits', 'max'], ['Most Lanes held at once', 'maxLanes', 'max']]],
+  ['👣 Movement', [['Tiles moved', 'tiles'], ['Void crossings', 'voidCrossings']]],
+];
 function statGameplay(ctx, A, list) {
-  const sum = {};
-  for (const h of list) for (const [k, v] of Object.entries(h.stats || {})) if (typeof v === 'number') sum[k] = (sum[k] || 0) + v;
-  const g = (label, rows) => el('div.panel', el('div.panel-title', label), el('table.list-table', rows.map(([l, k]) => el('tr', { style: { cursor: 'default' } }, el('td', l), el('td', { style: { textAlign: 'right' } }, el('b', fmt(sum[k] || 0)))))));
+  const sum = {}, max = {};
+  for (const h of list) for (const [k, v] of Object.entries(h.stats || {})) if (typeof v === 'number') { sum[k] = (sum[k] || 0) + v; max[k] = Math.max(max[k] || 0, v); }
+  const g = (label, rows) => el('div.panel', el('div.panel-title', label), el('table.list-table', rows.map(([l, k, how]) => el('tr', { style: { cursor: 'default' } }, el('td', l), el('td', { style: { textAlign: 'right' } }, el('b', fmt((how === 'max' ? max : sum)[k] || 0)), list.length && how !== 'max' ? el('div.tiny.muted', `${(((sum[k] || 0) / list.length)).toFixed(1)} a match`) : null)))));
   return el('div.col',
     el('div.small.muted', `${list.length} recorded matches in this view.`),
-    el('div.three-col',
-      g('⚔️ Combat', [['Identities deployed', 'summons'], ['Opposing Identities defeated', 'kills'], ['Identities lost', 'losses'], ['Damage dealt (actual)', 'dmgDealt'], ['Damage received (actual)', 'dmgTaken'], ['Healing (actual)', 'healed'], ['Attacks resolved', 'attacks'], ['Retaliations', 'retaliations'], ['Ability activations', 'abilities']]),
-      g('🗺 Territory & Structures', [['Zones placed', 'zones'], ['Lanes captured', 'captures'], ['Structures built', 'builds'], ['Opposing Structures destroyed', 'structKills'], ['Tiles moved', 'tiles']]),
-      g('🃏 Card activity', [['Equipment attached', 'equips'], ['Consumables used', 'consumables'], ['Actions played', 'actions'], ['Events played', 'events'], ['Responses', 'responses']])),
-    el('p.tiny.muted', 'Damage and healing count actual changes, not overkill or excess restoration. Specialized metrics are deferred until the event model is stable.'));
+    el('div.three-col', GAMEPLAY.map(([l, rows]) => g(l, rows))),
+    el('details.panel', { 'data-gp-detail': '' }, el('summary', 'More: housing and movement'), el('div.three-col', { style: { marginTop: '8px' } }, GAMEPLAY_DETAIL.map(([l, rows]) => g(l, rows)))),
+    el('p.tiny.muted', 'Damage and healing count actual changes, not overkill or excess restoration. SP is attack strength, not a resource; MP is spent on attacks, retaliation and abilities. Matches recorded before a statistic existed count as zero for it.'));
 }
 function statDecks(ctx, A) {
-  const { state, refresh, go } = ctx;
+  const { state, refresh } = ctx;
+  if (state.deckSel) return deckDetail(ctx, A, state.deckSel);
   state.ds = state.ds || 'matches';
-  const rows = A.decks.map((d) => ({ d, m: d.stats.matches, w: d.stats.wins })).sort((a, b) => (state.ds === 'name' ? a.d.name.localeCompare(b.d.name) : state.ds === 'wr' ? (b.m ? b.w / b.m : -1) - (a.m ? a.w / a.m : -1) : b.m - a.m));
+  state.dq = state.dq || '';
+  // Saved decks, and decks since deleted whose matches History still holds (archived).
+  const saved = A.decks.map((d) => ({ id: d.id, name: d.name, fav: d.favorite, m: d.stats.matches, w: d.stats.wins, dr: d.stats.draws || 0, revs: (d.revs || []).length, live: true }));
+  const gone = {};
+  for (const h of A.history) if (h.deckId && !A.decks.some((d) => d.id === h.deckId) && !h.noContest) { const g = gone[h.deckId] || (gone[h.deckId] = { id: h.deckId, name: h.deckName, m: 0, w: 0, dr: 0, revs: 0, live: false }); g.m++; if (h.won) g.w++; if (h.draw) g.dr++; }
+  let rows = [...saved, ...Object.values(gone)];
+  if (state.dq) rows = rows.filter((r) => r.name.toLowerCase().includes(state.dq.toLowerCase()));
+  rows.sort((a, b) => (state.ds === 'name' ? a.name.localeCompare(b.name) : state.ds === 'wr' ? (b.m ? b.w / b.m : -1) - (a.m ? a.w / a.m : -1) : b.m - a.m));
   const th = (k, l) => el('th', { style: { cursor: 'pointer' }, onclick: () => { state.ds = k; refresh(); } }, l, state.ds === k ? ' ▾' : '');
+  const q = el('input.field', { type: 'search', placeholder: 'Search decks…', value: state.dq, 'aria-label': 'Search decks', onchange: (e) => { state.dq = e.target.value; refresh(); } });
   return el('div.col',
+    el('div.filters', q),
     rows.length ? el('table.list-table', el('tr', th('name', 'Deck'), th('matches', 'Matches'), el('th', 'Victories'), el('th', 'Defeats'), th('wr', 'Win rate'), el('th', 'Revisions')),
-      rows.map(({ d, m, w }) => el('tr', { onclick: () => go('decks', { deck: d.id }) }, el('td', d.favorite ? '★ ' : '', d.name), el('td', fmt(m)), el('td', fmt(w)), el('td', fmt(m - w)), el('td', wr(w, m)), el('td', fmt((d.versions || []).length)))))
-      : el('div.empty', 'No saved decks yet.'),
-    el('p.tiny.muted', 'A revision is stored when a saved deck’s cards change. Renaming does not create one.'));
+      rows.map((r) => el('tr', { 'data-deck-stats': r.id, onclick: () => { state.deckSel = r.id; refresh(); } }, el('td', r.fav ? '★ ' : '', r.name, r.live ? null : el('span.pill.tiny', { style: { marginLeft: '6px' } }, 'Deleted')), el('td', fmt(r.m)), el('td', fmt(r.w)), el('td', fmt(r.m - r.w - r.dr)), wrCell(r.w, r.m, r.dr), el('td', r.live ? fmt(r.revs) : '—'))))
+      : el('div.empty', state.dq ? 'No deck matches.' : 'No saved decks yet.'),
+    el('p.tiny.muted', 'A statistical revision is recorded when a changed deck plays a match; identical card lists share one, and renaming or cosmetics never create one. Deleted decks keep the matches History still holds.'));
 }
+function deckDetail(ctx, A, id) {
+  const { state, refresh, go } = ctx;
+  const d = A.decks.find((x) => x.id === id);
+  const f = state.ddf = { mode: 'all', format: 'all', ...(state.ddf || {}) };
+  const all = A.history.filter((h) => h.deckId === id && !h.noContest);
+  const list = all.filter((h) => (f.mode === 'all' || h.mode === f.mode) && (f.format === 'all' || h.format === f.format));
+  const T = totals(list);
+  const name = d ? d.name : (all[0] && all[0].deckName) || 'Deleted deck';
+  const sel = (label, key, opts) => el('select.field', { 'aria-label': label, onchange: (e) => { f[key] = e.target.value; refresh(); } }, opts.map(([v, l]) => el('option', { value: v, selected: f[key] === v }, l)));
+  const revs = d ? [...(d.revs || [])].reverse() : [];
+  const types = {};
+  if (d) for (const [cid, n] of Object.entries(d.cards)) { const c = getCard(cid); if (c) types[c.type] = (types[c.type] || 0) + n; }
+  return el('div.col', { 'data-deck-detail': id },
+    el('div.row', el('button.btn.ghost.small', { onclick: () => { state.deckSel = null; refresh(); } }, '← All decks'), el('h3', { style: { margin: 0 } }, name), d ? null : el('span.pill', 'Deleted'), el('span.grow'),
+      d ? el('button.btn.small', { onclick: () => go('builder', { deckId: d.id }) }, '🛠 Open Deck Builder') : null),
+    el('div.stat-grid', tileStat(fmt(d ? d.stats.matches : all.length), 'Lifetime matches'), tileStat(fmt(d ? d.stats.wins : totals(all).wins), 'Lifetime victories'), tileStat(fmt(T.matches), 'Matches in view'), tileStat(wr(T.wins, decided(T)), 'Win rate in view', null, wrTip(T))),
+    el('div.filters', sel('Mode', 'mode', [['all', 'All modes'], ...Object.entries(MODES)]), sel('Format', 'format', [['all', 'All formats'], ...C.FORMAT_IDS.map((x) => [x, C.FORMATS[x].name])])),
+    d ? el('div.row.small.muted', Object.entries(types).map(([t, n]) => el('span.pill', `${n} ${t}`))) : null,
+    revs.length ? el('div.panel', el('div.panel-title', '🧬 Revisions', el('span.grow'), el('span.tiny.muted', 'Results of each card list that played')),
+      el('table.list-table', el('tr', el('th', 'Revision'), el('th', 'First played'), el('th', 'Matches'), el('th', 'W–L–D'), el('th', 'Win rate'), el('th', 'Changes from the previous')),
+        revs.map((R, i) => {
+          const prev = revs[i + 1];
+          const diff = prev ? cardDiff(prev.cards, R.cards) : null;
+          return el('tr', { style: { cursor: 'default' } }, el('td', `#${R.n}`, R.key === PG.revisionKey(Object.entries(d.cards).flatMap(([cid, n]) => Array(n).fill(cid))) ? el('span.pill.tiny.good', { style: { marginLeft: '4px' } }, 'Current') : null),
+            el('td.small', fmtDate(R.first)), el('td', fmt(R.matches)), el('td', `${R.wins}–${R.matches - R.wins - R.draws}–${R.draws}`), wrCell(R.wins, R.matches, R.draws),
+            el('td.tiny', diff ? (diff.length ? diff.join(', ') : 'Same cards') : 'First'));
+        })),
+      el('p.tiny.muted', `Rules version at each revision's first match is kept with it; small samples are marked. ${revs.some((R) => R.rules && R.rules !== C.RULES_VERSION) ? 'Some revisions played under an earlier rules version.' : ''}`)) : null,
+    list.length ? el('div.panel', el('div.panel-title', '🗂 Matches with this deck'), list.slice(0, 30).map((h) => { const o = outcomeOf(h); return el('div.row.small', { style: { cursor: 'pointer' }, onclick: () => openMatch(h) }, el('b.' + o.cls, o.label), el('span', `${MODES[h.mode] || h.mode} · ${C.FORMATS[h.format] ? C.FORMATS[h.format].name : h.format}${h.revN ? ` · revision #${h.revN}` : ''}`), el('span.grow'), el('span.tiny.muted', timeAgo(h.at))); }))
+      : el('p.small.muted', 'No recorded matches with this deck in this view.'));
+}
+function cardDiff(a, b) {
+  const out = [];
+  for (const id of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    const d = (b[id] || 0) - (a[id] || 0);
+    if (d) { const c = getCard(id); out.push(`${d > 0 ? '+' : ''}${d} ${c ? c.name : id}`); }
+  }
+  return out;
+}
+// Card statistics (2.3): inclusion (decks it was in) apart from usage (copies drawn, played and
+// discarded), each with its own win rate and sample size; and the same by classification.
 function statCards(ctx, A) {
   const { state, refresh } = ctx;
-  const f = state.cf2 = state.cf2 || { q: '', type: '' };
-  let rows = Object.entries(A.stats.cards).map(([id, s]) => ({ c: getCard(id), s })).filter((r) => r.c && (!f.type || r.c.type === f.type) && (!f.q || r.c.name.toLowerCase().includes(f.q.toLowerCase())));
-  rows.sort((a, b) => b.s.used - a.s.used);
+  const f = state.cf2 = { q: '', type: '', faction: '', cls: '', archetype: '', rarity: '', region: '', view: 'cards', ...(state.cf2 || {}) };
+  const match = (c) => (!f.type || c.type === f.type) && (!f.faction || c.faction === f.faction) && (!f.cls || c.cls === f.cls) && (!f.archetype || c.archetype === f.archetype) && (!f.rarity || c.rarity === f.rarity) && (!f.region || (c.region || C.REGIONS[0]) === f.region) && (!f.q || c.name.toLowerCase().includes(f.q.toLowerCase()));
+  let rows = Object.entries(A.stats.cards).map(([id, s]) => ({ c: getCard(id), s })).filter((r) => r.c && !r.c.token && match(r.c));
+  rows.sort((a, b) => b.s.used - a.s.used || (b.s.incl || 0) - (a.s.incl || 0));
+  const known = Object.keys(A.stats.cards).map(getCard).filter(Boolean);
+  const opts = (k) => [...new Set(known.map((c) => c[k]).filter(Boolean))].sort();
+  const pick = (label, k, values) => el('select.field', { 'aria-label': label, 'data-card-filter': k, onchange: (e) => { f[k] = e.target.value; refresh(); } }, el('option', { value: '' }, label), values.map((v) => el('option', { value: v, selected: f[k] === v }, v)));
   const q = el('input.field', { type: 'search', placeholder: 'Search cards…', value: f.q, onchange: (e) => { f.q = e.target.value; refresh(); } });
-  return el('div.col',
-    el('div.filters', q, el('select.field', { onchange: (e) => { f.type = e.target.value; refresh(); } }, el('option', { value: '' }, 'All card types'), C.CARD_TYPES.map((t) => el('option', { value: t, selected: f.type === t }, t)))),
-    rows.length ? el('table.list-table', el('tr', el('th', 'Card'), el('th', 'Type'), el('th', 'Times played'), el('th', 'Matches'), el('th', 'Played win rate'), el('th', 'Level')),
-      rows.slice(0, 150).map(({ c, s }) => el('tr', { onclick: () => inspectCard(c.id, { mode: 'codex' }) }, el('td', emoji(c.emoji), ' ', c.name), el('td.small', c.type), el('td', fmt(s.used)), el('td', fmt(s.matches)), el('td', wr(s.wins, s.matches)), el('td', `Lv ${PG.cardLevel(A.cardXp[c.id] || 0).level}`))))
-      : el('div.empty', 'Cards you play in any mode appear here.'),
-    el('p.tiny.muted', 'Statistics report data; they do not judge card quality.'));
+  const views = el('div.chipset', [['cards', 'Cards'], ['faction', 'By faction'], ['cls', 'By class'], ['archetype', 'By archetype'], ['type', 'By card type'], ['rarity', 'By rarity']].map(([v, l]) => el('button.chip' + (f.view === v ? '.on' : ''), { 'data-card-view': v, onclick: () => { f.view = v; refresh(); } }, l)));
+  const filters = el('div.filters', q, pick('All card types', 'type', C.CARD_TYPES), pick('All factions', 'faction', C.FACTIONS), pick('All classes', 'cls', opts('cls')), pick('All archetypes', 'archetype', opts('archetype')), pick('All rarities', 'rarity', C.RARITIES), pick('All regions', 'region', C.REGIONS));
+  let body;
+  if (f.view === 'cards') {
+    body = rows.length ? el('div.table-scroll', el('table.list-table', el('tr', el('th', 'Card'), el('th', 'Type'), el('th', { 'data-tip': 'Matches whose deck included it, and the win rate of those matches' }, 'Included'), el('th', 'Inclusion win rate'), el('th', 'Drawn'), el('th', 'Played'), el('th', 'Discarded'), el('th', { 'data-tip': 'Distinct matches you played it in, and the win rate of those matches' }, 'Played in'), el('th', 'Played win rate')),
+      rows.slice(0, 150).map(({ c, s }) => el('tr', { 'data-card-stats': c.id, onclick: () => inspectCard(c.id, { mode: 'codex' }) }, el('td', emoji(c.emoji), ' ', c.name), el('td.small', c.type), el('td', fmt(s.incl || 0)), wrCell(s.inclWins || 0, s.incl || 0, s.inclDraws || 0), el('td', fmt(s.drawn || 0)), el('td', fmt(s.used)), el('td', fmt(s.discarded || 0)), el('td', fmt(s.matches)), wrCell(s.wins, s.matches, s.draws || 0)))))
+      : el('div.empty', 'Cards you include or play in any mode appear here.');
+  } else body = groupTable(A, f.view, (c) => match({ ...c, [f.view]: c[f.view] }));
+  return el('div.col', views, filters, body,
+    el('p.tiny.muted', `Statistics report data; they do not judge card quality or claim a card caused a result. Fewer than ${LIMITED} matches is marked as limited data. Matches recorded before inclusion tracking count only for usage.`));
+}
+// Classification groups (2.3): inclusion counts each group once per match (so groups may add up
+// past 100%), usage counts card plays, and performance is the win rate of the including matches.
+function groupTable(A, key, ok) {
+  const G = {};
+  for (const h of A.history) {
+    if (h.noContest || !h.deckList) continue;
+    const seen = new Set();
+    for (const id of h.deckList) { const c = getCard(id); if (c && !c.token && ok(c) && c[key]) seen.add(c[key]); }
+    for (const g of seen) { const x = G[g] || (G[g] = { incl: 0, wins: 0, draws: 0, used: 0 }); x.incl++; if (h.won) x.wins++; if (h.draw) x.draws++; }
+  }
+  for (const [id, s] of Object.entries(A.stats.cards)) { const c = getCard(id); if (c && !c.token && ok(c) && c[key] && G[c[key]]) G[c[key]].used += s.used; }
+  const total = A.history.filter((h) => !h.noContest && h.deckList).length;
+  const rows = Object.entries(G).sort((a, b) => b[1].incl - a[1].incl);
+  return rows.length ? el('table.list-table', { 'data-group-table': key }, el('tr', el('th', { faction: 'Faction', cls: 'Class', archetype: 'Archetype', type: 'Card type', rarity: 'Rarity' }[key]), el('th', 'Included in'), el('th', 'Of recorded matches'), el('th', 'Cards played'), el('th', 'Win rate when included')),
+    rows.map(([g, x]) => el('tr', { style: { cursor: 'default' } }, el('td', key === 'faction' && C.FACTION_INFO[g] ? `${C.FACTION_INFO[g].icon} ${g}` : g), el('td', fmt(x.incl)), el('td', total ? pct(x.incl / total) : '—'), el('td', fmt(x.used)), wrCell(x.wins, x.incl, x.draws))))
+    : el('div.empty', 'No recorded match lists yet.');
 }
 
 // ---------------------------------------------------------------------------
 // History (2.4)
 // ---------------------------------------------------------------------------
+// Match History (2.4): reverse-chronological, grouped by date. Mode, format and result are
+// the primary filters; deck, date, participant and Bookmarked are secondary.
+const DAY = 864e5;
+function dayLabel(at, now = Date.now()) {
+  const d0 = new Date(now); d0.setHours(0, 0, 0, 0);
+  const t = d0.getTime();
+  if (at >= t) return 'Today';
+  if (at >= t - DAY) return 'Yesterday';
+  if (at >= t - 6 * DAY) return 'Earlier this week';
+  return fmtDate(at);
+}
+export function historyFilter(list, hf, now = Date.now()) {
+  const q = (hf.who || '').trim().toLowerCase();
+  const since = { today: (() => { const d = new Date(now); d.setHours(0, 0, 0, 0); return d.getTime(); })(), '7': now - 7 * DAY, '30': now - 30 * DAY }[hf.when] || 0;
+  return list.filter((h) => (hf.mode === 'all' || h.mode === hf.mode)
+    && (hf.format === 'all' || h.format === hf.format)
+    && (hf.result === 'all' || outcomeOf(h).k === hf.result)
+    && (!hf.deck || h.deckName === hf.deck)
+    && (!since || h.at >= since)
+    && (!q || (h.opponents || []).some((o) => String(o.name || '').toLowerCase().includes(q)))
+    && (!hf.saved || h.saved));
+}
 function history(ctx) {
   const { state, refresh } = ctx;
   const A = store.acct();
-  state.hm = state.hm || 'all';
-  let list = A.history;
-  if (state.hm === 'saved') list = list.filter((h) => h.saved);
-  else if (state.hm !== 'all') list = list.filter((h) => h.mode === state.hm);
+  // The older single mode chip (state.hm) maps onto the new filters.
+  const hf = state.hf = state.hf || { mode: state.hm && state.hm !== 'all' && state.hm !== 'saved' ? state.hm : 'all', format: 'all', result: 'all', deck: '', when: 'all', who: '', saved: state.hm === 'saved' };
+  const list = historyFilter(A.history, hf);
+  const set = (k, v) => { hf[k] = v; refresh(); };
+  const sel = (label, key, opts) => el('select.field', { 'aria-label': label, 'data-hfilter': key, onchange: (e) => set(key, e.target.value) }, opts.map(([v, l]) => el('option', { value: v, selected: hf[key] === v }, l)));
+  const decks = [...new Set(A.history.map((h) => h.deckName).filter(Boolean))].sort();
+  const anySecondary = hf.deck || hf.when !== 'all' || hf.who || hf.saved;
+  const primary = el('div.filters', { 'data-history-filters': 'primary' },
+    sel('Mode', 'mode', [['all', 'All modes'], ...Object.entries(MODES)]),
+    sel('Format', 'format', [['all', 'All formats'], ...C.FORMAT_IDS.map((f) => [f, C.FORMATS[f].name])]),
+    sel('Result', 'result', [['all', 'All results'], ['w', 'Victories and first places'], ['l', 'Defeats and lower places'], ['d', 'Draws'], ['nc', 'No contest']]),
+    el('button.chip' + (hf.saved ? '.on' : ''), { 'data-hfilter': 'saved', 'aria-pressed': String(!!hf.saved), onclick: () => set('saved', !hf.saved) }, '★ Bookmarked'));
+  const who = el('input.field', { type: 'search', placeholder: 'Participant…', 'aria-label': 'Participant', 'data-hfilter': 'who', value: hf.who, onchange: (e) => set('who', e.target.value) });
+  const secondary = el('details.small', { open: !!anySecondary, 'data-history-filters': 'secondary' }, el('summary', 'More filters'),
+    el('div.filters', { style: { marginTop: '6px' } },
+      sel('Deck', 'deck', [['', 'All decks'], ...decks.map((d) => [d, d])]),
+      sel('Date', 'when', [['all', 'Any date'], ['today', 'Today'], ['7', 'Last 7 days'], ['30', 'Last 30 days']]),
+      who,
+      anySecondary || hf.mode !== 'all' || hf.format !== 'all' || hf.result !== 'all' ? el('button.btn.tiny.ghost', { 'data-act': 'clear-filters', onclick: () => { state.hf = null; state.hm = null; refresh(); } }, 'Clear filters') : null));
+  const shown = list.slice(0, 150);
+  const groups = [];
+  for (const h of shown) { const k = dayLabel(h.at); const g = groups[groups.length - 1]; if (g && g.k === k) g.rows.push(h); else groups.push({ k, rows: [h] }); }
+  const row = (h) => {
+    const o = outcomeOf(h);
+    const rd = h.rated && h.rated.delta != null ? h.rated.delta : null;
+    const ai = (h.opponents || []).some((p) => p.ai);
+    return el('div.hist-row', { role: 'button', tabindex: 0, 'data-hist': h.id, onclick: () => openMatch(h), onkeydown: (e) => { if (e.key === 'Enter') openMatch(h); } },
+      // The outcome column is narrow: a surrender gets its own line under the result.
+      el('div', el('b.' + o.cls, h.surrendered && o.k === 'l' && h.format !== 'ffa4' ? 'Defeat' : o.label), h.surrendered ? el('div.tiny.muted', 'Surrendered') : null),
+      el('div', { style: { minWidth: 0 } }, el('div', `${MODES[h.mode] || h.mode} · ${C.FORMATS[h.format] ? C.FORMATS[h.format].name : h.format} · ${h.deckName}`, h.replay ? el('span.tiny', { 'data-tip': h.replay === 'server' ? 'Replay kept on the game server' : 'Replay kept on this device', style: { marginLeft: '6px' } }, '🎬') : null),
+        el('div.tiny.muted', raw(`vs ${(h.opponents || []).map((p) => p.name + (p.ai ? ' 🤖' : '')).join(', ') || '—'}`), ' · ', h.rounds === 1 ? '1 round' : `${h.rounds || 0} rounds`, ' · ', fmtDuration(h.duration || 0), h.rules ? el('span', { 'data-tip': ai ? 'Rules version · included computer-controlled participants' : 'Rules version' }, ` · rules ${h.rules}`) : null)),
+      el('span.tiny.muted', { style: { textAlign: 'right' } },
+        rd != null ? el('div', el('b.' + (rd >= 0 ? 'good' : 'bad'), { 'data-rating-change': rd, 'data-tip': 'Rating change' }, `${rd >= 0 ? '+' : ''}${rd}`)) : null,
+        h.noProgress ? [el('span.pill.tiny', { 'data-tip': 'The match ended before you took part, so it earned no progression' }, 'No progression'), ' '] : null,
+        el('div', fmtDateTime(h.at))),
+      el('button.icon-btn', { style: { width: '32px', height: '32px', fontSize: '15px' }, 'aria-label': h.saved ? 'Remove bookmark' : 'Bookmark this match', 'data-tip': h.saved ? 'Bookmarked: kept beyond the usual limits' : 'Bookmark this match', onclick: (e) => { e.stopPropagation(); bookmark(h); } }, h.saved ? '★' : '☆'));
+  };
   return el('div.col',
-    el('div.chipset', [['all', 'All'], ...Object.entries(MODES), ['saved', '★ Bookmarked']].map(([v, l]) => el('button.chip' + (state.hm === v ? '.on' : ''), { onclick: () => { state.hm = v; refresh(); } }, l))),
-    list.length ? el('div', list.slice(0, 120).map((h) => {
-      const o = outcomeOf(h);
-      return el('div.hist-row', { role: 'button', tabindex: 0, onclick: () => openMatch(h), onkeydown: (e) => { if (e.key === 'Enter') openMatch(h); } },
-        // The outcome column is narrow: a surrender gets its own line under the result.
-        el('div', el('b.' + o.cls, h.surrendered && o.k === 'l' && h.format !== 'ffa4' ? 'Defeat' : o.label), h.surrendered ? el('div.tiny.muted', 'Surrendered') : null),
-        el('div', { style: { minWidth: 0 } }, el('div', `${MODES[h.mode] || h.mode} · ${C.FORMATS[h.format] ? C.FORMATS[h.format].name : h.format} · ${h.deckName}`, h.replay ? el('span.tiny', { 'data-tip': h.replay === 'server' ? 'Replay kept on the game server' : 'Replay kept on this device', style: { marginLeft: '6px' } }, '🎬') : null), el('div.tiny.muted', raw(`vs ${(h.opponents || []).map((p) => p.name + (p.ai ? ' 🤖' : '')).join(', ') || '—'}`), ' · ', h.rounds === 1 ? '1 round' : `${h.rounds || 0} rounds`, ' · ', fmtDuration(h.duration || 0))),
-        el('span.tiny.muted', h.noProgress ? [el('span.pill.tiny', { 'data-tip': 'The match ended before you took part, so it earned no progression' }, 'No progression'), ' '] : null, timeAgo(h.at)),
-        el('button.icon-btn', { style: { width: '32px', height: '32px', fontSize: '15px' }, 'aria-label': h.saved ? 'Remove bookmark' : 'Bookmark this match', 'data-tip': h.saved ? 'Bookmarked: kept beyond the usual limits' : 'Bookmark this match', onclick: (e) => { e.stopPropagation(); bookmark(h); } }, h.saved ? '★' : '☆'));
-    })) : el('div.empty', el('span.big', '🗂️'), 'No matches here yet.'),
+    primary, secondary,
+    el('div.tiny.muted', { 'data-history-count': list.length }, list.length === A.history.length ? `${fmt(list.length)} matches` : `${fmt(list.length)} of ${fmt(A.history.length)} matches`),
+    shown.length ? el('div', groups.map((g) => el('div', { 'data-hist-group': g.k }, el('div.roster-group', g.k), g.rows.map(row))))
+      : el('div.empty', el('span.big', '🗂️'), A.history.length ? 'No matches fit these filters.' : 'No matches here yet.'),
     el('p.tiny.muted', `History keeps your newest 150 matches. Full reports and timelines are kept for the newest ${archive.LOG_KEEP}, offline replays for the newest ${archive.REPLAY_KEEP}; bookmarked matches keep both. Online replays stay on the game server for about a day (a week when bookmarked).`));
 }
 
@@ -398,7 +579,7 @@ const STATE_TEXT = {
   upcoming: 'Special: earned during an upcoming event.',
   expired: 'Special: its event has ended. Missing it never blocks completion.',
 };
-const REWARD_KIND = { portrait: 'Portrait', banner: 'Banner', cardBack: 'Card back', frame: 'Frame', title: 'Title', board: 'Battlefield', menuBg: 'Menu background', emote: 'Emote', finale: 'Match conclusion effect', emblem: 'Emblem' };
+const REWARD_KIND = { portrait: 'Portrait', banner: 'Banner', cardBack: 'Card back', frame: 'Frame', title: 'Title', board: 'Battlefield', menuBg: 'Menu background', emote: 'Emote', finale: 'Match conclusion effect', announcer: 'Announcer voice', emblem: 'Emblem' };
 function awardInfo(a, A, meter, now = Date.now()) {
   const S = PG.awardStatus(a, A, now);
   const maxed = S.tier >= a.tiers.length;
@@ -420,6 +601,23 @@ function toggleShowcase(a) {
   const A = store.acct(), cur = A.equipped.showcase || [], on = cur.includes(a.id);
   if (!on && cur.length >= MAX_SHOWCASE) { toast(`The showcase holds ${MAX_SHOWCASE} Awards`); return; }
   store.mutate((x) => { x.equipped.showcase = on ? cur.filter((y) => y !== a.id) : [...cur, a.id]; });
+}
+// Showcase order (2.5): the owner arranges the showcased Awards; others see this order.
+export function moveShowcase(list, from, to) {
+  const out = [...list];
+  if (from < 0 || from >= out.length || to < 0 || to >= out.length || from === to) return out;
+  const [x] = out.splice(from, 1);
+  out.splice(to, 0, x);
+  return out;
+}
+function showcaseSlot(a, i, n, tile, refresh) {
+  const move = (to) => { store.mutate((x) => { x.equipped.showcase = moveShowcase(x.equipped.showcase || [], i, to); }); refresh(); };
+  const arrow = (label, to, icon) => el('button.icon-btn', { 'aria-label': label, 'data-tip': label, 'data-move': to < i ? 'left' : 'right', disabled: to < 0 || to >= n, style: { width: '26px', height: '26px', fontSize: '12px' }, onclick: (e) => { e.stopPropagation(); move(to); } }, icon);
+  return el('div.col', { 'data-showcase-slot': a.id, draggable: 'true', style: { gap: '4px' },
+    ondragstart: (e) => { e.dataTransfer.setData('text/x-showcase', String(i)); e.dataTransfer.effectAllowed = 'move'; },
+    ondragover: (e) => { if ([...e.dataTransfer.types].includes('text/x-showcase')) e.preventDefault(); },
+    ondrop: (e) => { const from = +e.dataTransfer.getData('text/x-showcase'); if (Number.isInteger(from)) { e.preventDefault(); store.mutate((x) => { x.equipped.showcase = moveShowcase(x.equipped.showcase || [], from, i); }); refresh(); } } },
+    tile, n > 1 ? el('div.row', { style: { justifyContent: 'center', gap: '6px' } }, arrow('Move earlier', i - 1, '◀'), el('span.tiny.muted', `${i + 1} / ${n}`), arrow('Move later', i + 1, '▶')) : null);
 }
 function awardTile(a, A, ctx, meter, compact = false) {
   const I = awardInfo(a, A, meter);

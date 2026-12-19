@@ -180,7 +180,11 @@ function cleanCard(c) {
   const showcase = Array.isArray(c.showcase) ? c.showcase.filter((x) => typeof x === 'string' && /^[A-Za-z0-9-]{2,24}$/.test(x)).slice(0, 4) : [];
   const rating = {};
   if (c.rating && typeof c.rating === 'object') for (const f of C.FORMAT_IDS) if (Number.isInteger(c.rating[f]) && c.rating[f] >= 0 && c.rating[f] < 10000) rating[f] = c.rating[f];
-  return { level, featured, faction, showcase, rating };
+  // Career totals (2.1): public matches, victories, draws and Awards earned, shown to visitors
+  // only at the owner's statistics visibility.
+  const n = (v) => (Number.isInteger(v) && v >= 0 && v < 1e7 ? v : 0);
+  const career = c.career && typeof c.career === 'object' ? { matches: n(c.career.matches), wins: n(c.career.wins), draws: n(c.career.draws), awards: n(c.career.awards) } : null;
+  return career ? { level, featured, faction, showcase, rating, career } : { level, featured, faction, showcase, rating };
 }
 // A player's privacy choices (GDD 4.9), enforced here: other players receive only what is allowed.
 const SEE = ['public', 'friends', 'private'], WHO = ['friends', 'favorites', 'nobody'], REQ = ['everyone', 'recent', 'nobody'];
@@ -440,7 +444,7 @@ const HANDLERS = {
     const code = typeof m.code === 'string' && CODE_RE.test(m.code) ? m.code : null;
     if (!code) return;
     // Moderation log: who reported whom and why. No message content is stored.
-    console.log(`[report] ${new Date().toISOString()} ${c.code || c.id} reported ${code}: ${str(m.reason, 200) || 'no reason given'}`);
+    console.log(`[report] ${new Date().toISOString()} ${c.code || c.id} reported ${code}${m.match ? ` in match ${str(m.match, 64)}` : ''}: ${str(m.reason, 200) || 'no reason given'}`);
     send(c, { t: 'report.ok' });
   },
 
@@ -1163,7 +1167,7 @@ function cardFor(seats, viewer, i, viewerClient = null) {
   const friends = !!(vc && oc && mutual(vc, oc));
   const see = (lvl) => !lvl || lvl === 'public' || (lvl === 'friends' && friends);
   const card = see(pv.card) ? { ...S.card } : { ...NO_CARD };
-  if (!see(pv.stats)) card.rating = {};
+  if (!see(pv.stats)) { card.rating = {}; delete card.career; }
   return card;
 }
 function scrubView(seats, viewer, v, viewerClient = null) {

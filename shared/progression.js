@@ -22,7 +22,7 @@ export const PRICES = {
   standardPack: { lesser: 500 }, themedPack: { lesser: 750 }, collectorPack: { primary: 100 }, starterDeck: { lesser: 2500 },
   portrait: { lesser: 300 }, banner: { lesser: 750 }, cardBack: { lesser: 1000 }, frame: { lesser: 900 }, title: { lesser: 400 },
   animated: { primary: 200 }, board: { primary: 300 }, menuBg: { primary: 250 }, audiobook: { primary: 150 }, album: { primary: 100 },
-  emote: { lesser: 200 }, finale: { primary: 150 },
+  emote: { lesser: 200 }, finale: { primary: 150 }, announcer: { primary: 120 },
 };
 // Manual recycling refunds by mechanical rarity (GDD 13.6.1), lesser currency per copy.
 export const RECYCLE = { Base: 5, Bronze: 10, Silver: 20, Gold: 40, Crystal: 75, Void: 150, Infinite: 300 };
@@ -182,6 +182,12 @@ export const UNLOCKABLES = [
   // Match conclusion effects (GDD 8.3): one plays when a match ends, whoever won, over the results.
   { id: 'finale-leaves', kind: 'finale', name: 'Falling Leaves', icon: '🍂', fx: 'leaves', source: { type: 'default' } },
   { id: 'finale-quiet', kind: 'finale', name: 'Quiet Ending', icon: '🤫', fx: null, source: { type: 'default' } },
+  // Announcer voices (2.2, 8.4): the timbre of turn, alert and result announcements. Every voice
+  // keeps each cue's rhythm and melody, so critical gameplay cues stay recognizable.
+  { id: 'announcer-warden', kind: 'announcer', name: 'Grove Warden', icon: '🌳', voice: { wave: null, pitch: 1, filter: null }, desc: 'The standard voice: clear and warm.', source: { type: 'default' } },
+  { id: 'announcer-chime', kind: 'announcer', name: 'Windchime', icon: '🎐', voice: { wave: 'triangle', pitch: 1.5, filter: null }, desc: 'Bright and high, like chimes in the canopy.', source: { type: 'level', level: 6 } },
+  { id: 'announcer-owl', kind: 'announcer', name: 'Night Owl', icon: '🦉', voice: { wave: 'square', pitch: 0.75, filter: 1400 }, desc: 'Low and soft-edged, for late matches.', source: { type: 'shop', price: PRICES.announcer } },
+  { id: 'announcer-brass', kind: 'announcer', name: 'Brass Herald', icon: '📯', voice: { wave: 'sawtooth', pitch: 1, filter: 2200 }, desc: 'A rounded brass call.', source: { type: 'shop', price: PRICES.announcer } },
   // Coordinated collections (shared/liveops.js schedules them).
   // Four-Restless: the Ghoul Identity's collection, the GDD's own example (8.3).
   P('portrait-four-restless', 'Four-Restless', '🌲', { type: 'shop', price: PRICES.portrait }),
@@ -225,7 +231,7 @@ for (const [f, info] of Object.entries(C.FACTION_INFO)) {
   UNLOCKABLES.push({ id: `frame-mf-${slug}`, kind: 'frame', name: `${info.mastery}`, css: info.color, source: { type: 'award', award: 'MF-' + f, tier: 3 } });
   UNLOCKABLES.push({ id: `title-mf-${slug}`, kind: 'title', name: info.capstone, source: { type: 'award', award: 'MF-' + f, tier: 4 } });
 }
-export const UNLOCK_KINDS = { portrait: 'Portraits', banner: 'Banners', cardBack: 'Card backs', frame: 'Frames', title: 'Titles', board: 'Battlefields', menuBg: 'Menu backgrounds', emote: 'Emotes', finale: 'Match conclusion effects', emblem: 'Emblems' };
+export const UNLOCK_KINDS = { portrait: 'Portraits', banner: 'Banners', cardBack: 'Card backs', frame: 'Frames', title: 'Titles', board: 'Battlefields', menuBg: 'Menu backgrounds', emote: 'Emotes', finale: 'Match conclusion effects', announcer: 'Announcer voices', emblem: 'Emblems' };
 export const unlockable = (id) => UNLOCKABLES.find((u) => u.id === id) || null;
 
 // ---------------------------------------------------------------------------
@@ -504,7 +510,7 @@ export function newAccount({ name = 'Wanderer', id = null, now = Date.now() } = 
     decks: [],            // saved decks
     activeDeck: null,
     unlocks: UNLOCKABLES.filter((u) => u.source.type === 'default').map((u) => u.id),
-    equipped: { portrait: 'portrait-acorn', banner: 'banner-dusk', cardBack: 'back-knotwood', frame: 'frame-bark', title: 'title-wanderer', board: 'board-knotwood', menuBg: 'menu-canopy', finale: 'finale-leaves', emotes: ['emote-wave', 'emote-gg', 'emote-think'], showcase: [] },
+    equipped: { portrait: 'portrait-acorn', banner: 'banner-dusk', cardBack: 'back-knotwood', frame: 'frame-bark', title: 'title-wanderer', board: 'board-knotwood', menuBg: 'menu-canopy', finale: 'finale-leaves', announcer: 'announcer-warden', emotes: ['emote-wave', 'emote-gg', 'emote-think'], showcase: [] },
     awards: {},           // id -> { tier, at: [] }
     tracked: [],          // up to three tracked Awards
     counters: {},         // lifetime counters
@@ -790,7 +796,8 @@ export function summarizeMatch(G, seat, meta = {}) {
     rounds: s.round, turns: s.turn, duration: meta.duration || 0, rules: s.rulesVersion || C.RULES_VERSION,
     deckName: meta.deckName || 'Deck', deckList: meta.deckList || null, deckSize: meta.deckSize || null,
     opponents: meta.opponents || [], band: meta.band || null, aiSkill: meta.aiSkill,
-    stats: { ...st, cardsUsed: undefined, contrib: undefined, abil: undefined, f: undefined, maxLanes: Math.max(st.maxLanes || 0, maxLanes) },
+    stats: { ...st, cardsUsed: undefined, contrib: undefined, abil: undefined, f: undefined, drawnC: undefined, discC: undefined, maxLanes: Math.max(st.maxLanes || 0, maxLanes) },
+    flow: { drawn: { ...(st.drawnC || {}) }, discarded: { ...(st.discC || {}) } }, deckId: meta.deckId || null,
     abil: { ...(st.abil || {}) }, quest: meta.quest || null, loan: !!meta.loan, experiment: meta.experiment || null,
     used, sevenTypes: types.size === 7, factions: factions.size, classes: classes.size, maxLanes: Math.max(st.maxLanes || 0, maxLanes), feats,
     replay: meta.replay || null,
@@ -817,24 +824,92 @@ function noteDeckComposition(acct, list) {
   return true;
 }
 
+// The modes whose results form the public career (2.3); Custom Games, practice, quest battles
+// and experiments are recorded apart.
+export const PUBLIC_MODES = ['quick', 'competitive', 'tournament'];
+// A deck's statistical revision (2.3): its card composition. Identical compositions share one.
+export function revisionKey(list) {
+  const n = {};
+  for (const id of list || []) n[id] = (n[id] || 0) + 1;
+  return Object.keys(n).sort().map((id) => `${id}x${n[id]}`).join(',');
+}
+// Personal records (2.3): lifetime bests from public matches, each with the match it came from.
+export const RECORD_KINDS = [
+  ['duration', 'Longest match'], ['kills', 'Most opposing Identities defeated'], ['builds', 'Most Structures built'],
+  ['dmgDealt', 'Most damage dealt'], ['peakUnits', 'Most Identities in play at once'], ['captures', 'Most Lanes captured'],
+];
+function noteRecords(acct, sum) {
+  if (!PUBLIC_MODES.includes(sum.mode) || sum.noContest) return;
+  const R = acct.records || (acct.records = {});
+  const ref = { id: sum.id, at: sum.at, format: sum.format, mode: sum.mode, deckName: sum.deckName };
+  for (const [k] of RECORD_KINDS) {
+    const v = k === 'duration' ? sum.duration || 0 : (sum.stats && sum.stats[k]) || 0;
+    if (v > 0 && (!R[k] || v > R[k].v)) R[k] = { v, ...ref };
+  }
+  const bm = acct.stats.byMode[sum.mode];
+  if (bm && sum.won && (!R.streak || bm.streak > R.streak.v)) R.streak = { v: bm.streak, ...ref };
+}
+// A saved deck's record of one match (2.3): its lifetime totals, and the statistical revision
+// it played as. A revision is recorded only when a changed deck takes part in a match;
+// identical compositions reuse the same revision, and renaming creates none.
+export function noteDeckMatch(acct, deckId, sum, now = Date.now()) {
+  const deck = deckId && acct.decks.find((d) => d.id === deckId);
+  if (!deck) return null;
+  deck.stats = deck.stats || { matches: 0, wins: 0 };
+  deck.lastPlayed = now;
+  if (sum.noContest) return deck;
+  deck.stats.matches++;
+  if (sum.won) deck.stats.wins++;
+  if (sum.draw) deck.stats.draws = (deck.stats.draws || 0) + 1;
+  const list = sum.deckList && sum.deckList.length ? sum.deckList : Object.entries(deck.cards).flatMap(([id, n]) => Array(n).fill(id));
+  const key = revisionKey(list);
+  deck.revs = deck.revs || [];
+  let R = deck.revs.find((x) => x.key === key);
+  if (!R) {
+    const cards = {};
+    for (const id of list) cards[id] = (cards[id] || 0) + 1;
+    R = { key, n: deck.revs.length + 1, cards, first: now, rules: sum.rules || null, matches: 0, wins: 0, draws: 0 };
+    deck.revs.push(R);
+    if (deck.revs.length > 30) deck.revs.splice(0, deck.revs.length - 30);
+  }
+  R.matches++; R.last = now;
+  if (sum.won) R.wins++; else if (sum.draw) R.draws++;
+  const h = acct.history.find((x) => x.id === sum.id);
+  if (h) { h.deckId = deck.id; h.revN = R.n; }
+  return deck;
+}
 export function applyMatch(acct, sum, now = Date.now()) {
   const lines = [];
   const cardLines = [];
+  const rev = sum.deckList && sum.deckList.length ? revisionKey(sum.deckList) : null;
   acct.history.unshift({
     id: sum.id, at: sum.at, mode: sum.mode, format: sum.format, won: sum.won, draw: sum.draw, noContest: sum.noContest,
     placement: sum.placement, rounds: sum.rounds, duration: sum.duration, deckName: sum.deckName, deckList: sum.deckList,
     opponents: sum.opponents, stats: sum.stats, saved: false, eligible: sum.eligible, seat: sum.seat, rules: sum.rules, replay: sum.replay || null,
     surrendered: !!sum.surrendered, ...(sum.eligible && !sum.noContest && !participated(sum) ? { noProgress: true } : {}),
+    deckId: sum.deckId || null, rev,
   });
   if (acct.history.length > 200) acct.history = acct.history.filter((h, i) => i < 150 || h.saved);
   // Per-mode statistics are kept for every mode; progression only for eligible matches.
   const bm = acct.stats.byMode[sum.mode] || (acct.stats.byMode[sum.mode] = { matches: 0, wins: 0, losses: 0, draws: 0, time: 0, streak: 0, best: 0 });
   bm.matches++; bm.time += sum.duration || 0;
   if (sum.surrendered) bm.surrenders = (bm.surrenders || 0) + 1; // tracked apart from other defeats (2.3)
-  if (sum.won) { bm.wins++; bm.streak++; bm.best = Math.max(bm.best, bm.streak); } else if (sum.draw) { bm.draws++; } else { bm.losses++; bm.streak = 0; }
-  for (const [id, u] of Object.entries(sum.used)) {
+  // A voided match (no contest) is recorded but never counts as a defeat or in performance (2.3).
+  if (sum.noContest) bm.noContest = (bm.noContest || 0) + 1;
+  else if (sum.won) { bm.wins++; bm.streak++; bm.best = Math.max(bm.best, bm.streak); } else if (sum.draw) { bm.draws++; } else { bm.losses++; bm.streak = 0; }
+  noteRecords(acct, sum);
+  // Card statistics (2.3): usage (played, drawn, discarded) apart from inclusion (in the deck).
+  const flow = sum.flow || { drawn: {}, discarded: {} };
+  const incl = new Set(sum.deckList || []);
+  const cardIds = new Set([...incl, ...Object.keys(sum.used), ...Object.keys(flow.drawn), ...Object.keys(flow.discarded)]);
+  if (!sum.noContest) for (const id of cardIds) {
     const cs = acct.stats.cards[id] || (acct.stats.cards[id] = { used: 0, matches: 0, wins: 0 });
-    cs.used += u.used; cs.matches++; if (sum.won) cs.wins++;
+    if (incl.has(id)) { cs.incl = (cs.incl || 0) + 1; if (sum.won) cs.inclWins = (cs.inclWins || 0) + 1; if (sum.draw) cs.inclDraws = (cs.inclDraws || 0) + 1; }
+    if (flow.drawn[id]) cs.drawn = (cs.drawn || 0) + flow.drawn[id];
+    if (flow.discarded[id]) cs.discarded = (cs.discarded || 0) + flow.discarded[id];
+    const u = sum.used[id];
+    if (!u) continue;
+    cs.used += u.used; cs.matches++; if (sum.won) cs.wins++; if (sum.draw) cs.draws = (cs.draws || 0) + 1;
     if (!cs.first) cs.first = sum.at || now; // first and latest played dates (GDD 9.6)
     cs.last = sum.at || now;
   }

@@ -14,12 +14,14 @@ import { FORMATS } from '../../../shared/constants.js';
 import { portraitIcon, frameColor, titleName } from '../art.js';
 import { sfx } from '../sfx.js';
 import { giftDialog, friendWishlistPanel } from '../giftUi.js';
+import * as LB from '../ladder.js';
 
 export default {
   render(ctx) {
     const { state, refresh, go } = ctx;
     const A = store.acct();
     state.tab = state.tab || 'friends';
+    if (ctx.params.sel && !state.selApplied) { state.selApplied = true; state.sel = ctx.params.sel; state.tab = A.friends.some((f) => f.code === ctx.params.sel) ? 'friends' : 'recent'; }
     ctx.cleanup(S.onSocial(() => { if (!state.typing) refresh(); }));
     ctx.cleanup(net.onStatus(() => refresh()));
     ctx.cleanup(PT.onParty(() => { if (!state.typing) refresh(); }));
@@ -131,6 +133,7 @@ function detail(p, ctx) {
       el('div.avatar.lg', { style: { borderColor: frameColor(p.frame) } }, portraitIcon(p.avatar)),
       el('div.grow', el('h2', { style: { margin: 0 } }, p.name), el('div.small.gold-text', titleName(p.title)), el('div.small.muted', `${p.code} · ${S.statusLabel(pr)}`), friend ? el('div.tiny.muted', `Friends since ${fmtDate(friend.since)}`) : null)),
       el('div.row', { style: { marginTop: '10px', gap: '6px', flexWrap: 'wrap' } },
+        act('👤 View Profile', () => LB.viewProfile(p.code, { fallback: { name: p.name, avatar: p.avatar, title: p.title, frame: p.frame } }), { tip: net.connected() ? 'Their profile, as their privacy allows' : 'Profiles need a game server connection' }),
         friend ? act('⚔️ Challenge to Match', async () => { try { await S.challenge(p.code, '1v1'); } catch (e) { toast(e.message, 'bad', 4); } }, { disabled: !online, tip: why || 'Opens a private lobby and invites them', cls: '.gold' }) : null,
         friend ? partyAction(p, pr, online, why, act) : null,
         friend ? act('👁 Spectate', () => SPEC.watch({ code: p.code }).catch((e) => toast(e.message, 'bad', 4)), { disabled: !online || !pr.watch, tip: why || (pr.watch ? 'Watch their match a few seconds behind the players, with every hand hidden' : `${p.name} is not in a match you can watch`) }) : null,

@@ -1539,7 +1539,7 @@ class Battle {
       eligible: !!(H.local ? st.eligible : remoteSummary && remoteSummary.eligible),
       result: out.result || s.result || null, won: !!out.won, draw: !!out.draw, noContest: !!out.noContest, placement: out.placement || null,
       rounds: s.round, turns: s.turn, duration: out.duration,
-      players: s.players.map((P) => ({ idx: P.idx, name: P.name, ai: !!P.ai, team: P.team, side: P.side, avatar: P.avatar || null, alive: P.alive, place: at(P).place || P.place || null, playing: !!at(P).playing, stats: pub(s.stats[P.idx]) })),
+      players: s.players.map((P) => ({ idx: P.idx, name: P.name, ai: !!P.ai, team: P.team, side: P.side, avatar: P.avatar || null, alive: P.alive, place: at(P).place || P.place || null, playing: !!at(P).playing, stats: pub(s.stats[P.idx]), code: at(P).code || null, title: at(P).title || null, card: at(P).card || null, surrendered: !!at(P).surrendered })),
       custom: s.rules && (s.rules.custom || s.rules.restrict) ? { rules: s.rules.custom || {}, restrict: s.rules.restrict || {} } : null,
       deckName: (H.local ? st.deckName : remoteSummary && remoteSummary.deckName) || 'Deck',
       deckList: (H.local ? st.players && st.players[this.me] && st.players[this.me].deck : remoteSummary && remoteSummary.deckList) || null,
@@ -1637,12 +1637,11 @@ class Battle {
         out.lines = ['🎓 Introduction complete: the match reached its end.', 'Every menu is now open to you.'];
         out.conclusion = 'match'; out.witnesses = st.witnesses || [];
       } else if (H.local) {
-        const meta = { id: localId, replay: H.rec ? 'local' : null, mode: st.mode, eligible: !!st.eligible, deckName: st.deckName, deckList: st.players[this.me].deck, deckSize: st.players[this.me].deck.length, duration, opponents: V.s.players.filter((P) => P.idx !== this.me).map((P) => ({ name: P.name, ai: !!P.ai })), band: st.band, aiSkill: st.aiSkill, quest: st.quest || null, loan: !!st.loan, experiment: st.experiment || null };
+        const meta = { id: localId, deckId: st.deckId || null, replay: H.rec ? 'local' : null, mode: st.mode, eligible: !!st.eligible, deckName: st.deckName, deckList: st.players[this.me].deck, deckSize: st.players[this.me].deck.length, duration, opponents: V.s.players.filter((P) => P.idx !== this.me).map((P) => ({ name: P.name, ai: !!P.ai })), band: st.band, aiSkill: st.aiSkill, quest: st.quest || null, loan: !!st.loan, experiment: st.experiment || null };
         const sum = PG.summarizeMatch(H.full(), this.me, meta);
         const res = store.mutate((a) => {
           const r = PG.applyMatch(a, sum);
-          const deck = a.decks.find((d) => d.id === st.deckId);
-          if (deck) { deck.stats.matches++; if (won) deck.stats.wins++; deck.lastPlayed = Date.now(); }
+          PG.noteDeckMatch(a, st.deckId, sum);
           if (st.eligible && st.aiSkill != null && (st.mode === 'quick' || st.mode === 'competitive')) {
             const outcome = out.draw ? 0.5 : st.format === 'ffa4' ? (out.placement === 1 ? 1 : out.placement === 2 ? 0.66 : out.placement === 3 ? 0.33 : 0) : won ? 1 : 0;
             // A match the player never took part in says nothing about their skill, so it
@@ -1663,6 +1662,7 @@ class Battle {
         recordRecent(V.s.players.filter((P) => P.idx !== this.me).map((P) => ({ code: P.code, name: P.name, avatar: P.avatar, title: P.title, frame: P.frame, ai: !!P.ai })), st.mode, V.s.format);
         const res = store.mutate((a) => {
           const r = PG.applyMatch(a, remoteSummary);
+          PG.noteDeckMatch(a, st.deckId, remoteSummary);
           // Matches against people refine the private competency profile too (20.2/20.8).
           if (remoteSummary.eligible && (st.mode === 'quick' || st.mode === 'competitive') && a.ai && PG.participated(remoteSummary)) updateCompetencies(a.ai, remoteSummary.format, competencyEvidence(remoteSummary, { deckTypes: deckTypeCount(remoteSummary.deckList) }));
           // Ranked on a server: the server rates the match (6.3) and this device mirrors it.

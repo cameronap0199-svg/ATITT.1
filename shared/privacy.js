@@ -7,10 +7,12 @@ export function canSee(level, viewer) {
   if (viewer === 'self') return true;
   return level === 'public' || (level === 'friends' && viewer === 'friend');
 }
-// profile: { name, avatar, title, banner, frame, card: { level, featured, faction, showcase, rating } }
+// profile: { name, avatar, title, banner, frame, card: { level, featured, faction, showcase, rating, career } }
 // privacy: { card, stats } with values from SEE_LEVELS.
 export function visibleProfile(profile, privacy = {}, viewer = 'public') {
-  const card = canSee(privacy.card || 'public', viewer) && profile.card ? (({ rating, ...rest }) => rest)(profile.card) : null;
-  const ratings = canSee(privacy.stats || 'public', viewer) && profile.card ? { ...(profile.card.rating || {}) } : null;
-  return { name: profile.name, avatar: profile.avatar, title: profile.title, banner: profile.banner, frame: profile.frame, card, ratings };
+  const card = canSee(privacy.card || 'public', viewer) && profile.card ? (({ rating, career, ...rest }) => rest)(profile.card) : null;
+  const stats = canSee(privacy.stats || 'public', viewer) && profile.card;
+  const ratings = stats ? { ...(profile.card.rating || {}) } : null;
+  const career = stats && profile.card.career ? { ...profile.card.career } : null;
+  return { name: profile.name, avatar: profile.avatar, title: profile.title, banner: profile.banner, frame: profile.frame, card, ratings, career };
 }

@@ -117,9 +117,10 @@ export function block(code, name) {
 // Reports go to the server's moderators (5.6 / 17.18). Offline they cannot be delivered.
 export async function report(p) {
   const reasons = ['Offensive name or profile', 'Harassment in messages', 'Abusive voice chat', 'Cheating or exploiting', 'Spam', 'Other'];
-  const v = await modal({ title: `Report ${p.name}`, body: el('p.small', 'Reports go to the server’s moderators when you are connected. Thank you for keeping Knotwood kind.'), actions: [...reasons.map((r) => ({ label: r, value: r })), { label: 'Cancel', value: null, cls: 'ghost' }] });
+  // A report made from a match carries its match ID and the selected participant (3.4).
+  const v = await modal({ title: `Report ${p.name}`, body: el('div', el('p.small', 'Reports go to the server’s moderators when you are connected. Thank you for keeping Knotwood kind.'), p.match ? el('p.tiny.muted', { 'data-report-match': p.match }, `Match ${p.match} · ${p.name}`) : null), actions: [...reasons.map((r) => ({ label: r, value: r })), { label: 'Cancel', value: null, cls: 'ghost' }] });
   if (!v) return;
-  if (net.connected()) net.send({ t: 'report', code: p.code, reason: v });
+  if (net.connected()) net.send(p.match ? { t: 'report', code: p.code, reason: v, match: String(p.match).slice(0, 64) } : { t: 'report', code: p.code, reason: v });
   toast(net.connected() ? 'Report sent' : 'Report noted. It will not be sent while you are offline.');
 }
 export function unblock(code) { store.mutate((a) => { a.blocked = a.blocked.filter((b) => b.code !== code); }, 'social'); watch(); notify(); }

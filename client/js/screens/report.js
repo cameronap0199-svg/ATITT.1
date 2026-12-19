@@ -14,6 +14,8 @@ import { portraitIcon } from '../art.js';
 import * as archive from '../archive.js';
 import * as net from '../net.js';
 import { ruleLines } from '../../../shared/variants.js';
+import { participant } from './results.js';
+import * as PG from '../../../shared/progression.js';
 
 const MODES = { quick: 'Quick Play', competitive: 'Competitive', custom: 'Custom Game', practice: 'Practice' };
 const ORD = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
@@ -31,6 +33,7 @@ const STATS = [
 const TYPE_ORDER = ['Identity', 'Structure', 'Zone', 'Equipment', 'Consumable', 'Action', 'Event'];
 
 export default {
+  landingTab: (entry) => entry.params.tab || 'results',
   render(ctx) {
     const { params } = ctx;
     const root = el('div.report');
@@ -52,6 +55,14 @@ function fromHistory(h) {
     deckName: h.deckName, deckList: h.deckList, log: null, summaryOnly: true,
   };
 }
+// How the match ended (2.4), from the engine's authoritative result.
+export function endCondition(R) {
+  const why = R.result && R.result.reason;
+  if (R.noContest) return why ? `Technical no-contest: ${why}` : 'Technical no-contest';
+  if (!why) return null;
+  const surrendered = (R.players || []).some((P) => P.surrendered);
+  return { elimination: surrendered ? 'Elimination (including surrender)' : 'Elimination', 'simultaneous elimination': 'Simultaneous elimination', territory: 'Territory victory', 'round limit': 'Round limit', out: 'Left the match' }[why] || why;
+}
 function outcome(R) {
   if (R.noContest) return { icon: '⚠️', label: 'No contest', cls: 'warn' };
   if (R.draw) return { icon: '🤝', label: 'Drawn', cls: 'gold-text' };
@@ -69,6 +80,8 @@ function draw(ctx, root, got, hist) {
   }
   if (got && hist) { R.won = hist.won; R.draw = hist.draw; R.noContest = hist.noContest; R.placement = hist.placement; }
   const id = ctx.params.id;
+  R.archiveId = id;
+  R.hist = hist;
   const o = outcome(R);
   const when = (meta && meta.at) || (hist && hist.at) || null;
   const saved = !!((hist && hist.saved) || (meta && meta.saved));
@@ -111,6 +124,9 @@ function draw(ctx, root, got, hist) {
     el('div.grow',
       el('h1.' + (o.cls || 'gold-text'), { style: { margin: 0 } }, o.label),
       el('div.small.muted', [MODES[R.mode] || R.mode, C.FORMATS[R.format] ? C.FORMATS[R.format].name : R.format, R.rounds ? `${R.rounds} rounds` : null, R.duration ? fmtDuration(R.duration) : null, when ? `${fmtDateTime(when)} (${timeAgo(when)})` : null].filter(Boolean).join(' · ')),
+      endCondition(R) || (hist && hist.rated) ? el('div.chipset', { style: { marginTop: '4px' } },
+        endCondition(R) ? el('span.pill.small', { 'data-end-condition': (R.result && R.result.reason) || '' }, `🏁 ${endCondition(R)}`) : null,
+        hist && hist.rated && hist.rated.delta != null ? el('span.pill.small' + (hist.rated.delta >= 0 ? '.good' : '.bad'), { 'data-rating-change': hist.rated.delta }, `Rating ${hist.rated.delta >= 0 ? '+' : ''}${hist.rated.delta}${hist.rated.r != null ? ` → ${fmt(Math.round(hist.rated.r))}` : ''}`) : null) : null,
       R.custom ? el('details.small', { style: { marginTop: '4px' } }, el('summary', '⚙ Custom rules'), el('ul.rule-lines', ruleLines(R.custom.rules, R.custom.restrict, R.format).map((l) => el('li', l)))) : null,
       replay),
     el('div.row', { style: { alignSelf: 'flex-start' } },
@@ -136,7 +152,9 @@ function results(R) {
   const players = el('div.res-players', ps.map((P) => {
     const me = P.me || P.idx === R.seat;
     const won = winners.includes(P.idx);
-    return el('div.res-player' + (me ? '.me' : '') + (won ? '.won' : ''),
+    // Selecting another participant opens their public details and social actions (2.4).
+    const open = !me && !R.summaryOnly ? () => participant(P, R) : null;
+    return el('div.res-player' + (me ? '.me' : '') + (won ? '.won' : ''), open ? { role: 'button', tabindex: 0, 'data-rep-player': P.idx, style: { cursor: 'pointer' }, 'data-tip': P.ai ? 'Participant details' : 'Profile, friend request, invite, block or report', onclick: open, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } } } : {},
       el('div.avatar.sm', portraitIcon(P.avatar) || '🙂'),
       el('div.grow', el('b', P.name + (me ? ' (you)' : '')), el('div.tiny.muted', [P.ai ? 'Computer-controlled' : 'Player', R.format === '2v2' && P.team != null ? `Team ${P.team + 1}` : null, P.side ? `${C.SIDE_NAMES[P.side]} arm` : null].filter(Boolean).join(' · '))),
       won ? el('span.pill.gold', '🏆 Winner') : P.place ? el('span.pill', ORD(P.place)) : P.playing ? el('span.pill', 'Still playing') : null);
@@ -174,6 +192,8 @@ function cards(R, ctx) {
       el('div.row.small.muted', TYPE_ORDER.filter((x) => types[x]).map((x) => el('span.pill', `${types[x]} ${x}`))),
       chipList(deck),
       el('div.row', { style: { marginTop: '8px' } }, el('button.btn.small', { onclick: () => ctx.go('builder', { cards: deck, name: `${R.deckName || 'Deck'} (from a match)` }) }, '🛠 Open this list in the Deck Builder'))));
+    const cmp = compareCurrent(R, deck, ctx);
+    if (cmp) out.push(cmp);
   } else out.push(el('p.small.muted', 'The deck list for this match was not kept.'));
   const players = R.players.filter((P) => P.stats && P.stats.cardsUsed);
   if (players.length) {
@@ -185,6 +205,30 @@ function cards(R, ctx) {
       })));
   }
   return el('div.col', out);
+}
+
+// The deck as it was played against the same saved deck as it is now (2.4): which cards were
+// added or removed since, and the revision the match counted toward.
+function compareCurrent(R, then, ctx) {
+  const h = R.hist;
+  const d = h && h.deckId ? store.getDeck(h.deckId) : null;
+  if (!h || !h.deckId) return null;
+  if (!d) return el('div.panel', { 'data-deck-compare': 'deleted' }, el('div.panel-title', '🔍 Compared with the deck now'), el('p.small.muted', 'This deck has since been deleted.'));
+  const now = d.cards || {};
+  const rows = [];
+  for (const id of new Set([...Object.keys(then), ...Object.keys(now)])) { const a = then[id] || 0, b = now[id] || 0; if (a !== b && getCard(id)) rows.push({ id, a, b }); }
+  rows.sort((x, y) => (y.b - y.a) - (x.b - x.a) || getCard(x.id).name.localeCompare(getCard(y.id).name));
+  const same = !rows.length;
+  return el('div.panel', { 'data-deck-compare': same ? 'same' : rows.length },
+    el('div.panel-title', '🔍 Compared with the deck now', el('span.grow'), h.revN ? el('span.pill.small', `Statistical revision #${h.revN}`) : null),
+    el('div.small', el('b', d.name)),
+    same ? el('p.small.muted', 'The deck still has exactly this list.')
+      : el('div', el('p.small.muted', rows.length === 1 ? 'Changed since this match: 1 card differs.' : `Changed since this match: ${rows.length} cards differ.`),
+        el('table.list-table.small', el('tr', el('th', 'Card'), el('th', 'Then'), el('th', 'Now'), el('th', 'Difference')),
+          rows.map((r) => el('tr', { style: { cursor: 'pointer' }, onclick: () => inspectCard(r.id, { mode: 'codex' }) }, el('td', emoji(getCard(r.id).emoji), ' ', getCard(r.id).name), el('td', r.a), el('td', r.b), el('td', { className: r.b > r.a ? 'good' : 'bad' }, (r.b > r.a ? '+' : '') + (r.b - r.a)))))),
+    el('div.row', { style: { marginTop: '8px', gap: '6px' } },
+      el('button.btn.small', { 'data-act': 'open-deck', onclick: () => ctx.go('builder', { deckId: d.id }) }, '🛠 Open the current deck'),
+      el('button.btn.small.ghost', { 'data-act': 'deck-stats', onclick: () => ctx.go('profile', { tab: 'stats', sv: 'decks', deck: d.id }) }, '📊 Deck statistics')));
 }
 
 // Timeline --------------------------------------------------------------------------------

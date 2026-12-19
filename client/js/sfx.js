@@ -130,6 +130,15 @@ function hiss(out, { t0 = 0, dur = 0.2, gain = 0.2, freq = 2000, type = 'bandpas
 const UI = new Set(['tap', 'tab', 'open', 'back', 'confirm', 'error', 'coin', 'reward', 'levelup', 'tear', 'flip', 'rare', 'epic', 'legend', 'toggle', 'mail', 'match']);
 // The announcer bus (GDD 4.6): turn changes, alerts and match results.
 const ANNOUNCER = new Set(['turn', 'alert', 'victory', 'loss', 'match']);
+// The equipped announcer voice (2.2): a waveform, a pitch factor and an optional softening filter.
+// Rhythm and intervals never change, so each cue stays recognizable in every voice.
+let voice = null;
+export function setAnnouncer(v) { voice = v && typeof v === 'object' ? v : null; }
+function voiced(out, v, spec) {
+  if (!v) return tone(out, spec);
+  const p = v.pitch || 1;
+  return tone(out, { ...spec, f: spec.f * p, f2: spec.f2 ? spec.f2 * p : null, type: v.wave || spec.type, ...(v.filter ? { filter: 'lowpass', q: v.filter } : {}), gain: spec.gain * (v.wave === 'square' || v.wave === 'sawtooth' ? 0.6 : 1) });
+}
 // Visual sound cues (Accessibility): screens subscribe to show essential sounds as captions.
 const cueFns = new Set();
 export function onCue(fn) { cueFns.add(fn); return () => cueFns.delete(fn); }
@@ -144,6 +153,7 @@ export function sfx(name, opts = {}) {
   const out = ANNOUNCER.has(name) ? bus.announcer : name === 'emote' ? bus.emotes : UI.has(name) ? bus.interface : bus.effects;
   if (ANNOUNCER.has(name)) dip();
   const g = opts.gain || 1;
+  const av = ANNOUNCER.has(name) ? (opts.voice !== undefined ? opts.voice : voice) : null;
   switch (name) {
     case 'tap': tone(out, { f: 660, f2: 880, type: 'triangle', dur: 0.06, gain: 0.12 * g }); break;
     case 'tab': tone(out, { f: 520, f2: 700, type: 'sine', dur: 0.08, gain: 0.14 * g }); break;
@@ -156,7 +166,7 @@ export function sfx(name, opts = {}) {
     case 'mail': tone(out, { f: 880, type: 'sine', dur: 0.12, gain: 0.12 * g }); tone(out, { f: 1175, type: 'sine', t0: 0.1, dur: 0.2, gain: 0.1 * g }); break;
     case 'reward': [523, 659, 784, 1047].forEach((f, i) => tone(out, { f, type: 'triangle', t0: i * 0.07, dur: 0.22, gain: 0.13 * g })); break;
     case 'levelup': [392, 523, 659, 784, 1047].forEach((f, i) => tone(out, { f, type: 'triangle', t0: i * 0.08, dur: 0.3, gain: 0.14 * g })); hiss(out, { t0: 0.3, dur: 0.6, gain: 0.05, freq: 6000, type: 'highpass' }); break;
-    case 'match': [440, 554, 659].forEach((f, i) => tone(out, { f, type: 'sine', t0: i * 0.12, dur: 0.4, gain: 0.16 * g })); break;
+    case 'match': [440, 554, 659].forEach((f, i) => voiced(out, av, { f, type: 'sine', t0: i * 0.12, dur: 0.4, gain: 0.16 * g })); break;
     case 'tear': hiss(out, { dur: 0.42, gain: 0.28 * g, freq: 1200, sweep: 5200 }); tone(out, { f: 180, f2: 90, type: 'sawtooth', dur: 0.2, gain: 0.05, filter: 'lowpass', q: 600 }); break;
     case 'flip': hiss(out, { dur: 0.09, gain: 0.12 * g, freq: 3000 }); tone(out, { f: 700, f2: 900, type: 'sine', dur: 0.06, gain: 0.05 * g }); break;
     case 'rare': [659, 988].forEach((f, i) => tone(out, { f, type: 'triangle', t0: i * 0.08, dur: 0.28, gain: 0.14 * g })); break;
@@ -181,10 +191,10 @@ export function sfx(name, opts = {}) {
     case 'defeat': tone(out, { f: 300, f2: 80, type: 'triangle', dur: 0.5, gain: 0.16 * g }); hiss(out, { dur: 0.4, gain: 0.08, freq: 600, sweep: 200 }); break;
     case 'destroy': tone(out, { f: 90, f2: 30, type: 'sawtooth', dur: 0.7, gain: 0.14 * g, filter: 'lowpass', q: 500 }); hiss(out, { dur: 0.9, gain: 0.22 * g, freq: 600, sweep: 120, type: 'lowpass' }); break;
     case 'capture': [392, 523, 392, 659].forEach((f, i) => tone(out, { f, type: 'square', t0: i * 0.1, dur: 0.16, gain: 0.06 * g, filter: 'lowpass', q: 2400 })); break;
-    case 'turn': tone(out, { f: 587, type: 'sine', dur: 0.18, gain: 0.12 * g }); tone(out, { f: 880, type: 'sine', t0: 0.12, dur: 0.25, gain: 0.1 * g }); break;
-    case 'alert': [880, 880].forEach((f, i) => tone(out, { f, type: 'square', t0: i * 0.16, dur: 0.1, gain: 0.07 * g, filter: 'lowpass', q: 2500 })); break;
-    case 'victory': [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(out, { f, type: 'triangle', t0: i * 0.12, dur: 0.4, gain: 0.15 })); break;
-    case 'loss': [392, 349, 311, 262].forEach((f, i) => tone(out, { f, type: 'sine', t0: i * 0.2, dur: 0.5, gain: 0.13 })); break;
+    case 'turn': voiced(out, av, { f: 587, type: 'sine', dur: 0.18, gain: 0.12 * g }); voiced(out, av, { f: 880, type: 'sine', t0: 0.12, dur: 0.25, gain: 0.1 * g }); break;
+    case 'alert': [880, 880].forEach((f, i) => voiced(out, av, { f, type: 'square', t0: i * 0.16, dur: 0.1, gain: 0.07 * g, filter: 'lowpass', q: 2500 })); break;
+    case 'victory': [523, 659, 784, 1047, 784, 1047].forEach((f, i) => voiced(out, av, { f, type: 'triangle', t0: i * 0.12, dur: 0.4, gain: 0.15 })); break;
+    case 'loss': [392, 349, 311, 262].forEach((f, i) => voiced(out, av, { f, type: 'sine', t0: i * 0.2, dur: 0.5, gain: 0.13 })); break;
     case 'emote': tone(out, { f: 1046, type: 'sine', dur: 0.1, gain: 0.08 }); break;
     default: tone(out, { f: 600, dur: 0.06, gain: 0.08 });
   }

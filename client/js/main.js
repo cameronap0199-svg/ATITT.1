@@ -5,7 +5,8 @@ import * as store from './store.js';
 import * as router from './router.js';
 import { renderTopbar, startBackground, applyGuide } from './shell.js';
 import { onQueue } from './matchmaking.js';
-import { unlockAudio, sfx } from './sfx.js';
+import { unlockAudio, sfx, setAnnouncer } from './sfx.js';
+import { unlockable } from '../../shared/progression.js';
 import * as radio from './radio/engine.js';
 import { renderDock } from './radio/dock.js';
 import * as social from './social.js';
@@ -78,6 +79,10 @@ async function boot() {
   const prefs = (S) => setTipPrefs({ delay: S.interface.tooltipDelay, extended: S.accessibility.extendedTooltips });
   prefs(store.settings());
   store.onSettings(prefs);
+  // The equipped announcer voice (2.2) follows the account.
+  const voiceOf = () => { const u = unlockable(store.acct().equipped.announcer); setAnnouncer(u && u.kind === 'announcer' ? u.voice : null); };
+  voiceOf();
+  store.on(voiceOf);
   initTooltips();
   initPreview();
   initInput();

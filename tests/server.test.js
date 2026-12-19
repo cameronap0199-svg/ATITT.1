@@ -1082,3 +1082,44 @@ test('leaderboards: the server rates Competitive per format; Global, regional an
   for (const p of [lark2, moss, oak, nettle, pine]) p.close();
   CFG.ladderPlacement = placement;
 });
+
+test('profile.view: a visitor sees identity always, career and ratings at the owner\'s choice, and nothing once blocked (GDD 2.1)', async () => {
+  const card = { level: 9, featured: 'KF-002', faction: 'Feathered', showcase: ['CR01'], rating: { '1v1': 1150 }, career: { matches: 12, wins: 7, draws: 1, awards: 3 } };
+  const o = await player('Owner', 'KW-710001', 'acct-owner', { card, privacy: { card: 'public', stats: 'friends' } });
+  const f = await player('Friendly', 'KW-710002');
+  const s = await player('Passerby', 'KW-710003');
+  o.send({ t: 'friends.watch', codes: ['KW-710002'], blocked: [] });
+  f.send({ t: 'friends.watch', codes: ['KW-710001'], blocked: [] });
+  await o.wait('presence.list'); await f.wait('presence.list');
+  f.send({ t: 'profile.view', code: 'KW-710001' });
+  const pf = await f.wait('profile.view');
+  assert.equal(pf.name, 'Owner');
+  assert.equal(pf.friend, true);
+  assert.deepEqual(pf.career, { matches: 12, wins: 7, draws: 1, awards: 3 }, 'a friend sees career totals');
+  assert.equal(pf.ratings['1v1'].r, 1150);
+  assert.equal(pf.online, true, 'a friend sees presence');
+  assert.equal(pf.card.level, 9);
+  assert.equal(pf.card.rating, undefined, 'ratings never ride on the card');
+  s.send({ t: 'profile.view', code: 'KW-710001' });
+  const ps = await s.wait('profile.view');
+  assert.equal(ps.friend, false);
+  assert.equal(ps.career, null, 'a stranger does not see friends-only statistics');
+  assert.equal(ps.ratings, null);
+  assert.equal(ps.online, false, 'presence is for friends only');
+  assert.equal(ps.card.featured, 'KF-002', 'public Player Card details are visible');
+  assert.equal(JSON.stringify(ps).includes('acct-owner'), false, 'account ids never leave the server');
+  // Blocking hides the profile both ways.
+  o.send({ t: 'friends.watch', codes: ['KW-710002'], blocked: ['KW-710003'] }); await o.wait('presence.list');
+  s.send({ t: 'profile.view', code: 'KW-710001' });
+  assert.match((await s.wait((m) => m.t === 'error' && m.re === 'profile.view')).msg, /not available/);
+  s.send({ t: 'profile.view', code: 'KW-799999' });
+  assert.match((await s.wait((m) => m.t === 'error' && m.re === 'profile.view')).msg, /not online/);
+  // Malformed career values never pass.
+  o.send({ t: 'profile', name: 'Owner', card: { ...card, career: { matches: -4, wins: 'x', draws: 1.5, awards: 2 } }, privacy: { card: 'public', stats: 'public' } });
+  await new Promise((r) => setTimeout(r, 50));
+  s.send({ t: 'profile.view', code: 'KW-710001' });
+  assert.match((await s.wait((m) => m.t === 'error' && m.re === 'profile.view')).msg, /not available/, 'still blocked');
+  f.send({ t: 'profile.view', code: 'KW-710001' });
+  assert.deepEqual((await f.wait('profile.view')).career, { matches: 0, wins: 0, draws: 0, awards: 2 });
+  for (const p of [o, f, s]) p.close();
+});

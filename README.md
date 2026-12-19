@@ -181,6 +181,16 @@ The workspace is kept in the browser. **Load workspace** and **Export workspace*
   - Mail filters: All, Unread, Unclaimed, Claimed and Archived, with counts. **Select** claims several messages at once; Archive moves a message out of the inbox, but never one with unclaimed rewards.
   - **Announcements:** notices from the game server, what is on now and coming up (seasonal and limited Shop windows, and the end of the Competitive season), and the game's update notes (`shared/updates.js`).
 - **Taking part:** an eligible match earns XP, card XP, Awards and quest progress only once you have taken three actions of any kind (deploying, claiming, building, moving, attacking, abilities, cards or responses). A match that ends sooner, by a surrender on either side, a disconnection or inactivity, still counts in your statistics and history, marked No progression. It does not lower the hidden skill estimate, but it does move the opponent cycle on and counts as a Competitive defeat. Surrender's confirmation says what it will cost. Profile → Statistics counts surrenders apart and gives win rate over decided matches, with the count it is taken from.
+- **Profile → Statistics** (Summary, Competitive, Gameplay, Decks, Cards), filtered by mode, format, period (last 7 or 30 days, this or an earlier season) and opponents (human only or with computer-controlled players). Every figure shows its sample, marked limited under 10 matches.
+  - Summary keeps **personal records** (longest match, most defeats, builds, damage, Identities at once, Lanes captured, best streak), each linked to its match.
+  - Gameplay adds Lanes lost and reclaimed, Structures lost, MP by purpose (attacks, retaliation, abilities), cards drawn and discarded, hands flushed, peak Identities and Void crossings.
+  - Decks: each saved deck's record and its **statistical revisions** (a revision is recorded only when a changed list plays), deleted decks included; 📊 Statistics in Saved Decks and the Deck Builder opens it.
+  - Cards: inclusion (matches the card was in, and their win rate) apart from usage (drawn, played, discarded), with filters and totals by faction, class, archetype, type and rarity; 📊 Card statistics in the inspector opens a card's line.
+- **Match History** is grouped by date with the rating change on each row; filter by mode, format and result, then by deck, date, participant or Bookmarked. The Match Report shows how the match ended and the rating change, opens any participant (View Profile, Add Friend, invite, Block, Report with the match ID) and compares the deck you played with the same deck now.
+- **Visitor profiles:** 👤 View Profile in Friends, results and the Match Report shows another player's portrait, Player Card, career totals, ratings and earlier seasons as their privacy allows (career totals and ratings follow the statistics setting), with Add Friend, Invite to Game, Block and Report.
+- **Announcer voices** (Profile → Customize, Shop → Audio): the voice of turn, alert and result announcements, previewed locally; every voice keeps each cue's rhythm, so cues stay recognizable.
+- **Showcase order:** arrange showcased Awards with their arrows or by dragging.
+- **Navigation:** Back from a tab you switched to returns first to the tab the screen opened on; an unknown or stale route returns to the Main Menu with a notice.
 - **92 Awards** (232 tiers) in six categories: Career, Gameplay, Competitive, Collection, Special and Mastery.
   - Profile → Awards shows your earned count, completion by category, recent unlocks and the Awards you are nearest to.
   - Filter by category, status or reward, or search.
@@ -435,7 +445,7 @@ The server only serves `index.html`, `favicon.svg`, `client/`, `shared/` and `do
 npm test
 ```
 
-This runs 291 tests:
+This runs 303 tests:
 - the rules engine
 - the Custom Game rules and deck restrictions, including whole computer matches under every preset
 - cards

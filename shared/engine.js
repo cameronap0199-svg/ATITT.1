@@ -90,6 +90,8 @@ function newStats() {
     retalKills: 0, manyKills: 0, reclaims: 0, maxLanes: 0, rehoused: 0, rebuilds: 0, structLost: 0, reshuffles: 0,
     lethalSaves: 0, prevented: 0, stillStanding: 0, helps: 0, aids: 0, chains: 0, outOfReach: 0, exhausted: 0,
     perfectTiming: 0, f: {},
+    // Detailed statistics (GDD 2.3), also bumped through feat()/peak() for older saves.
+    lanesLost: 0, mpAttack: 0, mpRetal: 0, mpAbility: 0, drawn: 0, discarded: 0, flushes: 0, peakUnits: 0, voidCrossings: 0, drawnC: {}, discC: {},
   };
 }
 // Highlight categories for the match Timeline (GDD 2.4): the log lines tagged with one.
@@ -134,6 +136,9 @@ export class Game {
   }
   // Award feats: per-seat counters (feat) and once-per-match markers (flag).
   feat(p, k, n = 1) { const st = p == null ? null : this.s.stats[p]; if (st && n) st[k] = (st[k] || 0) + n; }
+  peak(p, k, v) { const st = p == null ? null : this.s.stats[p]; if (st && v > (st[k] || 0)) st[k] = v; }
+  // Per-card counts for Card statistics (2.3): copies drawn and discarded.
+  featCard(p, k, iid) { const st = p == null ? null : this.s.stats[p]; const I = this.s.inst[iid]; if (!st || !I || I.token) return; const m = st[k] || (st[k] = {}); m[I.cardId] = (m[I.cardId] || 0) + 1; }
   flag(p, k) { const st = p == null ? null : this.s.stats[p]; if (st) (st.f || (st.f = {}))[k] = 1; }
   flagged(p, k) { const st = this.s.stats[p]; return !!(st && st.f && st.f[k]); }
   emit(e) { e.id = ++this.s.evSeq; e.turn = this.s.turn; this.s.ev.push(e); if (this.s.ev.length > 800) this.s.ev.splice(0, this.s.ev.length - 800); }
@@ -900,9 +905,10 @@ export class Game {
       const iid = P.deck.pop();
       P.hand.push(iid);
       this.setZone(iid, 'hand');
+      this.featCard(p, 'drawnC', iid);
       drawn++;
     }
-    if (drawn) { this.dirty(); this.emit({ t: 'draw', p, n: drawn, priv: P.hand.slice(-drawn) }); }
+    if (drawn) { this.feat(p, 'drawn', drawn); this.dirty(); this.emit({ t: 'draw', p, n: drawn, priv: P.hand.slice(-drawn) }); }
     return drawn;
   }
   discardRandom(p, n) {
@@ -911,6 +917,7 @@ export class Game {
       const j = Math.floor(this.rand() * P.hand.length);
       const [iid] = P.hand.splice(j, 1);
       const cid = this.s.inst[iid].cardId;
+      this.featCard(p, 'discC', iid); this.feat(p, 'discarded');
       this.toDiscard(iid);
       this.emit({ t: 'discard', p, cardId: cid });
       this.log(`${P.name} discards ${this.cname(cid)}.`);
@@ -1432,8 +1439,9 @@ export class Game {
     this.setPhase('end');
     for (const iid of discard) {
       const i = P.hand.indexOf(iid);
-      if (i >= 0) { P.hand.splice(i, 1); this.toDiscard(iid); }
+      if (i >= 0) { P.hand.splice(i, 1); this.featCard(p, 'discC', iid); this.feat(p, 'discarded'); this.toDiscard(iid); }
     }
+    if (discard.length) this.feat(p, 'flushes');
     if (discard.length) { this.log(`${P.name} discards ${discard.length} card${discard.length === 1 ? '' : 's'}.`); this.emit({ t: 'flush', p, n: discard.length }); }
     this.fire('turnEnd', { p });
     this.flushTriggers();
@@ -1677,7 +1685,7 @@ export class Game {
     const lane = s.lanes[laneId];
     this.removeFromHand(p, iid);
     let from = null;
-    if (lane.zone) { from = lane.zone.owner; this.toDiscard(lane.zone.iid); s.stats[p].captures++; }
+    if (lane.zone) { from = lane.zone.owner; this.toDiscard(lane.zone.iid); s.stats[p].captures++; if (from !== p) this.feat(from, 'lanesLost'); }
     // GP10: a Lane this player held before and lost to an opponent comes back.
     if (lane.lostBy && lane.lostBy.includes(p)) { this.feat(p, 'reclaims'); lane.lostBy = lane.lostBy.filter((q) => q !== p); }
     if (from != null && !(lane.lostBy || []).includes(from)) (lane.lostBy || (lane.lostBy = [])).push(from);
@@ -1769,6 +1777,7 @@ export class Game {
     u.house = structIid;
     u.assignedAt = ++this.s.seq;
     this.s.stats[p].summons++;
+    this.peak(p, 'peakUnits', this.unitsOf(p).length);
     this.useCard(p, d.id);
     this.log(`${this.pname(p)} summons ${d.name}.`, 'summon');
     this.emit({ t: 'summon', unit: iid, cardId: d.id, p, x: tile.x, y: tile.y, struct: structIid });
@@ -1878,11 +1887,16 @@ export class Game {
   }
   // GP07: a move that passes through the Void and ends in an opponent's territory.
   voidCrossing(p, from, route) {
-    if (!route.length || this.flagged(p, 'voidCross')) return;
+    if (!route.length) return;
+    // A crossing (2.3 detail) is a move that leaves the Void, counted once, also step by step;
+    // GP07 needs one that ends in an opponent's territory.
     const end = route[route.length - 1];
+    if (this.isVoid(end.x, end.y) || ![from, ...route].some((t) => this.isVoid(t.x, t.y))) return;
+    this.feat(p, 'voidCrossings');
+    if (this.flagged(p, 'voidCross')) return;
     const lane = this.s.lanes[this.laneAt(end.x, end.y)];
     if (!lane || lane.homeOf == null || lane.homeOf < 0 || !this.foes(lane.homeOf, p)) return;
-    if ([from, ...route].some((t) => this.isVoid(t.x, t.y))) this.flag(p, 'voidCross');
+    this.flag(p, 'voidCross');
   }
   cmdStep(p, uid, to) {
     const [u, err] = this.ownUnit(p, uid);
@@ -1937,6 +1951,7 @@ export class Game {
     const t = this.entityRef(tref);
     u.combat = true; // attacking ends ordinary movement
     this.spendMp(u, C.ATTACK_COST);
+    this.feat(p, 'mpAttack', C.ATTACK_COST);
     if (t.kind === 'unit') t.enemyTargeted = true;
     this.s.stats[p].attacks++;
     const item = this.pushStack({ kind: 'attack', p, unit: u.iid, cardId: u.cardId, target: refOf(t), retaliate: false });
@@ -1967,6 +1982,7 @@ export class Game {
     if (yes && def && att && item && this.canRetaliate(def, att)) {
       const cost = this.retaliationCost(def, true);
       this.spendMp(def, cost); // the defender commits MP at declaration
+      this.feat(def.owner, 'mpRetal', cost);
       if (this.curMp(def) < this.retaliationCost(def)) def.drained = s.turn; // GP47: nothing left to answer with
       item.retaliate = true;
       this.log(`${this.cname(def)} commits ${cost} MP to retaliate.`, 'combat');
@@ -2007,6 +2023,7 @@ export class Game {
     if (this.curMp(u) < cost) return no('mp', `Requires ${cost} MP.`);
     this.useLimit(ab.limit, `${u.iid}:${key}`, { anchor: u });
     this.spendMp(u, cost);
+    this.feat(p, 'mpAbility', cost);
     for (const t of targets) { const e = this.entityRef(t); if (e && e.kind === 'unit' && this.foes(e.owner, p)) e.enemyTargeted = true; }
     this.pushStack({ kind: 'ability', p, unit: u.iid, key, name: ab.name, cardId: u.cardId, targets, cost });
     this.log(`${this.cname(u)} uses ${ab.name}${cost ? ` (${cost} MP)` : ''}.`, 'ability');

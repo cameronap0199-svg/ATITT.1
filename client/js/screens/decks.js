@@ -159,7 +159,7 @@ function overview(ctx, id) {
   const actions = el('div.col', { style: { gap: '8px' } },
     el('button.btn.gold.big', { 'data-act': 'play', disabled: !r.ok, 'data-tip': r.ok ? 'Choose a mode in Play with this deck selected' : explain(r), onclick: () => { store.setActiveDeck(d.id); go('play', { deckId: d.id }); } }, '⚔️ Play'),
     el('div.row', el('button.btn.grow', { onclick: () => go('builder', { deckId: d.id }) }, '🛠️ Edit'), el('button.btn.grow', { 'data-act': 'test-deck', onclick: () => go('lab', { deckId: d.id }), 'data-tip': 'Deck testing: practice, opening hands, matchups, simulation and the sandbox. Testing never grants cards or progression.' }, '🧪 Test')),
-    el('div.row', el('button.btn.grow', { onclick: () => deckStats(d) }, '📊 Statistics'), el('button.btn.grow', { 'data-act': 'share', onclick: () => share(d, go) }, '🔗 Share')),
+    el('div.row', el('button.btn.grow', { 'data-act': 'deck-stats', onclick: () => go('profile', { tab: 'stats', sv: 'decks', deck: d.id }) }, '📊 Statistics'), el('button.btn.grow', { 'data-act': 'share', onclick: () => share(d, go) }, '🔗 Share')),
     el('button.btn.ghost', { onclick: () => manage(d, ctx) }, '⚙️ Manage'));
   const right = el('div.col', { style: { gap: '14px' } },
     el('div.panel', el('div.row', el('span.pill.' + r.cls, r.icon + ' ' + r.label), el('span.grow'), d.favorite ? el('span.pill.gold', '★ Favorite') : null), el('div.small.muted', { style: { margin: '6px 0 10px' } }, `${size} cards · revision ${d.versions.length + 1} · rules ${C.RULES_VERSION} · edited ${timeAgo(d.updated)}`), actions),
@@ -185,22 +185,6 @@ function compare(d, v) {
   const rows = [];
   for (const id of all) { const a = v.cards[id] || 0, b = d.cards[id] || 0; if (a !== b) rows.push({ id, a, b }); }
   modal({ title: 'Revision comparison', body: rows.length ? el('table.list-table', el('tr', el('th', 'Card'), el('th', 'Then'), el('th', 'Now'), el('th', 'Difference')), rows.map((r) => el('tr', el('td', getCard(r.id).name), el('td', r.a), el('td', r.b), el('td', { className: r.b > r.a ? 'good' : 'bad' }, (r.b > r.a ? '+' : '') + (r.b - r.a))))) : el('p', 'No mechanical differences.') });
-}
-
-function deckStats(d) {
-  const A = store.acct();
-  const games = A.history.filter((h) => h.deckName === d.name);
-  const st = d.stats;
-  const cards = Object.keys(d.cards).map((id) => ({ id, s: A.stats.cards[id] || { used: 0, matches: 0, wins: 0 } })).sort((a, b) => b.s.used - a.s.used).slice(0, 12);
-  modal({
-    title: `📊 ${d.name}`, cls: 'wide',
-    body: el('div',
-      el('div.stat-grid', [['Matches', st.matches], ['Wins', st.wins], ['Losses', st.matches - st.wins], ['Win rate', st.matches ? pct(st.wins / st.matches) : '—'], ['Sample', st.matches < 10 ? 'Small' : 'OK']].map(([k, v]) => el('div.stat-tile', el('b', v), el('span', k)))),
-      el('h4', 'Recent matches with this deck'),
-      games.length ? games.slice(0, 8).map((h) => el('div.hist-row', el('span.' + (h.won ? 'res-win' : h.draw ? 'res-draw' : 'res-loss'), h.won ? 'Victory' : h.draw ? 'Drawn' : 'Defeat'), el('span', `${C.FORMATS[h.format].name} · ${h.mode}`), el('span.muted', timeAgo(h.at)))) : el('p.small.muted', 'No recorded matches.'),
-      el('h4', 'Most used cards (all decks, lifetime)'),
-      el('div.val-list', cards.map((c) => el('span.small', `${getCard(c.id).name}: used ${c.s.used} times in ${c.s.matches} matches`)))),
-  });
 }
 
 async function share(d, go) {

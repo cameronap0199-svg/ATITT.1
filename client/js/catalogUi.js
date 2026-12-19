@@ -57,6 +57,16 @@ export function profilePreview(A, eq = {}) {
     el('div.avatar', { style: { borderColor: frameColor(e.frame), borderWidth: '4px' } }, portraitIcon(e.portrait)),
     el('div.col', { style: { gap: '2px' } }, el('b', raw(A.name)), el('div.small.gold-text', titleName(e.title))));
 }
+// An announcer voice previews its cues locally (2.2): only this device hears them.
+function announcerPreview(u, big) {
+  const box = el('div.cos-prev', { style: { height: big ? '110px' : '70px', fontSize: big ? '44px' : '30px' } }, u.icon || '📣');
+  if (!big) return box;
+  const play = (cue) => sfx(cue, { voice: u.voice || null, cue: null });
+  return el('div.col', { 'data-announcer-preview': u.id, style: { gap: '6px' } }, box,
+    u.desc ? el('p.small.muted', u.desc) : null,
+    el('div.row', { style: { gap: '6px', flexWrap: 'wrap' } }, [['turn', '▶ Your turn'], ['alert', '▶ Alert'], ['victory', '▶ Victory'], ['loss', '▶ Defeat']].map(([c, l]) => el('button.btn.tiny.ghost', { 'data-preview-cue': c, onclick: () => play(c) }, l))),
+    el('p.tiny.muted', 'Announcer volume: Settings → Audio. Each cue keeps its rhythm in every voice.'));
+}
 // A match conclusion effect plays in its box once, and again on Replay.
 function finalePreview(u, big) {
   const box = el('div.cos-prev.finale-prev', { style: { height: big ? '150px' : '70px', fontSize: big ? '44px' : '30px' } }, u.icon || '✨');
@@ -75,6 +85,7 @@ export function cosPreview(u, A, big = false) {
   if (u.kind === 'frame') return el('div.cos-prev', { style: { height: h } }, el('div.avatar' + (big ? '.lg' : ''), { style: { borderColor: u.css, borderWidth: big ? '5px' : '3px' } }, portraitIcon(A.equipped.portrait)));
   if (u.kind === 'title') return el('div.cos-prev', { style: { height: h, fontFamily: 'var(--font-title)', color: 'var(--gold)', fontSize: big ? '22px' : '14px', textAlign: 'center', padding: '4px' } }, u.name);
   if (u.kind === 'finale') return finalePreview(u, big);
+  if (u.kind === 'announcer') return announcerPreview(u, big);
   return el('div.cos-prev', { style: { height: h, fontSize: big ? '64px' : '34px' } }, u.icon || '✨');
 }
 // How an earned cosmetic is earned, in a few words.

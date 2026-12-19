@@ -108,6 +108,7 @@ function migrate(a) {
   // Cosmetics every account starts with, added since it was made (Match conclusion effects).
   for (const u of PG.UNLOCKABLES) if (u.source.type === 'default' && !a.unlocks.includes(u.id)) a.unlocks.push(u.id);
   a.equipped.finale = a.equipped.finale || 'finale-leaves';
+  a.equipped.announcer = a.equipped.announcer || 'announcer-warden';
   a.favorites = a.favorites || [];
   a.onboarding = a.onboarding || { stage: 'welcome', starterClaimed: false, tutorialDone: false };
   a.lastFormat = a.lastFormat || '1v1';
@@ -139,7 +140,15 @@ export function publicCard(a = A) {
     faction: (a.affiliation && a.affiliation.faction) || null,
     showcase: ((a.equipped && a.equipped.showcase) || []).slice(0, 4),
     rating: rk,
+    career: careerTotals(a),
   };
+}
+// Lifetime public-match totals and Awards earned (2.1), for the visitor's career snapshot.
+export function careerTotals(a = A) {
+  const out = { matches: 0, wins: 0, draws: 0, awards: 0 };
+  for (const m of ['quick', 'competitive', 'tournament']) { const b = a.stats && a.stats.byMode && a.stats.byMode[m]; if (b) { out.matches += b.matches || 0; out.wins += b.wins || 0; out.draws += b.draws || 0; } }
+  for (const st of Object.values(a.awards || {})) if (st && st.tier > 0) out.awards++;
+  return out;
 }
 export function on(fn) { subs.add(fn); return () => subs.delete(fn); }
 function emit(what) { for (const f of [...subs]) try { f(what); } catch (e) { console.error(e); } }

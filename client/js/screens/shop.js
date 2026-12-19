@@ -534,6 +534,9 @@ function audio(ctx) {
   return el('div.col',
     el('div.row.small', hideOwned(ctx, refresh), el('span.grow'), sortSelect(ctx)),
     items.length ? el('div.shop-grid', items.map((m) => audioTile(m, ctx))) : el('div.empty', 'You own everything here.'),
+    // Announcer voices (8.4) are sold with the other audio and equipped in Profile → Customize.
+    el('div.panel', { 'data-audio-announcers': '' }, el('div.panel-title', '📣 Announcer voices'), el('p.small.muted', 'The voice of turn, alert and result announcements. Preview any voice; equip it here or in Profile → Customize.'),
+      el('div.cos-grid', PG.UNLOCKABLES.filter((u) => u.kind === 'announcer' && u.source.type === 'shop').map((u) => cosTile(u, ctx)))),
     earned.length ? el('div.panel', el('div.panel-title', '🔒 Earned, not sold'), el('p.small.muted', 'These are unlocked through play and cannot be bought:'),
       el('div.row', earned.map((m) => el('span.pill' + (radio.owned(m.id) ? '.good' : ''), `${radio.owned(m.id) ? '✓ ' : ''}${m.title} · ${m.source.type === 'level' ? 'Player level ' + m.source.level : m.source.type === 'quest' ? 'quest reward' : 'Award'}`)))) : null);
 }
