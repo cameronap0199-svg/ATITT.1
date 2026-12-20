@@ -181,7 +181,13 @@ export function strategy(G, p, pol) {
       if (k < best) { best = k; target = { iid: st.iid, x: st.x, y: st.y }; }
     }
   }
-  return { dominance, assault, share, late, target, foeStructs: new Set(foeS.map((x) => x.iid)) };
+  // Ruins (Phase 2.3): enemy Ruins are captured by occupying them; our own must be cleared.
+  const foeRuins = [], myRuins = [];
+  for (const l of Object.values(s.lanes)) {
+    if (!l.ruins || !l.site || !l.zone || l.struct) continue;
+    (G.allied(l.zone.owner, p) ? myRuins : foeRuins).push({ lane: l.id, x: l.site.x, y: l.site.y });
+  }
+  return { dominance, assault, share, late, target, foeStructs: new Set(foeS.map((x) => x.iid)), foeRuins, myRuins };
 }
 
 export function evaluate(G, p, pol) {
@@ -243,6 +249,28 @@ export function evaluate(G, p, pol) {
     if (!l.zone) continue;
     const v = 330 * w.lane;
     score += G.allied(l.zone.owner, p) ? v : -v;
+    // Ruins (Phase 2.3): holding enemy Ruins is most of a capture; enemies on our own Ruins
+    // will take the Lane unless they are removed, and a cleared site is open for a rebuild.
+    if (!l.ruins || !l.site || l.struct) continue;
+    const site = l.site;
+    const occ = G.allUnits().filter((u) => G.occupies(u, l.id));
+    if (G.allied(l.zone.owner, p)) {
+      const foesOn = occ.filter((u) => !mine(u)).length;
+      if (foesOn) score -= (420 + 60 * Math.min(3, foesOn) + (l.contest && G.s.players[l.contest.defender].turnsCompleted >= l.contest.need - 1 ? 260 : 0)) * w.lane;
+      if (myU.some((u) => u.x === site.x && u.y === site.y)) score -= 40; // our own Identity blocks the rebuild
+    } else {
+      const mineOn = occ.filter((u) => u.owner === p).length;
+      if (mineOn) score += (460 + 50 * Math.min(2, mineOn - 1)) * w.lane + (l.contest && l.contest.p === p ? 220 * w.lane : 0);
+    }
+  }
+  // Attackers head for enemy Ruins too: standing beside the site is the capture.
+  if (st8.foeRuins && st8.foeRuins.length) {
+    const pull = 380 * w.aggression * (0.5 + 0.5 * st8.assault) * w.lane;
+    for (const u of attackers) {
+      let gap = 99;
+      for (const r of st8.foeRuins) gap = Math.min(gap, Math.max(0, cheb(u, r) - 1));
+      score += pull * (1 - Math.min(1, gap / 36));
+    }
   }
   for (const P of s.players) {
     const k = G.allied(P.idx, p) ? 1 : -1;
@@ -251,9 +279,10 @@ export function evaluate(G, p, pol) {
   }
   // Intruders near own Structures are costs; nearby defenders reduce (never invert) them,
   // so killing an intruder always helps.
+  const homes = [...myS, ...(st8.myRuins || [])];
   for (const e of foesU) {
     let toHome = 99;
-    for (const x of myS) toHome = Math.min(toHome, cheb(e, x));
+    for (const x of homes) toHome = Math.min(toHome, cheb(e, x));
     if (toHome > 8) continue;
     let guard = 0;
     for (const u of defenders) guard += Math.max(0, 1 - cheb(u, e) / 12);
@@ -268,7 +297,7 @@ export function evaluate(G, p, pol) {
       if (nearU < 99) score += 40 * w.aggression * Math.max(0, 1 - nearU / 20);
     } else {
       let home = 99;
-      for (const x of myS) home = Math.min(home, cheb(u, x));
+      for (const x of homes) home = Math.min(home, cheb(u, x));
       if (home < 99) score += 220 * Math.max(0, 1 - Math.max(0, home - 3) / 20);
       if (nearU < 99) score += 30 * Math.max(0, 1 - nearU / 20);
     }
@@ -321,6 +350,8 @@ function decideTurn(G, p, pol) {
     const act = chooseUnitAction(G, p, pol, ctx);
     if (act) return act;
   }
+  // Ruins cleared after the Build Phase can still be rebuilt in the End Phase (Phase 2.3 §3.2).
+  if (ph > PHASE_IX.build) { const c = chooseBuild(G, p, area(pol, 'infrastructure')); if (c) return c; }
   return { t: 'endTurn', discard: chooseDiscards(G, p, area(pol, 'resources')) };
 }
 
@@ -339,6 +370,17 @@ function chooseZone(G, p, pol) {
   for (const l of lanes) {
     const lane = s.lanes[l];
     let v = 1;
+    if (lane.zone && lane.zone.owner === p) {
+      // Just captured: keep the Zone unless a better one is in hand (Phase 2.3 §4.2).
+      const cur = G.def(lane.zone.cardId).tier;
+      for (const iid of zones) {
+        const d = cardOf(G, iid);
+        if (d.tier <= cur) continue;
+        const score = noisy(pol, (d.tier - cur) * 60);
+        if (!best || score > best.score) best = { score, cmd: { t: 'zone', card: iid, lane: l } };
+      }
+      continue;
+    }
     if (lane.zone) v += 4 * pol.w.lane;                       // capture
     else if (lane.homeOf === p) v += 2.5;                      // home lane
     else v += 1.2 * pol.w.lane;
@@ -535,11 +577,14 @@ export function bestPlan(G, p, u, polIn, ctx, limit = polIn.budget) {
     const reach = [...B.reachFor(bu).keys()].map(keyXY).filter((t) => !(t.x === bu.x && t.y === bu.y));
     const rp = B.stat(bu, 'rp');
     const foeS = foes.filter((e) => e.kind === 'struct');
+    // Enemy Ruins sites (Phase 2.3): a tile beside one, in its Lane, occupies it.
+    const ruins = Object.values(B.s.lanes).filter((l) => l.ruins && l.site && l.zone && !l.struct && B.foes(l.zone.owner, p));
     const scored = reach.map((t) => {
-      let d = 60, inRange = 0, ds = 60;
+      let d = 60, inRange = 0, ds = 60, dr = 60;
       for (const e of foes) { const dd = cheb(e, t); if (dd < d) d = dd; if (dd <= rp) inRange++; }
       for (const e of foeS) ds = Math.min(ds, cheb(e, t));
-      return { t, ds, k: (inRange ? 30 + inRange * 5 : 0) - d * 2 + (pol.rand() - 0.5) * 6 };
+      for (const l of ruins) dr = Math.min(dr, B.occupies(t, l.id) ? 0 : cheb(l.site, t) + 1);
+      return { t, ds, dr, k: (inRange ? 30 + inRange * 5 : 0) - d * 2 + (pol.rand() - 0.5) * 6 };
     });
     // Candidates: the tiles nearest enemies, plus the best approaches to enemy Structures
     // and the safest retreats, so the evaluation (not the generator) picks the plan.
@@ -547,6 +592,7 @@ export function bestPlan(G, p, u, polIn, ctx, limit = polIn.budget) {
     const take = (arr, n) => { for (const x of arr.slice(0, n)) pickSet.add(x); };
     take([...scored].sort((a, b) => b.k - a.k), pos.tiles);
     take([...scored].sort((a, b) => a.ds - b.ds), Math.max(2, Math.round(pos.tiles / 3)));
+    if (ruins.length) take([...scored].sort((a, b) => a.dr - b.dr), Math.max(2, Math.round(pos.tiles / 3)));
     if (pos.skill > 0.4) take([...scored].sort((a, b) => b.k - a.k).reverse(), 2);
     for (const x of pickSet) if (pol.rand() >= pos.miss) moves.push(x.t);
   }
@@ -639,7 +685,7 @@ function chooseDiscards(G, p, pol) {
   const zonesUseful = G.laneIds().some((l) => {
     const lane = s.lanes[l];
     if (!lane.zone) return G.unitsInLane(l).some((u) => u.owner === p);
-    return G.foes(lane.zone.owner, p) && !lane.struct;
+    return G.foes(lane.zone.owner, p) && !lane.struct && !lane.ruins; // Ruins are held, not played on
   });
   const buildable = G.laneIds().some((l) => s.lanes[l].zone && s.lanes[l].zone.owner === p && !s.lanes[l].struct);
   const housing = G.structsOf(p).reduce((n, st) => n + Math.max(0, G.capacity(st) - G.housed(st).length), 0);

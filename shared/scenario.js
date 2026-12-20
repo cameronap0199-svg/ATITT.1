@@ -80,6 +80,7 @@ export function buildScenario(desc) {
     s.structs[iid] = { kind: 'struct', iid, cardId: s.inst[iid].cardId, owner: b.owner, x: t.x, y: t.y, lane: laneId, dmg: b.dmg || 0, mods: [], builtSeq: ++s.seq, builtTurn: 0 };
     s.lanes[laneId].struct = iid;
     s.lanes[laneId].everStruct = true;
+    s.lanes[laneId].site = { x: t.x, y: t.y };
     s.players[b.owner].established = true;
   }
   for (const u of desc.units || []) {

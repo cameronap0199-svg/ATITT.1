@@ -196,7 +196,7 @@ export class BoardView {
   // ones at the same place, and at most six are shown.
   mark(pos, kind, icon, dur = 4500) {
     const now = performance.now();
-    const RANK = { destroy: 3, capture: 3, eliminate: 3, defeat: 2, ping: 2, combat: 1, summon: 1 };
+    const RANK = { destroy: 3, capture: 3, contest: 3, eliminate: 3, defeat: 2, ping: 2, combat: 1, summon: 1 };
     this.marks = this.marks.filter((m) => !(Math.abs(m.x - pos.x) <= 2 && Math.abs(m.y - pos.y) <= 2 && (RANK[m.kind] || 0) <= (RANK[kind] || 0)));
     this.marks.push({ x: pos.x, y: pos.y, kind, icon, t0: now, dur, rank: RANK[kind] || 0 });
     if (this.marks.length > 6) { this.marks.sort((a, b) => b.rank - a.rank || b.t0 - a.t0); this.marks.length = 6; }
@@ -678,6 +678,7 @@ export class BoardView {
       this.drawGrowth(l, f, t);
     }
     this.drawHighlights(now);
+    this.drawSites(now);
     // soft shadows under Structures and Identities
     if (o.shadows && s >= 10) {
       g.fillStyle = 'rgba(0,0,0,.28)';
@@ -793,7 +794,7 @@ export class BoardView {
   }
   drawMarks(now) {
     if (!this.marks.length) return;
-    const g = this.g, COL = { destroy: '#ff7a5c', capture: '#ffb347', eliminate: '#ff5c8a', defeat: '#ff9a7a', combat: '#f0d080', ping: '#7fd0ff', summon: '#b9e08a' };
+    const g = this.g, COL = { destroy: '#ff7a5c', capture: '#ffb347', contest: '#ffcf5c', eliminate: '#ff5c8a', defeat: '#ff9a7a', combat: '#f0d080', ping: '#7fd0ff', summon: '#b9e08a' };
     for (const m of this.marks) {
       const q = this.markSpot(m);
       if (!q) continue;
@@ -1026,6 +1027,72 @@ export class BoardView {
     }
     g.restore();
     g.globalAlpha = 1;
+  }
+  // Structure sites, Ruins and the control token (Phase 2.3). Ruins: rubble on the site with a
+  // dashed outline in the Zone controller's colour and the occupation area (the site and the
+  // tiles around it in its Lane). When an enemy occupies them, the area takes the attacker's
+  // colour and the attacker's token stands at the site's corner; it pulses once the defender's
+  // full turn is over (capture at the attacker's next Zone Phase). An empty site, where the
+  // Lane's next Structure must go, gets corner brackets.
+  drawSites(now) {
+    const g = this.g, s = this.cam.s, V = this.V;
+    if (s < 6) return;
+    for (const l of this.topo.lanes) {
+      const L = V.s.lanes[l.id];
+      if (!L || !L.site || L.struct) continue;
+      const p = this.toScreen(L.site.x, L.site.y);
+      if (p.x < -s * 2 || p.y < -s * 2 || p.x > this.cw + s * 2 || p.y > this.ch + s * 2) continue;
+      const owner = L.zone ? L.zone.owner : null;
+      const col = owner == null ? 'rgba(255,255,255,.5)' : this.colorOf(owner);
+      g.save();
+      if (!L.ruins) {
+        if (s >= 12) {
+          g.strokeStyle = col; g.globalAlpha = 0.55; g.lineWidth = Math.max(1, s * 0.06);
+          const k = s * 0.28, a = s * 0.1;
+          g.beginPath();
+          for (const [cx, cy, dx, dy] of [[a, a, 1, 1], [s - a, a, -1, 1], [a, s - a, 1, -1], [s - a, s - a, -1, -1]]) { g.moveTo(p.x + cx, p.y + cy + dy * k); g.lineTo(p.x + cx, p.y + cy); g.lineTo(p.x + cx + dx * k, p.y + cy); }
+          g.stroke();
+        }
+        g.restore();
+        continue;
+      }
+      const r = l.rect, c = L.contest;
+      const x0 = Math.max(r.x0, L.site.x - 1), x1 = Math.min(r.x1, L.site.x + 1), y0 = Math.max(r.y0, L.site.y - 1), y1 = Math.min(r.y1, L.site.y + 1);
+      const a = this.toScreen(x0, y0);
+      const due = !!(c && V.s.players[c.defender] && V.s.players[c.defender].turnsCompleted >= c.need);
+      const pulse = this.o.reduced ? 0.5 : 0.5 + 0.5 * Math.sin(now / (due ? 160 : 420));
+      // occupation area
+      g.setLineDash([Math.max(2, s * 0.18), Math.max(2, s * 0.12)]);
+      g.lineWidth = Math.max(1, s * (c ? 0.08 : 0.05));
+      g.strokeStyle = c ? this.colorOf(c.p) : col;
+      g.globalAlpha = c ? 0.55 + 0.4 * pulse : 0.35;
+      g.strokeRect(a.x + 1, a.y + 1, (x1 - x0 + 1) * s - 2, (y1 - y0 + 1) * s - 2);
+      if (c) { g.fillStyle = this.colorOf(c.p); g.globalAlpha = 0.08 + 0.08 * pulse; g.fillRect(a.x, a.y, (x1 - x0 + 1) * s, (y1 - y0 + 1) * s); }
+      g.setLineDash([]);
+      // the marker: rubble, not a Structure (no BP bar, no Housing)
+      g.globalAlpha = 0.9;
+      g.fillStyle = 'rgba(40,32,26,.75)';
+      roundRect(g, p.x + s * 0.12, p.y + s * 0.12, s * 0.76, s * 0.76, s * 0.12); g.fill();
+      g.strokeStyle = col; g.lineWidth = Math.max(1, s * 0.05); g.setLineDash([Math.max(2, s * 0.1), Math.max(2, s * 0.08)]);
+      roundRect(g, p.x + s * 0.12, p.y + s * 0.12, s * 0.76, s * 0.76, s * 0.12); g.stroke();
+      g.setLineDash([]);
+      if (!V.at(L.site.x, L.site.y)) {
+        g.globalAlpha = 0.75;
+        g.font = `${Math.round(s * 0.5)}px ${EMOJI_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText('🏚️', p.x + s / 2, p.y + s / 2);
+        if (s >= 30) { g.globalAlpha = 0.85; g.font = `bold ${Math.round(s * 0.17)}px system-ui,sans-serif`; g.fillStyle = '#e8d9c4'; g.fillText('RUINS', p.x + s / 2, p.y + s * 0.86); }
+      }
+      // the attacker's control token
+      if (c && s >= 9) {
+        const tx = p.x + s * 0.92, ty = p.y + s * 0.08, rr = Math.max(5, s * 0.2) * (due ? 1 + 0.12 * pulse : 1);
+        g.globalAlpha = 1;
+        g.fillStyle = 'rgba(14,18,24,.9)'; g.strokeStyle = this.colorOf(c.p); g.lineWidth = Math.max(1.5, s * 0.06);
+        g.beginPath(); g.arc(tx, ty, rr, 0, 7); g.fill(); g.stroke();
+        g.font = `${Math.round(rr * 1.15)}px ${EMOJI_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText('🚩', tx, ty + 1);
+      }
+      g.restore();
+    }
   }
   drawStruct(st, now) {
     const g = this.g, s = this.cam.s, V = this.V;

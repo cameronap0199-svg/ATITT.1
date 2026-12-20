@@ -68,7 +68,7 @@ test('18.20 empty deck with a discard pile: reshuffle and draw, no deck-out defe
   assert.ok(G.s.log.some((l) => /shuffles their discard pile/.test(l.text)));
 });
 
-test('18.20 capture in the destruction turn is rejected; a rebuilt Structure protects the Zone again', () => {
+test('18.20 / 2.3 no Zone-card capture on Ruins; a defender who rebuilds on a clear site keeps the Lane', () => {
   const { G, a } = board(['Mistfox'], ['Mistfox'], ['Soft Loam'], ['Thatch Hut']);
   const lane = homeLane(G, 1);
   const st = G.struct(G.s.lanes[lane].struct);
@@ -77,29 +77,29 @@ test('18.20 capture in the destruction turn is rejected; a rebuilt Structure pro
   place(G, a[0], t.x, t.y);
   st.lastHitP = 0; G.destroyStruct(st);
   const cap = G.zoneCheck(0, lane);
-  assert.equal(cap.ok, false, 'not in the turn it was destroyed');
+  assert.equal(cap.ok, false, 'Ruins are captured by holding them, never with a Zone card');
   assert.equal(G.act(0, { t: 'zone', card: handOf(G, 0, 'Soft Loam'), lane }).ok, false);
   assert.ok(G.act(0, { t: 'endTurn' }).ok);
-  // The defender rebuilds during their next turn: the Lane is protected again.
+  // The fox stands away from the site, so the Ruins are clear and the defender rebuilds there.
   const r = G.act(1, { t: 'build', card: handOf(G, 1, 'Thatch Hut'), tile: G.buildTiles(1).find((x) => G.laneAt(x.x, x.y) === lane && !G.occupied(x.x, x.y)) });
   assert.ok(r.ok, 'rebuild ' + JSON.stringify(r));
   assert.ok(G.act(1, { t: 'endTurn' }).ok);
   assert.equal(G.zoneCheck(0, lane).ok, false, 'a standing Structure protects the Zone');
 });
 
-test('18.20 an undefended destroyed Structure lets an occupying opponent capture after the rebuilding turn', () => {
+test('18.20 / 2.3 an undefended destroyed Structure: holding its Ruins through the defender’s turn captures the Lane', () => {
   const { G, a } = board(['Mistfox'], ['Mistfox'], ['Soft Loam']);
   const lane = homeLane(G, 1);
-  const t = G.topo.laneTiles(lane).find((x) => !G.occupied(x.x, x.y));
-  place(G, a[0], t.x, t.y);
   const st = G.struct(G.s.lanes[lane].struct);
+  const site = { x: st.x, y: st.y };
   st.lastHitP = 0; G.destroyStruct(st);
+  const t = G.topo.laneTiles(lane).find((x) => Math.max(Math.abs(x.x - site.x), Math.abs(x.y - site.y)) === 1 && !G.occupied(x.x, x.y));
+  place(G, a[0], t.x, t.y); G.checkpoint();
+  assert.equal(G.zoneCheck(0, lane).ok, false, 'no Zone card is needed or accepted on Ruins');
   assert.ok(G.act(0, { t: 'endTurn' }).ok);
-  assert.ok(G.act(1, { t: 'endTurn' }).ok); // the defender does not rebuild
-  const chk = G.zoneCheck(0, lane);
-  assert.ok(chk.ok && chk.capture, 'capture-eligible: ' + JSON.stringify(chk));
-  assert.ok(G.act(0, { t: 'zone', card: handOf(G, 0, 'Soft Loam'), lane }).ok);
-  assert.equal(G.s.lanes[lane].zone.owner, 0);
+  assert.ok(G.act(1, { t: 'endTurn' }).ok); // the defender does not clear the Ruins
+  assert.equal(G.s.lanes[lane].zone.owner, 0, 'captured automatically at the attacker’s Zone Phase');
+  assert.ok(handOf(G, 0, 'Soft Loam'), 'the Zone card stays in hand');
 });
 
 test('18.20 own Structure damage is prevented, including area effects', () => {

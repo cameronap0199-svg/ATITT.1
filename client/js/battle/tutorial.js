@@ -150,7 +150,7 @@ const L = {
   },
   territory: {
     icon: '🏰', title: 'Territory', info: true,
-    text: 'A Structure has fallen. Identities it housed look for other Housing. Its owner gets a full turn to <b>rebuild</b> before the Lane can be captured; capturing replaces their Zone with yours while one of your Identities stands in the Lane.',
+    text: 'A Structure has fallen and left <b>Ruins</b> on its site. Identities it housed look for other Housing, and the Zone stays with its owner. An enemy Identity on or beside the Ruins <b>occupies</b> them; if one still holds them after the defender’s next full turn, the Lane is captured automatically. The defender clears the Ruins and <b>rebuilds</b> on the same site.',
   },
   discovery: {
     icon: '📖', title: 'Codex discovery', info: true,

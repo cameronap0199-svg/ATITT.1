@@ -59,7 +59,7 @@ const LEARNER = {
   },
   capture: (G, ids) => {
     if (G.struct(ids.hut)) return { t: 'attack', unit: ids.bot, target: { s: ids.hut } };
-    if (G.s.players[ME].turnsStarted >= 2) return { t: 'zone', card: handCard(G, 'Soft Loam'), lane: 'N1' };
+    if (G.s.lanes.N1.zone.owner === ME && G.s.phase === 'zone') return { t: 'zone', card: handCard(G, 'Root Maze'), lane: 'N1' };
     return { t: 'endTurn' };
   },
   elimination: (G, ids) => {

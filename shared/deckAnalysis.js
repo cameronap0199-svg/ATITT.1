@@ -385,7 +385,7 @@ export function observations(cards, known = everyone) {
     if (T.opening.risk >= 0.3) add('establish', 'warn', 'This deck often struggles to establish territory.', `About ${Math.round(T.opening.risk * 100)}% of shuffles place no Zone and Structure by the end of your second turn, when opening protection ends. More Zones and Structures lower this.`);
     else if (z7 < 0.6) add('zones', 'info', 'Zones are scarce in opening hands.', `An opening hand holds a Zone ${Math.round(z7 * 100)}% of the time. Without one you cannot claim a Lane or build.`);
   }
-  if (T.zones && T.zones <= C.HOME_LANES) add('spare-zones', 'info', 'Few Zones to retake lost Lanes.', `${T.zones} Zones for ${C.HOME_LANES} Home Lanes: a captured Lane needs another Zone to win it back.`);
+  if (T.zones && T.zones <= C.HOME_LANES) add('spare-zones', 'info', 'Few Zones to spread out.', `${T.zones} Zones for ${C.HOME_LANES} Home Lanes: Zones claim open Lanes, take unfortified ones and can replace a Zone you capture.`);
   if (T.structures && T.identities) {
     if (T.housing) {
       const cap = T.housing.homeLanes;

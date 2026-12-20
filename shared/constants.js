@@ -4,7 +4,7 @@
 // be replaced by the design team.
 
 export const GAME_TITLE = 'A Tear in the Trinity';
-export const RULES_VERSION = '0.30.0';
+export const RULES_VERSION = '0.31.0';
 
 // ---------------------------------------------------------------------------
 // Set 1 — Knotwood Forest

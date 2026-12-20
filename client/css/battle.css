@@ -283,6 +283,7 @@ body.in-battle:has(#overlay-root .modal-back) #toast-root { top: 14px; bottom: a
 .rp-mark.hl-elim, .rp-mark.hl-destroy { background: var(--bad); }
 .rp-mark.hl-claim, .rp-mark.hl-capture, .rp-mark.hl-build { background: var(--good); }
 .rp-mark.hl-event { background: var(--tear); }
+.rp-mark.hl-contest { background: var(--warn, #e0b050); }
 .rp-mark.hl-start, .rp-mark.hl-over { background: var(--tear-2); }
 
 /* Tactical Trials: the objective as it stands, and the hints taken */

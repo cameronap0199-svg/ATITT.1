@@ -224,7 +224,7 @@ export const TRIALS = [
     } },
   },
   {
-    id: 'parry', kind: 'counterplay', icon: '🤺', title: 'Parry This', stars: 2, sim: 'WWLWWLLL',
+    id: 'parry', kind: 'counterplay', icon: '🤺', title: 'Parry This', stars: 2, sim: 'WLLLWWLL',
     summary: 'The Warden holds a Parry. Take its last Identity and Structure this turn anyway.',
     brief: 'The Warden’s hand is shown to you: one Parry, which cancels an enemy attack against an Identity on its side. It will use it on the first attack against one of its Identities.',
     hints: ['Parry cancels attacks. It cannot cancel abilities or Actions, and it cannot protect a Structure.',
@@ -255,7 +255,7 @@ export const TRIALS = [
     } },
   },
   {
-    id: 'ridge', kind: 'survival', icon: '⛰️', title: 'Hold the Ridge', stars: 1, sim: 'WWWWWWLW',
+    id: 'ridge', kind: 'survival', icon: '⛰️', title: 'Hold the Ridge', stars: 1, sim: 'WWWWWLLW',
     summary: 'Six Poachers come over the ridge at once. Keep anything of yours standing for four rounds.',
     brief: 'The Warden moves first, with a computer opponent playing aggressively. You stay in the match while you control a Structure or an Identity.',
     hints: ['You do not have to win any fight: you only have to still be here when round 4 ends.',
@@ -317,12 +317,12 @@ export const TRIALS = [
     witness: { sim: 1 },
   },
   {
-    id: 'ashes', kind: 'recovery', icon: '🔥', title: 'From the Ashes', stars: 3, sim: 'LLWLLLLL',
+    id: 'ashes', kind: 'recovery', icon: '🔥', title: 'From the Ashes', stars: 3, sim: 'WLWLLWWL',
     summary: 'You hold no Lane at all, and the Warden has taken one of your Home Lanes. Control three Lanes within seven turns.',
     brief: 'Two Identities are all you have left on the battlefield, and they are hurt. A computer opponent holds three Lanes, one of them your own South Right.',
     hints: ['Claiming an empty Lane needs a Zone card and one of your Identities standing in it.',
       'Catarabbit already stands in your South Centre: claim it now, then build there to make room for more Identities.',
-      'To take back South Right, destroy the Warden’s Structure there, wait out its turn to rebuild, then capture it with a Zone while your Identity stands in the Lane.'],
+      'To take back South Right, destroy the Warden’s Structure there, then keep an Identity on or beside its Ruins through the Warden’s next turn: the Lane becomes yours at the start of your next Zone Phase, with no Zone card.'],
     exceptions: ['A computer opponent (Expansionist, skill 35%) plays the Warden.', 'Both sides are past the opening turns.'],
     objective: { lanes: 3, turns: 7 },
     partner: { skill: 0.35, persona: 'Expansionist', seed: 57 },
@@ -370,7 +370,7 @@ export const TRIALS = [
     witness: { sim: 0 },
   },
   {
-    id: 'warden', kind: 'specialist', icon: '👑', title: 'The Burrow Warden', stars: 3, sim: 'WWLWWLLL',
+    id: 'warden', kind: 'specialist', icon: '👑', title: 'The Burrow Warden', stars: 3, sim: 'LWLLWLLW',
     summary: 'A Quartzback Mole in Wyrmscale armour guards the North. Defeat it within five turns.',
     brief: 'The Mole reduces the first damage it takes each turn by 100 and every hit by another 125, burrows away when pressed, and cannot be pushed or pulled. A computer opponent plays it carefully.',
     hints: ['Small hits are wasted on it: each one loses 125, and the first each turn loses 225. Fewer, bigger hits win.',
@@ -395,7 +395,7 @@ export const TRIALS = [
         { owner: 0, card: 'Old Man Haskett', ...VOID(19, 17) },
       ],
     }),
-    witness: { sim: 0 },
+    witness: { sim: 1 },
   },
 ];
 export const trialById = (id) => TRIALS.find((t) => t.id === id) || null;
@@ -465,21 +465,24 @@ export function goalPlayer(trial, cfg) {
       for (const card of zones) for (const lane of G.laneIds()) if (G.zoneCheck(me, lane).ok) return { t: 'zone', card, lane };
     }
     if (G.s.phase === 'combat' && G.lanesControlled(me) < O.lanes) {
-      // Lanes worth walking to: empty ones, and enemy ones without a Structure.
+      // Lanes worth walking to: empty ones, and enemy ones without a Structure. Enemy Ruins
+      // are taken by standing on or beside the site (Phase 2.3), anywhere else in a Lane will do.
       const want = G.laneIds().filter((id) => { const l = G.s.lanes[id]; return !l.zone || (G.foes(l.zone.owner, me) && !l.struct); });
-      const held = new Set(G.unitsOf(me).map((u) => G.laneOf(u)).filter((id) => id && want.includes(id)));
+      const ruins = (id) => { const l = G.s.lanes[id]; return l.ruins && l.site && l.zone && G.foes(l.zone.owner, me); };
+      const there = (u, id) => (ruins(id) ? G.occupies(u, id) : G.laneOf(u) === id);
+      const held = new Set(want.filter((id) => G.unitsOf(me).some((u) => there(u, id))));
       for (const u of G.unitsOf(me)) {
         if (sent.has(u.iid) || u.moved || u.combat || G.combatReady(u) || G.hasMod(u, 'root')) continue;
-        const here = G.laneOf(u);
-        if (here && want.includes(here) && [...G.unitsOf(me)].filter((x) => G.laneOf(x) === here).length === 1) continue; // stays to claim
-        const goals = want.filter((id) => !held.has(id)).map((id) => ({ id, c: G.laneCenter(id) })).sort((a, b) => cheb(u, a.c) - cheb(u, b.c));
+        const here = want.find((id) => there(u, id));
+        if (here && G.unitsOf(me).filter((x) => there(x, here)).length === 1) continue; // stays to claim or hold
+        const goals = want.filter((id) => !held.has(id)).map((id) => ({ id, c: ruins(id) ? G.s.lanes[id].site : G.laneCenter(id) })).sort((a, b) => cheb(u, a.c) - cheb(u, b.c));
         if (!goals.length) break;
         sent.add(u.iid);
         let best = null;
         for (const [k, v] of G.reachFor(u)) {
           const t = keyXY(k);
           if (v.cost && G.occupied(t.x, t.y)) continue;
-          const inside = G.laneAt(t.x, t.y) === goals[0].id;
+          const inside = there(t, goals[0].id);
           const score = (inside ? 0 : 100 + cheb(t, goals[0].c)) + v.cost * 0.01;
           if (!best || score < best.score) best = { t, score, cost: v.cost };
         }

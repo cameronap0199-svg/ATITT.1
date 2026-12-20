@@ -31,7 +31,7 @@ import { SandboxBar, sandboxScript, sandboxStateFor } from './sandbox.js';
 import { shouldShow, markSeen, TIPS, pointsOf } from '../help.js';
 import { Minimap } from './minimap.js';
 import { inputMethod } from '../input.js';
-import { TABS, PINGS, pingOf, makeRoster, makeTerritory, laneStatus, symbolOf, makeEvents, makeLog, makeChat, makeActivity, makeReference, playerCard, eventChips, canStillAct, chatChannels } from './panels.js';
+import { TABS, PINGS, pingOf, makeRoster, makeTerritory, laneStatus, ruinsLines, symbolOf, makeEvents, makeLog, makeChat, makeActivity, makeReference, playerCard, eventChips, canStillAct, chatChannels } from './panels.js';
 import * as social from '../social.js';
 import * as net from '../net.js';
 import * as K from '../keys.js';
@@ -60,7 +60,7 @@ const STAT_HELP = { bp: 'Body: current and maximum', sp: 'Soul: basic attack dam
 const HOLDABLE = new Set(['roster', 'territory', 'events', 'log', 'activity', 'reference']);
 const PHASE_HINTS = {
   draw: 'Draw Phase: your hand refills to seven cards.',
-  zone: 'Zone Phase: play a Zone card on a Lane to claim it, or capture a Lane. Skipping ahead is always allowed.',
+  zone: 'Zone Phase: play a Zone card to claim an open Lane. Ruins you held through the defender’s turn are captured as this phase starts, and you may replace that Zone from hand. Skipping ahead is always allowed.',
   build: 'Build Phase: build a Structure on a Lane where you control the Zone, one per Lane. Structures house your Identities.',
   summon: 'Summon Phase: summon Identities onto vacant tiles in a Lane with your Structure that has free Housing.',
   equip: 'Equipment Phase: attach Equipment and Consumables to your Identities.',
@@ -392,7 +392,7 @@ class Battle {
     toast('Finishing the match…', '', 3);
   }
   sound(e) {
-    const m = { move: 'step', strike: 'attack', damage: 'hit', defeat: 'defeat', destroy: 'destroy', summon: 'summon', build: 'build', zone: 'zone', capture: 'capture', attach: 'attach', heal: 'heal', cardDeclare: 'card', abilityDeclare: 'ability', block: 'block', retaliateAsk: 'alert' };
+    const m = { move: 'step', strike: 'attack', damage: 'hit', defeat: 'defeat', destroy: 'destroy', summon: 'summon', build: 'build', zone: 'zone', capture: 'capture', contest: 'zone', attach: 'attach', heal: 'heal', cardDeclare: 'card', abilityDeclare: 'ability', block: 'block', retaliateAsk: 'alert' };
     if (m[e.t]) sfx(e.t === 'damage' && e.amount >= 600 ? 'bigHit' : m[e.t]);
     if (e.t === 'over') duckMusic && duckMusic(false);
   }
@@ -513,7 +513,15 @@ class Battle {
     const s = this.sel;
     if (s) {
       if (s.mode === 'zone') { if (lane && s.lanes.includes(lane)) return this.confirmPlay(s.card, () => this.act({ t: 'zone', card: s.card, lane })); return this.miss(lane ? `${V.laneName(lane)}: ${V.zoneCheck(this.me, lane).msg || 'not eligible.'}` : 'The Void cannot be claimed. Choose a highlighted Lane.'); }
-      if (s.mode === 'build') { if (s.tiles.some((x) => x.x === t.x && x.y === t.y)) return this.confirmPlay(s.card, () => this.act({ t: 'build', card: s.card, tile: t })); return this.miss(V.buildCheck(this.me, t).msg || 'Choose a highlighted tile.'); }
+      if (s.mode === 'build') {
+        if (!s.tiles.some((x) => x.x === t.x && x.y === t.y)) return this.miss(V.buildCheck(this.me, t).msg || 'Choose a highlighted tile.');
+        const go = () => this.act({ t: 'build', card: s.card, tile: t });
+        // An End Phase rebuild on cleared Ruins (Phase 2.3 §3.2) ends Movement & Combat.
+        if (V.s.phase === 'combat' || V.s.phase === 'equip' || V.s.phase === 'summon') {
+          return confirmBox('Rebuilding on these Ruins now moves your turn to the End Phase: no Identity can act after it, and no Summon Phase follows.', { yes: 'Rebuild', title: 'Rebuild in the End Phase?' }).then((yes) => { if (yes) go(); else { this.sel = null; this.render(); } });
+        }
+        return this.confirmPlay(s.card, go);
+      }
       if (s.mode === 'summon') { const o = s.opts.find((x) => x.tiles.some((y) => y.x === t.x && y.y === t.y)); if (o) return this.confirmPlay(s.card, () => this.act({ t: 'summon', card: s.card, struct: o.struct, tile: t })); return this.miss('Summon onto a vacant tile in a Lane with your Structure that has free Housing.'); }
       if (s.mode === 'attach') { if (ent && ent.kind === 'unit' && s.units.includes(ent.iid)) return this.confirmPlay(s.card, () => this.act({ t: 'attach', card: s.card, unit: ent.iid })); return this.miss('Choose one of your highlighted Identities.'); }
       if (s.mode === 'targets') {
@@ -1248,9 +1256,11 @@ class Battle {
       box.appendChild(el('div.rules.small', txt.map((l) => el('p', l.head ? el('b', l.head + ' — ') : null, kwText(l.text))), keywordNotes(txt)));
     } else box.appendChild(el('div.small', 'Unclaimed. Claim it with a Zone while one of your Identities stands here (your Home Lanes need no presence on your first two turns).'));
     if (r.st) box.appendChild(el('div.small', 'Structure: ', el('b.linkish', { onclick: () => { this.inspect = { s: r.st.iid }; this.render(); } }, getCard(r.st.cardId).name), ` · BP ${fmt(V.curBp(r.st))}/${fmt(V.maxBp(r.st))} · 🏠 ${r.housed}/${r.cap}`));
-    else if (r.destroyed != null) box.appendChild(el('div.small.bad', `💥 Its Structure was destroyed on turn ${r.destroyed}.`));
-    if (r.protect) box.appendChild(el('div.small.warn', 'Rebuilding protection: the defender gets a full turn to rebuild before capture.'));
-    if (me != null && r.owner !== me && !(r.owner != null && V.allied(r.owner, me))) box.appendChild(el('div.small' + (r.ready ? '.good' : '.muted'), r.ready ? (r.capture ? '🚩 You can capture this Lane with a Zone now. Defeating every opposing Identity is not required.' : '🚩 You can claim this Lane with a Zone now.') : `Not claimable by you now: ${r.why}`));
+    else if (r.ruins) box.appendChild(el('div.small.bad', `🏚️ Ruins on the site since turn ${r.destroyed}. They give no Housing, are not a Structure and cannot be attacked.`));
+    else if (L.site) box.appendChild(el('div.tiny.muted', 'The marked site is empty: this Lane’s next Structure goes there.'));
+    for (const line of ruinsLines(V, r, me)) box.appendChild(line);
+    if (me != null && r.owner !== me && !(r.owner != null && V.allied(r.owner, me)) && !r.ruins) box.appendChild(el('div.small' + (r.ready ? '.good' : '.muted'), r.ready ? (r.capture ? '🚩 This Zone has no Structure: you can capture it with a Zone card now.' : '🚩 You can claim this Lane with a Zone now.') : `Not claimable by you now: ${r.why}`));
+    if (me != null && r.replace) box.appendChild(el('div.small.good', '🔁 Just captured: keep this Zone, or replace it now with a Zone from your hand.'));
     box.appendChild(el('div.tiny.muted', `Identities here: ${r.mine} yours · ${r.others} others`));
   }
   renderHoverTip() { /* tooltips come from the side panel; keep the board uncluttered */ }
@@ -1654,7 +1664,7 @@ class Battle {
   }
   // Significant events: minimap markers, optional camera follow, off-screen notices (17.21).
   noteEvent(e, took = false) {
-    const SIG = { strike: 'combat', destroy: 'destroy', defeat: 'defeat', capture: 'capture' };
+    const SIG = { strike: 'combat', destroy: 'destroy', defeat: 'defeat', capture: 'capture', contest: 'contest' };
     const kind = SIG[e.t];
     if (!kind || !this.V || this.skipping) return;
     let pos = null;
@@ -1664,14 +1674,15 @@ class Battle {
     if (!pos) return;
     this.minimap.mark(pos.x, pos.y, kind);
     if (took || this.view.onScreen(pos.x, pos.y)) return;
-    this.view.mark(pos, kind, { combat: '⚔️', destroy: '💥', defeat: '💀', capture: '🚩' }[kind]);
+    this.view.mark(pos, kind, { combat: '⚔️', destroy: '💥', defeat: '💀', capture: '🚩', contest: '🏚️' }[kind]);
     if (this.canFollow()) { this.follow(pos); return; }
     const name = e.cardId ? getCard(e.cardId).name : null;
-    const text = { destroy: name ? `Structure destroyed: ${name}` : 'A Structure destroyed', defeat: name ? `Identity defeated: ${name}` : 'An Identity defeated', capture: 'A Lane was captured', combat: 'Combat' }[kind];
-    const rank = { destroy: 3, capture: 3, defeat: 2, combat: 1 }[kind];
+    const mineRuins = e.t === 'contest' && this.me != null && !this.spectator && e.defender === this.me;
+    const text = { destroy: name ? `Structure destroyed: ${name}` : 'A Structure destroyed', defeat: name ? `Identity defeated: ${name}` : 'An Identity defeated', capture: 'A Lane was captured', contest: mineRuins ? 'Your Ruins are occupied' : 'Ruins occupied', combat: 'Combat' }[kind];
+    const rank = { destroy: 3, capture: 3, contest: mineRuins ? 3 : 2, defeat: 2, combat: 1 }[kind];
     if (this.noticeRank > rank && Date.now() - this.noticeAt < 2500) return;
     this.noticeRank = rank; this.noticeAt = Date.now();
-    append(clear(this.notice), [el('span', kind === 'combat' ? '⚔️' : kind === 'capture' ? '🚩' : '💥', ' Off-screen: ', el('b', text)),
+    append(clear(this.notice), [el('span', kind === 'combat' ? '⚔️' : kind === 'capture' ? '🚩' : kind === 'contest' ? '🏚️' : '💥', ' Off-screen: ', el('b', text)),
       el('button.btn.tiny', { 'data-act': 'jump-event', onclick: () => this.jumpTo(pos) }, 'Jump to it')]);
     this.notice.hidden = false;
     clearTimeout(this.noticeT);

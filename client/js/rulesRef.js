@@ -9,7 +9,7 @@ export const CONTEXT = {
   goal: { n: 1, label: 'Goal', icon: '🎯' },
   board: { n: 2, label: 'Battlefield & Void', icon: '🗺️' },
   turn: { n: 6, label: 'Turn', icon: '🔁' },
-  capture: { n: 7, label: 'Zones & capture', icon: '🚩' },
+  capture: { n: 7, label: 'Ruins & capture', icon: '🚩' },
   housing: { n: 8, label: 'Structures & Housing', icon: '🏠' },
   movement: { n: 9, label: 'Movement', icon: '🦶' },
   combat: { n: 10, label: 'Combat', icon: '⚔️' },
@@ -29,7 +29,7 @@ export const QUICK = [
   ['Activation', 'Each Identity activates once per turn: move up to its AP (diagonals count as one), then attack within its RP for 2 MP or use abilities. Attacking ends movement.'],
   ['Combat', 'A basic attack deals the attacker’s SP. The defender may retaliate for 2 MP; both deal damage at the same time. BP damage persists; MP refreshes at the start of your turn.'],
   ['Responses', 'Declaring an attack, ability or card opens a response window. Each player in turn may respond (response Actions, Consumables, response abilities) or pass; the newest effect resolves first.'],
-  ['Capture', 'Destroy an enemy Structure, wait for the defender’s rebuilding turn, then replace their Zone with yours while one of your Identities stands in the Lane.'],
+  ['Capture', 'Destroy an enemy Structure to leave Ruins. Keep an Identity on or beside them (same Lane) through the defender’s next full turn, and the Lane and its Zone become yours at your next Zone Phase, with no Zone card needed. Defenders clear the Ruins and rebuild on the same site, in the End Phase if they cleared them late.'],
   ['The Void', 'The 15 × 15 centre is neutral: Identities may cross it, but Zones and Structures can never be placed there.'],
   ['Elimination', 'A player with no Identities and no Structures is eliminated (after the opening protection of two turns).'],
 ];

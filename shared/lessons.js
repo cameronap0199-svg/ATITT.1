@@ -184,10 +184,10 @@ export const LESSONS = [
     outro: 'Read an Event before you play it: lasting Events affect everyone, including you. The Events list always says when each one ends.',
   },
   {
-    id: 'capture', icon: '🚩', title: 'Destroy and capture', topic: 7, minutes: 4,
-    summary: 'Destroy an enemy Structure, let its owner have their turn to rebuild, then capture the Lane with your Zone.',
+    id: 'capture', icon: '🚩', title: 'Ruins and capture', topic: 7, minutes: 4,
+    summary: 'Destroy an enemy Structure, hold its Ruins through the defender’s next turn, and the Lane becomes yours. No Zone card needed.',
     scenario: (name, avatar) => base(name, avatar, {
-      players: [{ name, avatar, hand: ['Soft Loam'] }, partnerSeat()],
+      players: [{ name, avatar, hand: ['Root Maze'] }, partnerSeat()],
       zones: [{ lane: 'S1', owner: 0, card: 'Soft Loam' }, { lane: 'N1', owner: 1, card: 'Soft Loam' }, { lane: 'N0', owner: 1, card: 'Soft Loam' }],
       structs: [{ lane: 'S1', owner: 0, card: 'Thatch Hut' }, { lane: 'N1', owner: 1, card: 'Thatch Hut', dmg: 400 }, { lane: 'N0', owner: 1, card: 'Hollow Log' }],
       units: [{ owner: 0, card: 'Snare-Bot', lane: 'N1', across: 2, depth: 6 }],
@@ -197,11 +197,12 @@ export const LESSONS = [
     partner: PASSIVE,
     steps: [
       { icon: '💥', title: 'Destroy the Structure', text: 'Your <b>Snare-Bot</b> stands in an enemy Lane beside a damaged <b>Thatch Hut</b>. Attack it: Snare-Bot deals +150 damage to Structures.', board: (V, me, ids) => (ids.bot ? { targets: [{ u: ids.bot }], attack: ids.hut ? [{ s: ids.hut }] : [], pulse: true } : null), on: (e, V, me) => e.t === 'destroy' && e.p !== me },
-      { icon: '⏳', title: 'Not yet', glowEnd: true, text: 'The Lane can’t be captured on the turn its Structure fell, and its owner gets their next full turn to <b>rebuild</b>. End your turn.', on: (e, V, me) => foeTurn(e, me) },
-      { icon: '🛡️', title: 'Their turn to rebuild', text: 'The defender has this turn to rebuild. If they did, the Lane would be protected again.', on: (e, V, me) => backToMe(e, me) },
-      { icon: '🚩', title: 'Capture', glow: 'Zone', text: 'They didn’t rebuild, and your Identity stands in the Lane. Play <b>Soft Loam</b> on it: your Zone replaces theirs.', on: (e, V, me) => e.t === 'capture' && mine(e, me) },
+      { icon: '🏚️', title: 'Hold the Ruins', text: 'A <b>Ruins</b> marker now sits on the site, and their Zone stays in play. Your Snare-Bot stands beside the Ruins, so it <b>occupies</b> them: your control token is down and the Lane is <b>Contested</b>. Nobody can build there now.', on: (e, V, me) => e.t === 'contest' && mine(e, me) },
+      { icon: '⏹', title: 'Their full turn', glowEnd: true, text: 'The defender gets one full turn to clear the Ruins by defeating, pushing or driving off every occupier. End your turn and keep your Snare-Bot where it is.', on: (e, V, me) => foeTurn(e, me) },
+      { icon: '🚩', title: 'Captured', text: 'They couldn’t clear the Ruins. At the start of your Zone Phase the Lane and its Zone become yours automatically. You didn’t need a Zone card.', on: (e, V, me) => e.t === 'capture' && mine(e, me) },
+      { icon: '🔁', title: 'Keep or replace', glow: 'Zone', text: 'Their <b>Soft Loam</b> now works for you. You may keep it, or replace it right away with a Zone from your hand. Play <b>Root Maze</b> on the Lane to replace it.', on: (e, V, me) => e.t === 'zone' && e.replace && mine(e, me) },
     ],
-    outro: 'Capture is never automatic: it always takes a Zone card and an Identity of yours in the Lane. Enemy Identities in the Lane don’t stop it.',
+    outro: 'Holding Ruins captures the Lane, but only if every occupier survives the defender’s whole turn. Defenders clear Ruins and rebuild on the same site; Ruins cleared after the Build Phase can still be rebuilt in the End Phase. Damage stays between turns.',
   },
   {
     id: 'elimination', icon: '🏁', title: 'Elimination', topic: 15, minutes: 2,

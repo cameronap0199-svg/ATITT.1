@@ -19,7 +19,7 @@ import * as PG from '../../../shared/progression.js';
 
 const MODES = { quick: 'Quick Play', competitive: 'Competitive', custom: 'Custom Game', practice: 'Practice' };
 const ORD = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
-export const HL_ICON = { start: '🚩', claim: '🗺️', capture: '⚑', build: '🏗️', destroy: '💥', event: '🌩️', elim: '☠️', over: '🏁' };
+export const HL_ICON = { start: '🚩', claim: '🗺️', contest: '🏚️', capture: '⚑', build: '🏗️', destroy: '💥', event: '🌩️', elim: '☠️', over: '🏁' };
 // Round Log categories: every log line belongs to exactly one.
 const CATS = [['all', 'Everything'], ['turn', 'Turns'], ['combat', 'Combat'], ['territory', 'Territory'], ['cards', 'Cards & abilities'], ['event', 'Events'], ['elim', 'Eliminations & result'], ['info', 'Other']];
 const catOf = (k) => (['card', 'summon', 'ability', 'response'].includes(k) ? 'cards' : ['elim', 'over'].includes(k) ? 'elim' : ['turn', 'combat', 'territory', 'event'].includes(k) ? k : 'info');
