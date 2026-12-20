@@ -159,7 +159,7 @@ export function startBackground() {
     if (t !== theme) { theme = t; parts = []; document.body.className = document.body.className.replace(/\btheme-\S+/g, '').trim(); document.body.classList.add('theme-' + t); }
     g.clearRect(0, 0, cv.width, cv.height);
     if (!s.graphics.ambientBg || document.body.classList.contains('in-battle') || document.hidden) return;
-    const target = s.graphics.particles && !s.accessibility.reduceCosmetic ? (t === 'fireflies' ? 70 : 46) : 0;
+    const target = s.graphics.particles && !s.accessibility.reduceCosmetic && s.accessibility.motion !== 'minimal' ? (t === 'fireflies' ? 70 : 46) : 0;
     // Rising motes start spread over the screen rather than all at the bottom edge.
     while (parts.length < target) { const q = spawn(t); if (t === 'knotwood' || t === 'tear' || t === 'grove') q.y = Math.random() * cv.height; parts.push(q); }
     if (parts.length > target) parts.length = target;

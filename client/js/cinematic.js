@@ -10,7 +10,7 @@ const LENGTH = 5600; // ms, well inside the "brief" presentation the GDD allows
 
 export function openingWanted() {
   const v = store.settings().general.startupCinematic;
-  if (v === 'off') return false;
+  if (v === 'off' || store.settings().accessibility.motion === 'minimal') return false;
   if (v === 'always') return true;
   try { return !localStorage.getItem(SEEN); } catch { return false; }
 }

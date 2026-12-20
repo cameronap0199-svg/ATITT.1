@@ -19,7 +19,7 @@ import { RELEASED_REGIONS, REGION_INFO, regionOf, factionMembers } from '../../.
 import { presetControls } from '../filterPresets.js';
 
 const PAGE = 60;
-const DEFAULT_F = () => ({ q: '', type: null, region: null, faction: null, rarity: null, disc: null, cls: null, archetype: null, sort: 'set', view: 'grid', fav: false, wish: false, fresh: false, missing: false, recent: false, only: null });
+const DEFAULT_F = () => ({ q: '', type: null, region: null, faction: null, rarity: null, disc: null, cls: null, archetype: null, sort: 'set', view: 'grid', fav: false, wish: false, fresh: false, missing: false, recent: false, lvl: null, only: null });
 const STATE_LABEL = { undiscovered: '🔒 Undiscovered', encountered: '👁 Encountered', obtained: '✓ Obtained' };
 
 export default {
@@ -39,7 +39,7 @@ export default {
       const pf = params.filter;
       state.f = { ...DEFAULT_F(), type: C.CARD_TYPES.includes(pf.type) ? pf.type : null, faction: C.FACTIONS.includes(pf.faction) ? pf.faction : null, archetype: C.ARCHETYPES.includes(pf.archetype) ? pf.archetype : null, cls: pf.cls || null,
         region: RELEASED_REGIONS.includes(pf.region) ? pf.region : null, rarity: C.RARITIES.includes(pf.rarity) ? pf.rarity : null,
-        disc: ['undiscovered', 'encountered', 'obtained'].includes(pf.disc) ? pf.disc : null, missing: !!pf.missing };
+        disc: ['undiscovered', 'encountered', 'obtained'].includes(pf.disc) ? pf.disc : null, missing: !!pf.missing, lvl: PG.MASTERY_STEPS.includes(pf.lvl) ? pf.lvl : null };
       if (state.f.archetype || state.f.cls) state.f.type = 'Identity';
     }
     const A = store.acct();
@@ -79,6 +79,8 @@ function catalog(ctx) {
   if (f.fresh) list = list.filter((c) => A.newCards[c.id]);
   if (f.missing) list = list.filter((c) => !(A.collection[c.id] && A.collection[c.id].n > 0));
   if (f.recent) list = list.filter((c) => A.codexRecent.includes(c.id));
+  const lvOf = (c) => PG.cardLevel(A.cardXp[c.id] || 0).level;
+  if (f.lvl) list = list.filter((c) => lvOf(c) >= f.lvl);
   if (q) {
     // names, IDs and classification for everything; rules text only once discovered
     list = list.filter((c) => {
@@ -94,6 +96,7 @@ function catalog(ctx) {
     rarity: (a, b) => rank(b) - rank(a) || a.num - b.num,
     type: (a, b) => C.CARD_TYPES.indexOf(a.type) - C.CARD_TYPES.indexOf(b.type) || a.num - b.num,
     acquired: (a, b) => ((A.collection[b.id] || {}).acquired || 0) - ((A.collection[a.id] || {}).acquired || 0) || a.num - b.num,
+    level: (a, b) => lvOf(b) - lvOf(a) || a.num - b.num,
   };
   // Recently viewed lists cards most recent first, whatever the sort (9.9).
   list.sort(f.recent ? (a, b) => A.codexRecent.indexOf(a.id) - A.codexRecent.indexOf(b.id) : sorters[f.sort] || sorters.set);
@@ -104,7 +107,7 @@ function catalog(ctx) {
   const chip = (label, on, onclick, tip) => el('button.chip' + (on ? '.on' : ''), { onclick, 'data-tip': tip || null }, label);
   const top = el('div.codex-top',
     search,
-    el('select.field', { 'aria-label': 'Sort', onchange: (e) => { f.sort = e.target.value; refresh(); } }, [['set', 'Set order'], ['name', 'Name'], ['rarity', 'Rarity'], ['type', 'Card type'], ['acquired', 'Recently acquired']].map(([v, l]) => el('option', { value: v, selected: f.sort === v }, l))),
+    el('select.field', { 'aria-label': 'Sort', onchange: (e) => { f.sort = e.target.value; refresh(); } }, [['set', 'Set order'], ['name', 'Name'], ['rarity', 'Rarity'], ['type', 'Card type'], ['acquired', 'Recently acquired'], ['level', 'Card level']].map(([v, l]) => el('option', { value: v, selected: f.sort === v }, l))),
     el('button.btn.small.ghost', { onclick: () => { f.view = f.view === 'grid' ? 'list' : 'grid'; refresh(); }, 'aria-label': 'Toggle grid or list view' }, f.view === 'grid' ? '☰ List' : '▦ Grid'),
     // Saved filters (9.9); a highlighted set of cards from elsewhere is never saved.
     presetControls('codex', { current: () => f, apply: (p) => { state.f = { ...DEFAULT_F(), ...p, q: p.q || '' }; state.limit = PAGE; refresh(); }, omit: ['only'] }),
@@ -121,14 +124,15 @@ function catalog(ctx) {
       chip('★ Favorites', f.fav, () => { f.fav = !f.fav; refresh(); }), chip('💜 Wishlist', f.wish, () => { f.wish = !f.wish; refresh(); }), chip('✨ New', f.fresh, () => { f.fresh = !f.fresh; refresh(); }),
       chip('🕘 Recently viewed', f.recent, () => { f.recent = !f.recent; state.limit = PAGE; refresh(); }, A.codexRecent.length ? 'The cards you opened most recently, newest first' : 'Cards you open in the Codex appear here'),
       chip('∅ Missing', f.missing, () => { f.missing = !f.missing; state.limit = PAGE; refresh(); }, 'Cards you do not own a copy of right now')),
+    el('div.chipset', { 'data-level-filter': '' }, el('span.tiny.muted', 'Card level'), PG.MASTERY_STEPS.map((n) => el('button.chip' + (f.lvl === n ? '.on' : ''), { 'data-lvl': n, onclick: () => set('lvl', n) }, n === 100 ? '🏵 100' : `${n}+`))),
     f.only ? el('div.row.small', el('span.pill.tear', `Showing ${f.only.length} highlighted cards`), el('button.btn.tiny.ghost', { onclick: () => { f.only = null; refresh(); } }, 'Show all')) : null);
   const shown = list.slice(0, state.limit);
   const open = (id) => inspectCard(id, { mode: 'codex', list: ids });
   let view;
   if (!list.length) view = el('div.empty', el('span.big', '🔍'), 'No cards match these filters.', el('div', el('button.btn.small', { onclick: () => { state.f = null; refresh(); } }, 'Clear filters')));
   else if (f.view === 'list') {
-    view = el('table.list-table', el('tr', el('th', '#'), el('th', 'Name'), el('th', 'Type'), el('th', 'Rarity'), el('th', 'Faction'), el('th', 'Status'), el('th', 'Owned')),
-      shown.map((c) => { const st = store.discoveryState(c.id); return el('tr', { onclick: () => open(c.id) }, el('td.tiny.muted', c.id), el('td', emoji(c.emoji), ' ', c.name, A.newCards[c.id] ? el('span.pill.gold.small', { style: { marginLeft: '6px' } }, 'NEW') : null), el('td.small', c.type), el('td.small', c.rarity), el('td.small', c.faction || '—'), el('td.small', STATE_LABEL[st]), el('td.small', PG.owned(A, c.id) || '—')); }));
+    view = el('table.list-table', el('tr', el('th', '#'), el('th', 'Name'), el('th', 'Type'), el('th', 'Rarity'), el('th', 'Faction'), el('th', 'Status'), el('th', 'Level'), el('th', 'Owned')),
+      shown.map((c) => { const st = store.discoveryState(c.id); return el('tr', { onclick: () => open(c.id) }, el('td.tiny.muted', c.id), el('td', emoji(c.emoji), ' ', c.name, A.newCards[c.id] ? el('span.pill.gold.small', { style: { marginLeft: '6px' } }, 'NEW') : null), el('td.small', c.type), el('td.small', c.rarity), el('td.small', c.faction || '—'), el('td.small', STATE_LABEL[st]), el('td.small', A.cardXp[c.id] ? lvOf(c) : '—'), el('td.small', PG.owned(A, c.id) || '—')); }));
   } else {
     view = el('div.tile-grid', { style: { gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', justifyItems: 'center' } },
       shown.map((c) => { const st = store.discoveryState(c.id); const own = A.collection[c.id]; return cardEl(c, { size: 'small', state: st === 'undiscovered' ? 'undiscovered' : st, count: own ? own.n : null, newBadge: !!A.newCards[c.id], level: own ? PG.cardLevel(A.cardXp[c.id] || 0).level : null, dim: st === 'undiscovered', onClick: () => open(c.id) }); }));
@@ -137,7 +141,7 @@ function catalog(ctx) {
   return el('div',
     el('div.row.small.muted', { style: { marginBottom: '8px' } }, `${fmt(list.length)} cards shown · ${disc}/${C.SET.size} mechanically discovered · ${Object.keys(A.collection).filter((id) => A.collection[id].n > 0).length}/${C.SET.size} owned`),
     top, filters, view,
-    list.length > state.limit ? el('div.row', { style: { justifyContent: 'center', marginTop: '12px' } }, el('button.btn', { onclick: () => { state.limit += PAGE; refresh(); } }, `Show more (${list.length - state.limit} left)`)) : null);
+    list.length > state.limit ? autoMore(el('button.btn', { 'data-more': '', onclick: () => { state.limit += PAGE; refresh(); } }, `Show more (${list.length - state.limit} left)`)) : null);
 }
 
 // ---------------------------------------------------------------------------
@@ -183,10 +187,37 @@ function progress(ctx) {
     el('h3', 'By card type'), el('div.progress-grid', byType),
     el('h3', 'By faction (Identities)'), el('p.small.muted', { style: { marginTop: 0 } }, 'Open a faction for its members, associated cards, stories and rewards.'), el('div.progress-grid', byFaction),
     el('h3', 'By rarity'), el('div.progress-grid', byRarity),
+    masteryPanel(A, all, jump),
     el('div.three-col',
       el('div.panel', el('div.panel-title', '🏵 Highest card levels'), leveled.length ? leveled.map((x) => el('div.row.nowrap.small', { style: { cursor: 'pointer', padding: '3px 0' }, onclick: () => inspectCard(x.c.id, { mode: 'codex' }) }, emoji(x.c.emoji), el('span.grow', x.c.name), el('b', `Lv ${x.L.level}`))) : el('p.small.muted', 'Card XP comes from eligible Quick Play, Competitive and tournament matches.')),
       el('div.panel', el('div.panel-title', '🆕 Recent acquisitions'), recent.length ? recent.map(([id, e]) => el('div.row.nowrap.small', { style: { cursor: 'pointer', padding: '3px 0' }, onclick: () => inspectCard(id, { mode: 'codex' }) }, emoji(getCard(id).emoji), el('span.grow', getCard(id).name), el('span.tiny.muted', timeAgo(e.acquired)))) : el('p.small.muted', 'Nothing yet.')),
       el('div.panel', el('div.panel-title', '💜 Wishlist', el('span.grow'), el('button.btn.tiny.ghost', { 'data-act': 'wishlist-shop', onclick: () => router.go('shop', { tab: 'wishlist' }) }, 'Wishlist & gifts')), wishCards.length ? wishCards.map((id) => el('div.row.nowrap.small', { style: { cursor: 'pointer', padding: '3px 0' }, onclick: () => inspectCard(id, { mode: 'codex' }) }, emoji(getCard(id).emoji), el('span.grow', getCard(id).name), PG.owned(A, id) ? el('span.pill.good.small', 'Owned') : el('span.tiny.muted', getCard(id).rarity))) : el('p.small.muted', 'Add unowned cards to your wishlist from their Codex entry.'))));
+}
+
+// Long lists draw a page at a time (15.11); the next page follows as the end scrolls into view,
+// and the button stays for keyboard and controller users.
+function autoMore(btn) {
+  const row = el('div.row', { style: { justifyContent: 'center', marginTop: '12px' } }, btn);
+  if (typeof IntersectionObserver === 'function') {
+    const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting) && btn.isConnected) { io.disconnect(); btn.click(); } }, { rootMargin: '300px' });
+    requestAnimationFrame(() => { if (btn.isConnected) io.observe(btn); });
+  }
+  return row;
+}
+
+// Card mastery counts (13.7): cards at Level 25+, 50+, 75+ and 100 by card type, faction and
+// region. A count opens the Cards tab on that group at that level.
+function masteryPanel(A, all, jump) {
+  const steps = PG.MASTERY_STEPS;
+  const row = (label, list, f) => { const n = PG.masteryTally(A, list); return el('tr', el('td', label), n.map((k, i) => el('td', k ? el('button.btn.tiny.ghost', { 'data-mastery-cell': `${f.faction || f.region || f.type}:${steps[i]}`, onclick: () => jump({ ...f, lvl: steps[i] }) }, `${k}`) : el('span.muted', '0'))), el('td.tiny.muted', `${list.length}`)); };
+  const head = el('tr', el('th', ''), steps.map((s) => el('th', s === 100 ? '🏵 100' : `${s}+`)), el('th', 'Cards'));
+  return el('div.panel', { 'data-mastery-counts': '' }, el('div.panel-title', '🏵 Card mastery'),
+    el('p.small.muted', { style: { marginTop: 0 } }, 'Cards at each level milestone. Card levels never go down, even if you recycle every copy.'),
+    el('table.list-table.mastery-table',
+      head,
+      el('tr', el('th', { colspan: 6 }, 'By card type')), C.CARD_TYPES.map((t) => row(`${C.TYPE_ICONS[t]} ${t}`, all.filter((c) => c.type === t), { type: t })),
+      el('tr', el('th', { colspan: 6 }, 'By faction (Identities)')), C.FACTIONS.map((x) => row(`${C.FACTION_INFO[x].icon} ${x}`, all.filter((c) => c.type === 'Identity' && c.faction === x), { type: 'Identity', faction: x })),
+      el('tr', el('th', { colspan: 6 }, 'By region')), RELEASED_REGIONS.map((r) => row(`${REGION_INFO[r].icon} ${r}`, all.filter((c) => regionOf(c) === r), { region: r }))));
 }
 
 // ---------------------------------------------------------------------------
@@ -200,6 +231,7 @@ function requirement(u, A) {
   if (s.type === 'award') { const aw = PG.awardById(s.award); if (!aw) return { text: 'Award reward', prog: null }; const tier = s.tier || 1; const need = aw.tiers[tier - 1]; const have = Math.min(need, PG.awardMeter(A)(aw)); const secret = aw.hidden && !(A.awards[aw.id] && A.awards[aw.id].tier); const tn = PG.awardTierName(aw, tier); return { text: secret ? 'Secret Award' : `Award: ${aw.name}${tn ? ` (${tn})` : ''}`, prog: secret ? null : [have, need], link: 'profile' }; }
   if (s.type === 'quest') return { text: 'Quest reward (Mailbox)', prog: null, link: 'mailbox' };
   // collection milestones count lifetime acquisitions (9.8): recycling never takes progress away
+  if (s.type === 'cardLevel') { const L = PG.cardLevel(A.cardXp[s.card] || 0).level; return { text: `Reach Level ${s.level} with ${(getCard(s.card) || {}).name}`, prog: [L, s.level] }; }
   if (s.type === 'collection') { const g = PG.collectionGoal(A, s); return { text: g.text, prog: [Math.min(g.have, g.need), g.need] }; }
   return { text: s.text || s.type, prog: null };
 }
@@ -219,7 +251,7 @@ function unlockables(ctx) {
   state.ua = state.ua || 'all';
   state.us = state.us || 'all';
   const media = [...ALBUMS, ...AUDIOBOOKS].map((m) => ({ id: m.id, kind: 'audio', name: m.title, icon: m.cover.icon, css: m.cover.css, source: m.source || { type: 'default' }, media: true }));
-  let list = [...PG.UNLOCKABLES, ...media];
+  let list = [...PG.shownUnlockables(A), ...media];
   if (state.uk !== 'all') list = list.filter((u) => u.kind === state.uk);
   const ownedU = (u) => (u.media ? A.radio.owned.includes(u.id) : A.unlocks.includes(u.id));
   // Ownership, availability and visibility are separate attributes (9.7): in progress means
@@ -232,15 +264,16 @@ function unlockables(ctx) {
   const availOf = (u) => { if (u.source.type !== 'shop') return u.source.type === 'award' && PG.awardById(u.source.award) && PG.awardById(u.source.award).event ? 'limited' : 'permanent'; const st = L.availability(u.media ? `audio:${u.id}` : `cos:${u.id}`).state; return st === 'permanent' ? 'permanent' : st === 'retired' ? 'expired' : 'limited'; };
   if (state.ua !== 'all') list = list.filter((u) => availOf(u) === state.ua);
   if (state.us !== 'all') list = list.filter((u) => (state.us === 'free' ? u.source.type === 'default' : u.source.type === state.us));
-  const total = [...PG.UNLOCKABLES, ...media];
+  const total = [...PG.shownUnlockables(A), ...media];
+  const CM = PG.cardMasteryCount(A);
   return el('div.col',
-    el('div.row', el('span.pill.gold', `${total.filter(ownedU).length}/${total.length} unlocked`), el('span.grow'),
+    el('div.row', el('span.pill.gold', `${total.filter(ownedU).length}/${total.length} unlocked`), el('span.pill', { 'data-card-mastery': '', 'data-tip': 'Reach Level 100 with a card for its own portrait. Earned ones appear among the portraits.' }, `🏵 Card mastery portraits: ${CM.have}/${CM.total}`), el('span.grow'),
       [['all', 'All'], ['owned', 'Unlocked'], ['progress', 'In progress'], ['near', 'Near completion'], ['locked', 'Locked']].map(([o, label]) => el('button.chip' + (state.uo === o ? '.on' : ''), { 'data-uo': o, onclick: () => { state.uo = o; refresh(); } }, label))),
     el('div.row.small', { style: { gap: '8px', flexWrap: 'wrap' } },
       el('label.row', { style: { gap: '4px' } }, el('span.muted', 'Availability'), el('select.field', { 'data-ua': '', onchange: (e) => { state.ua = e.target.value; refresh(); } },
         [['all', 'Any'], ['permanent', 'Permanent'], ['limited', 'Limited'], ['expired', 'Expired']].map(([v, l]) => el('option', { value: v, selected: state.ua === v }, l)))),
       el('label.row', { style: { gap: '4px' } }, el('span.muted', 'Source'), el('select.field', { 'data-us': '', onchange: (e) => { state.us = e.target.value; refresh(); } },
-        [['all', 'Any'], ['free', 'Free'], ['level', 'Player level'], ['award', 'Awards'], ['collection', 'Collection milestones'], ['quest', 'Quests'], ['shop', 'Shop']].map(([v, l]) => el('option', { value: v, selected: state.us === v }, l))))),
+        [['all', 'Any'], ['free', 'Free'], ['level', 'Player level'], ['award', 'Awards'], ['collection', 'Collection milestones'], ['cardLevel', 'Card mastery'], ['quest', 'Quests'], ['shop', 'Shop']].map(([v, l]) => el('option', { value: v, selected: state.us === v }, l))))),
     el('div.chipset', el('button.chip' + (state.uk === 'all' ? '.on' : ''), { onclick: () => { state.uk = 'all'; refresh(); } }, 'Everything'),
       [...kinds, 'audio'].map((k) => el('button.chip' + (state.uk === k ? '.on' : ''), { onclick: () => { state.uk = k; refresh(); } }, k === 'audio' ? 'Audio' : PG.UNLOCK_KINDS[k]))),
     el('div.cos-grid', list.map((u) => {

@@ -20,6 +20,7 @@ import { LANGS, resolve, setLanguage, t as tx } from '../i18n.js';
 import { KINDS } from '../notify.js';
 import { CURRENCY } from '../../../shared/progression.js';
 import { GAME_TITLE, SET, RULES_VERSION } from '../../../shared/constants.js';
+import { storagePanel } from '../offline.js';
 
 const pctOpts = { min: 0, max: 1, step: 0.05, fmt: (v) => Math.round(v * 100) + '%' };
 const NOT_IN_MATCH = 'Change this from the Main Menu: it cannot change during a match.';
@@ -32,6 +33,8 @@ export const QUALITY = {
   ultra: { renderScale: 1.5, fps: 0, shadows: true, effects: 'high', envFx: true, particles: true },
 };
 const QUALITY_KEYS = Object.keys(QUALITY.high);
+// The hardware profiles of GDD 15.7: Efficiency aims at a steady 30 FPS, Balanced and High Fidelity at 60.
+const QUALITY_NAME = { low: 'Efficiency', medium: 'Balanced', high: 'High Fidelity', ultra: 'High Fidelity+ (sharper battlefield)' };
 function presetOf(gr) { for (const [k, v] of Object.entries(QUALITY)) if (QUALITY_KEYS.every((x) => gr[x] === v[x])) return k; return 'custom'; }
 // Hardware detection (4.5 Recovery): a recommendation the player can take or leave.
 export function recommendQuality() {
@@ -71,6 +74,8 @@ const GROUPS = [
     ...Object.entries(KINDS).map(([k, label]) => ({ k: 'notify.' + k, label, type: 'toggle' })),
     { k: 'dndInMatch', label: 'Do Not Disturb during matches', desc: 'Hold other alerts and invitations until the match ends, then show them together. Your online status does not change. Competitive matches always hold them; Quick Play shows them briefly and silently.', type: 'toggle' },
     { k: 'radioAlerts', label: 'Alerts while on the Radio', desc: 'How alerts appear while the Radio screen is open. Every alert is still kept in the notification history.', type: 'select', opts: [['both', 'Banner and sound'], ['visual', 'Banner only'], ['off', 'History only']] },
+    { head: 'Storage and downloads', desc: 'Keep the game on this device so it starts without a connection. Online play still needs the game server.' },
+    { custom: (refresh) => storagePanel(refresh), label: 'Offline storage', desc: 'Kept game files, their integrity and the space they use' },
     { head: 'Internal tools', desc: 'Development tools. They are shown in English.' },
     { k: 'internalTools', label: 'Card Editor', desc: 'Show the Card Editor on the Main Menu and in the card inspector: edit, test and review card rules before publication.', type: 'toggle' },
   ] },
@@ -111,7 +116,7 @@ const GROUPS = [
     { k: 'firstVisitTips', label: 'First-visit notes', desc: 'After the introduction, a short note explains each screen the first time you open it. The ? button in the top bar shows it again at any time.', type: 'toggle' },
   ] },
   { id: 'graphics', title: 'Graphics', icon: '✨', display: true, rows: [
-    { k: 'quality', label: 'Quality preset', desc: 'Sets the options below together. Every option stays editable.', type: 'select', opts: [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra'], ['custom', 'Custom']], set: (v) => applyQuality(v) },
+    { k: 'quality', label: 'Quality preset', desc: 'Sets the options below together. Every option stays editable.', type: 'select', opts: [['low', 'Efficiency'], ['medium', 'Balanced'], ['high', 'High Fidelity'], ['ultra', 'High Fidelity+ (sharper battlefield)'], ['custom', 'Custom']], set: (v) => applyQuality(v) },
     { k: 'renderScale', label: 'Battlefield resolution', desc: 'Lower is faster; 150% is sharper on large screens. Asks you to confirm.', type: 'select', num: true, opts: [[0.5, '50%'], [0.75, '75%'], [1, '100%'], [1.5, '150%']], confirm: true },
     { k: 'fps', label: 'Frame-rate limit', type: 'select', num: true, opts: [[30, '30 per second'], [60, '60 per second'], [0, 'No limit']] },
     { k: 'effects', label: 'Battlefield effects', desc: 'Hits, bursts, aiming lines and the shimmer of the Void.', type: 'select', opts: [['high', 'High'], ['low', 'Low'], ['off', 'Off']] },
@@ -120,6 +125,7 @@ const GROUPS = [
     { k: 'ambientBg', label: 'Animated menu background', desc: 'Falling leaves, fireflies or snow behind the menus (themes are Menu background cosmetics).', type: 'toggle' },
     { k: 'particles', label: 'Background particles', desc: 'Turn off to keep the menu background still.', type: 'toggle' },
     { k: 'shake', label: 'Screen shake', desc: 'Shakes the battlefield for heavy hits and destroyed Structures. Reduced motion turns it off.', type: 'range', ...pctOpts },
+    { k: 'perfOverlay', label: 'Performance overlay', desc: 'Frame rate, frame-time percentiles and spikes, and how quickly your input is acknowledged, measured on this device. Nothing is sent anywhere.', type: 'toggle' },
   ] },
   { id: 'audio', title: 'Audio', icon: '🔊', rows: [
     { k: 'master', label: 'Master volume', type: 'range', ...pctOpts },
@@ -180,7 +186,7 @@ const GROUPS = [
     { k: 'colorPatterns', label: 'Patterns as well as colours', desc: 'Teams, highlights and ranges add patterns so nothing relies on colour alone.', type: 'toggle' },
     { k: 'highContrast', label: 'High contrast', desc: 'Stronger borders and text contrast.', type: 'toggle' },
     { g: 'interface', k: 'textScale', label: 'Text size', desc: 'Scales text across menus and the match interface, on its own.', type: 'range', min: 0.85, max: 1.4, step: 0.05, fmt: (v) => Math.round(v * 100) + '%' },
-    { k: 'reducedMotion', label: 'Reduced motion', desc: 'Shortens or removes animations everywhere, including screen shake.', type: 'toggle' },
+    { k: 'motion', label: 'Motion', desc: 'Standard: full animation. Reduced: animations are shortened or removed everywhere, with no screen shake. Minimal: also no celebrations, pack reveal effects, background motion or opening; every result still appears as text.', type: 'select', opts: [['standard', 'Standard'], ['reduced', 'Reduced'], ['minimal', 'Minimal']] },
     { k: 'flashReduction', label: 'Reduce flashing', desc: 'Softens flashes, pulsing highlights and lane flashes.', type: 'toggle' },
     { k: 'reduceCosmetic', label: 'Reduce cosmetic effects', desc: 'Stops background particles, card tilt, foil shimmer and animated emotes.', type: 'toggle' },
     { k: 'captions', label: 'Subtitles', desc: 'Spoken audiobooks and podcasts appear as subtitles wherever you are in the game.', type: 'toggle', preview: () => captionPreview() },
@@ -368,7 +374,7 @@ function displayRows(refresh) {
       el('div.grow', { style: { minWidth: '200px' } }, el('div', 'Display mode'), el('div.tiny.muted', 'Fullscreen hides the browser’s own bars. Entering it asks you to confirm; Esc or F11 also leaves it.')),
       document.fullscreenEnabled ? el('button.btn.small', { onclick: () => toggleFullscreen(refresh) }, fs ? '🗗 Windowed' : '⛶ Fullscreen') : el('span.tiny.muted', 'Not available in this browser')),
     el('div.set-row',
-      el('div.grow', { style: { minWidth: '200px' } }, el('div', `Recommended for this device: ${rec.q[0].toUpperCase() + rec.q.slice(1)}`), el('div.tiny.muted', `Based on ${rec.why}.`)),
+      el('div.grow', { style: { minWidth: '200px' } }, el('div', `Recommended for this device: ${QUALITY_NAME[rec.q]}`), el('div.tiny.muted', `Based on ${rec.why}.`)),
       el('button.btn.small', { disabled: cur === rec.q, onclick: () => { applyQuality(rec.q); toast('Recommended graphics applied'); refresh(); } }, cur === rec.q ? '✓ In use' : 'Use recommended')),
   ];
 }

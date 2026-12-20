@@ -67,6 +67,9 @@ export const CFG = {
   maxWatchers: Math.max(1, +(process.env.MAX_SPECTATORS ?? 16)),
   iceServers: (() => { try { const v = JSON.parse(process.env.ICE_SERVERS || '[]'); return Array.isArray(v) ? v.slice(0, 8) : []; } catch { return []; } })(),
   // A short message shown to players as they connect (Settings → General → Notifications → Announcements).
+  // Quest templates switched off in an emergency (GDD 13.5.7), comma-separated template ids.
+  // Players' open quests built on one are replaced at their next refresh; rewards already earned stay.
+  questsOff: String(process.env.QUESTS_OFF || '').split(',').map((s) => s.trim()).filter((s) => /^[a-z0-9-]{1,40}$/.test(s)).slice(0, 60),
   announcement: String(process.env.ANNOUNCEMENT || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 280),
   // Competitive standings: rated matches a player needs in a season before taking a position.
   ladderPlacement: Math.max(1, +(process.env.LADDER_PLACEMENT ?? 5)),
@@ -96,13 +99,47 @@ const MIME = {
   '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2', '.md': 'text/markdown; charset=utf-8',
   '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.wav': 'audio/wav', '.flac': 'audio/flac', '.webm': 'audio/webm',
 };
-const PUBLIC = ['index.html', 'favicon.svg', 'client/', 'shared/', 'docs/RULES.md'];
+const PUBLIC = ['index.html', 'favicon.svg', 'sw.js', 'client/', 'shared/', 'docs/RULES.md'];
+
+// The asset manifest (GDD 15.4): every public file with its size and SHA-256, so a browser can
+// download the game for offline play, skip files it already holds and check them for damage.
+// Hashes are kept per file and recomputed only when a file's size or time changes.
+const hashCache = new Map(); // path -> { key, sha }
+function listPublic() {
+  const out = [];
+  const walk = (rel) => {
+    const abs = path.join(ROOT, rel);
+    let st;
+    try { st = fs.statSync(abs); } catch { return; }
+    if (st.isDirectory()) { for (const n of fs.readdirSync(abs).sort()) if (!n.startsWith('.')) walk(rel ? `${rel}/${n}` : n); return; }
+    if (!st.isFile() || !MIME[path.extname(rel).toLowerCase()]) return;
+    const key = `${st.size}:${st.mtimeMs}`;
+    let h = hashCache.get(rel);
+    if (!h || h.key !== key) { h = { key, sha: crypto.createHash('sha256').update(fs.readFileSync(abs)).digest('hex') }; hashCache.set(rel, h); }
+    out.push({ path: rel, size: st.size, sha: h.sha, media: /^audio\//.test(MIME[path.extname(rel).toLowerCase()]) || undefined });
+  };
+  for (const p of PUBLIC) walk(p.replace(/\/$/, ''));
+  return out;
+}
+let manifestMemo = { at: 0, body: '' };
+function assetManifest() {
+  if (Date.now() - manifestMemo.at > 5000) {
+    const files = listPublic();
+    manifestMemo = { at: Date.now(), body: JSON.stringify({ v: 1, game: C.GAME_TITLE, rules: C.RULES_VERSION, files, total: files.reduce((n, f) => n + f.size, 0) }) };
+  }
+  return manifestMemo.body;
+}
 
 function serveStatic(req, res) {
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return; }
   let rel;
   try { rel = decodeURIComponent(new URL(req.url, 'http://local').pathname).replace(/^\/+/, ''); } catch { res.writeHead(400); res.end(); return; }
   if (rel === '') rel = 'index.html';
+  if (rel === 'asset-manifest.json') {
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(req.method === 'HEAD' ? undefined : assetManifest());
+    return;
+  }
   if (rel === 'health') {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end(JSON.stringify({ ok: true, game: C.GAME_TITLE, rules: C.RULES_VERSION, online: onlineCount(), matches: matches.size, lobbies: lobbies.size, queued: queue.length }));
@@ -115,7 +152,11 @@ function serveStatic(req, res) {
   if (!allowed) { res.writeHead(404); res.end('Not found'); return; }
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) { res.writeHead(404); res.end('Not found'); return; }
-    const head = { 'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', 'accept-ranges': 'bytes' };
+    // A validator, so an unchanged file is never sent twice (15.4): browsers revalidate and get 304.
+    const etag = `W/"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
+    const head = { 'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', 'accept-ranges': 'bytes', etag };
+    if (norm === 'sw.js') head['service-worker-allowed'] = '/';
+    if (!req.headers.range && req.headers['if-none-match'] === etag) { res.writeHead(304, { etag, 'cache-control': 'no-cache' }); res.end(); return; }
     // Byte ranges, so recorded Radio audio can seek (browsers request media in ranges).
     let start = 0, end = st.size - 1, status = 200;
     const r = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
@@ -224,7 +265,7 @@ function hello(ws, m) {
     if (!owner && accountId) DATA.later('codes', savedCodes);
     codeOwner.set(code, accountId || c.id); c.code = code; byCode.set(code, c.id);
   } else c.code = null;
-  send(c, { t: 'welcome', id: c.id, token: c.token, game: C.GAME_TITLE, rules: C.RULES_VERSION, online: onlineCount(), social: !!c.code, announcement: CFG.announcement || undefined });
+  send(c, { t: 'welcome', id: c.id, token: c.token, game: C.GAME_TITLE, rules: C.RULES_VERSION, online: onlineCount(), social: !!c.code, announcement: CFG.announcement || undefined, questsOff: CFG.questsOff.length ? CFG.questsOff : undefined });
   if (code && !c.code) error(c, 'hello', 'Your friend code is already in use on this server, so friend features are off for this connection.');
   if (c.code) {
     const q = pendingSocial.get(c.code);

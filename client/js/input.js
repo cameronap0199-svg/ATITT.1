@@ -58,6 +58,7 @@ function fire() {
 export function longPress(target) {
   if (target.matches('.card[data-id]')) {
     const ev = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    ev.fromHold = true; // a long press inspects; the card menu answers the mouse and controller
     target.dispatchEvent(ev);
     if (!ev.defaultPrevented && getCard(target.dataset.id)) inspectCard(target.dataset.id);
     return;

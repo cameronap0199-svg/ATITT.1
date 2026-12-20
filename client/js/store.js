@@ -2,6 +2,7 @@
 // rule; this file only loads, migrates, saves and notifies. (In a production build the
 // server would hold the authoritative account; see docs/ARCHITECTURE.md.)
 import * as PG from '../../shared/progression.js';
+import * as QS from '../../shared/quests.js';
 import * as C from '../../shared/constants.js';
 import { starterDeck, deckSize, deckTypeCounts, practiceDeck, PRACTICE_DECKS, validateDeck } from '../../shared/decks.js';
 import { openProduct } from '../../shared/packs.js';
@@ -37,7 +38,7 @@ export const DEFAULT_SETTINGS = {
   },
   gameplay: { deckAssistant: true, autoPass: true, endTurnWarnings: 'standard', confirmations: 'standard', highlightAssist: false, tutorialAssist: 'contextual', skipCosmetic: false, aiSpeed: 1, damagePreview: true, eventFollow: false, responseTimer: true, nextIdentity: true },
   interface: { textScale: 1, uiScale: 1, previewSize: 'medium', previewDelay: 250, tooltipDelay: 250, abilityText: 'detailed', keywordHelp: true, identityStats: 'standard', resources: 'both', floatingNumbers: true, logDetail: 'expanded', uiAnimations: true, cosmeticFx: 'all', showCoords: false, compactHand: false, showLogTimes: false, cardTilt: true, minimap: true, eventChips: true, firstVisitTips: true },
-  graphics: { quality: 'high', renderScale: 1, fps: 60, shadows: true, effects: 'high', envFx: true, particles: true, shake: 0.6, ambientBg: true },
+  graphics: { quality: 'high', renderScale: 1, fps: 60, shadows: true, effects: 'high', envFx: true, particles: true, shake: 0.6, ambientBg: true, perfOverlay: false },
   audio: { master: 0.8, music: 0.55, audiobooks: 0.9, podcast: 0.9, effects: 0.7, interface: 0.55, ambience: 0.4, announcer: 0.7, emotes: 0.6, muted: false, duck: true, pauseSpokenInMatch: false, radioInMatch: true, radioAutoplay: true, crossfade: false, outputDevice: 'default' },
   accessibility: { reducedMotion: false, flashReduction: false, highContrast: false, colorPatterns: true, colorVision: 'none', speechRate: 1, captions: true, captionSize: 'medium', captionBg: 'dim', soundCues: false, reduceCosmetic: false, extendedTooltips: false },
   // Voice chat (GDD 4.7). Devices stay on this device; players maps friend codes to { mute, vol }.
@@ -50,6 +51,10 @@ export const DEFAULT_SETTINGS = {
 // Older saved settings: rename or reshape options that changed.
 function migrateSettings(S) {
   const g = S.gameplay, gr = S.graphics;
+  // Motion became three levels (14.14); the old switch maps onto the middle one.
+  const a = S.accessibility;
+  if (!['standard', 'reduced', 'minimal'].includes(a.motion)) a.motion = a.reducedMotion ? 'reduced' : 'standard';
+  a.reducedMotion = a.motion !== 'standard';
   if (typeof g.endTurnWarning === 'boolean') { g.endTurnWarnings = g.endTurnWarning ? 'standard' : 'minimal'; }
   delete g.endTurnWarning;
   if (g.confirmMove === true) g.confirmations = 'extended';
@@ -180,6 +185,8 @@ export function setSetting(group, key, value) {
   applySettings();
   save('settings');
 }
+// The motion level now, for code that draws its own animation (14.14).
+export const motionLevel = () => (S && S.accessibility && S.accessibility.motion) || 'standard';
 export function getSetting(group, key) {
   let o = S[group];
   for (const k of String(key).split('.')) o = o == null ? undefined : o[k];
@@ -189,7 +196,10 @@ export function applySettings() {
   const b = document.body;
   if (!b) return;
   const a11y = S.accessibility, ui = S.interface;
+  // Motion (14.14): reduced shortens animations; minimal also drops celebrations and ambient motion.
+  a11y.reducedMotion = a11y.motion === 'reduced' || a11y.motion === 'minimal';
   b.classList.toggle('reduced-motion', !!a11y.reducedMotion);
+  b.classList.toggle('minimal-motion', a11y.motion === 'minimal');
   b.classList.toggle('high-contrast', !!a11y.highContrast);
   b.classList.toggle('flash-safe', !!a11y.flashReduction);
   b.classList.toggle('patterns', !!a11y.colorPatterns);
@@ -210,7 +220,7 @@ export function applySettings() {
 // Modules that act on settings (audio output, background behaviour, language) register here.
 const settingsHooks = new Set();
 export function onSettings(fn) { settingsHooks.add(fn); return () => settingsHooks.delete(fn); }
-export function resetSettings() { S = structuredClone(DEFAULT_SETTINGS); applySettings(); save('settings'); }
+export function resetSettings() { S = migrateSettings(structuredClone(DEFAULT_SETTINGS)); applySettings(); save('settings'); }
 
 // ---------------------------------------------------------------------------
 // Account-level helpers
@@ -610,10 +620,13 @@ export function redeem(code) {
 // Quests (GDD 13.5): rotations, one free daily replacement, one Bingo square a board.
 export function refreshQuests() {
   const S = A.quests || {};
-  const keys = [S.dayKey, S.weekKey, S.seasonKey].join('|');
+  const keys = [S.dayKey, S.weekKey, S.seasonKey, (S.log || [])[0] && S.log[0].at, (S.log || []).length].join('|');
   PG.refreshQuests(A);
-  if ([A.quests.dayKey, A.quests.weekKey, A.quests.seasonKey].join('|') !== keys) save('quests');
+  const T = A.quests;
+  if ([T.dayKey, T.weekKey, T.seasonKey, (T.log || [])[0] && T.log[0].at, (T.log || []).length].join('|') !== keys) save('quests');
 }
+// Quest templates the game server's operator has switched off (13.5.7: emergency disable).
+export function setQuestsOff(ids) { QS.setDisabledTemplates(Array.isArray(ids) ? ids : []); refreshQuests(); }
 export function replaceQuest(uid) { return !!mutate((a) => PG.replaceQuest(a, uid), 'quests'); }
 export function replaceBingoSquare(boardKey, idx) { return !!mutate((a) => PG.replaceBingoSquare(a, boardKey, idx), 'quests'); }
 // A step in a seasonal format (shared/questSeason.js): fn(acct, res, now). Returns { out, report }.

@@ -229,6 +229,7 @@ function requirement(u, A) {
   }
   if (s.type === 'award') { const a = PG.awardById(s.award); if (!a) return 'Award reward'; if (a.hidden && !(A.awards[a.id] && A.awards[a.id].tier)) return 'Earn a Secret Award'; const tn = PG.awardTierName(a, s.tier || 1); return `Award: ${a.name}${tn ? ' ' + tn : ''} — ${PG.awardDesc(a, (s.tier || 1) - 1)}`; }
   if (s.type === 'quest') return 'A quest reward, delivered by Mailbox';
+  if (s.type === 'cardLevel') { const L = PG.cardLevel(A.cardXp[s.card] || 0).level; return `Reach Level ${s.level} with ${(getCard(s.card) || {}).name} (now Level ${L})`; }
   if (s.type === 'collection') { const g = PG.collectionGoal(A, s); return `${g.text} (${Math.min(g.have, g.need)} of ${g.need})`; }
   return s.type;
 }
@@ -239,7 +240,7 @@ function customize(ctx) {
   A.cosmeticFavs = A.cosmeticFavs || [];
   state.kind = CUST_KINDS.includes(state.kind) ? state.kind : 'portrait';
   state.cf = state.cf || 'all';
-  const all = PG.UNLOCKABLES.filter((u) => u.kind === state.kind);
+  const all = PG.shownUnlockables(A).filter((u) => u.kind === state.kind);
   let list = all;
   if (state.cf === 'owned') list = list.filter((u) => A.unlocks.includes(u.id));
   if (state.cf === 'locked') list = list.filter((u) => !A.unlocks.includes(u.id));
@@ -249,7 +250,7 @@ function customize(ctx) {
   const fav = A.cosmeticFavs.includes(sel.id);
   const previewEq = ['portrait', 'banner', 'frame', 'title'].includes(sel.kind) ? { [sel.kind]: sel.id } : null;
   const aw = sel.source.type === 'award' ? PG.awardById(sel.source.award) : null;
-  const nav = el('div.set-nav', CUST_KINDS.map((k) => { const n = PG.UNLOCKABLES.filter((u) => u.kind === k); return el('button' + (k === state.kind ? '.on' : ''), { 'data-kind': k, onclick: () => { state.kind = k; state.sel = null; refresh(); } }, `${PG.UNLOCK_KINDS[k]} `, el('span.tiny.muted', `${n.filter((u) => A.unlocks.includes(u.id)).length}/${n.length}`)); }),
+  const nav = el('div.set-nav', CUST_KINDS.map((k) => { const n = PG.shownUnlockables(A).filter((u) => u.kind === k); return el('button' + (k === state.kind ? '.on' : ''), { 'data-kind': k, onclick: () => { state.kind = k; state.sel = null; refresh(); } }, `${PG.UNLOCK_KINDS[k]} `, el('span.tiny.muted', `${n.filter((u) => A.unlocks.includes(u.id)).length}/${n.length}`)); }),
     el('p.tiny.muted', { style: { marginTop: '10px' } }, 'Card sleeves are not a category, rarity borders never change, and music lives in the Radio.'));
   const grid = el('div.col',
     el('div.chipset', [['all', 'All'], ['owned', 'Owned'], ['locked', 'Locked'], ['fav', '★ Favorites']].map(([v, l]) => el('button.chip' + (state.cf === v ? '.on' : ''), { onclick: () => { state.cf = v; refresh(); } }, l))),

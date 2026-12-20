@@ -41,6 +41,9 @@ import cardEditor from './screens/cardEditor.js';
 import { tournaments, tournament } from './screens/tournaments.js';
 import { onlineDeck } from './screens/onlineDecks.js';
 import * as help from './help.js';
+import { initCardMenu } from './cardMenu.js';
+import { registerOffline } from './offline.js';
+import { initPerf } from './perf.js';
 import { setLanguage, keepEnglish } from './i18n.js';
 import { FOES } from '../../shared/quests.js';
 import { loreTexts } from '../../shared/lore.js';
@@ -84,6 +87,12 @@ async function boot() {
   voiceOf();
   store.on(voiceOf);
   initTooltips();
+  initCardMenu();
+  // The server can switch quest templates off (13.5.7); open quests built on one are replaced.
+  net.on('welcome', (m) => store.setQuestsOff(m.questsOff));
+  // Offline play and storage controls (15.4); the optional performance overlay (15.3).
+  registerOffline();
+  initPerf();
   initPreview();
   initInput();
   initGamepad();

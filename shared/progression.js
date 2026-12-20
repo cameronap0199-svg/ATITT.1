@@ -247,6 +247,8 @@ export const UNLOCKABLES = [
 // Rarity collections (GDD 9.8): a frame in the rarity's colour for owning every card of it.
 const RARITY_FRAME = { Base: '#9aa3a0', Bronze: '#c0804a', Silver: '#d6dde4', Gold: '#f2c14e', Crystal: '#8fe3ff', Void: '#9b6bff', Infinite: '#ff9de6' };
 for (const r of C.RARITIES) UNLOCKABLES.push({ id: `frame-rarity-${r.toLowerCase()}`, kind: 'frame', name: `${r} Collector`, css: RARITY_FRAME[r], source: { type: 'collection', rarity: r } });
+// Card mastery (GDD 13.4): Level 100 with a card earns its own portrait, exclusive to that card.
+for (const id of CARD_IDS) { const c = getCard(id); UNLOCKABLES.push({ id: `portrait-mastery-${id}`, kind: 'portrait', name: c.name, icon: c.emoji, mastery: id, source: { type: 'cardLevel', card: id, level: 100 } }); }
 // Faction mastery rewards (GDD 2.5): a frame at Devotee, the faction's title at Paragon.
 for (const [f, info] of Object.entries(C.FACTION_INFO)) {
   const slug = f.toLowerCase().replace(/[^a-z]+/g, '');
@@ -254,7 +256,22 @@ for (const [f, info] of Object.entries(C.FACTION_INFO)) {
   UNLOCKABLES.push({ id: `title-mf-${slug}`, kind: 'title', name: info.capstone, source: { type: 'award', award: 'MF-' + f, tier: 4 } });
 }
 export const UNLOCK_KINDS = { portrait: 'Portraits', banner: 'Banners', cardBack: 'Card backs', frame: 'Frames', title: 'Titles', board: 'Battlefields', menuBg: 'Menu backgrounds', emote: 'Emotes', finale: 'Match conclusion effects', announcer: 'Announcer voices', decor: 'Battlefield decorations', emblem: 'Emblems' };
-export const unlockable = (id) => UNLOCKABLES.find((u) => u.id === id) || null;
+const UNLOCK_BY_ID = new Map();
+export const unlockable = (id) => { if (!UNLOCK_BY_ID.size) for (const u of UNLOCKABLES) UNLOCK_BY_ID.set(u.id, u); return UNLOCK_BY_ID.get(id) || null; };
+// What catalogs list: everything, except card mastery portraits not yet earned (280 of them
+// would bury the rest); those are summarised instead (cardMasteryCount).
+export const shownUnlockables = (acct) => UNLOCKABLES.filter((u) => !u.mastery || acct.unlocks.includes(u.id));
+// Card mastery tallies (13.7): how many of a list of cards stand at Level 25+, 50+, 75+ and 100.
+export const MASTERY_STEPS = [25, 50, 75, 100];
+export function masteryTally(acct, cards) {
+  const out = MASTERY_STEPS.map(() => 0);
+  for (const c of cards) {
+    const L = cardLevel((acct.cardXp || {})[c.id || c] || 0).level;
+    MASTERY_STEPS.forEach((s, i) => { if (L >= s) out[i]++; });
+  }
+  return out;
+}
+export const cardMasteryCount = (acct) => ({ have: UNLOCKABLES.filter((u) => u.mastery && acct.unlocks.includes(u.id)).length, total: CARD_IDS.length });
 
 // ---------------------------------------------------------------------------
 // Awards (GDD 2.5). Stable IDs; working names. Counters come from match summaries.
@@ -714,6 +731,8 @@ export function checkAwards(acct, now = Date.now(), ctx = {}) {
     }
     acct.awards[a.id] = st;
   }
+  // Card mastery portraits (13.4) for any card already at Level 100.
+  for (const [id, xp] of Object.entries(acct.cardXp || {})) if (xp >= CARD_XP_TOTAL && getCard(id)) unlock(acct, `portrait-mastery-${id}`);
   // Collection milestones (GDD 9.8): from lifetime acquisitions, so recycling never resets or
   // repeats them; each is recorded once and its reward goes to the Mailbox to claim.
   acct.milestones = acct.milestones || {};
@@ -1017,6 +1036,7 @@ export function applyMatch(acct, sum, now = Date.now()) {
       if (r.lesser) acct.currency.lesser += r.lesser;
       if (r.primary) acct.currency.primary += r.primary;
       if (r.stamp) lines.push(`🏵 ${c.name} reached Level ${L}`);
+      if (r.cosmetic) unlock(acct, `portrait-mastery-${id}`, lines);
     }
   }
   // Counters (also progress quests)

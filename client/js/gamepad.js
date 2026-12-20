@@ -118,6 +118,9 @@ export function cancelCapture() { if (capture) { const c = capture; capture = nu
 const FOCUSABLE = 'button, [href], input:not([type=hidden]), select, textarea, summary, [tabindex]:not([tabindex="-1"])';
 function topModal() { const all = document.querySelectorAll('.modal-back:not(.closing) .modal'); return all[all.length - 1] || null; }
 export function roots() {
+  // The card context menu (11.6) takes focus while it is open, like a modal.
+  const cm = document.querySelector('.card-menu');
+  if (cm) return [cm];
   const m = topModal();
   if (m) return [m];
   return ['#topbar', '#app', '#dock', '.voice-bar', '.help-card'].map((s) => document.querySelector(s)).filter((n) => n && !n.hidden);
@@ -284,6 +287,7 @@ const hasTabs = (rs = roots()) => rs.some((r) => [...r.querySelectorAll('[role=t
 // Back does what Escape does: leave a text field, close the top dialog, let the screen handle
 // it (the match menu), or return to the previous screen.
 function goBack() {
+  if (document.querySelector('.card-menu')) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); return; }
   const a = document.activeElement;
   if (a && /INPUT|TEXTAREA/.test(a.tagName) && !hasModal()) { a.blur(); focusFirst(); return; }
   if (hasModal()) { closeTopModal(); return; }

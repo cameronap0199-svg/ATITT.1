@@ -254,6 +254,17 @@ export const TEMPLATES = [
 const TPL = Object.fromEntries(TEMPLATES.map((t) => [t.id, t]));
 export const templateById = (id) => TPL[id] || null;
 
+// Operations (13.5.7): templates an operator has switched off (the server's QUESTS_OFF). The
+// generator skips them, and open quests built on one are swapped for a safe replacement at the
+// next refresh, without using the player's free replacement. Finished quests and rewards already
+// earned are never touched. The two fallback templates cannot be switched off.
+const OFF = new Set();
+const FALLBACK = ['play', 'wins'];
+export function setDisabledTemplates(ids) { OFF.clear(); for (const id of ids || []) if (TPL[id] && !FALLBACK.includes(id)) OFF.add(id); return [...OFF]; }
+export const disabledTemplates = () => [...OFF];
+export const LOG_MAX = 40;
+function logGen(Q, e) { Q.log = [e, ...(Q.log || [])].slice(0, LOG_MAX); }
+
 // ---------------------------------------------------------------------------
 // Generation (13.5.5 / 13.5.7)
 // ---------------------------------------------------------------------------
@@ -327,7 +338,8 @@ export function generate(kind, key, ctx = {}, count = SLOTS[kind]) {
   const rand = makeRng(hashString(`${QUESTS_VERSION}:${kind}:${key}:${ctx.salt || ''}`));
   const out = [];
   const fam = new Map();
-  const cands = TEMPLATES.filter((Tp) => Tp.q[kind] && !(ctx.exclude || []).includes(Tp.id));
+  const cands = TEMPLATES.filter((Tp) => Tp.q[kind] && !OFF.has(Tp.id) && !(ctx.exclude || []).includes(Tp.id));
+  let fallbacks = 0, refused = 0;
   const recent = ctx.recent || [];
   for (let slot = 0; slot < count; slot++) {
     let made = null;
@@ -342,12 +354,13 @@ export function generate(kind, key, ctx = {}, count = SLOTS[kind]) {
       });
       if (!Tp) break;
       const req = bind(Tp, kind, rand, ctx);
-      if (!req || !feasible(Tp, req, ctx)) continue;
+      if (!req || !feasible(Tp, req, ctx)) { refused++; continue; }
       const sig = signature(Tp.id, req);
-      if (out.some((q) => signature(q.tpl, q.req) === sig)) continue;
+      if (out.some((q) => signature(q.tpl, q.req) === sig)) { refused++; continue; }
       made = makeInstance(Tp, req, { kind, key, slot, end: ctx.end, now: ctx.now, owned: ctx.owned });
     }
     if (!made) { // a proven fallback (13.5.7)
+      fallbacks++;
       const Tp = TPL[slot % 2 ? 'wins' : 'play'];
       made = makeInstance(Tp, { n: quantity(Tp.q[kind] || Tp.q.daily, rand) }, { kind, key, slot, end: ctx.end, now: ctx.now });
     }
@@ -355,6 +368,8 @@ export function generate(kind, key, ctx = {}, count = SLOTS[kind]) {
     out.push(made);
     fam.set(made.family, (fam.get(made.family) || 0) + 1);
   }
+  // The generation record (13.5.7): seed, version and what was decided, for diagnosis.
+  if (ctx.log) ctx.log.push({ at: ctx.now || Date.now(), kind, key, seed: `${QUESTS_VERSION}:${kind}:${key}:${ctx.salt || ''}`, v: QUESTS_VERSION, picked: out.map((q) => q.tpl), refused, fallbacks, off: OFF.size ? [...OFF] : undefined });
   return out;
 }
 
@@ -384,7 +399,7 @@ export function boardProgress(b) {
 // The account's quest state
 // ---------------------------------------------------------------------------
 export function blankState() {
-  return { v: QUESTS_VERSION, daily: [], weekly: [], seasonal: [], boards: [], dayKey: null, weekKey: null, seasonKey: null, budget: {}, recent: [], pinned: [], grace: [], swaps: {}, granted: [], season: null, archive: [] };
+  return { v: QUESTS_VERSION, daily: [], weekly: [], seasonal: [], boards: [], dayKey: null, weekKey: null, seasonKey: null, budget: {}, recent: [], pinned: [], grace: [], swaps: {}, granted: [], season: null, archive: [], log: [] };
 }
 export function ensureState(acct) {
   let Q = acct.quests;
@@ -405,6 +420,8 @@ export function refresh(acct, now = Date.now(), ctx = {}) {
   const Q = ensureState(acct);
   const dk = dayKey(now), wk = weekKey(now), sk = seasonKey(now);
   const experiment = experimentOf(wk);
+  const log = [];
+  ctx = { ...ctx, log };
   if (Q.seasonKey !== sk) {
     retire(Q, Q.seasonal, now);
     Q.seasonal = generate('seasonal', sk, { ...ctx, now, salt: 'season', end: periodBounds('season', now).end, experiment: null });
@@ -430,6 +447,8 @@ export function refresh(acct, now = Date.now(), ctx = {}) {
     Q.recent = [...fresh.map((q) => signature(q.tpl, q.req)), ...Q.recent].slice(0, 21);
     Q.dayKey = dk;
   }
+  if (OFF.size) replaceDisabled(acct, Q, now, ctx, experiment);
+  for (const e of log.reverse()) logGen(Q, e);
   Q.grace = Q.grace.filter((q) => now - q.expires < GRACE);
   const live = new Set(listAll(Q).map((q) => q.uid));
   Q.pinned = Q.pinned.filter((u) => live.has(u));
@@ -557,6 +576,28 @@ function settle(Q, res, now) {
 // ---------------------------------------------------------------------------
 // Player choices: one free daily replacement, one Bingo square a board, pins (13.5)
 // ---------------------------------------------------------------------------
+// Safe replacement of open quests whose template was switched off (13.5.7). The replacement
+// keeps the slot, the period and the reward, so the player loses nothing they could still earn.
+function replaceDisabled(acct, Q, now, ctx, experiment) {
+  const swap = (list, kind, i, extra = {}) => {
+    const old = list[i];
+    const families = new Set(list.map((q) => q.family));
+    const exclude = TEMPLATES.filter((Tp) => families.has(Tp.family) || !Tp.q[kind]).map((Tp) => Tp.id);
+    const [fresh] = generate(kind, `${old.key}:off:${old.uid}`, { ...ctx, ...extra, now, end: old.expires, exclude, experiment }, 1);
+    fresh.uid = old.uid + ':x';
+    fresh.key = old.key;
+    fresh.reward = old.reward;
+    if (old.carried) fresh.carried = true;
+    list[i] = fresh;
+    Q.pinned = Q.pinned.map((u) => (u === old.uid ? fresh.uid : u));
+    ctx.log.push({ at: now, kind, key: old.key, disabled: old.tpl, replaced: old.uid, with: fresh.tpl, v: QUESTS_VERSION });
+  };
+  const open = (q) => q && q.tpl && !q.done && OFF.has(q.tpl);
+  for (const [list, kind, salt] of [[Q.daily, 'daily', acct.id || 'acct'], [Q.weekly, 'weekly', 'week'], [Q.seasonal, 'seasonal', 'season']]) {
+    list.forEach((q, i) => { if (open(q)) swap(list, kind, i, { salt }); });
+  }
+  for (const b of Q.boards) b.squares.forEach((q, i) => { if (open(q)) swap(b.squares, 'bingo', i, { salt: 'board', reward: null }); });
+}
 export function replaceDaily(acct, uid, now = Date.now(), ctx = {}) {
   const Q = ensureState(acct);
   const dk = dayKey(now);

@@ -86,6 +86,7 @@ Status: ✅ done · 🟡 partial (what remains is named) · ⬜ open · ➖ out 
 | 8.6 | Account purchasing restrictions and spending controls | ✅ pause all purchases, seven-day limits per currency; tightening applies at once, loosening after a day; enforced in the one payment function, so gifts and bundles are covered |
 | 8.6 | Transaction receipts, spending history, refunds | ✅ Purchases history; refunded gifts no longer count toward a limit |
 | 8.1–8.11 | Packs, previews, wishlist and gifting, bulk opening, navigation, live operations, physical code redemption (including QR scanning) | ✅ found implemented |
+| 8.2 / 9.3 | How to Acquire: every source of a card with estimated odds, never a guarantee (found while auditing section 11) | ✅ from the inspector, the context menu and a deck's missing copies: each booster with a chance per pack from 3,000 simulated openings, starter decks with exact copies, gifts and physical packs |
 | 8.6 | Real-money purchases and their policy | ➖ placeholder |
 
 ## 09 Codex
@@ -97,3 +98,59 @@ Status: ✅ done · 🟡 partial (what remains is named) · ⬜ open · ➖ out 
 | 9.7 | Unlockables filters: ownership (locked / in progress / unlocked), availability, source, near completion; date acquired | ✅ |
 | 9.4 | Region and faction pages show their rewards with progress | ✅ milestone tracks with lifetime progress and a Mailbox note while unclaimed |
 | 9.1–9.6, 9.9–9.14 | Tabs and restored context, catalog views, discovery-gated search and inspection, encyclopedia, progress drill-downs, history dates, discovery ledger | ✅ found implemented |
+
+## 10 Radio
+
+➖ Out of scope by agreement.
+
+## 11 Player experience
+
+| Section | Requirement | Status |
+|---|---|---|
+| 11.6 | Context menu on cards (right click, controller context action, keyboard menu key) | ✅ Inspect, Favorite, Wishlist, Compare, Find in the Codex and How to acquire, outside matches; every action also has a button in the inspector; the controller's Back closes it |
+| 11.1–11.5, 11.7–11.13 | Shared interface framework, information hierarchy, browse–inspect–act, cross-links, feedback, remembered context, productive waiting, notification priorities, organization at scale | ✅ found implemented |
+
+## 12 Creative direction
+
+➖ Presentational direction for final art, typography and audio: placeholders. The interface follows its colour, legibility and rarity-border rules.
+
+## 13 Progression, quests and economy
+
+| Section | Requirement | Status |
+|---|---|---|
+| 13.4 | Level 100: an exclusive card-associated cosmetic | ✅ a mastery portrait for each of the 280 cards, granted at Level 100 (also retroactively), hidden until earned, counted in the Unlockables tab |
+| 13.7 | Decks / Codex: filters for level and mastery; counts at 25+, 50+, 75+ and 100 by card type, faction and region | ✅ Codex level filter and sort, a Card mastery table on the Progress tab whose counts open those cards, and a level filter and sort in the Deck Builder |
+| 13.5.7 | Operational safeguards: generation log (seed, version, decisions), emergency disable and safe replacement | ✅ each generation is recorded per account; `QUESTS_OFF` on the server switches templates off and open quests built on them are replaced with the same slot and reward; finished quests and rewards are untouched; the two fallback templates cannot be switched off |
+| 13.5.7 | Publish atomically, rollback | 🟡 quests are generated deterministically on each device and checked by the server; there is no central publication step to roll back |
+| 13.1–13.3, 13.5–13.5.6, 13.5.8–13.6.2 | Curves, stamps, daily/weekly/seasonal quests, Bingo, the seasonal formats, quest decks and direct entry, budgets, currencies, recycling | ✅ found implemented |
+| 13.6 | Final prices, currency names and real-money conversion | ➖ balance tuning and payments are placeholders |
+
+## 14 Transitions and audiovisual feedback
+
+| Section | Requirement | Status |
+|---|---|---|
+| 14.11 | A distinct presentation for each rarity; the Infinite dimensional tear, skippable, 2–3 s | ✅ a sound family and a reveal effect per rarity (paper snap, metallic strike, chime, harmonic accent, crystalline resonance, distortion, tear and sting); the Infinite tear lasts about 2.6 s and any click or key skips it |
+| 14.12 | Vary frequent cues to limit fatigue | ✅ interface and battlefield cues vary slightly in pitch each time; announcer cues never change |
+| 14.14 | Standard / reduced / minimal motion | ✅ Settings → Accessibility → Motion; Minimal also turns off celebrations, pack reveal effects, background motion, the opening and nonessential battlefield animations, with every result still shown as text |
+| 14.1–14.10, 14.13, 14.15, 14.16 | Intensity tiers, startup, environmental continuity, universal feedback, matchmaking entry, battlefield animation, match conclusion, progression feedback, notification priorities | ✅ found implemented |
+
+## 15 Optimization and performance
+
+| Section | Requirement | Status |
+|---|---|---|
+| 15.4 | Bounded local caching, cache controls, storage estimates, optional advance download, resumable, deduplicated, integrity validation and repair | ✅ a service worker keeps the game's files (network first, so a connected player always has the current version); Settings → General → Storage and downloads shows the space used, downloads everything in advance (resuming where it stopped), checks each file against the server's SHA-256 list and repairs it, and removes kept files; unchanged files are answered with 304 |
+| 15.3 / 15.18 | Measure frame-time percentiles and spikes, input acknowledgement | ✅ performance overlay: FPS, p50/p95/p99 frame time, spikes over 50 ms, input-to-frame p95 |
+| 15.7 | Efficiency / Balanced / High Fidelity profiles with an automatic recommendation | ✅ the quality presets carry those names, with a device recommendation |
+| 15.11 | Render only visible items in long lists | ✅ the Deck Builder and the Codex draw a page at a time and add the next as the end scrolls into view |
+| 15.17 | Download budget | ✅ the whole game is about 3 MB |
+| 15.1–15.2, 15.5–15.6, 15.8–15.10, 15.12–15.16 | Logical architecture, compact authoritative events, replays as event records, persistent interface, shared authoritative state | ✅ found implemented |
+| 15.4–15.5 | Asset pipeline for production artwork, texture compression, language bundles | ➖ placeholders (no production art) |
+
+## 16 Cross-platform play and input
+
+| Section | Requirement | Status |
+|---|---|---|
+| 16.6 | Every input operates every menu: the card context menu with a controller | ✅ the context button opens it, directional focus stays inside it and Back closes it |
+| 16.11 | Metered-network controls, optional Wi-Fi-only downloads | ✅ downloading for offline play asks first, with the size, on a mobile or data-saving connection |
+| 16.1–16.8, 16.10 | Semantic input actions, adaptive layout, safe areas, controller focus and glyphs, remapping, automatic switching, touch with pinch zoom, battlefield interaction | ✅ found implemented |
+| 16.2, 16.9, 16.12 | Native platform builds, cross-progression under a real account, certification | ➖ real accounts and platform releases are placeholders |

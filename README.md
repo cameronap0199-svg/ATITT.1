@@ -25,7 +25,7 @@ npm start
 
 Then open http://localhost:8080. The game server serves the page and handles online play.
 
-The game itself runs entirely in the browser, so you can play offline without the game server. Serve the folder from any static web server; browsers don't load the game's modules from a `file://` address. For example:
+The game itself runs entirely in the browser, so you can play offline without the game server. Served by the game server, it also keeps its own files for starting without a connection: Settings → General → Storage and downloads shows the space used and can download everything in advance, check each file against the server's list of SHA-256 hashes and repair it, or remove the kept files. The server answers unchanged files with 304, so nothing is downloaded twice. Serve the folder from any static web server; browsers don't load the game's modules from a `file://` address. For example:
 
 ```bash
 python3 -m http.server 8000
@@ -167,6 +167,8 @@ The workspace is kept in the browser. **Load workspace** and **Export workspace*
   - **Undiscovered cards stay hidden:** mechanical figures use only cards you have discovered, and each view says how many it left out.
   - **Deck assistant:** observations about possible weaknesses, each with its reason, such as few Zones, too little Housing, or a rule with nothing to work with. They only explain and are never required. Turn it off in the panel or in Settings → Gameplay.
   - **Compatibility explorer:** 🧩 Compatibility on any inspected card (in the Codex too) shows what its rules work with, which cards' rules ask for it, the tokens it creates and the Identities that share its ability. Suggestions that share only a faction or Archetype are listed apart and marked as speculative. From the Deck Builder, + adds a copy directly.
+- **How to acquire:** 🛒 How to acquire in any card inspector, a card's context menu, or a deck's missing copies lists every way to get the card: each booster with an estimated chance per pack (from 3,000 simulated openings, never a guarantee), the starter decks that hold it with their exact copies, gifts through the wishlist, and physical packs. Cards are never sold singly.
+- **Card context menu:** right-click a card outside a match (or the controller's context button, or the keyboard's menu key) for Inspect, Favorite, Wishlist, Compare, Find in the Codex and How to acquire. A screen that gives right-click its own action keeps it.
 - **Compare cards:** ⚖️ Compare in any card inspector (or a selection in the Deck Builder) gathers up to four cards in a tray at the bottom of the screen; Compare shows them side by side. Statistics, roles and rules show only for cards you have discovered, and ▲ marks the highest value in each row.
 - **Choosing a deck:** the deck selector in Play, lobbies, Practice and tournaments has search, sorting, a folder filter and **🃏 Cards**, which lists the selected deck by type with what you are missing and its record, without leaving the mode.
 - **Saved Decks:** search, sort, tags and favourites, and folders: Manage → Folder puts a deck in one, and the folder menu shows one folder at a time. Manage → Customize gives a deck its own card back, battlefield, decorations and Match conclusion effect for its matches; Manage → Description and Banner and emblem give it a short description and its own look on its tile and overview. An overview lists every revision with the rules version it was saved under (Duplicate turns an older one into its own deck) and the balance updates of its cards, before and now; anything left on Account default follows what you have equipped.
@@ -179,6 +181,7 @@ The workspace is kept in the browser. **Load workspace** and **Export workspace*
     - A region page shows its places, inhabitants, buildings and events, its stories and music, your progress and its rewards.
     - A faction page shows its members, its other cards, the stories that feature it, your progress and its rewards.
   - **Progress:** what you have discovered, own now and have ever obtained, by region, faction, card type and rarity. Each group opens the cards you are missing.
+  - **Card mastery:** how many cards stand at Level 25+, 50+, 75+ and 100, by card type, faction and region; a count opens those cards. The Cards tab and the Deck Builder filter and sort by card level.
   - **Collection milestones:** a quarter, half, three quarters and all of the region, every faction's Identities and every rarity each earn a cosmetic, counted from the cards you have ever obtained (recycling never takes progress away) and delivered once to the Mailbox. Region and faction pages show each milestone's progress.
   - **Unlockables:** filter by kind, ownership (unlocked, in progress, near completion, locked), availability (permanent, limited, expired) and source; an unlocked item shows the date you got it.
 - **Progression:** player levels, quests (below), Faction mastery tracks and a Mailbox for rewards.
@@ -200,7 +203,7 @@ The workspace is kept in the browser. **Load workspace** and **Export workspace*
   - Filter by category, status or reward, or search.
   - Select an Award for each tier's exact requirement, your progress, its reward, the date you earned it and a link to the match that earned it.
   - Two Awards stay secret until earned. Awards from events that have ended, or are not available yet, don't count against completion.
-- **157 unlockables:** 29 portraits, 18 banners, 11 card backs, 29 frames, 29 titles, 8 battlefields, 5 battlefield decorations, 7 menu backgrounds, 12 emotes, 5 Match conclusion effects and 4 announcer voices. Battlefield decorations are objects on the empty ground beyond the battlefield's corners that only you see; Reduce cosmetic effects hides them. A Match conclusion effect plays over the results when a match ends, whether you win or lose; Settings → Accessibility → Reduce cosmetic effects turns it off.
+- **437 unlockables:** 29 portraits, 280 card mastery portraits (one for each card, earned at its Level 100 and shown among the portraits once earned), 18 banners, 11 card backs, 29 frames, 29 titles, 8 battlefields, 5 battlefield decorations, 7 menu backgrounds, 12 emotes, 5 Match conclusion effects and 4 announcer voices. Battlefield decorations are objects on the empty ground beyond the battlefield's corners that only you see; Reduce cosmetic effects hides them. A Match conclusion effect plays over the results when a match ends, whether you win or lose; Settings → Accessibility → Reduce cosmetic effects turns it off.
 - **Currency:** Acorns are earned by playing; Tearstones are the scarce currency. Nothing here costs real money.
 - **Recycling:** extra copies can be recycled for Acorns. Copies of Gold rarity or higher are protected (favorited) when you get them.
 - **Public profile preview:** Profile → 👁 Preview public profile shows what any player, a friend and you see under your privacy settings. The game server applies the same rule (`shared/privacy.js`).
@@ -209,6 +212,7 @@ The workspace is kept in the browser. **Load workspace** and **Export workspace*
 
 - **Tabs:** Featured, New Releases, Packs (your unopened packs, the boosters with their published odds, and the starter decks), Cosmetics, Audio, Wishlist, Redeem Code and Purchases (purchases, gifts sent, gifts received and spending controls). The search box looks through the whole Shop; Cosmetics and Audio can hide what you own and sort by catalog order, newest, price or name.
 - **Spending controls:** Shop → Purchases → Spending controls can pause every purchase and gift, and limit how much of each currency is spent in any seven days. A stricter setting applies at once; a looser one waits a day. Every payment goes through them.
+- **Reveals:** each rarity turns over with its own sound and effect, from Base's paper snap and Bronze's metallic strike to Void's distortion; an Infinite card tears the stage open for about two and a half seconds (any click or key skips it). Frequent interface and battlefield sounds vary slightly each time, so they do not tire.
 - **Opening packs:** **Open all (N)** opens every unopened pack at once into one summary. Each card is labelled New card, New palette, Reacquired, Duplicate or Protected, with the copies you now own. **Manage Collection** is one click from the summary, and the summary celebrates a faction collection completed or a quarter of the region reached; nothing is recycled during opening. **📜 Cards** on a booster lists every card it can contain, with your completion, filters by type, rarity and ownership, inspection and the wishlist.
 - **Featured:** what is on for a limited time, ending soonest first; new collections; four picks from the permanent catalog, chosen again every Monday; and what is coming soon or returning.
 - **New Releases:** what came out in the last 60 days, by day. When nothing has, it shows the most recent releases instead.
@@ -234,6 +238,7 @@ Quests are in Mailbox → Quests. They track eligible matches and activities on 
 - **Quest battles:** a curated computer opponent, shown with its strategy and difficulty before you begin, against one of your decks or a provided **Quest Deck**. Saved Decks → Quest Decks lists the decks current quests provide; Inspect Deck shows one in full, and its cards are never added to your collection.
 - **The weekly experiment:** one Custom Game preset each week, against computer opponents. Its rules are shown before you join, and a provided deck meets them.
 - **Trackers:** pin up to three quests to the Main Menu, Play and the match's Activity panel, which shows what the current match would add.
+- **Operations:** each generation is recorded with its seed, version and decisions. A server operator can switch quest templates off in an emergency (`QUESTS_OFF`); open quests built on one are replaced with a quest of the same slot and reward at the player's next refresh, and finished quests and earned rewards are never touched.
 
 Quest battles and experiments grant no XP, card mastery or rating; they count toward their own quests.
 
@@ -329,7 +334,7 @@ Settings has eight groups. Changes apply and save at once, and a gold dot marks 
   - Internal tools: the Card Editor.
 - **Gameplay:** passing response windows automatically, end-of-turn warnings, how much is confirmed, highlight and tutorial help, the computer's speed, damage previews and response timers.
 - **Interface:** text and interface scale, card preview size and delay, tooltips, how much ability text shows, the minimap, coordinates and the first-visit notes.
-- **Graphics:** quality presets, render scale, frame rate, shadows, effects, particles and camera shake. Display changes go back after ten seconds unless you keep them.
+- **Graphics:** quality presets (Efficiency for a steady 30 frames a second on modest hardware, Balanced, High Fidelity and High Fidelity+), with a recommendation for the device; render scale, frame rate, shadows, effects, particles and camera shake. Display changes go back after ten seconds unless you keep them. The performance overlay shows frames per second, frame-time percentiles and spikes, and how quickly input is acknowledged, measured on the device.
 - **Audio:** a master volume and eight channels (music, audiobooks, podcast, effects, interface, ambience, announcer, emotes), lowering music under speech, and the Radio during matches. Voice chat has its own part: the preferred channel, microphone and output devices, push-to-talk or an open microphone, and a volume for each channel.
 - **Controls:**
   - Every match key can be rebound. Choosing a key that is already in use offers to swap the two.
@@ -337,7 +342,7 @@ Settings has eight groups. Changes apply and save at once, and a gold dot marks 
   - Controller: turn it on or off, the button names (matching the controller, or Xbox, PlayStation or Nintendo), button prompts, how fast a held direction repeats, the stick dead zone and the camera stick's speed. Every controller action can be moved to another button; choosing a button that is in use swaps the two.
   - Touch: how long a press-and-hold takes.
 - **Accessibility:**
-  - Reduced motion, reduced flashing and high contrast.
+  - Motion: Standard, Reduced (shorter animations, no shake) or Minimal (also no celebrations, pack reveal effects, background motion or opening), reduced flashing and high contrast.
   - Patterns as well as colours, and colour-vision modes.
   - The speed of spoken Radio and captions for it.
   - Written captions for the sounds that matter (your turn, decisions, results).
@@ -429,6 +434,7 @@ npm start
 | `REPLAY_MAX` | 300 | The most replays held at once; the oldest go first |
 | `NEWCOMER_SECONDS` | 12 | Seconds Quick Play keeps new players among themselves before matching them with anyone |
 | `ANNOUNCEMENT` | unset | A short message (up to 280 characters) shown to every player who connects |
+| `QUESTS_OFF` | unset | Quest template ids to switch off in an emergency, separated by commas. Players' open quests built on one are replaced with a quest of the same slot and reward; earned rewards stay. |
 | `CAMPAIGN_POP` | 25 | The fewest players a season's Community Campaign targets assume. The targets also grow with the players the server has seen, and stay fixed for the season once set. |
 | `DATA_DIR` | `server/data` | Folder for what survives a restart (leaderboards, tournaments, published decks, gifts, redeemed pack codes and friend-code owners), saved as small JSON files a few seconds after a change and when the server stops. `off` keeps everything in memory. The codes tool (below) writes the physical packs' codes and manifests to `redeem-codes.json` in the same folder, and a running server reads that file again when it changes; claims go to `redeem-claims.json`, which the server writes at once. |
 | `LADDER_PLACEMENT` | 5 | Rated matches in a season before a player takes a position on the leaderboards |
@@ -452,7 +458,7 @@ The server only serves `index.html`, `favicon.svg`, `client/`, `shared/` and `do
 npm test
 ```
 
-This runs 316 tests:
+This runs 324 tests:
 - the rules engine
 - the Custom Game rules and deck restrictions, including whole computer matches under every preset
 - cards
@@ -482,6 +488,7 @@ This runs 316 tests:
 - the camera: smoothed focus transitions and reduced motion, immediate manual override, zoom about a focal point, the adaptive farthest zoom, capped framing, recoil and shake
 - the GDD audit of sections 4–6: notifications by activity, voice invitations and their privacy, widening a search in place and the typical wait
 - the GDD audit of sections 7–9: deck performance, spending controls, Battlefield Decorations, completion on pack results and collection milestones in the Mailbox
+- the GDD audit of sections 11–16: How to acquire, the card context menu, card mastery portraits and counts, switched-off quest templates and the generation record, motion levels, performance statistics and the offline file list
 - the translation layer and the Spanish dictionary, the strong-language filter and key bindings
 
 The whole run takes about a minute.

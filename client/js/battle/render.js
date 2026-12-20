@@ -93,7 +93,7 @@ export class BoardView {
       env: !!gr.envFx && gr.effects !== 'off' && !a.reducedMotion && !a.reduceCosmetic,
       decor: !a.reduceCosmetic,
       fps: +gr.fps || 0, bgFps: +S.general.bgFps || 0, scale: +gr.renderScale || 1,
-      resources: ui.resources || 'both', coords: !!ui.showCoords, assist: !!gp.highlightAssist, skipCosmetic: !!gp.skipCosmetic,
+      resources: ui.resources || 'both', coords: !!ui.showCoords, assist: !!gp.highlightAssist, skipCosmetic: !!gp.skipCosmetic || a.motion === 'minimal',
     };
   }
   // Called when Settings change: a new resolution needs a resize, everything else a redraw.

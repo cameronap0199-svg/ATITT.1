@@ -23,7 +23,7 @@ export function playFinale(id, host, { duration = 2800, screen = false, force = 
   const fx = u && u.fx ? FX[u.fx] : null;
   if (!fx || !host) return null;
   const s = store.settings();
-  if (!force && s.accessibility && s.accessibility.reduceCosmetic) return null;
+  if (!force && s.accessibility && (s.accessibility.reduceCosmetic || s.accessibility.motion === 'minimal')) return null;
   const reduced = document.body.classList.contains('reduced-motion');
   const cv = document.createElement('canvas');
   cv.className = 'finale-fx' + (screen ? ' screen' : '');

@@ -98,12 +98,15 @@ function noise() {
   for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
   return noiseBuf;
 }
+// Frequent cues vary slightly in pitch each time, to limit fatigue (14.12); announcer cues never do.
+let pm = 1;
+const VARY = new Set(['tap', 'tab', 'toggle', 'flip', 'select', 'step', 'move', 'card', 'attack', 'hit', 'block', 'coin', 'rv-Base', 'rv-Bronze']);
 function tone(out, { f = 440, f2 = null, type = 'sine', t0 = 0, dur = 0.15, gain = 0.3, attack = 0.005, q = null, filter = null }) {
   const t = ctx.currentTime + t0;
   const o = ctx.createOscillator();
   o.type = type;
-  o.frequency.setValueAtTime(f, t);
-  if (f2) o.frequency.exponentialRampToValueAtTime(Math.max(20, f2), t + dur);
+  o.frequency.setValueAtTime(f * pm, t);
+  if (f2) o.frequency.exponentialRampToValueAtTime(Math.max(20, f2 * pm), t + dur);
   const g = ctx.createGain();
   g.gain.setValueAtTime(0.0001, t);
   g.gain.exponentialRampToValueAtTime(gain, t + attack);
@@ -118,8 +121,8 @@ function hiss(out, { t0 = 0, dur = 0.2, gain = 0.2, freq = 2000, type = 'bandpas
   const s = ctx.createBufferSource();
   s.buffer = noise();
   const f = ctx.createBiquadFilter();
-  f.type = type; f.frequency.setValueAtTime(freq, t);
-  if (sweep) f.frequency.exponentialRampToValueAtTime(sweep, t + dur);
+  f.type = type; f.frequency.setValueAtTime(freq * pm, t);
+  if (sweep) f.frequency.exponentialRampToValueAtTime(sweep * pm, t + dur);
   const g = ctx.createGain();
   g.gain.setValueAtTime(gain, t);
   g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
@@ -127,7 +130,9 @@ function hiss(out, { t0 = 0, dur = 0.2, gain = 0.2, freq = 2000, type = 'bandpas
   s.start(t); s.stop(t + dur + 0.05);
 }
 
-const UI = new Set(['tap', 'tab', 'open', 'back', 'confirm', 'error', 'coin', 'reward', 'levelup', 'tear', 'flip', 'rare', 'epic', 'legend', 'toggle', 'mail', 'match']);
+const UI = new Set(['tap', 'tab', 'open', 'back', 'confirm', 'error', 'coin', 'reward', 'levelup', 'tear', 'flip', 'rare', 'epic', 'legend', 'toggle', 'mail', 'match', 'rv-Base', 'rv-Bronze', 'rv-Silver', 'rv-Gold', 'rv-Crystal', 'rv-Void', 'rv-Infinite']);
+// The reveal cue for each mechanical rarity (14.11).
+export const RARITY_CUE = { Base: 'rv-Base', Bronze: 'rv-Bronze', Silver: 'rv-Silver', Gold: 'rv-Gold', Crystal: 'rv-Crystal', Void: 'rv-Void', Infinite: 'rv-Infinite' };
 // The announcer bus (GDD 4.6): turn changes, alerts and match results.
 const ANNOUNCER = new Set(['turn', 'alert', 'victory', 'loss', 'match']);
 // The equipped announcer voice (2.2): a waveform, a pitch factor and an optional softening filter.
@@ -154,6 +159,7 @@ export function sfx(name, opts = {}) {
   if (ANNOUNCER.has(name)) dip();
   const g = opts.gain || 1;
   const av = ANNOUNCER.has(name) ? (opts.voice !== undefined ? opts.voice : voice) : null;
+  pm = VARY.has(name) ? 1 + (Math.random() * 2 - 1) * 0.04 : 1;
   switch (name) {
     case 'tap': tone(out, { f: 660, f2: 880, type: 'triangle', dur: 0.06, gain: 0.12 * g }); break;
     case 'tab': tone(out, { f: 520, f2: 700, type: 'sine', dur: 0.08, gain: 0.14 * g }); break;
@@ -172,6 +178,14 @@ export function sfx(name, opts = {}) {
     case 'rare': [659, 988].forEach((f, i) => tone(out, { f, type: 'triangle', t0: i * 0.08, dur: 0.28, gain: 0.14 * g })); break;
     case 'epic': [523, 784, 1047, 1568].forEach((f, i) => tone(out, { f, type: 'sine', t0: i * 0.07, dur: 0.45, gain: 0.14 * g })); hiss(out, { dur: 0.8, gain: 0.05, freq: 7000, type: 'highpass' }); break;
     case 'legend': [392, 494, 587, 784, 988, 1175].forEach((f, i) => tone(out, { f, type: 'triangle', t0: i * 0.09, dur: 0.6, gain: 0.15 * g })); tone(out, { f: 98, type: 'sine', dur: 1.2, gain: 0.25 }); hiss(out, { t0: 0.2, dur: 1.4, gain: 0.07, freq: 8000, type: 'highpass' }); break;
+    // ---- pack reveals, one family per rarity (14.11) ----
+    case 'rv-Base': hiss(out, { dur: 0.05, gain: 0.16 * g, freq: 3600 }); tone(out, { f: 1400, type: 'square', dur: 0.02, gain: 0.04 * g, filter: 'highpass', q: 2000 }); break; // paper snap
+    case 'rv-Bronze': tone(out, { f: 523, type: 'triangle', dur: 0.3, gain: 0.12 * g }); tone(out, { f: 1307, type: 'square', dur: 0.08, gain: 0.04 * g, filter: 'bandpass', q: 2600 }); hiss(out, { t0: 0.02, dur: 0.25, gain: 0.04, freq: 6000, type: 'highpass' }); break; // metallic strike
+    case 'rv-Silver': [1319, 1760].forEach((f, i) => tone(out, { f, type: 'sine', t0: i * 0.06, dur: 0.5, gain: 0.1 * g })); break; // chime
+    case 'rv-Gold': [659, 988, 1319].forEach((f, i) => tone(out, { f, type: 'triangle', t0: i * 0.07, dur: 0.5, gain: 0.13 * g })); tone(out, { f: 330, type: 'sine', dur: 0.7, gain: 0.08 * g }); break; // harmonic accent
+    case 'rv-Crystal': [1568, 2093, 2637, 2093].forEach((f, i) => tone(out, { f, type: 'sine', t0: i * 0.06, dur: 0.8, gain: 0.08 * g })); hiss(out, { dur: 1, gain: 0.05, freq: 9000, type: 'highpass' }); break; // crystalline resonance
+    case 'rv-Void': tone(out, { f: 220, f2: 55, type: 'sawtooth', dur: 1.1, gain: 0.1 * g, filter: 'lowpass', q: 900 }); tone(out, { f: 73, type: 'sine', dur: 1.3, gain: 0.25 * g }); hiss(out, { dur: 1.2, gain: 0.12 * g, freq: 400, sweep: 2400, type: 'lowpass' }); break; // distortion and impact
+    case 'rv-Infinite': hiss(out, { dur: 0.6, gain: 0.26 * g, freq: 900, sweep: 7000 }); [262, 392, 523, 659, 784, 1047].forEach((f, i) => tone(out, { f, type: 'sawtooth', t0: 0.45 + i * 0.03, dur: 1.8, gain: 0.04 * g, filter: 'lowpass', q: 2600 })); tone(out, { f: 65, type: 'sine', t0: 0.45, dur: 2, gain: 0.3 * g }); hiss(out, { t0: 0.5, dur: 1.8, gain: 0.06, freq: 8000, type: 'highpass' }); break; // the tear and an orchestral sting
     // ---- battlefield ----
     case 'select': tone(out, { f: 880, type: 'sine', dur: 0.05, gain: 0.08 * g }); break;
     case 'step': hiss(out, { dur: 0.05, gain: 0.06 * g, freq: 900 }); break;

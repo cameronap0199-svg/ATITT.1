@@ -23,7 +23,7 @@ const DRAFT_KEY = 'atitt.draft.v1';
 // Every filter the builder offers (7.3.1). Ranges are [min, max] with null for open ends.
 const STAT_KEYS = ['bp', 'sp', 'mp', 'ap', 'rp', 'housing'];
 const defaultFilters = () => ({ q: '', types: [], rarities: [], faction: '', cls: '', own: 'all', sort: 'num', fav: false,
-  region: '', archetype: '', kw: '', kind: '', role: '', variant: '', compat: false, ranges: {} });
+  region: '', archetype: '', kw: '', kind: '', role: '', variant: '', lvl: '', compat: false, ranges: {} });
 const statOf = (c, k) => (k === 'housing' ? c.housing : c.stats && c.stats[k]);
 const ABILITY_KINDS = [['active', 'Active ability'], ['static', 'Static ability'], ['trigger', 'Triggered ability'], ['response', 'Response']];
 const PAGE = 48;
@@ -36,6 +36,7 @@ const SORTS = {
   sp: (a, b) => ((b.stats && b.stats.sp) || 0) - ((a.stats && a.stats.sp) || 0),
   ap: (a, b) => ((b.stats && b.stats.ap) || 0) - ((a.stats && a.stats.ap) || 0),
   rp: (a, b) => ((b.stats && b.stats.rp) || 0) - ((a.stats && a.stats.rp) || 0),
+  level: (a, b) => { const x = store.acct().cardXp; return (x[b.id] || 0) - (x[a.id] || 0) || a.num - b.num; },
 };
 
 export default {
@@ -163,6 +164,7 @@ export default {
       if (f.own === 'indeck' && !w.cards[c.id]) return false;
       if (f.region && regionOf(c) !== f.region) return false;
       if (f.archetype && c.archetype !== f.archetype) return false;
+      if (f.lvl && PG.cardLevel(A.cardXp[c.id] || 0).level < Number(f.lvl)) return false;
       // Owned cosmetic variants (7.3.1): another palette than the original, or a foil copy.
       if (f.variant === 'alt' && !(e && Object.entries(e.variants || {}).some(([v, n]) => v !== '0' && n > 0))) return false;
       if (f.variant === 'foil' && !(e && e.foil > 0)) return false;
@@ -311,7 +313,7 @@ export default {
     function updatePoolCounts() { for (const id of tiles.keys()) setTileCount(id); }
 
     // ---- filters ------------------------------------------------------------
-    const resultCount = el('span.small.muted');
+    const resultCount = el('span.small.muted', { 'data-result-count': '' });
     const chip = (label, on, fn, tip) => el('span.chip' + (on ? '.on' : ''), { onclick: fn, role: 'button', tabindex: 0, 'data-tip': tip || null }, label);
     const filterBar = el('div.col', { style: { gap: '8px' } });
     function drawFilters() {
@@ -322,7 +324,7 @@ export default {
           el('select.field', { onchange: (e) => { f.own = e.target.value; drawPool(); } }, [['all', 'All cards'], ['owned', 'Owned'], ['avail', 'Copies available'], ['unowned', 'Not owned'], ['indeck', 'In this deck']].map(([v, l]) => el('option', { value: v, selected: f.own === v }, l))),
           el('select.field', { onchange: (e) => { f.faction = e.target.value; drawPool(); } }, el('option', { value: '' }, 'Any faction'), C.FACTIONS.map((x) => el('option', { value: x, selected: f.faction === x }, `${C.FACTION_INFO[x].icon} ${x}`))),
           el('select.field', { onchange: (e) => { f.cls = e.target.value; drawPool(); } }, el('option', { value: '' }, 'Any class'), classes.map((x) => el('option', { value: x, selected: f.cls === x }, x))),
-          el('select.field', { onchange: (e) => { f.sort = e.target.value; drawPool(); }, 'aria-label': 'Sort' }, [['num', 'Number'], ['name', 'Name'], ['type', 'Type'], ['rarity', 'Rarity'], ['bp', 'Body (BP)'], ['sp', 'Soul (SP)'], ['ap', 'Agility (AP)'], ['rp', 'Range (RP)']].map(([v, l]) => el('option', { value: v, selected: f.sort === v }, 'Sort: ' + l))),
+          el('select.field', { onchange: (e) => { f.sort = e.target.value; drawPool(); }, 'aria-label': 'Sort' }, [['num', 'Number'], ['name', 'Name'], ['type', 'Type'], ['rarity', 'Rarity'], ['bp', 'Body (BP)'], ['sp', 'Soul (SP)'], ['ap', 'Agility (AP)'], ['rp', 'Range (RP)'], ['level', 'Card level']].map(([v, l]) => el('option', { value: v, selected: f.sort === v }, 'Sort: ' + l))),
           resultCount),
         el('div.row', { style: { gap: '6px' } },
           el('button.btn.small.ghost', { 'data-act': 'more-filters', 'aria-expanded': String(!!state.more), onclick: () => { state.more = !state.more; drawFilters(); } }, el('span', { 'aria-hidden': 'true' }, state.more ? '▾ ' : '▸ '), 'More filters', advCount() ? ` (${advCount()})` : ''),
@@ -338,7 +340,7 @@ export default {
           chip('Reset', false, () => { Object.assign(f, defaultFilters()); drawFilters(); drawPool(); })));
     }
     // How many of the expandable filters are in use, shown on the toggle when it is closed.
-    const advCount = () => ['region', 'archetype', 'kw', 'kind', 'role', 'variant'].filter((k) => f[k]).length + (f.compat ? 1 : 0) + Object.keys(f.ranges || {}).length;
+    const advCount = () => ['region', 'archetype', 'kw', 'kind', 'role', 'variant', 'lvl'].filter((k) => f[k]).length + (f.compat ? 1 : 0) + Object.keys(f.ranges || {}).length;
     function advancedFilters() {
       const all = allCards();
       const sel = (key, label, opts) => el('label.adv-f', el('span.tiny.muted', label),
@@ -367,7 +369,8 @@ export default {
           sel('kw', 'Keyword', KEYWORDS.map((k) => [k.label, k.label])),
           sel('kind', 'Ability', ABILITY_KINDS),
           sel('role', 'Role', ROLES.map((r) => [r, r[0].toUpperCase() + r.slice(1)])),
-          sel('variant', 'Owned variants', [['alt', 'Another palette owned'], ['foil', 'Foil copy owned']])),
+          sel('variant', 'Owned variants', [['alt', 'Another palette owned'], ['foil', 'Foil copy owned']]),
+          sel('lvl', 'Card level', PG.MASTERY_STEPS.map((n) => [String(n), n === 100 ? 'Level 100' : `Level ${n}+`]))),
         el('div.row', { style: { gap: '10px', flexWrap: 'wrap', marginTop: '6px' } }, STAT_KEYS.map(range)),
         el('div.row', { style: { gap: '8px', marginTop: '6px' } },
           chip('🧩 Works with this deck', f.compat, () => { f.compat = !f.compat; drawFilters(); drawPool(); }, 'Cards whose known rules ask for something this deck brings, or that bring what its cards ask for'),
@@ -407,7 +410,7 @@ export default {
         })])) : el('p.small.muted', 'Click cards on the left to add them. A deck needs 60–120 cards with at most three copies of each card. Any mix of types, factions and rarities is allowed.'));
       const val = el('div.panel', el('div.panel-title', 'Validation'), el('div.val-list',
         r.legal.errors.length ? r.legal.errors.map((e) => el('span.e', '⛔ ' + e)) : el('span.ok', '✓ Construction rules satisfied'),
-        r.missing.length ? [el('span.w', `🧩 ${r.missing.length} card${r.missing.length > 1 ? 's' : ''} missing from your collection (ordinary play needs owned copies):`), ...r.missing.slice(0, 8).map((m) => el('span.small', `· ${getCard(m.id).name} — own ${m.have} of ${m.need}`)), r.missing.length > 8 ? el('span.small.muted', `…and ${r.missing.length - 8} more`) : null, el('span', el('button.btn.tiny', { onclick: () => go('shop', { tab: 'packs' }) }, 'Find in Shop'))] : size ? el('span.ok', '✓ You own every copy') : null,
+        r.missing.length ? [el('span.w', `🧩 ${r.missing.length} card${r.missing.length > 1 ? 's' : ''} missing from your collection (ordinary play needs owned copies):`), ...r.missing.slice(0, 8).map((m) => el('span.small', `· ${getCard(m.id).name} — own ${m.have} of ${m.need} `, el('button.btn.tiny.ghost', { 'data-acquire-card': m.id, onclick: () => import('../acquireUi.js').then((x) => x.acquireDialog(m.id, { need: m.need })) }, 'How to acquire'))), r.missing.length > 8 ? el('span.small.muted', `…and ${r.missing.length - 8} more`) : null, el('span', el('button.btn.tiny', { onclick: () => go('shop', { tab: 'packs' }) }, 'Find in Shop'))] : size ? el('span.ok', '✓ You own every copy') : null,
         r.warnings.map((x) => el('span.w', { 'data-tip': 'Strategic observation — never blocks an eligible deck' }, '💡 ' + x))));
       right.replaceChildren(head, val, assistantPanel(w.cards, { state, refresh: drawDeck }) || '', analysisPanel(w.cards, { state, deck, openLab: (tab) => openLab(tab) }), list);
     }

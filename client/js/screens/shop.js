@@ -21,7 +21,7 @@ import { getCard, allCards } from '../../../shared/cards/index.js';
 import * as router from '../router.js';
 import { cardEl, inspectCard } from '../cardView.js';
 import { cardBack } from '../art.js';
-import { sfx } from '../sfx.js';
+import { sfx, RARITY_CUE } from '../sfx.js';
 import * as radio from '../radio/engine.js';
 import { t as tx } from '../i18n.js';
 import * as gifts from '../gifts.js';
@@ -294,6 +294,23 @@ async function openAll(refresh) {
 }
 
 // The four-stage opening (GDD 8.2.1): presentation → tear → face-down reveal → summary.
+// The Infinite reveal (14.11): a dimensional tear across the stage for about two and a half
+// seconds. Any click or key skips it; reduced motion holds a still frame for a moment instead.
+export function infiniteTear(host, name) {
+  const old = host.querySelector('.inf-tear');
+  if (old) old.remove();
+  const reduced = store.motionLevel() !== 'standard';
+  const node = el('div.inf-tear' + (reduced ? '.still' : ''), { 'data-inf-tear': '', role: 'status', 'aria-label': tx(`Infinite card: ${name}`) },
+    el('div.it-rift'), el('div.it-label', el('b', '∞ ', raw(name)), el('span.tiny', 'Infinite · click or press any key to continue')));
+  host.append(node);
+  let gone = false;
+  const end = () => { if (gone) return; gone = true; removeEventListener('keydown', key, true); node.classList.add('out'); setTimeout(() => node.remove(), 250); };
+  const key = (e) => { if (['Shift', 'Control', 'Alt', 'Meta', 'Tab'].includes(e.key)) return; e.preventDefault(); e.stopPropagation(); end(); };
+  node.addEventListener('pointerdown', (e) => { e.stopPropagation(); end(); });
+  addEventListener('keydown', key, true);
+  setTimeout(end, reduced ? 1200 : 2600);
+}
+
 function openFlow(key, refresh) {
   const pulls = store.openPack(key);
   if (!pulls) { toast('That pack is no longer in your inventory.', 'bad'); return; }
@@ -354,17 +371,19 @@ function showOpening({ pulls, label, css, icon, refresh, next, list = false, not
     const tiles = pulls.map((c, i) => {
       const d = getCard(c.id);
       const front = cardEl(d, { size: 'small', variant: c.variant, foil: c.foil, onClick: () => inspectCard(c.id, { variant: c.variant, foil: c.foil }) });
-      const t = el('div.reveal' + (c.slot === 'Wildcard' ? '.wild' : '') + (order[c.rarity] >= 3 ? '.glow-' + c.rarity : ''), { tabindex: 0, role: 'button', 'aria-label': `Card ${i + 1} of ${pulls.length}, face down` },
+      const t = el('div.reveal.rr-' + c.rarity + (c.slot === 'Wildcard' ? '.wild' : '') + (order[c.rarity] >= 3 ? '.glow-' + c.rarity : ''), { tabindex: 0, role: 'button', 'aria-label': `Card ${i + 1} of ${pulls.length}, face down` },
         el('div.rv-in', el('div.rv-back', el('div.cardback', { html: back })), el('div.rv-front', front)),
         revealTag(c),
         A.wishlist.includes(c.id) ? el('span.rv-wish', { hidden: true, 'aria-label': 'On your wishlist' }, '💜') : null); // a small wishlist mark (GDD 8.5)
-      const flip = () => {
+      const flip = (quiet = false) => {
         if (shown.has(i)) return;
         shown.add(i);
         t.classList.add('open');
         t.setAttribute('aria-label', [d.name, tx(d.type), tx(c.rarity), c.isNew ? tx('New') : ''].filter(Boolean).join(', '));
         for (const tag of t.querySelectorAll('.rv-tag, .rv-wish')) tag.hidden = false;
-        sfx(order[c.rarity] >= 5 ? 'legend' : order[c.rarity] === 4 ? 'epic' : order[c.rarity] === 3 ? 'rare' : 'flip');
+        // Each rarity has its own sound and effect (14.11); an Infinite card tears the stage.
+        if (!quiet) sfx(RARITY_CUE[c.rarity] || 'flip');
+        if (c.rarity === 'Infinite' && !quiet) infiniteTear(stage, d.name);
         if (shown.size === pulls.length) doneBtn.textContent = tx('Continue');
       };
       t.addEventListener('click', (e) => { if (!shown.has(i)) { e.stopPropagation(); flip(); } });
@@ -375,6 +394,12 @@ function showOpening({ pulls, label, css, icon, refresh, next, list = false, not
     const doneBtn = el('button.btn.gold', { onclick: () => { if (shown.size < pulls.length) { tiles.forEach((t, i) => setTimeout(() => t.flip(), i * 90)); setTimeout(summary, pulls.length * 90 + 600); } else summary(); } }, 'Reveal all');
     clear(stage).append(top, el('div.col', { style: { alignItems: 'center', gap: '16px', marginTop: '40px' } },
       el('div.reveal-row', tiles), el('div.row', { style: { justifyContent: 'center' } }, doneBtn)));
+    // Minimal motion (14.14): every card turns over at once, with the best rarity's sound alone.
+    if (store.motionLevel() === 'minimal') {
+      tiles.forEach((t) => t.flip(true));
+      const best = pulls.reduce((m, c) => (order[c.rarity] > order[m] ? c.rarity : m), 'Base');
+      sfx(RARITY_CUE[best] || 'flip');
+    }
   }
 
   // Stage 4: summary. Copies of the same card in the same palette share a line.

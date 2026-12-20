@@ -390,3 +390,7 @@ body[data-input=touch] .card { -webkit-touch-callout: none; user-select: none; -
   .top { gap: 6px; }
   .screen-head h1 { font-size: 22px; }
 }
+
+/* Performance overlay (GDD 15.3) and Storage and downloads (15.4) */
+.perf-overlay { position: fixed; right: 8px; bottom: 8px; z-index: 2000; margin: 0; padding: 6px 8px; border-radius: 6px; background: rgba(0,0,0,.72); color: #c9f5d0; font: 11px/1.35 ui-monospace, monospace; pointer-events: none; white-space: pre; }
+.storage-panel { display: flex; flex-direction: column; gap: 6px; }

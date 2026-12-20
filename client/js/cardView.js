@@ -224,6 +224,8 @@ export function inspectCard(id, { mode = 'codex', list = null, extra = null, act
     const row = el('div.row.insp-actions');
     if (!c.token && (own || state !== 'undiscovered')) row.appendChild(el('button.btn.small.ghost', { onclick: () => { toggleFav(id); render(); } }, A.favorites.includes(id) ? '★ Favorite' : '☆ Favorite'));
     if (!c.token && (!own || own.n === 0)) row.appendChild(el('button.btn.small.ghost', { onclick: () => { toggleWish(id); render(); } }, A.wishlist.includes(id) ? '💜 On wishlist' : '🤍 Wishlist'));
+    // How to Acquire (8.2): acquisition is public metadata, shown for every released card
+    if (!c.token && mode !== 'battle') row.appendChild(el('button.btn.small.ghost', { 'data-act': 'acquire', onclick: () => import('./acquireUi.js').then((m) => m.acquireDialog(id, { need: deck && deck.cards ? deck.cards[id] || 0 : 0 })) }, '🛒 How to acquire'));
     // The compatibility explorer (7.3.5); from the Deck Builder it can add cards directly.
     if (!c.token && mode !== 'battle') row.appendChild(el('button.btn.small.ghost', { 'data-act': 'explore', 'data-tip': 'What this card works with: rules links, shared abilities and suggestions', onclick: () => explorerDialog(c.id, deck) }, '🧩 Compatibility'));
     // Side-by-side comparison (9.3): the tray gathers up to four cards from anywhere.
