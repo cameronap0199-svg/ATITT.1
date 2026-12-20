@@ -25,8 +25,8 @@ import { WebSocketServer } from 'ws';
 import { createMatch, Game, viewFor, redactEvents } from '../shared/engine.js';
 import { planTimer } from '../shared/timers.js';
 import { validateDeck, listToDeck, deckToList, buildDeck, PERSONALITIES } from '../shared/decks.js';
-import { aiCommand } from '../shared/ai.js';
-import { makeProfile } from '../shared/opponents.js';
+import { aiCommand, STRENGTH_NAMES } from '../shared/ai.js';
+import { makeProfile, quickGap, competitiveGap, aiFillTimes, QUICK_FILL_AT } from '../shared/opponents.js';
 import { makeRng, randomSeed } from '../shared/rng.js';
 import { summarizeMatch } from '../shared/progression.js';
 import { recordGame, sealRecording, Replay, replayView, replayEvents, replayInfo } from '../shared/replay.js';
@@ -48,7 +48,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CFG = {
   port: +(process.env.PORT ?? 8080),
   host: process.env.HOST || '0.0.0.0',
-  aiFillAfter: +(process.env.AI_FILL_SECONDS ?? 20), // seconds in the queue before computer fill may complete a match
+  aiFillAfter: +(process.env.AI_FILL_SECONDS ?? 30), // Quick Play seconds before computer fill (20.19); Competitive windows scale with it
   newcomerFor: +(process.env.NEWCOMER_SECONDS ?? 12), // seconds Quick Play keeps new players among themselves
   acceptSeconds: +(process.env.ACCEPT_SECONDS ?? 15), // Match Found response window
   aiDelay: +(process.env.AI_DELAY_MS ?? 650),         // pause between computer actions so people can follow
@@ -504,7 +504,7 @@ const HANDLERS = {
     if (c.found) return error(c, m.t, 'A match was just found for you: answer it first.');
     const ratings = {};
     for (const f of formats) { const r = m.ratings && +m.ratings[f]; ratings[f] = queueRating(c, m.mode, f, Number.isFinite(r) ? Math.max(0, Math.min(4000, r)) : 1000); }
-    c.entry = { cid: c.id, mode: m.mode, formats, deck: deck.list, deckName: str(m.deckName, 40) || 'Deck', aiFill: m.aiFill !== false, newcomer: m.mode === 'quick' && m.newcomer === true, ratings, since: kept || Date.now() };
+    c.entry = { cid: c.id, mode: m.mode, formats, deck: deck.list, deckName: str(m.deckName, 40) || 'Deck', aiFill: m.aiFill !== false, newcomer: m.mode === 'quick' && m.newcomer === true, ratings, adaptive: adaptiveTargets(m.adaptive, formats), since: kept || Date.now() };
     queue.push(c.entry);
     send(c, { t: 'queued', mode: m.mode, formats, humansAhead: queue.filter((e) => e !== c.entry && e.mode === m.mode).length, estimate: waitEstimate(m.mode) });
   },
@@ -841,8 +841,11 @@ function matchmake() {
       while (pool.length) {
         const anchor = pool[0];
         const wait = (now - anchor.since) / 1000;
-        // Competitive keeps ratings close, widening the window the longer the search runs.
-        let fits = pool.filter((e) => mode !== 'competitive' || Math.abs(rating(e, format) - rating(anchor, format)) <= 150 + 15 * wait);
+        // Close skill first, widening with the search (GDD 20.19): Quick Play by its 10/20/30 s
+        // stages, Competitive across the anchor's rank-band window (slower at higher ranks).
+        const ar = rating(anchor, format);
+        const gap = mode === 'competitive' ? competitiveGap(ar, wait) : quickGap(wait);
+        let fits = pool.filter((e) => Math.abs(rating(e, format) - ar) <= gap);
         // Beginner matchmaking: for a short while, new players are matched among themselves
         // and experienced players among themselves; after that, anyone (still humans first).
         if (mode === 'quick') {
@@ -852,9 +855,13 @@ function matchmake() {
         let group = null, ai = 0;
         const all = take(fits, need);
         if (all.n === need && all.g.includes(anchor)) group = all.g;
-        else if (anchor.aiFill && wait >= CFG.aiFillAfter) {
-          const t = take(fits.filter((e) => e.aiFill && (now - e.since) / 1000 >= CFG.aiFillAfter), need);
-          if (t.g.includes(anchor)) { group = t.g; ai = need - t.n; }
+        else if (anchor.aiFill) {
+          // Human/AI mixtures before one human with computer opponents (Competitive).
+          const at = aiFillTimes(mode, ar, CFG.aiFillAfter / QUICK_FILL_AT);
+          if (wait >= at.mixed) {
+            const t = take(fits.filter((e) => e.aiFill && (now - e.since) / 1000 >= at.mixed), need);
+            if (t.g.includes(anchor) && (t.n >= 2 || wait >= at.solo)) { group = t.g; ai = need - t.n; }
+          }
         }
         if (!group) { pool = pool.slice(1); continue; }
         found(group, mode, format, ai);
@@ -926,7 +933,16 @@ function startQueued(F) {
   const used = new Set(humans.map((c) => c.profile.name));
   const avg = F.entries.reduce((a, e) => a + rating(e, F.format) * membersOf(e).length, 0) / ids.length;
   // Computer participants play near the group's level (Competitive) or at a solid default.
-  const skill = F.mode === 'competitive' ? Math.max(0.1, Math.min(0.95, 0.35 + (avg - 1000) / 600)) : 0.45;
+  let skill = F.mode === 'competitive' ? Math.max(0.1, Math.min(0.95, 0.35 + (avg - 1000) / 600)) : 0.45;
+  // With one human, their personal adaptive cycle sets the opponents' competence (GDD 20.7);
+  // with several humans the lobby-wide level stands and no personal cycle slot is used (20.8).
+  const solo = ids.length === 1 && F.entries[0].adaptive && F.entries[0].adaptive[F.format];
+  let adaptive = null, mate = null;
+  if (solo && F.ai > 0) {
+    adaptive = { cid: ids[0], ...solo };
+    skill = solo.skill;
+    mate = solo.player;
+  }
   // A party takes the seats of one team; single players and then computer seats fill the rest.
   const fmt = C.FORMATS[F.format];
   const seats = new Array(fmt.players).fill(null);
@@ -943,8 +959,12 @@ function startQueued(F) {
     });
     if (e.onLeave) e.onLeave();
   }
-  for (let i = 0; i < seats.length; i++) if (!seats[i]) seats[i] = aiSeat(rand, used, skill, null);
-  startMatch({ mode: F.mode, format: F.format, eligible: true, seats, rules: {}, timers: 'standard' });
+  const me = seats.findIndex((S) => S && S.kind === 'human');
+  const fmtTeams = C.FORMATS[F.format].teams;
+  // In 2v2 the computer teammate plays near the player's own level; opponents carry the band.
+  for (let i = 0; i < seats.length; i++) if (!seats[i]) seats[i] = aiSeat(rand, used, mate != null && fmtTeams[i] === fmtTeams[me] ? mate : skill, null);
+  const M = startMatch({ mode: F.mode, format: F.format, eligible: true, seats, rules: {}, timers: 'standard' });
+  if (M && adaptive) M.adaptive = adaptive;
 }
 // A party enters the queue once every member is ready (party.js runs the ready check).
 function queueParty(P, K) {
@@ -1123,7 +1143,7 @@ function humanSeat(c, deck, deckName, rating) {
 function aiSeat(rand, used, skill, persona, preset = null, restrict = null) {
   const p = preset || aiSlot(rand, used, skill, persona);
   const seed = Math.floor(rand() * 2 ** 31);
-  const cfg = { skill: p.skill, persona: p.persona, seed };
+  const cfg = { skill: p.skill, persona: p.persona, style: p.style || STRENGTH_NAMES[Math.floor(rand() * STRENGTH_NAMES.length)], seed };
   return { kind: 'ai', name: p.name, avatar: p.avatar, title: 'Computer-controlled', ai: cfg, deck: deckToList(buildDeck(makeRng(seed), { personality: p.persona, skill: p.skill, restrict })), deckName: `${p.persona} deck`, rating: 1000 + Math.round((p.skill - 0.35) * 600) };
 }
 function startMatch({ mode, format, eligible, seats, rules, timers, lobby = null, spectators = null, lobbyInfo = null, tourney = null }) {
@@ -1216,7 +1236,19 @@ function summaryFor(M, seat) {
   // Competitive results are rated here, once per seat, and reported back (6.3).
   if (M.mode === 'competitive' && M.eligible && !sum.noContest) sum.rated = LADDER.rateSeat(M, seat, sum);
   if (M.tourney) sum.tourney = TOURNEY.outcome(M, seat);
+  // Tells the client its personal adaptive cycle was applied, so it advances once (20.8).
+  if (M.adaptive && M.adaptive.cid === S.cid && !sum.noContest) sum.adaptive = { band: M.adaptive.band, aiSkill: M.adaptive.skill };
   return sum;
+}
+// The queue request's adaptive targets, per format: the opponents' competence for the player's
+// current cycle position, and the player's own estimate (for a 2v2 teammate). Clamped to the
+// policy range; the client computes them from the account's private record (20.1 / 20.8).
+function adaptiveTargets(a, formats) {
+  if (!a || typeof a !== 'object') return null;
+  const out = {};
+  const num = (x, d) => (Number.isFinite(+x) ? Math.max(0, Math.min(1, +x)) : d);
+  for (const f of formats) if (a[f] && typeof a[f] === 'object') out[f] = { skill: num(a[f].skill, 0.45), player: num(a[f].player, 0.45), band: str(a[f].band, 20) };
+  return Object.keys(out).length ? out : null;
 }
 // Player Card details another seat may see (GDD 4.9 privacy): everything for yourself,
 // otherwise what that player shares with everyone, or with friends when you are friends.

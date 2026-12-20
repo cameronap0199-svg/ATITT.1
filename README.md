@@ -437,7 +437,7 @@ npm start
 |----------|---------|---------|
 | `PORT` | 8080 | HTTP and WebSocket port |
 | `HOST` | 0.0.0.0 | Interface to listen on |
-| `AI_FILL_SECONDS` | 20 | Seconds in the queue before computer opponents may complete a match (only for players who allowed it) |
+| `AI_FILL_SECONDS` | 30 | Seconds in the Quick Play queue before computer opponents may complete a match (only for players who allowed it). Competitive uses each rank band's search window (Entry 10–60 s up to Highest ranked 60–240 s): human/AI mixtures from the middle of the window, one human with computer opponents at its end; all of these scale with this value |
 | `ACCEPT_SECONDS` | 15 | Time to accept a found match |
 | `AI_DELAY_MS` | 650 | Pause between computer actions, so people can follow them |
 | `REPLAY_HOURS` | 24 | Hours a finished match's replay is kept; bookmarking it extends that to 7 days |

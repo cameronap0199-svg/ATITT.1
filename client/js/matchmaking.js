@@ -75,7 +75,20 @@ export function queueState() { return Q ? { ...Q, elapsed: (Date.now() - Q.start
 function queueMsg(mode, formats, deck, humanOnly, widen = false) {
   const A = store.acct();
   const ratings = Object.fromEntries(formats.map((f) => [f, (A.rating && A.rating[f] && A.rating[f].r) || 1000]));
-  return { t: 'queue', mode, formats, deck: deckToList(deck.cards), deckName: deck.name, aiFill: !humanOnly, ratings, newcomer: mode === 'quick' && isNewcomer(), profile: Q && Q.net ? Q.net.profile() : undefined, ...(widen ? { widen: true } : {}) };
+  return { t: 'queue', mode, formats, deck: deckToList(deck.cards), deckName: deck.name, aiFill: !humanOnly, ratings, adaptive: humanOnly ? undefined : adaptiveTargets(A, mode, formats), newcomer: mode === 'quick' && isNewcomer(), profile: Q && Q.net ? Q.net.profile() : undefined, ...(widen ? { widen: true } : {}) };
+}
+// The opponents' competence for this account's current cycle position, per format, used by the
+// game server only if computer fill completes a match with no other human (GDD 20.7 / 20.8).
+// Worked out on a copy, so asking changes nothing on the account.
+function adaptiveTargets(A, mode, formats) {
+  if (!A.ai || (mode !== 'quick' && mode !== 'competitive')) return undefined;
+  const out = {};
+  for (const f of formats) {
+    const pick = pickOpponents(JSON.parse(JSON.stringify(A.ai)), { mode, format: f, seed: randomSeed() });
+    const foe = pick.opponents.find((o) => !o.teammate) || pick.opponents[0];
+    if (foe) out[f] = { skill: foe.skill, player: +pick.playerSkill.toFixed(3), band: pick.band };
+  }
+  return out;
 }
 export function startQueue({ mode, formats, deckId, net = null, humanOnly = false }) {
   if (Q) cancelQueue(true);
@@ -222,7 +235,7 @@ export function buildAiSetup({ mode, format, deckId, practice = null, cards = nu
     pick = pickOpponents(A.ai, { mode, format, seed, adaptive: true });
   }
   const others = pick.opponents.map((o) => ({
-    name: o.profile.name, deck: o.deckList ? [...o.deckList] : deckToList(o.practiceDeck ? practiceDeck(o.practiceDeck) : opponentDeck(o)), ai: { skill: o.skill, persona: o.persona, seed: o.deckSeed },
+    name: o.profile.name, deck: o.deckList ? [...o.deckList] : deckToList(o.practiceDeck ? practiceDeck(o.practiceDeck) : opponentDeck(o)), ai: { skill: o.skill, persona: o.persona, style: o.style, seed: o.deckSeed },
     avatar: o.profile.portrait, title: o.teammate ? 'Teammate' : 'Computer-controlled', banner: null, frame: null, profile: o.profile, teammate: !!o.teammate, card: aiCard(o.profile),
   }));
   // Seat order: [me, foe, mate/foe, foe]; teams in 2v2 are seats 0&2 vs 1&3.

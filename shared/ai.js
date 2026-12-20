@@ -34,17 +34,48 @@ export const PROFILES = {
 };
 export const PERSONALITY_NAMES = Object.keys(PROFILES);
 
+// Competence profiles (GDD 20.14 / 20.18): knowledge, accuracy and foresight vary by decision
+// area independently of personality. Each style raises some areas and lowers others by the
+// same amount, so policies of equal overall competence still challenge players differently.
+export const AREAS = ['territory', 'infrastructure', 'housing', 'positioning', 'combat', 'resources', 'synergy', 'counterplay'];
+export const STRENGTHS = {
+  Even: { label: 'Even', d: {} },
+  Duelist: { label: 'Strong combat, weak territory', d: { combat: 0.2, territory: -0.2 } },
+  Engineer: { label: 'Strong infrastructure, weak MP', d: { infrastructure: 0.2, housing: 0.1, resources: -0.3 } },
+  Schemer: { label: 'Strong synergy, overaggressive positioning', d: { synergy: 0.2, counterplay: 0.1, positioning: -0.3 }, w: { aggression: 1.3, risk: 0.75 } },
+  Warden: { label: 'Strong positioning, weak synergy', d: { positioning: 0.2, synergy: -0.2 } },
+};
+export const STRENGTH_NAMES = Object.keys(STRENGTHS);
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const noiseFor = (k) => 260 * Math.pow(1 - k, 1.6) + 8;
+const missFor = (k) => 0.32 * Math.pow(1 - k, 1.4);
+// The policy as it applies to one decision area.
+function area(pol, name) {
+  const k = pol.areas[name];
+  if (k == null || k === pol.skill) return pol;
+  return { ...pol, skill: k, noise: noiseFor(k), miss: missFor(k), tiles: Math.round(3 + 11 * k), targets: Math.round(3 + 9 * k), threat: k > 0.25, respond: 0.25 + 0.75 * k, retalSense: k > 0.35 };
+}
+// Search stops at a deadline as well as at its simulation budget (GDD 20.10): a decision is
+// always returned in bounded time, with whatever has been evaluated so far.
+const late = (pol) => pol.deadline && Date.now() > pol.deadline;
+
 // skill 0..1 -> search and accuracy parameters (GDD 20.4 / 20.13 / 20.14)
 export function policy(cfg = {}, state = null) {
   const skill = Math.max(0, Math.min(1, cfg.skill != null ? cfg.skill : 0.5));
   const prof = PROFILES[cfg.persona] || PROFILES.Generalist;
+  const style = STRENGTHS[cfg.style] || STRENGTHS.Even;
   const w = { ...BASE_W, ...prof.w };
+  for (const [k, f] of Object.entries(style.w || {})) w[k] = (w[k] || 1) * f;
+  // Weak resource sense spends MP more freely (20.13: MP overuse).
+  const areas = Object.fromEntries(AREAS.map((a) => [a, clamp01(skill + (style.d[a] || 0))]));
+  w.keepMp *= 0.6 + 0.8 * areas.resources;
   const salt = state ? `${state.turn}:${state.actionSeq}:${state.ver}` : '0';
   return {
-    skill, persona: cfg.persona || 'Generalist', w, share: prof.share,
+    skill, persona: cfg.persona || 'Generalist', style: STRENGTHS[cfg.style] ? cfg.style : 'Even', areas, w, share: prof.share,
+    deadline: cfg.timeMs === 0 ? 0 : Date.now() + (cfg.timeMs || 2500),
     rand: makeRng(hashString(`${cfg.seed || 1}:${salt}`)),
-    noise: 260 * Math.pow(1 - skill, 1.6) + 8,      // evaluation noise (plausible misjudgement)
-    miss: 0.32 * Math.pow(1 - skill, 1.4),           // chance to overlook a candidate
+    noise: noiseFor(skill),                           // evaluation noise (plausible misjudgement)
+    miss: missFor(skill),                             // chance to overlook a candidate
     tiles: Math.round(3 + 11 * skill),               // movement destinations considered per Identity
     targets: Math.round(3 + 9 * skill),              // target combinations considered per card/ability
     budget: Math.round(40 + 260 * skill),            // simulations per decision
@@ -65,8 +96,8 @@ export function aiCommand(state, p, cfg = {}) {
   const pol = policy(cfg, state);
   pol.strat = strategy(G, p, pol);
   try {
-    if (d.kind === 'retaliate') return decideRetaliation(G, p, pol);
-    if (d.kind === 'response') return decideResponse(G, p, pol);
+    if (d.kind === 'retaliate') return decideRetaliation(G, p, area(pol, 'resources'));
+    if (d.kind === 'response') return decideResponse(G, p, area(pol, 'counterplay'));
     return decideTurn(G, p, pol);
   } catch (err) {
     if (typeof process !== 'undefined' && process.env && process.env.AI_DEBUG) console.error(err);
@@ -278,19 +309,19 @@ const PHASE_IX = Object.fromEntries(C.PHASES.map((ph, i) => [ph, i]));
 function decideTurn(G, p, pol) {
   const s = G.s;
   const ph = PHASE_IX[s.phase];
-  if (ph <= PHASE_IX.zone) { const c = chooseZone(G, p, pol); if (c) return c; }
-  if (ph <= PHASE_IX.build) { const c = chooseBuild(G, p, pol); if (c) return c; }
-  if (ph <= PHASE_IX.summon) { const c = chooseSummon(G, p, pol); if (c) return c; }
-  if (ph <= PHASE_IX.equip) { const c = chooseAttach(G, p, pol); if (c) return c; }
+  if (ph <= PHASE_IX.zone) { const c = chooseZone(G, p, area(pol, 'territory')); if (c) return c; }
+  if (ph <= PHASE_IX.build) { const c = chooseBuild(G, p, area(pol, 'infrastructure')); if (c) return c; }
+  if (ph <= PHASE_IX.summon) { const c = chooseSummon(G, p, area(pol, 'housing')); if (c) return c; }
+  if (ph <= PHASE_IX.equip) { const c = chooseAttach(G, p, area(pol, 'synergy')); if (c) return c; }
   if (ph <= PHASE_IX.combat) {
     const base = sanitized(G, p, pol);
     const ctx = { base, sims: 0 };
-    const card = chooseCardPlay(G, p, pol, ctx);
+    const card = chooseCardPlay(G, p, area(pol, 'synergy'), ctx);
     if (card) return card;
     const act = chooseUnitAction(G, p, pol, ctx);
     if (act) return act;
   }
-  return { t: 'endTurn', discard: chooseDiscards(G, p, pol) };
+  return { t: 'endTurn', discard: chooseDiscards(G, p, area(pol, 'resources')) };
 }
 
 function handOf(G, p, type) { return G.s.players[p].hand.filter((iid) => G.def(G.s.inst[iid].cardId).type === type); }
@@ -450,7 +481,7 @@ function chooseCardPlay(G, p, pol, ctx) {
     if (pol.rand() < pol.miss) continue;
     const combos = enumTargets(G, d.play.targets, { p }, pol, pol.targets);
     for (const targets of combos) {
-      if (ctx.sims >= pol.budget * 0.5) break;
+      if (ctx.sims >= pol.budget * 0.5 || late(pol)) break;
       ctx.sims++;
       const R = simulate(ctx.base, p, [{ t: 'play', card: iid, targets }]);
       if (!R) continue;
@@ -488,8 +519,10 @@ function unitUrgency(G, u, p) {
   return v;
 }
 
-export function bestPlan(G, p, u, pol, ctx, limit = pol.budget) {
+export function bestPlan(G, p, u, polIn, ctx, limit = polIn.budget) {
   const base = ctx.base;
+  const pos = area(polIn, 'positioning');
+  const pol = area(polIn, 'combat');
   const B = new Game(base);
   const bu = B.unit(u.iid);
   if (!bu) return null;
@@ -512,10 +545,10 @@ export function bestPlan(G, p, u, pol, ctx, limit = pol.budget) {
     // and the safest retreats, so the evaluation (not the generator) picks the plan.
     const pickSet = new Set();
     const take = (arr, n) => { for (const x of arr.slice(0, n)) pickSet.add(x); };
-    take([...scored].sort((a, b) => b.k - a.k), pol.tiles);
-    take([...scored].sort((a, b) => a.ds - b.ds), Math.max(2, Math.round(pol.tiles / 3)));
-    if (pol.skill > 0.4) take([...scored].sort((a, b) => b.k - a.k).reverse(), 2);
-    for (const x of pickSet) if (pol.rand() >= pol.miss) moves.push(x.t);
+    take([...scored].sort((a, b) => b.k - a.k), pos.tiles);
+    take([...scored].sort((a, b) => a.ds - b.ds), Math.max(2, Math.round(pos.tiles / 3)));
+    if (pos.skill > 0.4) take([...scored].sort((a, b) => b.k - a.k).reverse(), 2);
+    for (const x of pickSet) if (pol.rand() >= pos.miss) moves.push(x.t);
   }
   // Free steps (granted by effects) are taken one at a time.
   if (bu.steps && moves.length === 1) {
@@ -524,7 +557,7 @@ export function bestPlan(G, p, u, pol, ctx, limit = pol.budget) {
     if (sorted.length && sorted[0].d < nearest(foes, bu)) plans.push({ cmds: [{ t: 'step', unit: u.iid, to: sorted[0].t }], first: true });
   }
   for (const to of moves) {
-    if (ctx.sims >= limit) break;
+    if (ctx.sims >= limit || late(pol)) break;
     const pre = to ? [{ t: 'move', unit: u.iid, to }] : [];
     // simulate the move once to enumerate actions from the destination
     let M = B, mu = bu;
@@ -659,7 +692,7 @@ function decideResponse(G, p, pol) {
     else if (o.kind === 'consume') { const u = G.unit(o.unit); const d = G.def(s.inst[u.cons].cardId); specs = d.use.targets; ctx = { p, self: u, bearer: u }; mk = (t) => ({ t: 'consume', unit: o.unit, targets: t }); }
     else { const u = G.unit(o.unit); const ab = G.abilityByKey(u, o.key); specs = ab.targets; ctx = { p, self: u }; mk = (t) => ({ t: 'ability', unit: o.unit, key: o.key, targets: t }); }
     for (const targets of enumTargets(G, specs, ctx, pol, pol.targets)) {
-      if (sims++ > pol.budget / 3) break;
+      if (sims++ > pol.budget / 3 || late(pol)) break;
       const R = simulate(base, p, [mk(targets)]);
       if (!R) continue;
       const v = noisy(pol, evaluate(R, p, pol));

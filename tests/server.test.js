@@ -150,6 +150,22 @@ test('a Custom Game lobby with a computer seat runs an authoritative match', asy
   a.close(); b.close();
 });
 
+test('one human with computer fill: the personal adaptive target sets the opponent and is reported once (GDD 20.7 / 20.8)', async () => {
+  const a = await player('Cycler', 'KW-300077');
+  a.send({ t: 'queue', mode: 'quick', formats: ['1v1'], deck: DECK, deckName: 'Starter', aiFill: true, adaptive: { '1v1': { skill: 0.82, player: 0.5, band: 'Hard' } } });
+  await a.wait('queued');
+  const f = await a.wait('match.found');
+  a.send({ t: 'match.accept', id: f.id, accept: true });
+  const st = await a.wait('match.start');
+  a.send({ t: 'match.resume', matchId: st.matchId });
+  const s0 = await a.wait('match.state');
+  assert.deepEqual(s0.view.players[1].ai, { computer: true }, 'computer control disclosed, difficulty private');
+  a.send({ t: 'act', matchId: st.matchId, cmd: { t: 'surrender', id: 'end' } });
+  const end = await a.wait((m) => m.t === 'match.events' && m.view.over, 15000);
+  assert.deepEqual(end.summary.adaptive, { band: 'Hard', aiSkill: 0.82 });
+  a.close();
+});
+
 test('Quick Play fills with a disclosed computer opponent after the wait, and computer turns run', async () => {
   const a = await player('Solo', 'KW-300001');
   a.send({ t: 'queue', mode: 'quick', formats: ['1v1'], deck: DECK, deckName: 'Starter', aiFill: true });

@@ -2274,7 +2274,8 @@ export function viewFor(state, p, spectator = false) {
     }
     for (const iid of P.deck) hidden.add(iid);
     P.deck = P.deck.map(() => null);
-    if (P.ai) P.ai = { computer: true, persona: P.ai.persona || null };
+    // Computer control is disclosed; difficulty, personality and style stay private (GDD 20.6).
+    if (P.ai) P.ai = { computer: true };
   });
   for (const iid of hidden) delete v.inst[iid];
   v.ev = redactEvents(state.ev, p, spectator);

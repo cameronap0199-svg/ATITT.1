@@ -14,7 +14,7 @@
 // Everything here is deterministic given its inputs (seeded), so the server can replay it.
 
 import { makeRng, hashString } from './rng.js';
-import { PERSONALITY_NAMES } from './ai.js';
+import { PERSONALITY_NAMES, STRENGTH_NAMES } from './ai.js';
 import { buildDeck } from './decks.js';
 import { cardsOfType } from './cards/index.js';
 import * as C from './constants.js';
@@ -138,7 +138,9 @@ export function pickOpponents(rec, { mode = 'quick', format = '1v1', seed = 1, a
     const persona = pickPersona(rand, recent);
     const deckSeed = Math.floor(rand() * 2 ** 31);
     const profile = makeProfile(rand, usedNames);
-    out.push({ persona, skill: +skill.toFixed(3), deckSeed, teammate, profile, ai: true });
+    // Strengths and weaknesses vary independently of personality and overall skill (20.14/20.18).
+    const style = STRENGTH_NAMES[Math.floor(rand() * STRENGTH_NAMES.length)];
+    out.push({ persona, style, skill: +skill.toFixed(3), deckSeed, teammate, profile, ai: true });
     if (rec) { recent.push(persona); if (recent.length > 6) recent.shift(); }
   }
   return { band, target: p, playerSkill: est.s, confidence: est.n, opponents: out };
@@ -214,6 +216,39 @@ export const QUICK_SEARCH = [
   { upTo: 30, does: 'Searching a wider pool' },
   { upTo: 40, does: 'Filling remaining seats with computer-controlled opponents' },
 ];
+
+// Search windows (20.19), shared by the game server's queue and the tests. Humans are matched
+// as soon as suitable ones are waiting; the windows only say how far the search may widen
+// and when computer fill may complete a match. Ratings are the queue's skill measure.
+export const QUICK_FILL_AT = 30; // 30-40 s: fill remaining positions with calibrated AI
+export function quickGap(wait) {
+  if (wait < 10) return 100;                       // closely matched players
+  if (wait < 20) return 100 + (wait - 10) * 15;    // gradually broaden
+  if (wait < 30) return 250 + (wait - 20) * 25;    // a wider acceptable pool
+  return Infinity;
+}
+// Competitive rank bands (working labels) with their proposed search windows in seconds.
+export const COMPETITIVE_BANDS = [
+  { name: 'Entry', upTo: 1150, window: [10, 60] },
+  { name: 'Intermediate', upTo: 1350, window: [20, 90] },
+  { name: 'Advanced', upTo: 1550, window: [30, 120] },
+  { name: 'Elite', upTo: 1800, window: [45, 180] },
+  { name: 'Highest ranked', upTo: Infinity, window: [60, 240] },
+];
+export const competitiveBand = (rating) => COMPETITIVE_BANDS.find((b) => rating < b.upTo) || COMPETITIVE_BANDS[COMPETITIVE_BANDS.length - 1];
+// Close ratings first; the window widens across the band's search window, more slowly at higher ranks.
+export function competitiveGap(rating, wait) {
+  const [lo, hi] = competitiveBand(rating).window;
+  return 150 + 450 * Math.max(0, Math.min(1, (wait - lo) / (hi - lo)));
+}
+// When computer fill may complete a match: Quick Play from 30 s. Competitive prefers human
+// matches, then human/AI mixtures (from the middle of the band's window), then one human with
+// AI (at its end). scale shortens every time alike (a server setting; 0 = immediately).
+export function aiFillTimes(mode, rating, scale = 1) {
+  if (mode !== 'competitive') return { mixed: QUICK_FILL_AT * scale, solo: QUICK_FILL_AT * scale };
+  const [lo, hi] = competitiveBand(rating).window;
+  return { mixed: ((lo + hi) / 2) * scale, solo: hi * scale };
+}
 
 // ---------------------------------------------------------------------------
 // Competency profile (GDD 20.2): a private estimate per competency and format, kept next to

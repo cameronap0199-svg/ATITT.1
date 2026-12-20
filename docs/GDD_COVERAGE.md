@@ -213,3 +213,23 @@ Status: ✅ done · 🟡 partial (what remains is named) · ⬜ open · ➖ out 
 | 19.7 / 19.8 | Time to unrestricted play; per-step measurement | 🟡 each onboarding stage's first time is now recorded on the account (never sent anywhere) and the results show the time since first launch; consent-aware analytics collection belongs with real accounts (placeholder) |
 | 19.8 | Optional lessons under Custom Game → Practice, first-visit explanations, beginner matchmaking preference | ✅ found implemented |
 | 19.2 | Email verification, secure authentication, recovery, terms consent | ➖ real accounts are placeholders |
+
+## 20 Artificial intelligence and adaptive opponents
+
+| Section | Requirement | Status |
+|---|---|---|
+| 20.1 / 20.15 | Separate 15-battle Quick Play and Competitive cycles of hairline bands; opponent frozen at commitment | ✅ found implemented (tested) |
+| 20.3 | Band probability targets; illustrative averages 51.7% and 44.8%; near-equal candidates at low confidence; shortfalls logged, no cheating | ✅ implemented; the averages are now checked against the band table in `tests/audit20.test.js` |
+| 20.6 | Computer control disclosed; difficulty, personality and cycle private | ✅ fixed in this pass: seat views carried the computer opponent's personality; now only "computer-controlled" is sent |
+| 20.7 / 20.8 | With one human, that person's cycle calibrates the computer seats (the 2v2 teammate near their own level); several humans use the lobby level and consume no cycle slot; advance once, including surrender | ✅ added in this pass for online matches: the queue request carries the account's adaptive target, the server applies it only when computer fill completes a match for a single human, and reports it back so the cycle advances once (tested over a real server). Offline matches already did this |
+| 20.8 | Technical no-contests do not advance cycles or change ratings | ✅ fixed in this pass: an offline no-contest still advanced the cycle and applied a rating change |
+| 20.10 | Bounded search time with a legal decision at the deadline | ✅ added in this pass: every decision stops at a time limit (2.5 s by default) as well as its simulation budget and returns the best legal choice found (tested with a 5 ms limit) |
+| 20.14 / 20.18 | Knowledge, accuracy and foresight vary by area independently of personality; distinct strengths at equivalent ratings (strong combat / weak territory, strong infrastructure / weak MP, strong synergy / overaggressive positioning) | ✅ added in this pass: competence profiles give each decision area (territory, infrastructure, housing, positioning, combat, resources, synergy, counterplay) its own skill, shifted up and down by equal amounts; every opponent gets one (tested: equal overall competence, legal complete turns for every style) |
+| 20.19 | Quick Play stages: close skill 5–10 s, broaden 10–20 s, wider pool 20–30 s, computer fill 30–40 s | ✅ fixed in this pass: the queue had no skill window in Quick Play and filled with computers after 20 s |
+| 20.19 | Competitive rank-band windows (Entry 10–60 s … Highest 60–240 s); humans first, then human/AI mixtures, then one human with AI | ✅ fixed in this pass: one fixed 20 s fill and window for every rank; now per band, with mixtures from the middle of the window and solo fill at its end (`shared/opponents.js`, tested) |
+| 20.2 / 20.17 | Private multidimensional skill profile with confidence, per mode and format | ✅ found implemented |
+| 20.4 / 20.13 | No mechanical advantages; skill-dependent legal mistakes | ✅ found implemented (simulations reshuffle the AI's own deck and never see opposing hands) |
+| 20.5 | Eight personalities at every skill, varied decks, no excessive repetition | ✅ found implemented |
+| 20.9 / 20.16 | Eligibility, rating against computer opponents by relative strength | ✅ found implemented |
+| 20.18 | Automated simulations for balance, seat bias, match length | ✅ `tests/simulate.js` and the Deck Lab simulations |
+| 20.3 / 20.18 | Empirical calibration against human outcomes; human playtesting | ➖ needs real players |

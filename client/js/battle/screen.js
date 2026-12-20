@@ -1905,7 +1905,8 @@ class Battle {
         const res = store.mutate((a) => {
           const r = PG.applyMatch(a, sum);
           PG.noteDeckMatch(a, st.deckId, sum);
-          if (st.eligible && st.aiSkill != null && (st.mode === 'quick' || st.mode === 'competitive')) {
+          // A technical no-contest moves neither the cycle nor the rating (GDD 20.8).
+          if (st.eligible && !sum.noContest && st.aiSkill != null && (st.mode === 'quick' || st.mode === 'competitive')) {
             const outcome = out.draw ? 0.5 : st.format === 'ffa4' ? (out.placement === 1 ? 1 : out.placement === 2 ? 0.66 : out.placement === 3 ? 0.33 : 0) : won ? 1 : 0;
             // A match the player never took part in says nothing about their skill, so it
             // cannot lower the estimate (20.9); the cycle still moves on, as for any surrender (20.8).
@@ -1928,6 +1929,14 @@ class Battle {
           PG.noteDeckMatch(a, st.deckId, remoteSummary);
           // Matches against people refine the private competency profile too (20.2/20.8).
           if (remoteSummary.eligible && (st.mode === 'quick' || st.mode === 'competitive') && a.ai && PG.participated(remoteSummary)) updateCompetencies(a.ai, remoteSummary.format, competencyEvidence(remoteSummary, { deckTypes: deckTypeCount(remoteSummary.deckList) }));
+          // The server applied this account's adaptive cycle (one human with computer fill), so
+          // the cycle moves on once and the estimate learns from the result (20.8).
+          const AD = remoteSummary.adaptive;
+          if (AD && a.ai && (st.mode === 'quick' || st.mode === 'competitive') && !remoteSummary.noContest) {
+            const outcome = out.draw ? 0.5 : V.s.format === 'ffa4' ? (out.placement === 1 ? 1 : out.placement === 2 ? 0.66 : out.placement === 3 ? 0.33 : 0) : won ? 1 : 0;
+            if (PG.participated(remoteSummary) && Number.isFinite(AD.aiSkill)) updateSkill(a.ai, st.mode, V.s.format, outcome, AD.aiSkill);
+            advanceCycle(a.ai, st.mode, remoteSummary.id);
+          }
           // Ranked on a server: the server rates the match (6.3) and this device mirrors it.
           const R = remoteSummary.rated;
           if (R && st.mode === 'competitive') {
