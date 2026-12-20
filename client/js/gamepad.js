@@ -123,6 +123,9 @@ export function roots() {
   if (cm) return [cm];
   const m = topModal();
   if (m) return [m];
+  // A pack opening (8.2.1) covers the screen: the pack, its cards and its buttons take focus.
+  const ps = document.querySelector('.pack-stage');
+  if (ps) return [ps];
   return ['#topbar', '#app', '#dock', '.voice-bar', '.help-card'].map((s) => document.querySelector(s)).filter((n) => n && !n.hidden);
 }
 function visible(n) {
@@ -291,6 +294,8 @@ function goBack() {
   const a = document.activeElement;
   if (a && /INPUT|TEXTAREA/.test(a.tagName) && !hasModal()) { a.blur(); focusFirst(); return; }
   if (hasModal()) { closeTopModal(); return; }
+  const ps = document.querySelector('.pack-stage');
+  if (ps && ps.close) { ps.close(); return; }
   const def = router.routeDef(router.currentName());
   if (def && def.onEscape) { def.onEscape(); return; }
   if (!['home', 'title'].includes(router.currentName())) router.back();

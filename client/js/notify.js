@@ -89,6 +89,9 @@ export function notify(kind, text, { tone = '', life = 3, sound = null, essentia
   if (!essential && kind && G.notify && G.notify[kind] === false) { record(kind, text, 'off'); return false; }
   const a = essential ? 'standard' : activity();
   if (a === 'dnd') { record(kind, text, 'dnd'); return false; }
+  // A pack being revealed (GDD 8.2.1 / 8.2.2): nothing may announce its cards before they are turned
+  // over, so Codex discoveries and collection Awards wait for the Collect stage.
+  if (revealHold && !essential) { revealHeld.push({ kind, text, tone, life, sound }); return false; }
   if (holding() && !essential) { held.push({ kind, text, at: Date.now() }); if (held.length > 30) held.shift(); record(kind, text, 'held'); return false; }
   const radio = a === 'radio' ? (G.radioAlerts || 'both') : 'both';
   if (radio === 'off') { record(kind, text, 'radio'); return false; }
@@ -97,6 +100,15 @@ export function notify(kind, text, { tone = '', life = 3, sound = null, essentia
   toast(text, [tone, brief ? 'brief' : ''].filter(Boolean).join('.'), brief ? Math.min(life, 2.2) : life);
   if (sound && !brief && radio !== 'visual') sfx(sound);
   return true;
+}
+// Pack reveal hold: on before the pack's cards are added, off when every card has been turned
+// over (or the opening is closed); what waited is then shown as usual, in order.
+let revealHold = false;
+const revealHeld = [];
+export function holdForReveal(on) {
+  revealHold = !!on;
+  if (on) return;
+  for (const n of revealHeld.splice(0)) notify(n.kind, n.text, { tone: n.tone, life: n.life, sound: n.sound });
 }
 // Called when a match screen closes: what arrived meanwhile, in one notice.
 export function releaseHeld() {

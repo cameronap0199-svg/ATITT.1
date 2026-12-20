@@ -183,10 +183,40 @@ body.reduced-motion .pack-complete .pc-burst { animation: none; }
 /* pack opening (GDD 8.2.1 four stages) */
 .pack-stage { position: fixed; inset: 0; z-index: 85; background: radial-gradient(circle at 50% 40%, rgba(60,40,110,.85), rgba(4,8,6,.96) 70%); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 18px; animation: fadeIn .25s; }
 .pack-stage .ps-top { position: absolute; top: 14px; left: 16px; right: 16px; display: flex; gap: 10px; align-items: center; }
-.tear-pack { width: 210px; height: 300px; border-radius: 16px; position: relative; cursor: grab; touch-action: none; box-shadow: 0 20px 50px rgba(0,0,0,.6); font-size: 80px; display: grid; place-items: center; font-family: var(--emoji); overflow: hidden; }
+.tear-pack { width: 210px; height: 300px; border-radius: 16px; position: relative; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-user-drag: none; box-shadow: 0 20px 50px rgba(0,0,0,.6); font-size: 80px; display: grid; place-items: center; font-family: var(--emoji); overflow: hidden; }
 .tear-pack .tp-top { position: absolute; left: 0; right: 0; top: 0; height: 22%; background: inherit; border-bottom: 2px dashed rgba(255,255,255,.6); transition: transform .5s cubic-bezier(.3,1.6,.5,1), opacity .5s; }
 .tear-pack.torn .tp-top { transform: translate(60%, -140%) rotate(28deg); opacity: 0; }
 .tear-pack .tp-line { position: absolute; left: 0; top: 22%; height: 3px; background: #fff; box-shadow: 0 0 12px #fff; width: var(--tear, 0%); }
+.tear-pack .tp-line.from-right { left: auto; right: 0; }
+.tear-pack .pk-fleck { position: absolute; top: 22%; width: 0; height: 0; pointer-events: none; }
+/* Region-specific setting (8.2.1): Knotwood Forest's canopy and drifting motes behind the pack. */
+.pack-stage.region-knotwood { background:
+  radial-gradient(ellipse at 50% 38%, rgba(120,170,90,.28), transparent 55%),
+  radial-gradient(ellipse at 50% 120%, rgba(20,60,30,.9), transparent 60%),
+  linear-gradient(180deg, #07110b 0%, #0d2215 55%, #081208 100%); overflow: auto; }
+.pack-stage.region-knotwood::before { content: '🌲 🌳 🌲 🌲 🌳 🌲 🌳 🌲 🌲 🌳 🌲'; position: fixed; left: 0; right: 0; bottom: -18px; text-align: center; font-size: 74px; letter-spacing: -10px; font-family: var(--emoji); opacity: .18; filter: saturate(.5) blur(1px); pointer-events: none; white-space: nowrap; overflow: hidden; }
+.pack-stage.region-knotwood::after { content: ''; position: fixed; inset: 0; pointer-events: none; opacity: .5;
+  background-image: radial-gradient(2px 2px at 20% 30%, rgba(255,240,180,.7), transparent), radial-gradient(1.5px 1.5px at 70% 60%, rgba(200,255,200,.6), transparent), radial-gradient(2px 2px at 40% 80%, rgba(255,240,180,.5), transparent), radial-gradient(1.5px 1.5px at 85% 25%, rgba(200,255,200,.6), transparent);
+  background-size: 420px 420px; animation: ps-motes 26s linear infinite; }
+@keyframes ps-motes { to { background-position: 60px -420px; } }
+body.reduced-motion .pack-stage.region-knotwood::after, body.minimal-motion .pack-stage.region-knotwood::after { animation: none; }
+.pack-stage > * { position: relative; z-index: 1; }
+.pack-stage > .ps-top { position: absolute; z-index: 2; }
+/* Void (8.2.2): the environment itself distorts for a moment. */
+.pack-stage.void-pulse { animation: ps-void 1.1s ease-out 1; }
+@keyframes ps-void { 0% { filter: none; } 20% { filter: saturate(1.6) hue-rotate(-25deg) contrast(1.15); box-shadow: inset 0 0 220px 60px rgba(60,0,110,.85); } 100% { filter: none; box-shadow: inset 0 0 0 0 transparent; } }
+body.flash-safe .pack-stage.void-pulse { animation-duration: .001s; }
+/* Particles (tear foil and rarity bursts): small pooled spans, removed after they finish. */
+.pk-burst { position: absolute; left: 50%; top: 50%; width: 0; height: 0; pointer-events: none; z-index: 3; }
+.pk-burst .pk { position: absolute; width: var(--sz); height: var(--sz); margin: calc(var(--sz) / -2); border-radius: 50%; opacity: 0; animation: pk-fly .9s cubic-bezier(.2,.7,.3,1) var(--dl) forwards; }
+@keyframes pk-fly { 0% { opacity: 1; transform: translate(0, 0) scale(1); } 100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(.3); } }
+.pk-burst.foil .pk { background: linear-gradient(135deg, #fff, #c8d6e5 50%, #ffe9a8); }
+.pk-burst.b-Bronze .pk { background: #e0a064; }
+.pk-burst.b-Silver .pk { background: #f4f8ff; box-shadow: 0 0 6px #fff; }
+.pk-burst.b-Gold .pk { background: #ffd65c; box-shadow: 0 0 8px rgba(255,214,92,.9); }
+.pk-burst.b-Crystal .pk { border-radius: 2px; transform: rotate(45deg); background: linear-gradient(135deg, #9fe6ff, #d8c8ff); box-shadow: 0 0 8px rgba(159,230,255,.9); }
+.pk-burst.b-Void .pk { background: #8a3cff; box-shadow: 0 0 10px rgba(138,60,255,.9); }
+.pk-burst.b-Infinite .pk { background: linear-gradient(90deg, #ff6b6b, #ffd36b, #6bffb0, #6bd3ff, #c86bff); }
 .tear-hint { color: var(--ink-dim); }
 .reveal-row { display: grid; grid-template-columns: repeat(6, auto); gap: 12px; justify-content: center; }
 @media (max-width: 1100px) { .reveal-row { grid-template-columns: repeat(4, auto); } }
@@ -199,11 +229,19 @@ body.reduced-motion .pack-complete .pc-burst { animation: none; }
 .reveal .rv-back .cardback { --w: 100%; width: 100%; height: 100%; aspect-ratio: auto; }
 .reveal .rv-front .card { --w: var(--w, 132px); }
 .reveal.wild .rv-back::after { content: 'WILDCARD'; position: absolute; bottom: 8px; left: 0; right: 0; text-align: center; font-weight: 800; font-size: 11px; color: var(--gold); text-shadow: 0 1px 2px #000; letter-spacing: .1em; }
-.reveal.glow-Gold .rv-back { box-shadow: 0 0 18px 4px rgba(255,210,77,.75); border-radius: 10px; }
-.reveal.glow-Crystal .rv-back { box-shadow: 0 0 22px 6px rgba(111,210,255,.85); border-radius: 10px; }
-.reveal.glow-Void .rv-back { box-shadow: 0 0 26px 8px rgba(155,77,255,.9); border-radius: 10px; }
-.reveal.glow-Infinite .rv-back { box-shadow: 0 0 30px 10px rgba(255,255,255,.95); border-radius: 10px; animation: rainbow 2s linear infinite; }
-@keyframes rainbow { 0% { filter: hue-rotate(0deg); } 100% { filter: hue-rotate(360deg); } }
+.reveal [hidden] { display: none !important; }
+/* The next card in order (8.2.1): a gentle lift and pulse; face-down cards carry no rarity hint. */
+.reveal.next:not(.open) { transform: translateY(-6px); transition: transform .2s; }
+.reveal.next:not(.open) .rv-back { border-radius: 10px; box-shadow: 0 0 0 2px rgba(255,255,255,.55), 0 8px 22px rgba(0,0,0,.5); animation: rv-next 1.6s ease-in-out infinite; }
+@keyframes rv-next { 50% { box-shadow: 0 0 0 3px rgba(255,255,255,.85), 0 10px 26px rgba(0,0,0,.55); } }
+body.minimal-motion .reveal.next .rv-back, body.reduced-motion .reveal.next .rv-back { animation: none; }
+.reveal:not(.open) { cursor: pointer; }
+.reveal .rv-labels { position: absolute; top: calc(100% + 4px); left: -4px; right: -4px; display: flex; flex-wrap: wrap; gap: 3px; justify-content: center; }
+.reveal .rv-labels .pill { font-size: 10px; padding: 1px 6px; }
+.pack-stage.collected .reveal-row { row-gap: 46px; margin-bottom: 30px; }
+.pack-stage .ps-body { align-items: center; gap: 14px; margin-top: 40px; }
+.pack-stage .ps-actions { justify-content: center; }
+.pack-stage .ps-note { margin: 0; }
 /* Reveal effects by rarity (GDD 14.11): each plays once as its card turns over. */
 .reveal .rv-front { overflow: hidden; border-radius: 10px; }
 .reveal.open .rv-front::after { content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: 10px; opacity: 0; }

@@ -76,15 +76,27 @@ export function feelSettings(name) {
 }
 
 const has = (re, ...xs) => xs.some((x) => x && re.test(x));
-// Named examples the GDD gives (17.24.4); everything else is derived from card data.
+// The locomotion family a card's art names (17.24.3).
+const LOCO_BY_NAME = Object.fromEntries(Object.entries(LOCOMOTION).map(([id, L]) => [L.name.toLowerCase(), id]));
+// Idle gestures (17.24.2 I02 secondary motion): what each family does now and then while it
+// waits, and the GDD's named examples (17.24.4): Catarabbit stillness with turning ears,
+// Grobbler breathing and croaking, Klik head and wing movement, Zoyoke canine-like motion,
+// TRT-L tracks, claws and machinery, Speyeder deliberate movement, Four-Restless coordinated
+// trees and roots. Illustrative presentation only: no new abilities or lore.
+export const GESTURES = {
+  M01: 'shift', M02: 'look', M03: 'flutter', M04: 'hop', M05: 'shuffle', M06: 'coil', M07: 'churn', M08: 'drift',
+};
 const NAMED = {
-  Catarabbit: { locomotion: 'M04' }, Grobbler: { locomotion: 'M04' }, Klik: { locomotion: 'M03' },
-  Zoyoke: { locomotion: 'M02' }, 'TRT-L': { locomotion: 'M07' }, Speyeder: { locomotion: 'M05' },
-  'Four-Restless': { locomotion: 'M06', tier: 'C' },
+  Catarabbit: { locomotion: 'M04', gesture: 'ears' }, Grobbler: { locomotion: 'M04', gesture: 'croak' }, Klik: { locomotion: 'M03', gesture: 'peck' },
+  Zoyoke: { locomotion: 'M02', gesture: 'wag' }, 'TRT-L': { locomotion: 'M07', gesture: 'claw' }, Speyeder: { locomotion: 'M05', gesture: 'step' },
+  'Four-Restless': { tier: 'C', gesture: 'grove' },
 };
 export function locomotionOf(d) {
   const n = NAMED[d.name];
   if (n && n.locomotion) return n.locomotion;
+  // The card's own art data first; the anatomy text only for cards without it (drafts).
+  const own = d.art && d.art.locomotion && LOCO_BY_NAME[String(d.art.locomotion).toLowerCase()];
+  if (own) return own;
   const a = (d.lore && d.lore.anatomy) || '', name = d.name || '';
   if (d.faction === 'Knot-Bot' || has(/\b(wheels?|tracked|chassis|clockwork|tin|brass|copper|iron)\b/i, a)) return 'M07';
   if (has(/flightless/i, a)) return 'M01';
@@ -98,6 +110,8 @@ export function locomotionOf(d) {
   return { Feathered: 'M03', Pelted: 'M02', Scaled: 'M02', Artho: 'M05', Ghoul: 'M08', Unnatural: 'M08' }[d.faction] || 'M01';
 }
 export function basicAttackOf(d, loco = locomotionOf(d)) {
+  const own = d.art && recipeId(d.art.attack);
+  if (own) return own;
   const a = (d.lore && d.lore.anatomy) || '', rp = (d.stats && d.stats.rp) || 1;
   if (rp >= 3) return d.faction === 'Ghoul' || d.faction === 'Unnatural' ? 'A08' : 'A07';
   if (rp >= 2) return 'A07';
@@ -136,8 +150,11 @@ export function visualProfile(d) {
   const base = { id: d.id, representation: d.type === 'Identity' || d.type === 'Zone' || d.type === 'Structure' ? 'sprite_2d' : 'none', orientation: 'fixed', turn_animation: false, visual_equipment: false };
   if (d.type === 'Identity') {
     const loco = locomotionOf(d);
-    const temper = d.temperament && PERSONALITY[d.temperament] ? d.temperament : null; // canonical only; unknown stays unknown
-    return { ...base, tier: (NAMED[d.name] && NAMED[d.name].tier) || (loco === 'M07' || loco === 'M08' ? 'A' : 'B'), locomotion: loco, personality: temper, mult: temper ? PERSONALITY[temper] : NEUTRAL, attack: basicAttackOf(d, loco),
+    // The canonical temperament from the card's art data; Unknown stays neutral (17.24.4).
+    const named = d.temperament || (d.art && d.art.temperament);
+    const temper = named && PERSONALITY[named] ? named : null;
+    const N = NAMED[d.name] || {};
+    return { ...base, tier: N.tier || (loco === 'M07' || loco === 'M08' ? 'A' : 'B'), locomotion: loco, gesture: N.gesture || GESTURES[loco], personality: temper, mult: temper ? PERSONALITY[temper] : NEUTRAL, attack: basicAttackOf(d, loco),
       abilities: Object.fromEntries((d.abilities || []).filter((ab) => ab.kind !== 'static').map((ab) => [ab.name, recipeId(ab.recipe) || 'A10'])), summon: 'I01', defeat: 'I10' };
   }
   if (d.type === 'Structure') return { ...base, material: materialOf(d) };

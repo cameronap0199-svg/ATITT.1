@@ -126,3 +126,33 @@ test('haptics: every GDD pattern, intensity from Settings, off at 0 (17.23.7)', 
     setSettingsSource(() => ({}));
   }
 });
+
+// ---- 17.24.2–17.24.4 Identity animation data from each card's own art record -----------------
+test('Identity animation follows the card art: authored locomotion, temperament and attack recipe', () => {
+  const ids = CARDS.filter((c) => c.type === 'Identity');
+  const LOCO = Object.fromEntries(Object.entries(PR.LOCOMOTION).map(([k, v]) => [v.name, k]));
+  let named = 0;
+  for (const d of ids) {
+    const v = PR.visualProfile(d);
+    // Locomotion: the art's family (the GDD's named examples may specialise it).
+    if (d.art.locomotion && !['Catarabbit', 'Grobbler', 'Klik', 'Zoyoke', 'TRT-L', 'Speyeder'].includes(d.name)) assert.equal(v.locomotion, LOCO[d.art.locomotion], d.name + ' locomotion');
+    // Temperament: canonical only; Unknown stays neutral and unassigned.
+    if (PR.PERSONALITY[d.art.temperament]) { named++; assert.equal(v.personality, d.art.temperament, d.name); assert.deepEqual(v.mult, PR.PERSONALITY[d.art.temperament]); }
+    else { assert.equal(v.personality, null, d.name); assert.deepEqual(v.mult, PR.NEUTRAL); }
+    if (d.art.attack) assert.equal(v.attack, PR.recipeId(d.art.attack), d.name + ' attack');
+    assert.ok(v.gesture, d.name + ' has an idle gesture');
+  }
+  assert.ok(named >= 60, 'most Identities carry a canonical temperament: ' + named);
+  // Examples: a Choleric quadruped that charges; the GDD's named idle gestures.
+  const boar = PR.visualProfile(findCard('Mossback Boar'));
+  assert.deepEqual([boar.locomotion, boar.personality, boar.attack], ['M02', 'Choleric', 'A06']);
+  assert.equal(PR.visualProfile(findCard('Grobbler')).gesture, 'croak');
+  assert.equal(PR.visualProfile(findCard('Catarabbit')).gesture, 'ears');
+  assert.equal(PR.visualProfile(findCard('Four-Restless')).tier, 'C');
+  // A draft without art data still gets a profile from its anatomy text.
+  const draft = { ...findCard('Hearth Wren'), art: { emoji: '🐦' }, temperament: undefined };
+  assert.equal(PR.visualProfile(draft).locomotion, 'M03');
+  assert.equal(PR.visualProfile(draft).personality, null);
+  // Idle redraws at the adaptive rates (17.24.10).
+  assert.equal(PR.idleRate({}), 30); assert.equal(PR.idleRate({ lowEnd: true }), 15); assert.equal(PR.idleRate({ onScreen: false }), 0);
+});

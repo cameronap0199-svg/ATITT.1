@@ -387,3 +387,26 @@ test('Spanish: Ruins, occupation, capture and rebuild messages are translated (P
   localStorage.removeItem('atitt.i18n.collect');
   await I.setLanguage('en');
 });
+
+test('Spanish: the pack opening’s reveal and Collect lines (8.2.1)', async () => {
+  localStorage.setItem('atitt.i18n.collect', '1');
+  await I.setLanguage('es');
+  globalThis.__i18nMissing.clear();
+  for (const s of ['Skip', 'Reveal all', 'Click a card, or press Space, to turn over the next one.', '10 cards new to your collection · select a card to inspect it',
+    '1 card new to your collection · select a card to inspect it', 'Select a card to inspect it', 'Open another (2 left)', '📊 Odds & contents', '🧺 Manage Collection', 'Done']) {
+    assert.notEqual(I.t(s), s, s);
+  }
+  assert.equal(I.t('10 cards new to your collection · select a card to inspect it'), '10 cartas nuevas para tu colección · selecciona una carta para inspeccionarla');
+  assert.deepEqual([...globalThis.__i18nMissing], []);
+  await I.setLanguage('en');
+});
+
+test('a pack being revealed holds its notices until the cards are turned over (8.2.2)', async () => {
+  const N = await import('../client/js/notify.js');
+  const before = N.history().length;
+  N.holdForReveal(true);
+  assert.equal(N.notify('codex', '📖 3 new Codex entries discovered.'), false, 'held, not shown');
+  assert.equal(N.history().length, before, 'not recorded while held');
+  assert.equal(N.notify('awards', '🏅 Award earned: The Collector I'), false);
+  // Releasing shows them as ordinary toasts, which needs a page: the browser walk covers it.
+});

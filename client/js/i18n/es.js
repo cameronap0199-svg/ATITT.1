@@ -3909,6 +3909,12 @@ const exact = {
   "What is recorded": "Qué se registra",
   "Recorded usage data": "Datos de uso registrados",
   "The most recent events, as sent to the game server.": "Los eventos más recientes, tal como se envían al servidor del juego.",
+  // Pack opening (8.2.1–8.2.2): in-order reveal and the Collect stage
+  "Skip": "Saltar",
+  "Click a card, or press Space, to turn over the next one.": "Haz clic en una carta, o pulsa Espacio, para girar la siguiente.",
+  "1 card new to your collection": "1 carta nueva para tu colección",
+  "select a card to inspect it": "selecciona una carta para inspeccionarla",
+  "Select a card to inspect it": "Selecciona una carta para inspeccionarla",
   // Phase 2.3: Ruins and Zone capture
   "Destroy the enemy Structure first, then hold its Ruins through the defender’s next full turn to capture this Lane.": "Primero destruye la Estructura enemiga y después mantén sus Ruinas durante el siguiente turno completo del defensor para capturar este carril.",
   "This Lane is captured by holding its Ruins, not with a Zone card: occupy them and keep them through the defender’s next full turn.": "Este carril se captura manteniendo sus Ruinas, no con una carta de Zona: ocúpalas y consérvalas durante el siguiente turno completo del defensor.",
@@ -3948,6 +3954,7 @@ const exact = {
 // Patterns: {name} is copied as it is, {~name} is translated too and {#n} matches only a
 // number. Earlier patterns win.
 const patterns = [
+  ["{#n} cards new to your collection", "{n} cartas nuevas para tu colección"],
   // Phase 2.3: Ruins and Zone capture
   ["Ruins mark the site in the {~lane}. The Zone stays with {a}.", "Unas Ruinas marcan el emplazamiento en el {lane}. La Zona sigue en manos de {a}."],
   ["Ruins mark the site in the {~lane}.", "Unas Ruinas marcan el emplazamiento en el {lane}."],

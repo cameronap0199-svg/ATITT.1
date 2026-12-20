@@ -42,6 +42,61 @@ function attackScale(t) {
   for (let i = 1; i < K.length; i++) if (ms <= K[i][0]) { const a = K[i - 1], b = K[i], f = (ms - a[0]) / (b[0] - a[0]); return [lerp(a[1], b[1], f), lerp(a[2], b[2], f)]; }
   return [1, 1];
 }
+// Identity sprites (17.23.6 tier A): the card's art drawn once into an offscreen canvas,
+// standing on a foot line, with a dark rim that keeps it legible over any ground, plus tinted
+// silhouettes for hit, restore and materialisation flashes. Drawn with one drawImage a frame.
+const SPRITES = new Map();
+const SPR = 128, GLYPH = 86, FOOT = 0.86; // the foot line as a share of the sprite's height
+function spriteOf(emoji) {
+  let sp = SPRITES.get(emoji);
+  if (sp) return sp;
+  if (typeof document === 'undefined') return null;
+  const body = document.createElement('canvas'); body.width = body.height = SPR;
+  const x = body.getContext('2d');
+  x.font = `${GLYPH}px ${EMOJI_FONT}`; x.textAlign = 'center'; x.textBaseline = 'alphabetic';
+  const m = x.measureText(emoji), desc = m.actualBoundingBoxDescent != null ? m.actualBoundingBoxDescent : GLYPH * 0.12;
+  const base = SPR * FOOT - desc;
+  x.shadowColor = 'rgba(0,0,0,.85)'; x.shadowBlur = 7; x.fillText(emoji, SPR / 2, base);
+  x.shadowBlur = 0; x.fillText(emoji, SPR / 2, base);
+  sp = { body, tints: new Map() };
+  // Cache once the fonts are in, so a sprite drawn before the emoji font loads is redone.
+  if (!document.fonts || document.fonts.status === 'loaded') SPRITES.set(emoji, sp);
+  return sp;
+}
+function tintOf(sp, color) {
+  let c = sp.tints.get(color);
+  if (c) return c;
+  c = document.createElement('canvas'); c.width = c.height = SPR;
+  const x = c.getContext('2d'); x.drawImage(sp.body, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = color; x.fillRect(0, 0, SPR, SPR);
+  sp.tints.set(color, c);
+  return c;
+}
+// A stable phase per Identity, so a group never breathes in step.
+const phaseOf = (iid) => { let h = 7; for (let i = 0; i < iid.length; i++) h = (h * 31 + iid.charCodeAt(i)) >>> 0; return (h % 1000) / 1000; };
+// I02 idle gestures (17.24.2 / 17.24.4): k runs 0..1 over the gesture, a is the temperament's
+// secondary-motion multiplier. Cosmetic offsets only, in tiles and scale factors.
+const GESTURE_MS = { hop: 520, croak: 760, flutter: 440, grove: 1500, step: 950, wag: 640, peck: 560, ears: 600, coil: 900, drift: 1200, churn: 700, claw: 800, shift: 900, look: 800, shuffle: 620 };
+function gesture(name, k, a, out, now) {
+  const S = Math.sin, PI = Math.PI, arc = S(k * PI);
+  switch (name) {
+    case 'hop': out.lift += Math.min(0.15, arc * 0.12 * a); if (k > 0.82) { const l = S(((k - 0.82) / 0.18) * PI) * 0.1; out.sy *= 1 - l; out.sx *= 1 + l * 0.6; } break;
+    case 'croak': { const q = arc * arc; out.sx *= 1 + q * 0.14 * a; out.sy *= 1 - q * 0.05 * a; break; }
+    case 'flutter': out.sx *= 1 + S(k * PI * 8) * 0.07 * a; out.lift += arc * 0.04; break;
+    case 'peck': out.sy *= 1 - Math.max(0, S(k * PI * 2)) * 0.07 * a; out.kx += S(k * PI * 4) * 0.05 * a; if (k > 0.5) out.sx *= 1 + S(k * PI * 10) * 0.05 * a; break;
+    case 'ears': if (k < 0.6) out.kx += S((k / 0.6) * PI * 3) * 0.035 * a; break;
+    case 'wag': out.ox += S(k * PI * 6) * 0.018 * a; out.kx += S(k * PI * 6) * 0.04 * a; break;
+    case 'look': out.ox += S(k * PI * 2) * 0.03 * a; out.sy *= 1 - arc * 0.03 * a; break;
+    case 'shift': out.kx += arc * 0.06 * a; out.ox += arc * 0.015 * a; break;
+    case 'shuffle': out.ox += S(k * PI * 6) * 0.014 * a; break;
+    case 'step': out.ox += arc * 0.05 * a; out.sy *= 1 - Math.abs(S(k * PI * 3)) * 0.025 * a; break;
+    case 'coil': out.sx *= 1 - arc * 0.08 * a; out.sy *= 1 + arc * 0.06 * a; out.kx += S(k * PI * 2) * 0.05 * a; break;
+    case 'churn': out.sy *= 1 - Math.abs(S(k * PI * 4)) * 0.04 * a; out.ox += S(now / 12) * 0.008; break;
+    case 'claw': out.sy *= 1 - Math.abs(S(k * PI * 4)) * 0.035 * a; out.kx += S(k * PI * 2) * 0.06 * a; out.ox += S(now / 12) * 0.008; break;
+    case 'drift': out.lift += arc * 0.05 * a; out.alpha *= 1 - arc * 0.15; break;
+    case 'grove': out.kx += S(k * PI * 2) * 0.07 * a; out.sy *= 1 + arc * 0.05 * a; break;
+    default: break;
+  }
+}
 // A small seeded generator for decorative placement that stays stable across redraws.
 const seeded = (n) => { let x = (n * 2654435761) >>> 0; return () => { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; return ((x >>> 0) % 10000) / 10000; }; };
 
@@ -131,7 +186,17 @@ export class BoardView {
 
   // ---- state -------------------------------------------------------------------
   setState(V) { this.V = V; this.dirty = true; }
-  setHighlights(h) { this.hl = h || {}; this.dirty = true; }
+  setHighlights(h) {
+    const was = this.hl && this.hl.selected;
+    this.hl = h || {};
+    // I03 Alert: a brief anticipatory crouch when an Identity is picked (temperament-scaled).
+    const sel = this.hl.selected;
+    if (sel != null && sel !== was && this.V && this.V.s.units[sel] && !(this.o && (this.o.reduced || this.o.skipCosmetic))) {
+      const prof = profileOf(this.V.s.units[sel].cardId) || {};
+      this.add({ kind: 'alert', iid: sel, t0: performance.now(), dur: 200 * ((prof.mult && prof.mult.anticipation) || 1), blocking: false });
+    }
+    this.dirty = true;
+  }
   colorOf(p) {
     if (p == null || !this.V) return '#999';
     const pal = this.o.pal;
@@ -412,7 +477,17 @@ export class BoardView {
         const lethal = tb && e.amount >= V.curBp(tb);
         const dur = T((ranged ? 420 : 300 * ((prof && prof.mult.attack) || 1)) + (lethal && !this.o.reduced ? 50 : 0));
         const col = this.colorOf(this.ownerOfRef({ u: e.unit || e.attacker }));
-        this.add({ kind: ranged ? 'shot' : 'lunge', recipe: ranged && !PR.RANGED_RECIPES.has(recipe) ? 'A07' : recipe, iid: e.unit || e.attacker, from: att, to: tgt, t0: now, dur, blocking: true, color: col, hold: lethal ? 50 / dur : 0 });
+        const iid = e.unit || e.attacker;
+        // The attack recipe (17.24.5): melee recipes lunge (a projectile when the target is
+        // out of reach), projectiles and beams travel, pulses, casts, screams and environmental
+        // attacks emit from the attacker's body, which shows the ability motion.
+        if (recipe === 'A07' || recipe === 'A08' || (ranged && !PR.RANGED_RECIPES.has(recipe))) {
+          this.add({ kind: 'shot', recipe: PR.RANGED_RECIPES.has(recipe) ? recipe : 'A07', iid, from: att, to: tgt, t0: now, dur, blocking: true, color: col, hold: lethal ? 50 / dur : 0 });
+          this.add({ kind: 'cast', iid, t0: now, dur: Math.min(dur, T(300)), blocking: false, small: true });
+        } else if (PR.RANGED_RECIPES.has(recipe)) {
+          this.add({ kind: 'fx', recipe, at: att, targets: [tgt], t0: now, dur, blocking: true, color: col });
+          this.add({ kind: 'cast', iid, t0: now, dur, blocking: false });
+        } else this.add({ kind: 'lunge', recipe, iid, from: att, to: tgt, t0: now, dur, blocking: true, color: col, hold: lethal ? 50 / dur : 0 });
         // Retaliation (I07): an abbreviated returning attack, simultaneous with the blow.
         if (e.retaliation != null && e.target && e.target.u != null) this.add({ kind: 'lunge', recipe: 'A01', iid: e.target.u, from: tgt, to: att, t0: now + T(120), dur: T(220), blocking: false, color: this.colorOf(this.ownerOfRef(e.target)) });
         this.lastStrike = { from: att, to: tgt };
@@ -423,7 +498,7 @@ export class BoardView {
         if (p && e.amount > 0) {
           this.add({ kind: 'hit', at: { ...p }, t0: now, dur: T(260), blocking: false });
           // Damage flinch (I08): a directional recoil away from the blow.
-          if (e.target && e.target.u != null) { const L = this.lastStrike, dx = L ? Math.sign(L.to.x - L.from.x) : 0, dy = L ? Math.sign(L.to.y - L.from.y) : 0; this.add({ kind: 'flinch', iid: e.target.u, dx, dy, t0: now, dur: T(160), blocking: false }); }
+          if (e.target && e.target.u != null) { const L = this.lastStrike, dx = L ? Math.sign(L.to.x - L.from.x) : 0, dy = L ? Math.sign(L.to.y - L.from.y) : 0; this.add({ kind: 'flinch', iid: e.target.u, dx, dy, t0: now, dur: T(160), blocking: false, big: e.amount >= 600 }); }
           hooks.onFloat && hooks.onFloat(p, `−${e.amount}`, e.amount >= 600 ? 'dmg big' : 'dmg');
           if (e.amount >= 600) this.shakeAt(now, 0.35);
           else this.recoilAt(now, p);
@@ -433,7 +508,11 @@ export class BoardView {
       }
       case 'heal': {
         const p = this.refPos(e.target);
-        if (p && e.amount > 0) { hooks.onFloat && hooks.onFloat(p, `+${e.amount}`, 'heal'); this.add({ kind: 'restore', at: { ...p }, t0: now, dur: T(250), blocking: false }); }
+        if (p && e.amount > 0) {
+          hooks.onFloat && hooks.onFloat(p, `+${e.amount}`, 'heal');
+          this.add({ kind: 'restore', at: { ...p }, t0: now, dur: T(250), blocking: false });
+          if (e.target && e.target.u != null) this.add({ kind: 'mend', iid: e.target.u, t0: now, dur: T(PR.IDENTITY_STATES.I09.ms), blocking: false });
+        }
         return T(120);
       }
       case 'mp': { const p = this.refPos(e.target); if (p && e.amount) hooks.onFloat && hooks.onFloat(p, `${e.amount > 0 ? '+' : ''}${e.amount} MP`, 'mp'); return 0; }
@@ -443,6 +522,13 @@ export class BoardView {
         const g = e.x != null ? { x: e.x, y: e.y } : this.lastPos(e.unit);
         if (g) this.ghosts.push({ cardId: e.cardId, x: g.x, y: g.y, owner: e.p != null ? e.p : e.owner, t0: now, dur: T(PR.IDENTITY_STATES.I10.ms), loco: (profileOf(e.cardId) || {}).locomotion });
         return T(380);
+      }
+      case 'bounce': {
+        // I11 Despawn: a controlled removal back towards the card.
+        if (quick) return 0;
+        const g = this.lastPos(e.unit);
+        if (g) this.ghosts.push({ cardId: e.cardId, x: g.x, y: g.y, owner: e.owner != null ? e.owner : e.p, t0: now, dur: T(PR.IDENTITY_STATES.I11.ms), despawn: true });
+        return T(160);
       }
       case 'destroy': {
         this.shakeAt(now, 1);
@@ -485,6 +571,7 @@ export class BoardView {
         if (['A01', 'A02', 'A03', 'A04', 'A05', 'A06'].includes(recipe) && tgts[0]) this.add({ kind: 'lunge', recipe, iid: e.unit, from: src, to: tgts[0], t0: now, dur: T(400), blocking: false, color: col });
         else if ((recipe === 'A07' || recipe === 'A08') && tgts.length) for (const t of tgts) this.add({ kind: 'shot', recipe, from: src, to: t, t0: now, dur: T(400), blocking: false, color: col });
         else this.add({ kind: 'fx', recipe, at: src, targets: tgts, t0: now, dur: T(PR.IDENTITY_STATES.I06.ms), blocking: false, color: col });
+        if (!['A01', 'A02', 'A03', 'A04', 'A05', 'A06'].includes(recipe) || !tgts[0]) this.add({ kind: 'cast', iid: e.unit, t0: now, dur: T(PR.IDENTITY_STATES.I06.ms), blocking: false });
         return T(260);
       }
       case 'blink': case 'swap': case 'forced': case 'rehouse': return T(200);
@@ -561,7 +648,8 @@ export class BoardView {
     if (this.letterbox && this.letterbox.out && now - this.letterbox.t0 > this.letterbox.dur) { this.letterbox = null; this.dirty = true; }
     if (this.letterbox && !this.letterbox.out && now - this.letterbox.t0 > this.letterbox.dur) this.letterboxOff();
     const ambient = this.stepMotes(now);
-    const animating = this.anims.length || this.ghosts.length || this.flashes.length || this.queue.length || this.pings.length || this.shake || this.recoil || this.glide || this.letterbox || this.marks.some((m) => this.markSpot(m)) || ambient;
+    const idleTick = this.idleDue(now);
+    const animating = idleTick || this.anims.length || this.ghosts.length || this.flashes.length || this.queue.length || this.pings.length || this.shake || this.recoil || this.glide || this.letterbox || this.marks.some((m) => this.markSpot(m)) || ambient;
     if (!animating && was === 0 && !this.dirty && !(this.hl && this.hl.pulse)) {
       if (this.idleWaiters.length) { const w = this.idleWaiters; this.idleWaiters = []; w.forEach((f) => f()); }
       return;
@@ -571,6 +659,20 @@ export class BoardView {
     if (!this.busy() && this.idleWaiters.length) { const w = this.idleWaiters; this.idleWaiters = []; w.forEach((f) => f()); }
   }
 
+  // I02 idle (17.24.2, 17.24.10): Identities keep breathing whether or not the ambience motes are
+  // on, redrawn at the adaptive idle rate (30 Hz, 15 Hz on Low effects or a reduced render scale).
+  // Reduced or minimal motion, the strategic zoom and a hidden tab stop it.
+  idleMotionOn() { const o = this.o; return !o.reduced && !o.skipCosmetic && this.cam.s >= 14; }
+  idleDue(now) {
+    if (!this.V || !this.idleMotionOn() || (typeof document !== 'undefined' && document.hidden)) return false;
+    let any = false;
+    for (const k in this.V.s.units) { any = true; break; }
+    if (!any) return false;
+    const hz = PR.idleRate({ lowEnd: this.o.effects === 'low' || this.o.scale < 1 });
+    if (now - (this.idleDrawn || 0) < 1000 / hz - 2) return false;
+    this.idleDrawn = now;
+    return true;
+  }
   // Battlefield ambience (Settings → Graphics): motes drifting over the board, redrawn at
   // most 30 times a second when nothing else moves.
   stepMotes(now) {
@@ -683,26 +785,26 @@ export class BoardView {
     if (o.shadows && s >= 10) {
       g.fillStyle = 'rgba(0,0,0,.28)';
       for (const st of Object.values(V.s.structs)) { const p = this.toScreen(st.x + 0.5, st.y + 0.5); g.beginPath(); g.ellipse(p.x + s * 0.06, p.y + s * 0.4, s * 0.44, s * 0.14, 0, 0, 7); g.fill(); }
-      for (const u of Object.values(V.s.units)) { const d = this.disp.get(u.iid) || u; const p = this.toScreen(d.x + 0.5, d.y + 0.5); g.beginPath(); g.ellipse(p.x + s * 0.05, p.y + s * 0.38, s * 0.34, s * 0.11, 0, 0, 7); g.fill(); }
+    }
+    // Identities: motion once per frame, then drawn back to front by ground anchor (17.23.2).
+    const units = Object.values(V.s.units).map((u) => { const d = this.disp.get(u.iid) || u; return { u, d, M: this.motion(u, now) }; });
+    units.sort((a, b) => a.d.y - b.d.y || a.d.x - b.d.x);
+    if (o.shadows && s >= 10) {
+      // An independent shadow on the ground: it stays put and shrinks as the body lifts.
+      for (const { d, M } of units) {
+        const p = this.toScreen(d.x + 0.5 + M.ox, d.y + 0.5 + M.oy), k = Math.max(0.55, 1 - M.lift * 2.2);
+        g.globalAlpha = (0.28 + 0.1 * (1 - k)) * M.alpha;
+        g.fillStyle = '#000'; g.beginPath(); g.ellipse(p.x + s * 0.04, p.y + s * 0.33, s * 0.3 * k, s * 0.09 * k, 0, 0, 7); g.fill();
+      }
+      g.globalAlpha = 1;
     }
     // structures
     for (const st of Object.values(V.s.structs)) this.drawStruct(st, now);
     // units
-    for (const u of Object.values(V.s.units)) { this.lastSeen.set(u.iid, { x: u.x, y: u.y }); this.drawUnit(u, now); }
+    for (const { u, M } of units) { this.lastSeen.set(u.iid, { x: u.x, y: u.y }); this.drawUnit(u, now, M); }
     for (const st of Object.values(V.s.structs)) this.lastSeen.set(st.iid, { x: st.x, y: st.y });
     // ghosts
-    for (const gh of this.ghosts) {
-      const t = (now - gh.t0) / gh.dur;
-      const p = this.toScreen(gh.x + 0.5, gh.y + 0.5);
-      // Defeat (I10): mechanical forms collapse, amorphous ones dissolve upward, others fall.
-      g.globalAlpha = Math.max(0, 1 - t);
-      const shrink = gh.loco === 'M07' ? 1 - t * 0.5 : 1 + t * 0.3;
-      g.font = `${Math.round(s * 0.72 * shrink)}px ${EMOJI_FONT}`;
-      g.textAlign = 'center'; g.textBaseline = 'middle';
-      const d = getCard(gh.cardId);
-      g.fillText(d ? d.emoji : '💀', p.x, p.y + (gh.loco === 'M08' ? -t * s * 0.8 : gh.loco === 'M07' ? t * s * 0.2 : -t * s * 0.4));
-      g.globalAlpha = 1;
-    }
+    for (const gh of this.ghosts) this.drawGhost(gh, now);
     // transient effects
     for (const a of this.anims) {
       if (a.kind === 'shot' && a.recipe === 'A08') { // beam: an animated connecting strip
@@ -1139,73 +1241,172 @@ export class BoardView {
       g.fillText(`${used}/${cap}`, p.x + s * 0.82, p.y + s * 0.18);
     }
   }
-  // Procedural motion (17.24.1–17.24.4): idle breathing, locomotion along the confirmed route,
-  // the keyframed attack, retaliation, damage flinch. Cosmetic offsets only; the logical tile
-  // and every hit target stay where the rules put them.
+  // Procedural motion (17.24.1–17.24.4): idle breathing and gestures, locomotion along the
+  // confirmed route, alert, attack, ability, retaliation, damage and restore. Cosmetic only:
+  // ox/oy are planar offsets in tiles, lift a height above the ground in tiles, kx a skew (never
+  // a rotation or a turn), tint a flash colour; the logical tile and hit targets never move.
   motion(u, now) {
-    const o = this.o, out = { ox: 0, oy: 0, sx: 1, sy: 1, alpha: 1 };
+    const o = this.o, out = { ox: 0, oy: 0, lift: 0, sx: 1, sy: 1, kx: 0, alpha: 1, tint: null, tintA: 0 };
+    // Hit and restore flashes are information, so they show even with reduced motion.
+    const fl = this.anims.find((a) => a.kind === 'flinch' && a.iid === u.iid);
+    if (fl) { out.tint = o.flashSafe ? '#ff9a8a' : '#ffffff'; out.tintA = (o.flashSafe ? 0.3 : fl.big ? 0.75 : 0.55) * (1 - fl.t); }
+    const mend = this.anims.find((a) => a.kind === 'mend' && a.iid === u.iid);
+    if (mend) { out.tint = '#7dffb0'; out.tintA = 0.45 * Math.sin(mend.t * Math.PI); }
     if (o.reduced || o.skipCosmetic) return out;
     const prof = profileOf(u.cardId) || {}, mult = prof.mult || PR.NEUTRAL, L = PR.LOCOMOTION[prof.locomotion] || {};
     const mv = this.anims.find((a) => a.kind === 'move' && a.iid === u.iid);
     if (mv) {
+      // I04 Move: the family's locomotion cycle along the route, leaning into the direction of
+      // travel (a skew, not a turn); acceleration and deceleration come from the eased path.
       const steps = Math.max(1, mv.path.length - 1), ph = mv.t * steps, f = ph - Math.floor(ph);
-      if (L.hop) { out.oy -= Math.sin(f * Math.PI) * L.hop; const land = f < 0.15 ? 1 - f / 0.15 : 0; out.sy *= 1 - land * L.land; out.sx *= 1 + land * L.land * 0.6; }
-      if (L.bob) out.oy -= Math.abs(Math.sin(ph * Math.PI * (L.rate || 1))) * L.bob;
-      if (L.float) out.oy -= 0.04 + Math.sin(ph * Math.PI) * L.float;
-      if (L.wave) { out.sx *= 1 + Math.sin(ph * Math.PI * 2) * L.wave; out.sy *= 1 - Math.sin(ph * Math.PI * 2) * L.wave * 0.5; }
+      const i = Math.min(steps - 1, Math.floor(ph)), a = mv.path[i], b = mv.path[i + 1] || a;
+      out.kx -= Math.sign(b.x - a.x) * 0.06 * Math.sin(Math.min(1, mv.t * 4, (1 - mv.t) * 4) * Math.PI / 2);
+      if (L.hop) { out.lift += Math.sin(f * Math.PI) * L.hop; const land = f < 0.15 ? 1 - f / 0.15 : 0; out.sy *= 1 - land * L.land; out.sx *= 1 + land * L.land * 0.6; }
+      if (L.bob) out.lift += Math.abs(Math.sin(ph * Math.PI * (L.rate || 1))) * L.bob;
+      if (L.float) out.lift += 0.06 + Math.sin(ph * Math.PI) * L.float;
+      if (L.wave) { out.sx *= 1 + Math.sin(ph * Math.PI * 2) * L.wave; out.sy *= 1 - Math.sin(ph * Math.PI * 2) * L.wave * 0.5; out.kx += Math.sin(ph * Math.PI * 2) * L.wave; }
       if (L.vib) out.ox += Math.sin(now / 9) * L.vib;
       if (L.fade) out.alpha = 1 - L.fade * Math.abs(Math.sin(ph * Math.PI));
-    } else if (o.env && this.cam.s >= 14) {
-      // I02 idle, 2–5 s loops scaled by temperament; amorphous and winged forms hover.
-      const per = 3200 / mult.idle, ph = (now / per + (u.iid.length * 0.37 + (u.iid.charCodeAt(1) || 0) * 0.11)) * Math.PI * 2;
-      out.sy *= 1 + Math.sin(ph) * 0.018 * mult.idle; out.sx *= 1 - Math.sin(ph) * 0.01 * mult.idle;
-      if (L.float) out.oy -= 0.03 + Math.sin(ph) * L.float * 0.4;
-      if (L.vib) out.ox += Math.sin(now / 40) * L.vib * 0.3;
+    } else if (this.idleMotionOn()) this.restingMotion(u, prof, mult, now, out);
+    const al = this.anims.find((a) => a.kind === 'alert' && a.iid === u.iid);
+    if (al) {
+      // I03 Alert: crouch, rise, settle.
+      const t = al.t, c = t < 0.35 ? -t / 0.35 : t < 0.7 ? -1 + ((t - 0.35) / 0.35) * 1.7 : 0.7 * (1 - (t - 0.7) / 0.3);
+      out.sy *= 1 + 0.09 * c; out.sx *= 1 - 0.05 * c; out.lift += Math.max(0, c) * 0.035;
     }
     const lunge = this.anims.find((a) => a.kind === 'lunge' && a.iid === u.iid);
     if (lunge) {
-      // Hold at contact for a defeating blow (hit-stop), then recover to the anchor.
+      // I05 Attack / I07 Retaliation: anticipate, strike, recover; hold at contact for a
+      // defeating blow (hit-stop), then return to the anchor.
       const t = lunge.hold && lunge.t > 0.47 ? Math.max(0.47, lunge.t - lunge.hold) : lunge.t;
       const [sx, sy] = attackScale(t);
       const reach = Math.sin(Math.min(1, t / 0.6) * Math.PI) * PR.LUNGE_LIMIT * (mult.attack || 1);
       const dx = lunge.to.x - lunge.from.x, dy = lunge.to.y - lunge.from.y, dd = Math.hypot(dx, dy) || 1;
       out.ox += (dx / dd) * reach; out.oy += (dy / dd) * reach;
       out.sx *= sx; out.sy *= sy;
-      if (lunge.recipe === 'A05') out.sy *= 1 - Math.sin(t * Math.PI) * 0.08; // slam: vertical compression
+      if (lunge.recipe === 'A05') { out.sy *= 1 - Math.sin(t * Math.PI) * 0.08; out.lift += Math.max(0, Math.sin(t * Math.PI * 1.6)) * 0.06; } // slam: rise and come down
+      if (lunge.recipe === 'A04') out.lift += Math.sin(Math.min(1, t / 0.6) * Math.PI) * 0.08; // lunge: a leap
+      if (lunge.recipe === 'A06' && t < 0.35) { out.ox -= (dx / dd) * 0.05 * (t / 0.35); out.sx *= 1 + 0.06 * (t / 0.35); } // charge: a longer wind-up
+      if (lunge.recipe === 'A02') out.sy *= 1 - Math.max(0, Math.sin((t - 0.3) * Math.PI * 3)) * 0.05; // bite: snap
+      if (lunge.recipe === 'A03') out.kx += Math.sin(t * Math.PI * 2) * 0.08 * Math.sign(dx || 1); // claw: a slash
     }
-    const fl = this.anims.find((a) => a.kind === 'flinch' && a.iid === u.iid);
-    if (fl) { const k = Math.sin(fl.t * Math.PI) * 0.08; out.ox += (fl.dx || 0.7) * k; out.oy += (fl.dy || 0) * k; out.sx *= 1 - k * 0.3; }
+    const cast = this.anims.find((a) => a.kind === 'cast' && a.iid === u.iid);
+    if (cast) {
+      // I06 Ability: the source rises and gathers itself as the effect leaves it.
+      const k = Math.sin(cast.t * Math.PI) * (cast.small ? 0.5 : 1);
+      out.lift += k * 0.07; out.sy *= 1 + k * 0.07; out.sx *= 1 - k * 0.03;
+      if (!out.tintA && !cast.small) { out.tint = '#fff6c8'; out.tintA = (o.flashSafe ? 0.12 : 0.28) * k; }
+    }
+    if (fl) {
+      // I08 Damage: a directional recoil away from the blow.
+      const k = Math.sin(fl.t * Math.PI) * (fl.big ? 0.11 : 0.08);
+      out.ox += (fl.dx || 0.7) * k; out.oy += (fl.dy || 0) * k; out.sx *= 1 - k * 0.3; out.sy *= 1 + k * 0.2;
+    }
+    if (mend) { const k = Math.sin(mend.t * Math.PI) * 0.06; out.sx *= 1 + k; out.sy *= 1 + k; }
     return out;
   }
-  drawUnit(u, now) {
-    const g = this.g, s = this.cam.s, V = this.V;
+  // I02 Idle: breathing on a 2–5 s loop scaled by temperament, the family's resting motion
+  // (a winged form hovers, an amorphous one drifts and shimmers, machinery hums, an undulating
+  // body sways), and now and then the family's or the named creature's own gesture.
+  restingMotion(u, prof, mult, now, out) {
+    const seed = phaseOf(u.iid), loco = prof.locomotion;
+    const per = 3200 / (mult.idle || 1), ph = (now / per + seed) * Math.PI * 2;
+    const still = prof.gesture === 'ears' ? 0.5 : 1; // Catarabbit: stillness
+    const br = 0.03 * (mult.idle || 1) * still;
+    out.sy *= 1 + Math.sin(ph) * br; out.sx *= 1 - Math.sin(ph) * br * 0.55;
+    switch (loco) {
+      case 'M01': out.kx += Math.sin(ph * 0.5) * 0.03; break;
+      case 'M02': out.kx += Math.sin(ph * 0.5) * 0.018; break;
+      case 'M03': out.lift += 0.06 + Math.sin(ph * 1.3) * 0.03; break;
+      case 'M06': out.kx += Math.sin(ph) * 0.07; out.sx *= 1 + Math.sin(ph * 2) * 0.015; break;
+      case 'M07': out.ox += Math.sin(now / 30) * 0.006; break;
+      case 'M08': out.lift += 0.05 + Math.sin(ph) * 0.035; out.alpha *= 0.88 + 0.12 * Math.sin(ph * 0.7 + 1); out.sx *= 1 + Math.sin(ph * 0.9 + 2) * 0.02; break;
+      default: break;
+    }
+    const sec = mult.secondary || 1, name = prof.gesture;
+    if (!name) return;
+    const gd = GESTURE_MS[name] || 600, cycle = 4200 / sec + gd + seed * 2600;
+    const local = (now + seed * 7919) % cycle;
+    if (local < gd) gesture(name, local / gd, sec, out, now);
+  }
+  // A card in the shape the world representation emerges from (17.23.1 manifestation).
+  cardGlyph(x, y, w, h, color, alpha) {
+    const g = this.g;
+    g.save(); g.globalAlpha = alpha;
+    g.fillStyle = 'rgba(16,20,18,.92)'; roundRect(g, x - w / 2, y - h, w, h, w * 0.12); g.fill();
+    g.strokeStyle = color; g.lineWidth = Math.max(1.5, w * 0.08); roundRect(g, x - w / 2, y - h, w, h, w * 0.12); g.stroke();
+    g.restore();
+  }
+  drawGhost(gh, now) {
+    const g = this.g, s = this.cam.s, o = this.o;
+    const t = Math.min(1, Math.max(0, (now - gh.t0) / gh.dur));
+    const d = getCard(gh.cardId), sp = spriteOf(d ? d.emoji : '💀');
+    const p = this.toScreen(gh.x + 0.5, gh.y + 0.5), footY = p.y + s * 0.3, D = s * 0.98;
+    let sx = 1, sy = 1, kx = 0, lift = 0, alpha = 1 - t;
+    if (gh.despawn) { sx = sy = 1 - t * 0.6; lift = t * 0.3; }
+    else if (!o.reduced) {
+      // I10 Defeat: machinery collapses, amorphous and winged forms dissolve or fall, the rest topple.
+      if (gh.loco === 'M07') { sy = 1 - t * 0.6; sx = 1 + t * 0.15; }
+      else if (gh.loco === 'M08') { lift = t * 0.5; sx = 1 + t * 0.4; sy = 1 - t * 0.2; }
+      else if (gh.loco === 'M03') { lift = 0.08 * (1 - t); kx = t * 0.4; sy = 1 - t * 0.3; }
+      else { kx = t * 0.7; sy = 1 - t * 0.4; sx = 1 + t * 0.1; }
+    }
+    g.save();
+    g.globalAlpha = Math.max(0, alpha) * 0.5;
+    g.fillStyle = 'rgba(10,14,12,.6)'; g.beginPath(); g.ellipse(p.x, footY, s * 0.34, s * 0.12, 0, 0, 7); g.fill();
+    g.globalAlpha = Math.max(0, alpha);
+    g.translate(p.x, footY - lift * s); g.transform(1, 0, -kx, 1, 0, 0); g.scale(sx, sy);
+    if (sp) {
+      g.drawImage(sp.body, -D / 2, -D * FOOT, D, D);
+      if (!gh.despawn && t < 0.3 && !o.reduced) { g.globalAlpha = (o.flashSafe ? 0.25 : 0.7) * (1 - t / 0.3); g.drawImage(tintOf(sp, '#ffffff'), -D / 2, -D * FOOT, D, D); }
+    }
+    g.restore();
+    if (gh.despawn) this.cardGlyph(p.x, footY - t * s * 0.3, s * 0.42 * t, s * 0.58 * t, this.colorOf(gh.owner), t * (1 - t) * 3);
+  }
+  drawUnit(u, now, M = this.motion(u, now)) {
+    const g = this.g, s = this.cam.s, V = this.V, o = this.o;
     const pos = this.disp.get(u.iid) || { x: u.x, y: u.y };
-    const M = this.motion(u, now);
-    const p = this.toScreen(pos.x + M.ox + 0.5, pos.y + M.oy + 0.5);
+    const p = this.toScreen(pos.x + 0.5, pos.y + 0.5);
     const d = getCard(u.cardId);
     const pop = this.anims.find((a) => a.kind === 'pop' && a.iid === u.iid);
-    const k = 1;
-    const r = s * 0.44 * k;
-    // The body takes the motion (squash and stretch about its ground anchor, summon reveal);
-    // bars and numbers stay level and readable.
-    g.save();
-    if (pop) { const rv = ease(pop.t); g.beginPath(); g.rect(p.x - s, p.y + s * 0.5 - s * 1.1 * rv, s * 2, s * 1.2); g.clip(); }
-    const ay = p.y + r;
-    g.translate(p.x, ay); g.scale(M.sx, M.sy); g.translate(-p.x, -ay);
-    if (M.alpha < 1) g.globalAlpha = M.alpha;
     const col = this.colorOf(u.owner);
     const done = u.actState === 'done' && V.s.active === u.owner;
+    const footY = p.y + s * 0.3;
+    // The ground base: the owner's ring where the Identity stands (dashed for opponents when
+    // colour patterns are on). It marks the logical tile and never moves with the body.
+    g.save();
     g.globalAlpha = done ? 0.6 : 1;
-    g.fillStyle = 'rgba(12,16,14,.9)';
-    g.beginPath(); g.arc(p.x, p.y, r, 0, 7); g.fill();
-    g.strokeStyle = col; g.lineWidth = Math.max(2, s * 0.1);
+    g.fillStyle = s < 12 ? col : 'rgba(10,14,12,.55)';
+    g.beginPath(); g.ellipse(p.x, footY, s * 0.38, s * 0.14, 0, 0, 7); g.fill();
+    g.strokeStyle = col; g.lineWidth = Math.max(2, s * 0.07);
     if (this.patterns && !this.spectator && V.foes(u.owner, this.me)) g.setLineDash([s * 0.12, s * 0.08]);
-    g.beginPath(); g.arc(p.x, p.y, r, 0, 7); g.stroke();
+    g.beginPath(); g.ellipse(p.x, footY, s * 0.38, s * 0.14, 0, 0, 7); g.stroke();
     g.setLineDash([]);
-    if (V.s.activeUnit === u.iid) { g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.beginPath(); g.arc(p.x, p.y, r + Math.max(3, s * 0.1), 0, 7); g.stroke(); }
-    g.font = `${Math.round(s * 0.56 * k)}px ${EMOJI_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(d ? d.emoji : '❔', p.x, p.y + 1);
-    g.globalAlpha = 1;
+    if (V.s.activeUnit === u.iid) { g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.beginPath(); g.ellipse(p.x, footY, s * 0.38 + Math.max(3, s * 0.08), s * 0.14 + Math.max(2, s * 0.05), 0, 0, 7); g.stroke(); }
+    g.restore();
+    // The body, anchored at its feet: squash and stretch, skew and lift about the ground anchor.
+    const sp = spriteOf(d ? d.emoji : '❔'), D = s * 0.98;
+    let reveal = 1, card = 0, land = 0;
+    if (pop) {
+      // I01 Summon (17.23.1): the card settles, the creature emerges from it bottom-up, the
+      // card disappears, and the body lands with a short compression.
+      const t = pop.t;
+      card = t < 0.45 ? (t < 0.12 ? t / 0.12 : 1 - (t - 0.12) / 0.33) : 0;
+      reveal = o.reduced ? 1 : Math.max(0, Math.min(1, (t - 0.12) / 0.55));
+      land = !o.reduced && t > 0.72 ? Math.sin(((t - 0.72) / 0.28) * Math.PI) : 0;
+      if (card > 0) this.cardGlyph(p.x, footY, s * 0.46, s * 0.64 * (1 - (t > 0.12 ? (t - 0.12) * 1.2 : 0)), col, card);
+    }
+    g.save();
+    g.globalAlpha = (done ? 0.6 : 1) * M.alpha;
+    const fx = p.x + M.ox * s, fy = footY + M.oy * s - M.lift * s;
+    if (reveal < 1) { g.beginPath(); g.rect(fx - s, fy - D * FOOT * reveal - 1, s * 2, D * FOOT * reveal + s * 0.2); g.clip(); }
+    g.translate(fx, fy); g.transform(1, 0, -M.kx, 1, 0, 0); g.scale(M.sx * (1 + land * 0.06), M.sy * (1 - land * 0.1));
+    if (sp) {
+      g.drawImage(sp.body, -D / 2, -D * FOOT, D, D);
+      const glow = reveal < 1 ? (1 - reveal) * 0.8 : 0;
+      const ta = Math.max(M.tintA, o.flashSafe ? glow * 0.4 : glow);
+      if (ta > 0.01) { g.globalAlpha *= Math.min(1, ta); g.drawImage(tintOf(sp, M.tintA >= glow && M.tint ? M.tint : '#ffffff'), -D / 2, -D * FOOT, D, D); }
+    }
     g.restore();
     // BP bar and MP pips, numbers, or both (numbers once zoomed in) — Settings → Interface
     const max = V.maxBp(u), cur = V.curBp(u);

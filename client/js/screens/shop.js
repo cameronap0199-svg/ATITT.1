@@ -25,6 +25,8 @@ import { sfx, RARITY_CUE } from '../sfx.js';
 import * as radio from '../radio/engine.js';
 import { t as tx } from '../i18n.js';
 import * as gifts from '../gifts.js';
+import { holdForReveal } from '../notify.js';
+import { haptic } from '../haptics.js';
 import { wishButton, giftButton, myWishlist, friendWishlistPanel, giftHistory } from '../giftUi.js';
 import * as redeem from '../redeem.js';
 import { redeemPanel, redeemDialog, receiptsPanel } from '../redeemUi.js';
@@ -287,8 +289,9 @@ function showOdds() {
 async function openAll(refresh) {
   const n = Object.values(store.acct().inventory.packs).reduce((a, b) => a + b, 0);
   if (!(await confirmBox(`Open all ${n} unopened packs now? Opening is permanent; you will see every card in one summary.`, { yes: 'Open all', title: 'Open all packs' }))) return;
+  holdForReveal(true);
   const { pulls, opened } = store.openAllPacks();
-  if (!opened) { toast('No packs to open.', 'warn'); refresh(); return; }
+  if (!opened) { holdForReveal(false); toast('No packs to open.', 'warn'); refresh(); return; }
   sfx('tear');
   showOpening({ pulls, label: `${opened} packs opened`, css: store.PACKS.standard.css, icon: '📦', refresh, list: true, next: null });
 }
@@ -312,12 +315,13 @@ export function infiniteTear(host, name) {
 }
 
 function openFlow(key, refresh) {
+  holdForReveal(true);
   const pulls = store.openPack(key);
-  if (!pulls) { toast('That pack is no longer in your inventory.', 'bad'); return; }
+  if (!pulls) { holdForReveal(false); toast('That pack is no longer in your inventory.', 'bad'); return; }
   const [kind, faction] = key.split(':');
   const P = store.PACKS[kind];
   showOpening({
-    pulls, label: store.packLabel(key), css: P.css, icon: faction ? C.FACTION_INFO[faction].icon : P.icon, refresh,
+    pulls, label: store.packLabel(key), css: P.css, icon: faction ? C.FACTION_INFO[faction].icon : P.icon, refresh, odds: true,
     next: () => { const left = store.acct().inventory.packs[key] || 0; return left ? { text: `Open another (${left} left)`, go: () => openFlow(key, refresh) } : null; },
   });
 }
@@ -328,8 +332,9 @@ async function openExact(claim, refresh) {
   const info = P && productInfo(P.product);
   if (!info) { toast('That pack is no longer in your inventory.', 'bad'); return; }
   let r;
-  try { r = await redeem.open(claim); } catch (e) { toast(e.message, 'bad', 6); refresh(); return; }
-  if (!r || !r.pulls) { toast('This pack was opened already: its cards are in your collection.', 'warn', 4); refresh(); return; }
+  holdForReveal(true);
+  try { r = await redeem.open(claim); } catch (e) { holdForReveal(false); toast(e.message, 'bad', 6); refresh(); return; }
+  if (!r || !r.pulls) { holdForReveal(false); toast('This pack was opened already: its cards are in your collection.', 'warn', 4); refresh(); return; }
   const booster = info.kind === 'booster';
   showOpening({
     pulls: r.pulls, label: info.name, css: booster ? store.PACKS[info.pack].css : EXACT_ART[info.kind], icon: info.icon, refresh,
@@ -338,40 +343,98 @@ async function openExact(claim, refresh) {
     next: () => { const rest = redeem.exactPacks().filter((x) => x.state !== 'opening'); return rest.length ? { text: `Open another redeemed pack (${rest.length} left)`, go: () => openExact(rest[0].claim, refresh) } : null; },
   });
 }
+// Rarity feedback at the moment a card turns over (8.2.2 / 14.11): Base a clean snap; Bronze a
+// metallic shimmer; Silver a reflective glint; Gold golden radiance; Crystal refracting shards;
+// Void a distortion of the whole stage; Infinite the dimensional tear. Particles follow the
+// Particles setting and none play with reduced motion. Cues reflect the actual card only.
+const RANK = { Base: 0, Bronze: 1, Silver: 2, Gold: 3, Crystal: 4, Void: 5, Infinite: 6 };
+const BURST = { Bronze: 6, Silver: 8, Gold: 14, Crystal: 16, Void: 18, Infinite: 22 };
+const particlesOn = () => store.motionLevel() === 'standard' && store.settings().graphics.particles !== false;
+function burst(host, cls, n, spread = 1) {
+  if (!particlesOn() || !n) return;
+  const box = el('div.pk-burst.' + cls, { 'aria-hidden': 'true' });
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + Math.random() * 0.6, d = (40 + Math.random() * 60) * spread;
+    box.append(el('span.pk', { style: { '--dx': `${Math.cos(a) * d}px`, '--dy': `${Math.sin(a) * d}px`, '--dl': `${Math.random() * 120}ms`, '--sz': `${3 + Math.random() * 5}px` } }));
+  }
+  host.append(box);
+  setTimeout(() => box.remove(), 1400);
+}
 // pulls: the cards, already added; next(): { text, go } for another pack, or null; list: go
-// straight to the summary (many cards); note: a line under the summary.
-function showOpening({ pulls, label, css, icon, refresh, next, list = false, note = null }) {
+// straight to the consolidated summary (bulk opening, fixed decks); note: a line under the
+// results; odds: offer the published odds before tearing. The pack's Codex and Award notices are
+// held (holdForReveal) until every card has been turned over.
+// The four stages (8.2.1): Select (the owned pack in its region's packaging and setting, odds
+// available) → Tear (drag across the seal in either direction, click, or a controller button;
+// gestures never affect the result) → Reveal (twelve cards in order at the player's pace, the
+// guaranteed Wildcard last, Reveal All and Skip available at once) → Collect (the same surface:
+// all twelve cards with what each changed in the collection, inspect, open another or exit).
+function showOpening({ pulls, label, css, icon, refresh, next, list = false, note = null, odds = false }) {
   const A = store.acct();
-  const order = { Base: 0, Bronze: 1, Silver: 2, Gold: 3, Crystal: 4, Void: 5, Infinite: 6 };
-  const stage = el('div.pack-stage', { role: 'dialog', 'aria-label': 'Pack opening' });
-  const close = () => { stage.remove(); document.removeEventListener('keydown', key2, true); refresh(); };
-  const key2 = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  const order = RANK;
+  const stage = el('div.pack-stage.region-knotwood', { role: 'dialog', 'aria-label': 'Pack opening' });
+  let released = false, phase = 'select';
+  const release = () => { if (!released) { released = true; holdForReveal(false); } };
+  const close = () => { release(); stage.remove(); document.removeEventListener('keydown', key2, true); refresh(); };
+  let revealNext = null;
+  const key2 = (e) => {
+    if (e.key === 'Escape') { e.stopPropagation(); close(); return; }
+    // Space, Enter or → turns the next card over while revealing (unless a button has focus).
+    if (phase === 'reveal' && revealNext && [' ', 'Enter', 'ArrowRight'].includes(e.key) && !(e.target && e.target.closest && e.target.closest('button'))) { e.preventDefault(); e.stopPropagation(); revealNext(); }
+  };
   document.addEventListener('keydown', key2, true);
   document.body.appendChild(stage);
-  const top = el('div.ps-top', el('b', label), el('span.grow'), list ? null : el('button.btn.small.ghost', { onclick: () => summary() }, 'Skip to summary'), el('button.icon-btn', { onclick: close, 'aria-label': 'Close' }, '✕'));
+  stage.close = close; // a controller's Back closes the opening (gamepad.js)
+  const skipBtn = el('button.btn.small.ghost', { 'data-act': 'skip-reveal', onclick: () => skip() }, 'Skip');
+  const oddsBtn = odds ? el('button.btn.small.ghost', { 'data-act': 'pack-odds', onclick: () => showOdds() }, '📊 Odds & contents') : null;
+  const top = el('div.ps-top', el('b', label), el('span.grow'), list ? null : oddsBtn, list ? null : skipBtn, el('button.icon-btn', { onclick: close, 'aria-label': 'Close' }, '✕'));
   if (list) { summary(); return; }
 
-  // Stage 1–2: drag across the seal (or click) to tear the pack open.
+  // Stage 1–2: drag across the seal (or click / press) to tear the pack open.
   const line = el('div.tp-line');
   const pack = el('div.tear-pack', { style: { background: css }, tabindex: 0, 'aria-label': 'Drag across the seal to open, or press Enter' },
     el('div.tp-top'), line, el('div', { style: { fontSize: '74px', fontFamily: 'var(--emoji)', display: 'grid', placeItems: 'center', height: '100%' } }, icon));
   clear(stage).append(top, el('div.col', { style: { alignItems: 'center', gap: '18px' } }, pack, el('div.tear-hint', 'Drag across the top seal to tear it open — or click.')));
-  let startX = null, torn = false;
-  const tear = () => { if (torn) return; torn = true; pack.classList.add('torn'); sfx('tear'); setTimeout(reveal, 520); };
-  pack.addEventListener('pointerdown', (e) => { startX = e.clientX; pack.setPointerCapture(e.pointerId); });
-  pack.addEventListener('pointermove', (e) => { if (startX == null) return; const f = Math.max(0, Math.min(1, (e.clientX - startX) / 170)); line.style.setProperty('--tear', f * 100 + '%'); if (f >= 1) tear(); });
-  pack.addEventListener('pointerup', (e) => { if (startX != null && Math.abs(e.clientX - startX) < 8) tear(); startX = null; });
+  let startX = null, torn = false, lastQ = 0, dragged = 0;
+  const tear = () => {
+    if (torn) return;
+    torn = true; phase = 'tear';
+    pack.classList.add('torn'); sfx('tear'); haptic('place');
+    burst(pack, 'foil', 18, 1.4);
+    if (oddsBtn) oddsBtn.remove();
+    setTimeout(reveal, store.motionLevel() === 'minimal' ? 120 : 520);
+  };
+  // preventDefault: no text selection, so a second swipe is never turned into a native drag.
+  pack.addEventListener('pointerdown', (e) => { e.preventDefault(); pack.focus({ preventScroll: true }); startX = e.clientX; dragged = 0; pack.setPointerCapture(e.pointerId); });
+  pack.addEventListener('pointercancel', () => { startX = null; });
+  pack.addEventListener('pointermove', (e) => {
+    if (startX == null || torn) return;
+    const dx = e.clientX - startX, f = Math.max(0, Math.min(1, Math.abs(dx) / 170));
+    dragged = Math.max(dragged, Math.abs(dx));
+    line.style.setProperty('--tear', f * 100 + '%');
+    line.classList.toggle('from-right', dx < 0);
+    // Foil flecks follow the tear, with a light tick on supported devices each quarter.
+    const q = Math.floor(f * 4);
+    if (q > lastQ) { lastQ = q; haptic('select'); const fleck = el('div.pk-fleck', { style: { [dx < 0 ? 'right' : 'left']: `${f * 100}%` } }); pack.append(fleck); burst(fleck, 'foil', 4, 0.5); }
+    if (f >= 1) tear();
+  });
+  pack.addEventListener('pointerup', () => { startX = null; });
+  // A click, a tap or a controller's confirm button tears it; a drag that stopped short does not.
+  pack.addEventListener('click', () => { if (dragged < 8) tear(); dragged = 0; });
   pack.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tear(); } });
   pack.focus();
 
-  // Stage 3: face-down cards with rarity glows; click each, or reveal all.
+  // Stage 3: face-down cards, turned over in order. Nothing on a face-down card hints at what it
+  // is; only the Wildcard's guaranteed last position is marked.
+  let tiles = [], shown = new Set(), doneBtn = null, row = null;
   function reveal() {
-    const shown = new Set();
+    if (phase === 'reveal' || phase === 'collect') return;
+    phase = 'reveal';
     const back = cardBack(A.equipped.cardBack);
-    const tiles = pulls.map((c, i) => {
+    tiles = pulls.map((c, i) => {
       const d = getCard(c.id);
       const front = cardEl(d, { size: 'small', variant: c.variant, foil: c.foil, onClick: () => inspectCard(c.id, { variant: c.variant, foil: c.foil }) });
-      const t = el('div.reveal.rr-' + c.rarity + (c.slot === 'Wildcard' ? '.wild' : '') + (order[c.rarity] >= 3 ? '.glow-' + c.rarity : ''), { tabindex: 0, role: 'button', 'aria-label': `Card ${i + 1} of ${pulls.length}, face down` },
+      const t = el('div.reveal.rr-' + c.rarity + (c.slot === 'Wildcard' ? '.wild' : ''), { tabindex: -1, role: 'button', 'data-i': i, 'aria-label': `Card ${i + 1} of ${pulls.length}, face down` },
         el('div.rv-in', el('div.rv-back', el('div.cardback', { html: back })), el('div.rv-front', front)),
         revealTag(c),
         A.wishlist.includes(c.id) ? el('span.rv-wish', { hidden: true, 'aria-label': 'On your wishlist' }, '💜') : null); // a small wishlist mark (GDD 8.5)
@@ -381,29 +444,82 @@ function showOpening({ pulls, label, css, icon, refresh, next, list = false, not
         t.classList.add('open');
         t.setAttribute('aria-label', [d.name, tx(d.type), tx(c.rarity), c.isNew ? tx('New') : ''].filter(Boolean).join(', '));
         for (const tag of t.querySelectorAll('.rv-tag, .rv-wish')) tag.hidden = false;
-        // Each rarity has its own sound and effect (14.11); an Infinite card tears the stage.
-        if (!quiet) sfx(RARITY_CUE[c.rarity] || 'flip');
-        if (c.rarity === 'Infinite' && !quiet) infiniteTear(stage, d.name);
-        if (shown.size === pulls.length) doneBtn.textContent = tx('Continue');
+        if (!quiet) {
+          sfx(RARITY_CUE[c.rarity] || 'flip');
+          if (BURST[c.rarity]) setTimeout(() => burst(t, 'b-' + c.rarity, BURST[c.rarity], c.rarity === 'Void' || c.rarity === 'Infinite' ? 1.6 : 1), 260);
+          if (c.rarity === 'Void' && store.motionLevel() === 'standard') { stage.classList.remove('void-pulse'); void stage.offsetWidth; stage.classList.add('void-pulse'); setTimeout(() => stage.classList.remove('void-pulse'), 1200); }
+          if (order[c.rarity] >= 5) haptic('heavy'); else if (order[c.rarity] >= 3) haptic('impact');
+          if (c.rarity === 'Infinite') infiniteTear(stage, d.name);
+        }
+        mark();
       };
-      t.addEventListener('click', (e) => { if (!shown.has(i)) { e.stopPropagation(); flip(); } });
-      t.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } });
+      // A face-down card turns over the next card in order; a face-up card opens its inspection.
+      t.addEventListener('click', (e) => { if (!shown.has(i)) { e.stopPropagation(); revealNext(); } });
       t.flip = flip;
       return t;
     });
-    const doneBtn = el('button.btn.gold', { onclick: () => { if (shown.size < pulls.length) { tiles.forEach((t, i) => setTimeout(() => t.flip(), i * 90)); setTimeout(summary, pulls.length * 90 + 600); } else summary(); } }, 'Reveal all');
-    clear(stage).append(top, el('div.col', { style: { alignItems: 'center', gap: '16px', marginTop: '40px' } },
-      el('div.reveal-row', tiles), el('div.row', { style: { justifyContent: 'center' } }, doneBtn)));
+    revealNext = () => { const i = tiles.findIndex((_, k) => !shown.has(k)); if (i >= 0) tiles[i].flip(); };
+    doneBtn = el('button.btn.gold', { 'data-act': 'reveal-all', onclick: () => revealAll() }, 'Reveal all');
+    row = el('div.reveal-row', tiles);
+    clear(stage).append(top, el('div.col.ps-body', row,
+      el('div.tear-hint.small', 'Click a card, or press Space, to turn over the next one.'),
+      el('div.row.ps-actions', doneBtn)));
+    mark();
     // Minimal motion (14.14): every card turns over at once, with the best rarity's sound alone.
-    if (store.motionLevel() === 'minimal') {
-      tiles.forEach((t) => t.flip(true));
-      const best = pulls.reduce((m, c) => (order[c.rarity] > order[m] ? c.rarity : m), 'Base');
-      sfx(RARITY_CUE[best] || 'flip');
-    }
+    if (store.motionLevel() === 'minimal') skip();
+  }
+  // The next card in order is the one that pulses and takes focus.
+  function mark() {
+    const i = tiles.findIndex((_, k) => !shown.has(k));
+    tiles.forEach((t, k) => { t.classList.toggle('next', k === i); t.tabIndex = k === i || shown.has(k) ? 0 : -1; });
+    if (i >= 0) { if (stage.contains(document.activeElement) || document.activeElement === document.body) tiles[i].focus({ preventScroll: true }); }
+    else if (phase === 'reveal') collect();
+  }
+  function revealAll() {
+    if (phase !== 'reveal') return;
+    doneBtn.disabled = true;
+    const rest = tiles.map((_, k) => k).filter((k) => !shown.has(k));
+    rest.forEach((k, n) => setTimeout(() => tiles[k] && tiles[k].flip(n < rest.length - 1 && order[pulls[k].rarity] < 3), n * 90));
+  }
+  function skip() {
+    if (phase === 'select' || phase === 'tear') { torn = true; phase = 'tear'; reveal(); }
+    if (phase !== 'reveal') return;
+    for (const t of tiles) t.flip(true);
+    const best = pulls.reduce((m, c) => (order[c.rarity] > order[m] ? c.rarity : m), 'Base');
+    sfx(RARITY_CUE[best] || 'flip');
   }
 
-  // Stage 4: summary. Copies of the same card in the same palette share a line.
+  // Stage 4: Collect, on the same surface: every card with what it changed in the collection.
+  function collect() {
+    if (phase === 'collect') return;
+    phase = 'collect';
+    release();
+    skipBtn.remove();
+    tiles.forEach((t, i) => {
+      const c = pulls[i];
+      t.append(el('div.rv-labels', pullPills(c).filter((p) => !/New card|New palette|Reacquired/.test(p.textContent)), el('span.pill.small', { 'data-tip': 'Copies you own now' }, `own ${PG.owned(store.acct(), c.id)}`)));
+    });
+    const fresh = new Set(pulls.filter((c) => c.isNew).map((c) => c.id)).size;
+    const more = next ? next() : null;
+    const body = stage.querySelector('.ps-body');
+    const hint = body.querySelector('.tear-hint'); if (hint) hint.remove();
+    const acts = body.querySelector('.ps-actions');
+    clear(acts).append(
+      more ? el('button.btn', { 'data-act': 'open-another', onclick: () => { stage.remove(); document.removeEventListener('keydown', key2, true); more.go(); } }, more.text) : null,
+      // Nothing is recycled during opening; recycling stays a separate, explicit step (8.2.2).
+      el('button.btn.ghost', { 'data-act': 'manage-collection', onclick: () => { close(); router.go('decks', { view: 'collection' }); } }, '🧺 Manage Collection'),
+      el('button.btn.gold', { 'data-act': 'collect-done', onclick: close }, 'Done'));
+    acts.before(...[el('p.small.dim.ps-note', fresh ? `${fresh === 1 ? '1 card' : `${fresh} cards`} new to your collection · select a card to inspect it` : 'Select a card to inspect it'),
+      note ? el('p.small', note) : null, completionBanner(pulls.completed, close)].filter(Boolean));
+    stage.classList.add('collected');
+    (acts.querySelector('.btn.gold') || acts).focus({ preventScroll: true });
+    if (pulls.completed && pulls.completed.length) sfx('legend');
+  }
+
+  // Bulk opening and fixed decks: one consolidated list. Copies of the same card in the same
+  // palette share a line.
   function summary() {
+    release();
     const fresh = new Set(pulls.filter((c) => c.isNew).map((c) => c.id)).size;
     const best = [...pulls].sort((a, b) => order[b.rarity] - order[a.rarity])[0];
     const more = next ? next() : null;
