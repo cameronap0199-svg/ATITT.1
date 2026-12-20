@@ -3762,6 +3762,7 @@ const exact = {
   // GDD audit 17
   "🔇 Sound muted": "🔇 Sonido silenciado",
   "🔊 Sound on": "🔊 Sonido activado",
+  "The recycling quote has changed. Review it again.": "El presupuesto de reciclaje ha cambiado. Revísalo de nuevo.",
   "Tactical overlays": "Capas tácticas",
   "Tactical overlays: movement, range, housing links and territory": "Capas tácticas: movimiento, alcance, vínculos de Alojamiento y territorio",
   "Movement range": "Alcance de movimiento",

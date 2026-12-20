@@ -400,8 +400,17 @@ async function review(picks, quote, usedBy, state, refresh) {
     el('p', el('b', `Total: ${fmt(quote.total)} ${PG.CURRENCY.lesser.name}`))),
     actions: [{ label: 'Cancel', value: false, cls: 'ghost' }, { label: 'Recycle', value: true, cls: 'red' }] });
   if (!ok) return;
-  const res = store.mutate((a) => PG.recycle(a, picks));
-  if (res.errors && res.errors.length) { toast(res.errors[0], 'bad'); return; }
+  // One transaction id per confirmation, so a repeated commit returns the same receipt (GDD 18.30).
+  state.recycleTx = state.recycleTx || `rc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const res = store.mutate((a) => PG.recycle(a, picks, { tx: state.recycleTx, quote }));
+  if (res.errors && res.errors.length) { state.recycleTx = null; toast(res.errors[0], 'bad'); refresh(); return; }
+  if (res.changed) {
+    // Protection, ownership or rates changed since the quote: confirm the new total explicitly.
+    state.recycleTx = null;
+    toast('The recycling quote has changed. Review it again.', 'warn');
+    return review(picks, res, usedBy, state, refresh);
+  }
+  state.recycleTx = null;
   sfx('coin');
   toast(`Recycled for ${fmt(res.total)} ${PG.CURRENCY.lesser.name}.`, 'good');
   state.sel = {};

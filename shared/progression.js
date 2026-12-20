@@ -26,6 +26,8 @@ export const PRICES = {
 };
 // Manual recycling refunds by mechanical rarity (GDD 13.6.1), lesser currency per copy.
 export const RECYCLE = { Base: 5, Bronze: 10, Silver: 20, Gold: 40, Crystal: 75, Void: 150, Infinite: 300 };
+// Bumped whenever the RECYCLE rates change: a quote made under older rates must be confirmed again (GDD 18.30).
+export const RECYCLE_RATES_VERSION = 1;
 export const START_CURRENCY = { lesser: 1500, primary: 60 };
 
 // ---------------------------------------------------------------------------
@@ -1302,11 +1304,21 @@ export function recycleQuote(acct, picks) {
     if (typeof pick === 'object') for (const [v, k] of Object.entries(pick)) if (k > (e.variants[v] || 0)) errors.push(`${c.name}: not enough copies of that palette`);
     total += RECYCLE[c.rarity] * n;
   }
-  return { total, errors };
+  return { total, errors, rates: RECYCLE_RATES_VERSION };
 }
-export function recycle(acct, picks) {
+// One recycling transaction (GDD 18.30). With a transaction id, repeating the command returns the
+// original receipt and changes nothing. With the quote the player confirmed, a changed total or
+// refund-rate version is not committed: it comes back marked `changed` for renewed confirmation.
+// Validation happens before anything changes, so a rejected transaction touches neither side.
+export function recycle(acct, picks, { tx = null, quote = null, now = Date.now() } = {}) {
+  acct.recycleTx = acct.recycleTx || [];
+  if (tx) {
+    const prior = acct.recycleTx.find((r) => r.tx === tx);
+    if (prior) return { ...prior.result, repeated: true };
+  }
   const q = recycleQuote(acct, picks);
   if (q.errors.length) return q;
+  if (quote && (quote.total !== q.total || (quote.rates ?? RECYCLE_RATES_VERSION) !== q.rates)) return { ...q, changed: true };
   for (const [id, pick] of Object.entries(picks)) {
     const e = acct.collection[id];
     const n = pickCount(pick);
@@ -1327,7 +1339,14 @@ export function recycle(acct, picks) {
     if (e.foil > e.n) e.foil = e.n;
   }
   acct.currency.lesser += q.total;
-  return q;
+  // Inventory only: lifetime acquisition, discoveries, mastery and Awards are untouched.
+  const cards = Object.fromEntries(Object.entries(picks).map(([id, pick]) => [id, pickCount(pick)]).filter(([, n]) => n));
+  const result = { total: q.total, errors: [], rates: q.rates, tx, cards, at: now };
+  if (tx) {
+    acct.recycleTx.unshift({ tx, result });
+    if (acct.recycleTx.length > 50) acct.recycleTx.length = 50;
+  }
+  return result;
 }
 export function excessCopies(acct) {
   return Object.entries(acct.collection).filter(([, e]) => e.n > C.COPY_LIMIT).map(([id, e]) => ({ id, extra: e.n - C.COPY_LIMIT }));

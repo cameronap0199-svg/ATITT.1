@@ -500,6 +500,19 @@ export class Game {
   expire(pred) {
     for (const e of [...this.allUnits(), ...this.allStructs()]) this.removeMods(e, (m) => m.expire && pred(m.expire, e));
   }
+  // Every timed effect: modifiers, survival protection and battlefield Events (GDD 18.27).
+  expireTimed(pred) {
+    const s = this.s;
+    this.expire(pred);
+    for (const Q of s.players) Q.survival = Q.survival.filter((sv) => !(sv.expire && pred(sv.expire)));
+    s.events = s.events.filter((ev) => {
+      if (!ev.expire || !pred(ev.expire)) return true;
+      this.toDiscard(ev.iid);
+      this.log(`${this.def(ev.cardId).name} ends.`, 'event');
+      this.emit({ t: 'eventEnd', cardId: ev.cardId });
+      return false;
+    });
+  }
 
   // ---- triggers -------------------------------------------------------------------
   fire(on, data) {
@@ -1139,7 +1152,7 @@ export class Game {
     if (!it) return;
     it.negated = true;
     this.log(`${this.pname(ctx.p)} cancels ${this.stackLabel(it)}.`, 'response');
-    this.emit({ t: 'negate', id: it.id });
+    this.emit({ t: 'negate', item: it.id, kind: it.kind });
     this.dirty();
   }
   stackLabel(it) {
@@ -1171,7 +1184,7 @@ export class Game {
     this.checkpoint();
   }
   resolveItem(it) {
-    this.emit({ t: 'resolve', id: it.id, kind: it.kind, negated: !!it.negated });
+    this.emit({ t: 'resolve', item: it.id, kind: it.kind, negated: !!it.negated });
     if (it.kind === 'attack') this.resolveAttack(it);
     else if (it.kind === 'ability') this.resolveAbility(it);
     else if (it.kind === 'card') this.resolveCard(it);
@@ -1367,17 +1380,7 @@ export class Game {
     s.activeUnit = null;
     P.turnsStarted++;
     P.actedThisTurn = false;
-    this.expire((ex) => ex.at === 'turnStart' && ex.p === p && P.turnsStarted >= ex.n);
-    for (const Q of s.players) Q.survival = Q.survival.filter((sv) => !(sv.expire && sv.expire.at === 'turnStart' && sv.expire.p === p && P.turnsStarted >= sv.expire.n));
-    const keep = [];
-    for (const ev of s.events) {
-      if (ev.expire && ev.expire.at === 'turnStart' && ev.expire.p === p && P.turnsStarted >= ev.expire.n) {
-        this.toDiscard(ev.iid);
-        this.log(`${this.def(ev.cardId).name} ends.`, 'event');
-        this.emit({ t: 'eventEnd', cardId: ev.cardId });
-      } else keep.push(ev);
-    }
-    s.events = keep;
+    this.expireTimed((ex) => ex.at === 'turnStart' && ex.p === p && P.turnsStarted >= ex.n);
     for (const u of this.unitsOf(p)) {
       u.actState = 'ready'; u.moved = false; u.combat = false; u.apUsed = 0; u.actMoved = 0; u.actSpent = 0;
       u.mpSpent = 0; // MP refreshes at the controller's turn start; BP damage persists.
@@ -1451,7 +1454,7 @@ export class Game {
     this.fire('turnEnd', { p });
     this.flushTriggers();
     this.settleDefeats();
-    this.expire((ex) => (ex.at === 'turnEnd' && ex.turn <= s.turn) || (ex.at === 'act' && ex.p === p && P.turnsStarted >= ex.n));
+    this.expireTimed((ex) => (ex.at === 'turnEnd' && ex.turn <= s.turn) || (ex.at === 'act' && ex.p === p && P.turnsStarted >= ex.n));
     for (const u of this.unitsOf(p)) if (u.steps && u.stepsUntil <= P.turnsStarted) u.steps = 0;
     // GP33: an Identity that took real damage this enemy turn and is still standing at its end.
     for (const u of this.allUnits()) if (u.hurtOn === s.turn && this.foes(p, u.owner) && (u.hurtTurns = (u.hurtTurns || 0) + 1) === 5) this.feat(u.owner, 'stillStanding');
@@ -1482,8 +1485,12 @@ export class Game {
     if (s.over || s.stack.length || s.pending) return;
     this.settleDefeats();
     const out = [];
-    for (const P of s.players) if (P.alive && !this.survives(P.idx)) out.push(P.idx);
-    for (const p of out) this.eliminate(p, 'eliminated');
+    // Eliminating a player ends effects timed to their turns, which can end another player's
+    // survival protection, so evaluate survival again until it settles (GDD 18.28).
+    for (let more = true; more;) {
+      more = false;
+      for (const P of s.players) if (P.alive && !this.survives(P.idx)) { out.push(P.idx); this.eliminate(P.idx, 'eliminated'); more = true; }
+    }
     this.trackTerritory();
     this.checkVictory(out);
   }
@@ -1516,6 +1523,10 @@ export class Game {
     for (const u of this.unitsOf(p)) this.removeUnit(u, 'removed');
     for (const st of this.structsOf(p)) { const l = s.lanes[st.lane]; if (l) l.struct = null; delete s.structs[st.iid]; this.setZone(st.iid, 'removed'); }
     P.survival = [];
+    // Player-dependent continuous effects end: anything lasting until this player's next turn
+    // or activation would otherwise never expire, since that turn will not come (GDD 18.28).
+    // Independent battlefield-wide Events keep their own duration.
+    this.expireTimed((ex) => (ex.at === 'turnStart' || ex.at === 'act') && ex.p === p);
     if (s.prio && s.prio.p === p) s.prio.p = this.nextAlive(p);
     this.dirty();
     this.log(`${P.name} is ${why === 'surrender' ? 'out (surrendered)' : why === 'forfeit' ? 'out (forfeit)' : 'eliminated'}.`, 'elim', { hl: 'elim', p });
@@ -2148,8 +2159,11 @@ export class Game {
     if (wasActive) {
       for (const it of s.stack) if (it.card) this.toDiscard(it.card);
       s.stack = []; s.prio = null; s.pending = null;
-      this.startTurn(this.nextAlive(p));
+      this.expireTimed((ex) => ex.at === 'turnEnd' && ex.turn <= s.turn); // their turn is over
     }
+    this.checkpoint(); // ending their effects can end another player's survival protection (GDD 18.28)
+    if (s.over) return ok();
+    if (wasActive) this.startTurn(this.nextAlive(p));
     return ok();
   }
 
@@ -2253,7 +2267,11 @@ export function viewFor(state, p, spectator = false) {
   const v = JSON.parse(JSON.stringify(state));
   const hidden = new Set();
   v.players.forEach((P, i) => {
-    if (spectator || i !== p) { for (const iid of P.hand) hidden.add(iid); P.hand = P.hand.map(() => null); }
+    if (spectator || i !== p) {
+      for (const iid of P.hand) hidden.add(iid); P.hand = P.hand.map(() => null);
+      // Which cards a player has drawn is private: it would reveal their hand (GDD 18.17).
+      if (v.stats && v.stats[i]) v.stats[i] = { ...v.stats[i], drawnC: {} };
+    }
     for (const iid of P.deck) hidden.add(iid);
     P.deck = P.deck.map(() => null);
     if (P.ai) P.ai = { computer: true, persona: P.ai.persona || null };
@@ -2261,7 +2279,12 @@ export function viewFor(state, p, spectator = false) {
   for (const iid of hidden) delete v.inst[iid];
   v.ev = redactEvents(state.ev, p, spectator);
   v.cmdSeen = [];
+  // The seed and the generator's position would let a client recompute every shuffle, and with
+  // it opposing deck order and hands (GDD 18.17): neither leaves the authority.
   v.rng = 0;
+  v.seed = 0;
+  // Curated opening hands (tutorials, scenarios) are read once when the match is created.
+  if (v.rules && v.rules.opening) v.rules = { ...v.rules, opening: undefined };
   return v;
 }
 export function redactEvents(evs, p, spectator = false) {
