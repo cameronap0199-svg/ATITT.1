@@ -37,15 +37,17 @@ export const DEFAULT_SETTINGS = {
     internalTools: false,       // show the internal Card Editor (GDD 18.21)
   },
   gameplay: { deckAssistant: true, autoPass: true, endTurnWarnings: 'standard', confirmations: 'standard', highlightAssist: false, tutorialAssist: 'contextual', skipCosmetic: false, aiSpeed: 1, damagePreview: true, eventFollow: false, responseTimer: true, nextIdentity: true },
-  interface: { textScale: 1, uiScale: 1, previewSize: 'medium', previewDelay: 250, tooltipDelay: 250, abilityText: 'detailed', keywordHelp: true, identityStats: 'standard', resources: 'both', floatingNumbers: true, logDetail: 'expanded', uiAnimations: true, cosmeticFx: 'all', showCoords: false, compactHand: false, showLogTimes: false, cardTilt: true, minimap: true, eventChips: true, firstVisitTips: true },
-  graphics: { quality: 'high', renderScale: 1, fps: 60, shadows: true, effects: 'high', envFx: true, particles: true, shake: 0.6, ambientBg: true, perfOverlay: false },
+  interface: { textScale: 1, uiScale: 1, previewSize: 'medium', previewDelay: 250, tooltipDelay: 250, abilityText: 'detailed', keywordHelp: true, identityStats: 'standard', resources: 'both', floatingNumbers: true, logDetail: 'expanded', uiAnimations: true, cosmeticFx: 'all', showCoords: false, compactHand: false, showLogTimes: false, cardTilt: true, minimap: true, eventChips: true, firstVisitTips: true,
+    overlays: { movement: false, range: false, housing: false, territory: false }, // tactical overlays (17.13)
+    utilityPins: null }, // utility tabs shown in the tab strip (17.18); null: all
+  graphics: { quality: 'high', renderScale: 1, fps: 60, shadows: true, effects: 'high', envFx: true, particles: true, shake: 0.25, ambientBg: true, perfOverlay: false, feel: 'balanced' },
   audio: { master: 0.8, music: 0.55, audiobooks: 0.9, podcast: 0.9, effects: 0.7, interface: 0.55, ambience: 0.4, announcer: 0.7, emotes: 0.6, muted: false, duck: true, pauseSpokenInMatch: false, radioInMatch: true, radioAutoplay: true, crossfade: false, outputDevice: 'default' },
   accessibility: { reducedMotion: false, flashReduction: false, highContrast: false, colorPatterns: true, colorVision: 'none', speechRate: 1, captions: true, captionSize: 'medium', captionBg: 'dim', soundCues: false, reduceCosmetic: false, extendedTooltips: false },
   // Voice chat (GDD 4.7). Devices stay on this device; players maps friend codes to { mute, vol }.
   voice: { enabled: false, channel: 'party', mode: 'ptt', sensitivity: 0.5, micGain: 1, volParty: 1, volMatch: 1, volTeam: 1, input: '', output: '', noiseSuppression: true, echoCancellation: true, autoGain: true, duckRadio: true, muteOnBlur: false, players: {} },
   // Controllers and touch (GDD 16.5 / 16.6): padButtons maps action ids to button numbers.
   controls: { edgePan: false, dragEdgePan: true, cameraAssist: 'auto', invertZoom: false, panSpeed: 1, zoomSpeed: 1, interaction: 'both', utilityKeys: 'toggle', keys: {},
-    padEnabled: true, padGlyphs: 'auto', padPrompts: true, padRepeat: 'normal', padDeadzone: 0.5, padCamera: 1, padButtons: {}, touchHold: 450 },
+    padEnabled: true, padGlyphs: 'auto', padPrompts: true, padRepeat: 'normal', padDeadzone: 0.5, padCamera: 1, padButtons: {}, touchHold: 450, haptics: 0.5 },
   social: { aiFill: null, humanOnly: false, listeningStatus: true, friendRequests: 'everyone', invites: 'friends', dms: 'friends', spectators: 'friends', region: 'auto', profanityFilter: true, profileVisibility: 'public', statsVisibility: 'public', server: '', autoConnect: false, activityVisible: true, matchChat: 'all', pings: true, emotes: 'all', beginnerMatch: 'auto', matchVoice: 'everyone', partyVoice: true, autoJoinMatchVoice: true, autoJoinPartyVoice: true, voiceInvites: 'friends', partyPrivacy: 'friends', gifts: 'friends', wishlistVisibility: 'friends' },
 };
 // Older saved settings: rename or reshape options that changed.

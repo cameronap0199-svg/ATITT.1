@@ -19,6 +19,7 @@ import { t as tx } from '../i18n.js';
 
 export const TABS = [
   { id: 'roster', icon: '🧍', label: 'Roster', key: 'roster' },
+  { id: 'territory', icon: '🚩', label: 'Territory', key: 'territory' },
   { id: 'events', icon: '✨', label: 'Events', key: 'events' },
   { id: 'log', icon: '📜', label: 'Log', key: 'log' },
   { id: 'chat', icon: '💬', label: 'Chat', key: 'chat' },
@@ -105,7 +106,7 @@ export function makeRoster(B) {
     // filter chips
     const done = (u) => unitStatus(V, u).key === 'finished';
     const counts = { all: all.length, available: all.filter(avail).length, finished: all.filter(done).length };
-    append(clear(filters), [['all', 'All'], ['available', 'Can act'], ['finished', 'Finished']].map(([k, l]) => el('button.chip' + (st.filter === k ? '.on' : ''), { onclick: () => { st.filter = k; update(); } }, `${l} ${counts[k]}`)));
+    append(clear(filters), [['all', 'All'], ['available', 'Can act'], ['finished', 'Finished']].map(([k, l]) => el('button.chip' + (st.filter === k ? '.on' : ''), { onclick: () => { st.filter = k; update(); } }, `${tx(l)} ${counts[k]}`)));
     // lanes present
     const lanes = [...new Set(all.map((u) => V.laneOf(u) || 'void'))];
     if (st.lane && !lanes.includes(st.lane)) st.lane = '';
@@ -156,6 +157,88 @@ function rosterRow(B, u, on) {
 }
 
 // ---------------------------------------------------------------------------
+// Territory (17.6 / 17.17): every Lane with its controller, Zone, Structure, housing,
+// destruction and rebuilding status and capture readiness, plus unhoused Identities.
+// Everything here is public; selecting an entry only locates it.
+// ---------------------------------------------------------------------------
+// Player symbols go with colours so ownership never depends on colour alone (17.3).
+export const PLAYER_SYMBOLS = ['●', '■', '▲', '◆'];
+export const symbolOf = (p) => (p == null ? '○' : PLAYER_SYMBOLS[p % PLAYER_SYMBOLS.length]);
+// Rebuilding protection is current until the defender has completed their full rebuilding turn,
+// from the authoritative turn count rather than a countdown (17.5).
+export function protectionActive(V, lane) {
+  const pr = lane && lane.protect;
+  return !!(pr && V.s.players[pr.defender] && V.s.players[pr.defender].alive && V.s.players[pr.defender].turnsCompleted < pr.untilCompleted);
+}
+// A Lane's status for one player: what it is, who holds it, and whether they could claim or
+// capture it now (with the engine's own reason when not).
+export function laneStatus(V, id, me) {
+  const L = V.s.lanes[id];
+  const st = L.struct ? V.struct(L.struct) : null;
+  const owner = L.zone ? L.zone.owner : null;
+  const chk = me != null && V.s.players[me] && V.s.players[me].alive !== false ? V.zoneCheck(me, id) : null;
+  return {
+    id, L, owner, st, home: L.homeOf,
+    zone: L.zone ? getCard(L.zone.cardId) : null,
+    protect: protectionActive(V, L),
+    destroyed: L.destroyedTurn != null && !st ? L.destroyedTurn : null,
+    housed: st ? V.housed(st).length : 0, cap: st ? V.capacity(st) : 0,
+    ready: !!(chk && chk.ok), capture: !!(chk && chk.ok && chk.capture), why: chk && !chk.ok ? chk.msg : null, whyCode: chk && !chk.ok ? chk.code : null,
+    mine: V.unitsInLane(id).filter((u) => u.owner === me).length, others: V.unitsInLane(id).filter((u) => u.owner !== me).length,
+  };
+}
+export function makeTerritory(B) {
+  const st = { filter: 'all' };
+  const head = el('div.util-head');
+  const chips = el('div.chipset');
+  const list = el('div.roster-list.terr-list');
+  const root = el('div.util-territory', head, el('div.row.util-controls', chips), list);
+  function update() {
+    const V = B.V;
+    if (!V) return;
+    const me = B.spectator ? null : B.me;
+    const rows = V.laneIds().map((id) => laneStatus(V, id, me));
+    const mineL = rows.filter((r) => r.owner != null && me != null && (r.owner === me || V.allied(r.owner, me)));
+    const ready = rows.filter((r) => r.ready && r.owner !== me);
+    const unhoused = me == null ? [] : V.unitsOf(me).filter((u) => !u.token && !u.house);
+    const structs = me == null ? [] : V.structsOf(me);
+    const used = structs.reduce((n, x) => n + V.housed(x).length, 0), cap = structs.reduce((n, x) => n + V.capacity(x), 0);
+    append(clear(head), [el('span.small', me == null ? `${rows.filter((r) => r.owner != null).length} of ${rows.length} Lanes claimed` : `You control ${rows.filter((r) => r.owner === me).length} Lane${rows.filter((r) => r.owner === me).length === 1 ? '' : 's'} · ${structs.length} Structure${structs.length === 1 ? '' : 's'} · Housing ${used}/${cap}${unhoused.length ? ` · ${unhoused.length} unhoused` : ''}`)]);
+    const counts = { all: rows.length, ours: mineL.length, foe: rows.filter((r) => r.owner != null && !mineL.includes(r)).length, open: rows.filter((r) => r.owner == null).length, ready: ready.length };
+    const F = [['all', 'All'], ...(me != null ? [['ours', 'Held by you'], ['foe', 'Opposing'], ['open', 'Unclaimed'], ['ready', 'Ready to claim']] : [['open', 'Unclaimed']])];
+    append(clear(chips), F.map(([k, l]) => el('button.chip' + (st.filter === k ? '.on' : ''), { 'data-terr-filter': k, onclick: () => { st.filter = k; update(); } }, `${tx(l)} ${counts[k]}`)));
+    const keep = (r) => st.filter === 'all' || (st.filter === 'ours' ? mineL.includes(r) : st.filter === 'foe' ? r.owner != null && !mineL.includes(r) : st.filter === 'open' ? r.owner == null : r.ready && r.owner !== me);
+    const out = rows.filter(keep).map((r) => terrRow(B, r, me));
+    if (!out.length) out.push(el('div.tiny.muted', { style: { padding: '4px 2px' } }, 'None match this filter.'));
+    if (unhoused.length) {
+      out.push(el('div.roster-group', 'Unhoused Identities'));
+      out.push(el('p.tiny.muted', 'They stay in play. When a Structure is built or a slot opens, they are rehoused automatically before any new summon.'));
+      for (const u of unhoused) out.push(el('button.roster-row', { 'data-unit': u.iid, onclick: () => B.locateUnit(u.iid, true) }, el('span.r-emoji', getCard(u.cardId).emoji), el('span.r-main', el('b', V.cname(u)), el('span.tiny.muted', V.laneOf(u) ? V.laneName(V.laneOf(u)) : 'The Void')), el('span.pill.small.warn', 'Unhoused')));
+    }
+    const top = list.scrollTop;
+    append(clear(list), out);
+    list.scrollTop = top;
+  }
+  return { el: root, update };
+}
+function terrRow(B, r, me) {
+  const V = B.V;
+  const who = r.owner == null ? 'Unclaimed' : r.owner === me ? 'You' : V.pname(r.owner) + (me != null && V.allied(r.owner, me) ? ' · teammate' : '');
+  const pills = [];
+  if (r.protect) pills.push(el('span.pill.small.tear', { 'data-tip': 'The defender gets a full turn to rebuild before this Lane can be captured.' }, '🛡 Rebuilding protection'));
+  if (r.destroyed != null) pills.push(el('span.pill.small.bad', { 'data-tip': `Its Structure was destroyed on turn ${r.destroyed}.` }, '💥 Structure destroyed'));
+  if (r.ready && r.owner !== me) pills.push(el('span.pill.small.gold', r.capture ? '🚩 You can capture' : '🚩 You can claim'));
+  else if (r.why && r.owner !== me && !(me != null && r.owner != null && V.allied(r.owner, me))) pills.push(el('span.pill.small', { 'data-tip': r.why }, r.whyCode === 'presence' ? 'Needs your Identity here' : r.whyCode === 'structure' ? 'Structure standing' : r.whyCode === 'rebuilding' ? 'Protected' : 'Not capturable now'));
+  const home = r.home != null && r.home !== r.owner ? (r.home === me ? 'Your Home Lane' : `${V.pname(r.home)}’s Home Lane`) : r.home != null ? 'Home Lane' : null;
+  return el('button.roster-row.terr-row' + (r.owner === me ? '' : r.owner == null ? '.dim' : ''), { 'data-lane': r.id, onclick: () => B.locateLane(r.id) },
+    el('span.r-emoji', { style: { color: B.view.colorOf(r.owner) }, 'aria-hidden': 'true' }, symbolOf(r.owner)),
+    el('span.r-main', el('b', V.laneName(r.id)), el('span.tiny', { style: { color: B.view.colorOf(r.owner) } }, `${symbolOf(r.owner)} ${tx(who)}`),
+      el('span.tiny.muted', [r.zone ? `${r.zone.emoji} ${r.zone.name}` : 'No Zone', r.st ? `${getCard(r.st.cardId).name} · BP ${fmt(V.curBp(r.st))}/${fmt(V.maxBp(r.st))} · 🏠 ${r.housed}/${r.cap}` : 'No Structure', home].filter(Boolean).join(' · ')),
+      pills.length ? el('span.row.terr-pills', pills) : null),
+    el('span.r-nums.tiny', me != null ? `🧍 ${r.mine} · ⚔ ${r.others}` : `🧍 ${r.mine + r.others}`));
+}
+
+// ---------------------------------------------------------------------------
 // Active Events (17.17): lasting Events with duration and expiry, plus protections.
 // ---------------------------------------------------------------------------
 export function makeEvents(B) {
@@ -196,13 +279,14 @@ export function eventChips(B) {
 // Match log
 // ---------------------------------------------------------------------------
 export function makeLog(B) {
-  const st = { q: '', kind: '' };
+  const st = { q: '', kind: '', open: new Set() };
   const search = el('input.field.small', { type: 'search', placeholder: 'Search the log…', 'aria-label': 'Search the match log', oninput: () => { st.q = search.value.trim().toLowerCase(); update(true); } });
+  // Filters (17.14): All, Combat, Cards, Movement and Territory. Turn headings stay with All.
   const kinds = el('select.field.small', { 'aria-label': 'Filter the log', onchange: () => { st.kind = kinds.value; update(true); } },
-    [['', 'Everything'], ['combat', 'Combat'], ['card', 'Cards & responses'], ['turn', 'Turns'], ['event', 'Events']].map(([v, l]) => el('option', { value: v }, l)));
+    LOG_FILTERS.map(([v, l]) => el('option', { value: v }, l)));
   const list = el('div.log-list');
   const root = el('div.util-log', el('div.row.util-controls', search, kinds), list);
-  const kindOk = (k) => !st.kind || (st.kind === 'combat' ? ['combat', 'damage', 'defeat', 'destroy', 'heal'].includes(k) : st.kind === 'card' ? ['card', 'response', 'ability'].includes(k) : k === st.kind);
+  const kindOk = (k) => !st.kind || (LOG_KINDS[st.kind] || [st.kind]).includes(k);
   // Settings → Interface → Match log: Collapsed shows one line per turn; a turn opens on
   // click, the current turn stays open, and a search or filter opens every turn it matches.
   const opened = new Set(), shut = new Set();
@@ -212,7 +296,7 @@ export function makeLog(B) {
     const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 30;
     const lines = V.s.log.filter((l) => kindOk(l.kind) && (!st.q || l.text.toLowerCase().includes(st.q))).slice(-200);
     const I = store.settings().interface;
-    const row = (l) => el('div.log-' + l.kind, I.showLogTimes ? el('span.tiny.muted', `T${l.turn} `) : null, l.text);
+    const row = (l) => logRow(B, l, I.showLogTimes, st);
     if (!lines.length) append(clear(list), [el('div.tiny.muted', 'Nothing matches.')]);
     else if (I.logDetail !== 'collapsed') append(clear(list), lines.map(row));
     else {
@@ -223,7 +307,7 @@ export function makeLog(B) {
         const head = g.lines.find((l) => l.kind === 'turn') || null;
         const rest = g.lines.filter((l) => l !== head);
         const count = (ks) => rest.filter((l) => ks.includes(l.kind)).length;
-        const facts = [[count(['combat']), '⚔'], [count(['card', 'response', 'ability', 'summon']), '🃏'], [count(['territory']), '🚩'], [count(['elim', 'over']), '☠']].filter(([n]) => n).map(([n, ic]) => `${ic}${n}`).join(' ');
+        const facts = [[count(['combat']), '⚔'], [count(['card', 'response', 'ability', 'summon']), '🃏'], [count(['move']), '🦶'], [count(['territory']), '🚩'], [count(['elim', 'over']), '☠']].filter(([n]) => n).map(([n, ic]) => `${ic}${n}`).join(' ');
         const open = filtering || (opened.has(g.turn) ? true : shut.has(g.turn) ? false : g.turn === last);
         const d = el('details.log-group', { open });
         const sum = el('summary', { onclick: () => { const willOpen = !d.open; (willOpen ? opened : shut).add(g.turn); (willOpen ? shut : opened).delete(g.turn); } },
@@ -235,6 +319,42 @@ export function makeLog(B) {
     if (atBottom || force) list.scrollTop = list.scrollHeight;
   }
   return { el: root, update, focus: () => search.focus() };
+}
+
+export const LOG_FILTERS = [['', 'All'], ['combat', 'Combat'], ['card', 'Cards'], ['move', 'Movement'], ['territory', 'Territory']];
+export const LOG_KINDS = { combat: ['combat', 'damage', 'defeat', 'destroy', 'heal'], card: ['card', 'response', 'ability', 'summon', 'event'], move: ['move'], territory: ['territory'] };
+// A log entry's own explanation (17.14): source, targets, cost, printed value, each
+// modifier and the confirmed result. Only what the entry recorded when it happened, which
+// was public then; hidden cards never appear because the engine never logs them.
+export function logDetails(V, l) {
+  const d = l.d;
+  if (!d) return [];
+  const name = (r) => { if (!r) return null; const e = V.entityRef(r); return e ? V.cname(e) : null; };
+  const lines = [];
+  const src = name(d.src) || (d.card ? (getCard(d.card) || {}).name : null);
+  if (src) lines.push(['Source', src + (d.src && !V.entityRef(d.src) ? ' (' + tx('no longer on the battlefield') + ')' : '')]);
+  const tg = [d.tgt, ...(d.targets || [])].filter(Boolean).map((r) => (r.lane ? V.laneName(r.lane) : r.x != null && r.u == null && r.s == null ? `(${r.x}, ${r.y})` : name(r) || tx('gone')));
+  if (tg.length) lines.push(['Targets', tg.join(', ')]);
+  if (d.cost != null && d.unit) lines.push(['Cost', `${d.cost} ${d.unit}`]);
+  if (d.from && d.to) lines.push(['Route', `(${d.from.x}, ${d.from.y}) → (${d.to.x}, ${d.to.y})${d.path ? ` · ${d.path.length} AP` : ''}`]);
+  else if (d.at) lines.push(['Tile', `(${d.at.x}, ${d.at.y})`]);
+  if (d.lane) lines.push(['Lane', V.laneName(d.lane)]);
+  if (d.base != null) lines.push(['Printed SP', fmt(d.base)]);
+  for (const m of d.mods || []) lines.push(['Modifier', `${m.label} ${m.n ? (m.n > 0 ? '+' : '') + fmt(m.n) : ''}${m.pct ? ` ${m.pct > 0 ? '+' : ''}${m.pct}%` : ''}`]);
+  if (d.amount != null) lines.push(['Attack damage', fmt(d.amount)]);
+  if (d.dealt != null) lines.push(['Result', d.dealt < d.amount ? `${fmt(d.dealt)} dealt (${fmt(d.amount - d.dealt)} prevented); ${fmt(d.bp)} BP left` : `${fmt(d.dealt)} dealt; ${fmt(d.bp)} BP left`]);
+  if (d.back != null) lines.push(['Retaliation', `${fmt(d.back)} back; ${fmt(d.backBp)} BP left`]);
+  return lines;
+}
+function logRow(B, l, times, st) {
+  const V = B.V, lines = logDetails(V, l);
+  const where = B.logTarget(l);
+  const text = el('button.log-text', { 'data-log': l.n, disabled: !where, 'data-tip': where ? tx(where.gone ? 'Show where it was' : 'Locate it on the battlefield') : null, onclick: () => B.locateLog(l) }, times ? el('span.tiny.muted', `T${l.turn} `) : null, l.text);
+  if (!lines.length) return el('div.log-' + l.kind, text);
+  const open = st.open.has(l.n);
+  const box = el('div.log-detail', { hidden: !open }, lines.map(([k, v]) => el('div', el('span.muted', k + ':'), ' ', v)));
+  const tog = el('button.log-more', { 'aria-expanded': String(open), 'aria-label': 'Explain', 'data-tip': 'Explain', onclick: () => { const o = box.hidden; box.hidden = !o; tog.setAttribute('aria-expanded', String(o)); if (o) st.open.add(l.n); else st.open.delete(l.n); } }, 'ⓘ');
+  return el('div.log-' + l.kind, el('div.row.nowrap.log-line', text, tog), box);
 }
 
 // ---------------------------------------------------------------------------

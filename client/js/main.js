@@ -2,6 +2,8 @@
 // title screen (GDD A.1.2: launch -> account -> Main Menu; resume interrupted tutorials).
 import { $, el, initTooltips, closeTopModal, hasModal, toast, setTipPrefs } from './ui.js';
 import * as store from './store.js';
+import { setSettingsSource } from './haptics.js';
+setSettingsSource(store.settings);
 import * as router from './router.js';
 import { renderTopbar, startBackground, applyGuide } from './shell.js';
 import { onQueue } from './matchmaking.js';

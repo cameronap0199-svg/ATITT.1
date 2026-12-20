@@ -6,6 +6,7 @@ import { createMatch, Game, viewFor, redactEvents } from '../../../shared/engine
 import { aiCommand } from '../../../shared/ai.js';
 import { recordGame, sealRecording } from '../../../shared/replay.js';
 import * as C from '../../../shared/constants.js';
+import { planTimer } from '../../../shared/timers.js';
 import * as net from '../net.js';
 import * as voice from '../voice.js';
 
@@ -77,7 +78,7 @@ export class LocalHost extends Emitter {
     if (!d) return { ok: false, msg: 'The match is over.' };
     if (d.p !== this.me && cmd.t !== 'surrender') return { ok: false, msg: `Waiting for ${this.G.pname(d.p)}.` };
     const r = this.G.act(this.me, cmd);
-    if (r.ok) { this.flush(); this.armTimer(); this.pump(); }
+    if (r.ok) { this.flush(); this.armTimer(this.me); this.pump(); }
     return r;
   }
   surrender() { if (this.spectator) return; this.G.act(this.me, { t: 'surrender' }); this.flush(); this.pump(); }
@@ -113,7 +114,7 @@ export class LocalHost extends Emitter {
           if (!r.ok) this.G.act(d.p, d.kind === 'turn' ? { t: 'endTurn' } : { t: 'pass' });
         }
         this.flush();
-        this.armTimer();
+        this.armTimer(d.p);
       }
     } finally { this.pumping = false; }
   }
@@ -127,25 +128,31 @@ export class LocalHost extends Emitter {
       setTimeout(() => { if (this.waiting.has(id)) { this.waiting.delete(id); resolve(null); } }, 12000);
     });
   }
-  // Response windows: 30 s; turns: 120 s of inactivity (GDD 18.27). Human seat only.
-  armTimer() {
+  // Response windows: 30 s; turns: 120 s of inactivity (GDD 17.11 / 18.25). Human seat only.
+  // A legal action of the player's resets the turn timer; while another seat answers a
+  // response window, it is paused (this.turnPause) and resumes where it stopped. actor: the
+  // seat whose command just succeeded.
+  armTimer(actor = null) {
     clearTimeout(this.timer);
+    const prev = this.deadline;
     this.deadline = null;
-    if (!this.timerScale || this.spectator || this.G.s.over) return;
+    if (this.spectator || this.G.s.over) { this.turnPause = null; return; }
     const d = this.G.decision();
-    if (!d || d.p !== this.me) return;
-    const secs = (d.kind === 'turn' ? C.INACTIVITY_SECONDS : C.RESPONSE_SECONDS) * this.timerScale;
-    this.deadline = { kind: d.kind, at: Date.now() + secs * 1000, total: secs };
+    const plan = planTimer({ prev: prev && { ...prev, p: this.me }, pause: this.turnPause, s: this.G.s, d, actor, timed: (p) => p === this.me, scale: this.timerScale });
+    this.turnPause = plan.pause;
+    if (!plan.deadline) return;
+    const { ms } = plan.deadline;
+    this.deadline = { p: this.me, kind: d.kind, at: Date.now() + ms, total: plan.deadline.total };
     this.timer = setTimeout(() => {
       const now = this.G.decision();
       if (!now || now.p !== this.me) return;
       const cmd = now.kind === 'turn' ? { t: 'timeout' } : now.kind === 'retaliate' ? { t: 'retaliate', yes: false } : { t: 'pass' };
-      this.emit('timeout', now.kind);
+      this.emit('timeout', now.kind, this.me);
       this.G.act(this.me, cmd);
       this.flush();
-      this.armTimer();
+      this.armTimer(this.me);
       this.pump();
-    }, secs * 1000);
+    }, ms);
   }
   // In-match communication (GDD 17.18). Offline, every other seat is computer-controlled,
   // so what the player sends is shown on this screen only.
@@ -223,6 +230,7 @@ export class RemoteHost extends Emitter {
       net.on('match.summary', (m) => { if (m.matchId === this.matchId) this.emit('summary', m.summary); }),
       net.on('match.out', (m) => { if (m.matchId === this.matchId) this.emit('out', m.summary); }),
       net.on('match.chat', (m) => { if (m.matchId === this.matchId) this.emit('chat', m); }),
+      net.on('match.timeout', (m) => { if (m.matchId === this.matchId) this.emit('timeout', m.kind, m.p); }),
       net.on('match.ping', (m) => { if (m.matchId === this.matchId) this.emit('ping', m); }),
       net.on('match.emote', (m) => { if (m.matchId === this.matchId) this.emit('emote', m); }),
       net.on('match.chat.fail', (m) => { if (m.matchId === this.matchId) this.emit('chatFail', m.msg); }),
@@ -243,7 +251,10 @@ export class RemoteHost extends Emitter {
     if (!this.spectator && m.view && m.view.players && m.view.players[this.me]) voice.setMatch({ id: this.matchId, mode: this.setup.mode, format: m.view.format, team: m.view.players[this.me].team });
     noteLog(this, m.view.log, m.step);
     this.G = new Game(m.view);
-    this.deadline = m.deadline ? { kind: m.deadline.kind, at: Date.now() + m.deadline.ms, total: m.deadline.total } : null;
+    const dl = m.deadline;
+    this.deadline = dl && dl.kind !== 'paused' ? { p: dl.p, kind: dl.kind, at: Date.now() + dl.ms, total: dl.total } : null;
+    // The active player's turn timer, paused while another player responds (17.11).
+    this.turnPause = dl && dl.paused ? { p: dl.paused.p, ms: dl.paused.ms } : null;
   }
   destroy() { for (const f of this.offs || []) f(); net.send({ t: this.watching ? 'spectate.leave' : 'match.leave', matchId: this.matchId }); if (!this.spectator) voice.setMatch(null); }
   view() { return this.V; }

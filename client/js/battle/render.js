@@ -6,6 +6,8 @@ import * as C from '../../../shared/constants.js';
 import { getCard } from '../../../shared/cards/index.js';
 import { topology, ARM_RECT, tileKey, keyXY, cheb } from '../../../shared/board.js';
 import { palette, rgba } from '../palette.js';
+import * as PR from '../../../shared/presentation.js';
+import { haptic } from '../haptics.js';
 
 const GROUND = {
   grass: ['#2f5a34', '#356640'], fog: ['#4a5a5e', '#56676b'], mud: ['#4a3a28', '#56442f'], water: ['#1f4a66', '#245677'], sand: ['#8a7346', '#977f50'],
@@ -31,6 +33,17 @@ const compact = (n) => (n >= 10000 ? Math.round(n / 1000) + 'k' : n >= 1000 ? (M
 const EMOJI_FONT = '"Noto Color Emoji","Apple Color Emoji","Segoe UI Emoji","Twemoji Mozilla",sans-serif';
 const lerp = (a, b, t) => a + (b - a) * t;
 const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+// Visual profiles (17.24.8), derived once per card from its own data.
+const PROFILES = new Map();
+const profileOf = (cardId) => { if (!PROFILES.has(cardId)) PROFILES.set(cardId, PR.visualProfile(getCard(cardId))); return PROFILES.get(cardId); };
+// Keyframed attack squash and stretch (17.24.2): t in 0..1 over the attack.
+function attackScale(t) {
+  const ms = t * 300, K = PR.ATTACK_KEYS;
+  for (let i = 1; i < K.length; i++) if (ms <= K[i][0]) { const a = K[i - 1], b = K[i], f = (ms - a[0]) / (b[0] - a[0]); return [lerp(a[1], b[1], f), lerp(a[2], b[2], f)]; }
+  return [1, 1];
+}
+// A small seeded generator for decorative placement that stays stable across redraws.
+const seeded = (n) => { let x = (n * 2654435761) >>> 0; return () => { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; return ((x >>> 0) % 10000) / 10000; }; };
 
 export class BoardView {
   constructor(canvas, { format, me, spectator = false, onTile, onHover, onContext, theme = 'forest', decor = [], prefs = null, settings = null }) {
@@ -225,7 +238,7 @@ export class BoardView {
         d.hold = setTimeout(() => {
           if (drag !== d || d.moved || pointers.size !== 1) return;
           d.moved = true; d.held = true;
-          if (navigator.vibrate) try { navigator.vibrate(12); } catch { /* not allowed */ }
+          haptic('select');
           const t = this.tileAt(at.x, at.y);
           if (t) this.onContext && this.onContext(t, e);
         }, (this.prefs().touchHold) || 450);
@@ -307,8 +320,20 @@ export class BoardView {
   add(a) { this.anims.push(a); this.dirty = true; }
   animFor(e, now, hooks) {
     const V = this.V;
-    const sp = this.reduced ? 3 : this.speed;
+    // Adaptive pacing (17.21.3): repeated familiar effects and congestion play faster; the
+    // order and every consequence stay as confirmed.
+    const repeat = this.lastEv && this.lastEv.t === e.t && now - this.lastEv.at < 700;
+    this.lastEv = { t: e.t, at: now };
+    const crowd = this.queue.length > 8 ? 2 : this.queue.length > 4 ? 1.4 : 1;
+    const sp = (this.reduced ? 3 : this.speed) * crowd * (repeat ? 1.35 : 1);
     const T = (ms) => ms / sp;
+    const sig = PR.significance(e);
+    // Haptics follow confirmed events only (17.23.7): impacts by significance, a firm click when
+    // your own placement resolves, a soft confirmation when protection holds.
+    const mine = !this.spectator && (e.p === this.me || e.owner === this.me);
+    if (sig >= 2) haptic(e.t === 'destroy' ? 'destroy' : e.t === 'capture' ? 'capture' : sig >= 3 ? 'heavy' : 'impact');
+    else if (mine && ['summon', 'build', 'zone', 'attach'].includes(e.t)) haptic('place');
+    else if (['block', 'negate', 'resist', 'endure'].includes(e.t)) haptic('protect');
     // Skip nonessential animations (Settings → Gameplay): these appear at once.
     const quick = this.o.skipCosmetic;
     switch (e.t) {
@@ -318,9 +343,11 @@ export class BoardView {
         return dur;
       }
       case 'move': {
-        const path = [e.from, ...e.path];
-        const dur = T(Math.min(900, 110 * e.path.length + 80));
-        this.add({ kind: 'move', iid: e.unit, path, t0: now, dur, blocking: true });
+        // 100 ms a tile (17.24.3), long routes accelerating after the fourth tile.
+        const path = [e.from, ...e.path], n = e.path.length;
+        const dur = T(Math.min(900, 100 * Math.min(4, n) + 60 * Math.max(0, n - 4) + 60));
+        const u = V && V.s.units[e.unit];
+        this.add({ kind: 'move', iid: e.unit, path, t0: now, dur, blocking: true, loco: u ? (profileOf(u.cardId) || {}).locomotion : null });
         return dur;
       }
       case 'declare': {
@@ -332,8 +359,17 @@ export class BoardView {
         const att = this.posOf(e.unit || e.attacker), tgt = this.refPos(e.target);
         if (!att || !tgt) return 0;
         const ranged = cheb(att, tgt) > 1;
-        const dur = T(ranged ? 420 : 320);
-        this.add({ kind: ranged ? 'shot' : 'lunge', iid: e.unit || e.attacker, from: att, to: tgt, t0: now, dur, blocking: true, color: this.colorOf(this.ownerOfRef({ u: e.unit || e.attacker })) });
+        const au = V && V.s.units[e.unit || e.attacker];
+        const prof = au ? profileOf(au.cardId) : null;
+        const recipe = prof ? prof.attack : ranged ? 'A07' : 'A01';
+        // Hit-stop (17.21.1): a 50 ms hold at contact on a defeating blow; presentation only.
+        const tb = V && tgt ? (e.target && e.target.u != null ? V.s.units[e.target.u] : e.target && e.target.s != null ? V.s.structs[e.target.s] : null) : null;
+        const lethal = tb && e.amount >= V.curBp(tb);
+        const dur = T((ranged ? 420 : 300 * ((prof && prof.mult.attack) || 1)) + (lethal && !this.o.reduced ? 50 : 0));
+        const col = this.colorOf(this.ownerOfRef({ u: e.unit || e.attacker }));
+        this.add({ kind: ranged ? 'shot' : 'lunge', recipe: ranged && !PR.RANGED_RECIPES.has(recipe) ? 'A07' : recipe, iid: e.unit || e.attacker, from: att, to: tgt, t0: now, dur, blocking: true, color: col, hold: lethal ? 50 / dur : 0 });
+        // Retaliation (I07): an abbreviated returning attack, simultaneous with the blow.
+        if (e.retaliation != null && e.target && e.target.u != null) this.add({ kind: 'lunge', recipe: 'A01', iid: e.target.u, from: tgt, to: att, t0: now + T(120), dur: T(220), blocking: false, color: this.colorOf(this.ownerOfRef(e.target)) });
         this.lastStrike = { from: att, to: tgt };
         return dur;
       }
@@ -341,15 +377,18 @@ export class BoardView {
         const p = this.refPos(e.target);
         if (p && e.amount > 0) {
           this.add({ kind: 'hit', at: { ...p }, t0: now, dur: T(260), blocking: false });
+          // Damage flinch (I08): a directional recoil away from the blow.
+          if (e.target && e.target.u != null) { const L = this.lastStrike, dx = L ? Math.sign(L.to.x - L.from.x) : 0, dy = L ? Math.sign(L.to.y - L.from.y) : 0; this.add({ kind: 'flinch', iid: e.target.u, dx, dy, t0: now, dur: T(160), blocking: false }); }
           hooks.onFloat && hooks.onFloat(p, `−${e.amount}`, e.amount >= 600 ? 'dmg big' : 'dmg');
-          if (e.amount >= 600) this.shakeAt(now, 0.5);
+          if (e.amount >= 600) this.shakeAt(now, 0.35);
           else this.recoilAt(now, p);
+          haptic(e.amount >= 600 ? 'heavy' : 'impact');
         }
         return T(140);
       }
       case 'heal': {
         const p = this.refPos(e.target);
-        if (p && e.amount > 0) hooks.onFloat && hooks.onFloat(p, `+${e.amount}`, 'heal');
+        if (p && e.amount > 0) { hooks.onFloat && hooks.onFloat(p, `+${e.amount}`, 'heal'); this.add({ kind: 'restore', at: { ...p }, t0: now, dur: T(250), blocking: false }); }
         return T(120);
       }
       case 'mp': { const p = this.refPos(e.target); if (p && e.amount) hooks.onFloat && hooks.onFloat(p, `${e.amount > 0 ? '+' : ''}${e.amount} MP`, 'mp'); return 0; }
@@ -357,25 +396,51 @@ export class BoardView {
       case 'defeat': {
         if (quick) return 0;
         const g = e.x != null ? { x: e.x, y: e.y } : this.lastPos(e.unit);
-        if (g) this.ghosts.push({ cardId: e.cardId, x: g.x, y: g.y, owner: e.p != null ? e.p : e.owner, t0: now, dur: T(700) });
+        if (g) this.ghosts.push({ cardId: e.cardId, x: g.x, y: g.y, owner: e.p != null ? e.p : e.owner, t0: now, dur: T(PR.IDENTITY_STATES.I10.ms), loco: (profileOf(e.cardId) || {}).locomotion });
         return T(380);
       }
       case 'destroy': {
         this.shakeAt(now, 1);
         if (quick) return 0;
         const g = e.x != null ? { x: e.x, y: e.y } : null;
-        if (g) this.add({ kind: 'burst', at: g, t0: now, dur: T(700), blocking: false, color: '#ffb547' });
+        // Material destruction (17.23.5): splinters, fragments, sparks, fading particles…
+        const mat = PR.MATERIALS[(profileOf(e.cardId) || {}).material || 'wood'];
+        if (g) this.add({ kind: 'burst', at: g, t0: now, dur: T(700), blocking: false, color: mat.color, shards: mat.debris, style: mat.destroy, seed: (e.x * 39 + e.y) | 0 });
         return T(420);
       }
-      case 'summon': case 'build': {
+      case 'summon': {
         if (quick) return 0;
-        this.add({ kind: 'pop', iid: e.unit != null ? e.unit : e.struct, at: { x: e.x, y: e.y }, t0: now, dur: T(420), blocking: false });
+        this.add({ kind: 'pop', iid: e.unit, at: { x: e.x, y: e.y }, t0: now, dur: T(PR.IDENTITY_STATES.I01.ms), blocking: false });
         return T(300);
+      }
+      case 'build': {
+        if (quick) return 0;
+        const mat = PR.MATERIALS[(profileOf(e.cardId) || {}).material || 'wood'];
+        this.add({ kind: 'pop', build: true, iid: e.struct, at: { x: e.x, y: e.y }, t0: now, dur: T(PR.STRUCTURE_BUILD_MS), blocking: false, color: mat.color });
+        return T(350);
       }
       case 'zone': case 'capture': {
         if (quick) return 0;
-        this.flashes.push({ lane: e.lane, t0: now, dur: T(900), color: this.colorOf(e.p) });
+        // Zone growth (17.23.4): the card's recipe reveals the Lane over about 800 ms;
+        // capture transitions ownership. Never a blocking wait.
+        const L = V && V.s.lanes[e.lane];
+        const recipe = e.t === 'capture' ? 'capture' : (profileOf(e.cardId || (L && L.zone && L.zone.cardId)) || {}).growth || 'Z01';
+        this.flashes.push({ lane: e.lane, t0: now, dur: T(PR.ZONE_GROWTH_MS), color: this.colorOf(e.p), recipe, home: L && L.homeOf, seed: e.lane.length * 97 + e.lane.charCodeAt(0) });
+        if (e.t === 'capture') this.shakeAt(now, 0.4);
         return T(e.t === 'capture' ? 650 : 420);
+      }
+      case 'abilityFx': case 'abilityDeclare': {
+        if (quick || e.t === 'abilityDeclare') return 0;
+        // Ability recipes (17.24.5): the card data names the recipe; targets come from the event.
+        const src = this.posOf(e.unit);
+        if (!src) return 0;
+        const recipe = PR.recipeId(e.recipe) || 'A10';
+        const tgts = (e.targets || []).map((r) => this.refPos(r)).filter(Boolean);
+        const col = this.colorOf(this.ownerOfRef({ u: e.unit }));
+        if (['A01', 'A02', 'A03', 'A04', 'A05', 'A06'].includes(recipe) && tgts[0]) this.add({ kind: 'lunge', recipe, iid: e.unit, from: src, to: tgts[0], t0: now, dur: T(400), blocking: false, color: col });
+        else if ((recipe === 'A07' || recipe === 'A08') && tgts.length) for (const t of tgts) this.add({ kind: 'shot', recipe, from: src, to: t, t0: now, dur: T(400), blocking: false, color: col });
+        else this.add({ kind: 'fx', recipe, at: src, targets: tgts, t0: now, dur: T(PR.IDENTITY_STATES.I06.ms), blocking: false, color: col });
+        return T(260);
       }
       case 'blink': case 'swap': case 'forced': case 'rehouse': return T(200);
       case 'turn': return T(250);
@@ -425,7 +490,7 @@ export class BoardView {
     this.startNext(now);
     // advance animations
     for (const a of this.anims) {
-      const t = Math.min(1, (now - a.t0) / a.dur);
+      const t = Math.max(0, Math.min(1, (now - a.t0) / a.dur));
       a.t = t;
       if (a.kind === 'move') {
         const seg = (a.path.length - 1) * ease(t);
@@ -559,11 +624,8 @@ export class BoardView {
     for (const f of this.flashes) {
       const l = this.topo.laneById[f.lane];
       if (!l) continue;
-      const t = (now - f.t0) / f.dur;
-      const a = this.toScreen(l.rect.x0, l.rect.y0);
-      g.fillStyle = f.color; g.globalAlpha = (o.flashSafe ? 0.12 : 0.35) * (1 - t);
-      g.fillRect(a.x, a.y, (l.rect.x1 - l.rect.x0 + 1) * s, (l.rect.y1 - l.rect.y0 + 1) * s);
-      g.globalAlpha = 1;
+      const t = Math.max(0, (now - f.t0) / f.dur);
+      this.drawGrowth(l, f, t);
     }
     this.drawHighlights(now);
     // soft shadows under Structures and Identities
@@ -581,15 +643,25 @@ export class BoardView {
     for (const gh of this.ghosts) {
       const t = (now - gh.t0) / gh.dur;
       const p = this.toScreen(gh.x + 0.5, gh.y + 0.5);
-      g.globalAlpha = 1 - t;
-      g.font = `${Math.round(s * 0.72 * (1 + t * 0.4))}px ${EMOJI_FONT}`;
+      // Defeat (I10): mechanical forms collapse, amorphous ones dissolve upward, others fall.
+      g.globalAlpha = Math.max(0, 1 - t);
+      const shrink = gh.loco === 'M07' ? 1 - t * 0.5 : 1 + t * 0.3;
+      g.font = `${Math.round(s * 0.72 * shrink)}px ${EMOJI_FONT}`;
       g.textAlign = 'center'; g.textBaseline = 'middle';
       const d = getCard(gh.cardId);
-      g.fillText(d ? d.emoji : '💀', p.x, p.y - t * s * 0.6);
+      g.fillText(d ? d.emoji : '💀', p.x, p.y + (gh.loco === 'M08' ? -t * s * 0.8 : gh.loco === 'M07' ? t * s * 0.2 : -t * s * 0.4));
       g.globalAlpha = 1;
     }
     // transient effects
     for (const a of this.anims) {
+      if (a.kind === 'shot' && a.recipe === 'A08') { // beam: an animated connecting strip
+        const f = this.toScreen(a.from.x + 0.5, a.from.y + 0.5), to = this.toScreen(a.to.x + 0.5, a.to.y + 0.5);
+        g.strokeStyle = a.color; g.globalAlpha = Math.sin(a.t * Math.PI) * 0.9; g.lineWidth = Math.max(2, s * (0.08 + 0.1 * Math.sin(a.t * Math.PI)));
+        g.beginPath(); g.moveTo(f.x, f.y); g.lineTo(to.x, to.y); g.stroke(); g.globalAlpha = 1;
+        continue;
+      }
+      if (a.kind === 'fx' && o.effects !== 'off') this.drawFx(a, s);
+      if (a.kind === 'restore') { const p = this.toScreen(a.at.x + 0.5, a.at.y + 0.5); g.strokeStyle = '#7dffb0'; g.globalAlpha = 1 - a.t; g.lineWidth = Math.max(2, s * 0.08); g.beginPath(); g.arc(p.x, p.y - a.t * s * 0.3, s * (0.25 + a.t * 0.35), 0, 7); g.stroke(); g.globalAlpha = 1; }
       if (a.kind === 'shot') {
         const f = this.toScreen(a.from.x + 0.5, a.from.y + 0.5), to = this.toScreen(a.to.x + 0.5, a.to.y + 0.5);
         const t = ease(a.t);
@@ -607,6 +679,11 @@ export class BoardView {
         const p = this.toScreen(a.at.x + 0.5, a.at.y + 0.5);
         g.strokeStyle = a.color || '#ffffff'; g.globalAlpha = 1 - a.t; g.lineWidth = Math.max(2, s * 0.1);
         g.beginPath(); g.arc(p.x, p.y, s * (0.3 + a.t * (a.kind === 'burst' ? 1.4 : 0.6)), 0, 7); g.stroke();
+        // Destruction debris (17.23.5): pooled fragments in the material's colours, transient only.
+        if (a.shards && o.effects === 'high' && !o.reduced) {
+          const rnd = seeded(a.seed || 3); g.fillStyle = a.shards;
+          for (let i = 0; i < 10; i++) { const ang = rnd() * Math.PI * 2, d = s * (0.2 + a.t * (0.6 + rnd() * 0.8)), sz = Math.max(1.5, s * 0.07 * (1 - a.t)); const fall = a.style === 'fade' ? -a.t * s * 0.4 : a.t * a.t * s * 0.5; g.fillRect(p.x + Math.cos(ang) * d, p.y + Math.sin(ang) * d + fall, sz, sz); }
+        }
         g.globalAlpha = 1;
       }
     }
@@ -749,11 +826,58 @@ export class BoardView {
       g.font = `${Math.round(s * 0.62)}px ${EMOJI_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillText('🏁', p.x + s / 2, p.y + s / 2);
     }
+    // Tactical overlays (17.13): dotted outlines and labels, never colour alone.
+    if (h.ovReach) tileSet(h.ovReach, rgba(pal.reachRgb, 0.1), null);
+    if (h.ovReach && s >= 10) { g.save(); g.strokeStyle = rgba(pal.reachRgb, 0.75); g.lineWidth = 1; g.setLineDash([2, 3]); for (const t of h.ovReach) { const p = this.toScreen(t.x, t.y); g.strokeRect(p.x + 3, p.y + 3, s - 6, s - 6); } g.restore(); }
+    if (h.ovRange) {
+      g.save(); g.strokeStyle = 'rgba(255,140,120,.8)'; g.lineWidth = Math.max(1, s * 0.05); g.setLineDash([s * 0.12, s * 0.12]);
+      for (const t of h.ovRange) { const p = this.toScreen(t.x, t.y); g.strokeRect(p.x + 2, p.y + 2, s - 4, s - 4); if (s >= 18) { g.fillStyle = 'rgba(255,140,120,.55)'; g.beginPath(); g.arc(p.x + s / 2, p.y + s / 2, Math.max(1.5, s * 0.06), 0, 7); g.fill(); } }
+      g.restore();
+    }
+    if (h.links && h.links.length) {
+      g.save(); g.lineWidth = Math.max(1.5, s * 0.06);
+      for (const L of h.links) {
+        const a = this.toScreen(L.from.x + 0.5, L.from.y + 0.5), b = this.toScreen(L.to.x + 0.5, L.to.y + 0.5);
+        g.strokeStyle = this.colorOf(L.p); g.globalAlpha = 0.85; g.setLineDash(L.far ? [s * 0.1, s * 0.18] : [s * 0.3, s * 0.1]);
+        g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
+        if (s >= 12) { g.setLineDash([]); g.globalAlpha = 1; g.font = `${Math.round(Math.max(9, s * 0.32))}px ${EMOJI_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('🏠', b.x + s * 0.32, b.y - s * 0.32); }
+      }
+      g.restore();
+    }
+    if (h.terr) {
+      g.save();
+      for (const T of h.terr) {
+        const l = this.topo.laneById[T.id]; if (!l) continue;
+        const r = l.rect, a = this.toScreen(r.x0, r.y0), w = (r.x1 - r.x0 + 1) * s, hh = (r.y1 - r.y0 + 1) * s;
+        const col = T.owner == null ? 'rgba(255,255,255,.5)' : this.colorOf(T.owner);
+        // opposing Lanes are hatched, unclaimed ones dotted: pattern as well as colour
+        g.save(); g.beginPath(); g.rect(a.x, a.y, w, hh); g.clip();
+        g.strokeStyle = col; g.globalAlpha = 0.18; g.lineWidth = 1;
+        if (T.owner != null && T.owner !== this.me && !(this.V.allied(T.owner, this.me))) { g.beginPath(); for (let k = -hh; k < w; k += Math.max(6, s * 0.6)) { g.moveTo(a.x + k, a.y + hh); g.lineTo(a.x + k + hh, a.y); } g.stroke(); }
+        else if (T.owner == null) { g.fillStyle = col; for (let y = a.y + s / 2; y < a.y + hh; y += s * 1.5) for (let x = a.x + s / 2; x < a.x + w; x += s * 1.5) { g.beginPath(); g.arc(x, y, 1.2, 0, 7); g.fill(); } }
+        g.restore();
+        const c = this.toScreen((r.x0 + r.x1 + 1) / 2, (r.y0 + r.y1 + 1) / 2);
+        const label = `${T.sym} ${l.name}${T.protect ? ' 🛡' : ''}`;
+        g.font = `700 ${Math.round(Math.max(11, Math.min(22, s * 0.6)))}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+        const tw = g.measureText(label).width + 12;
+        g.globalAlpha = 0.8; g.fillStyle = 'rgba(10,8,20,.75)'; g.fillRect(c.x - tw / 2, c.y - 12, tw, 24);
+        g.globalAlpha = 1; g.fillStyle = col; g.fillText(label, c.x, c.y + 1);
+      }
+      g.restore();
+    }
     if (h.path && h.path.length > 1) {
       g.strokeStyle = 'rgba(255,255,255,.8)'; g.lineWidth = Math.max(2, s * 0.1); g.setLineDash([s * 0.2, s * 0.15]);
       g.beginPath();
       h.path.forEach((t, i) => { const p = this.toScreen(t.x + 0.5, t.y + 0.5); if (i) g.lineTo(p.x, p.y); else g.moveTo(p.x, p.y); });
       g.stroke(); g.setLineDash([]);
+      // Route cost before commitment (17.8): AP spent and AP left at the destination.
+      for (const w of h.via || []) { const q = this.toScreen(w.x + 0.5, w.y + 0.5); g.fillStyle = 'rgba(255,255,255,.9)'; g.beginPath(); g.arc(q.x, q.y, Math.max(3, s * 0.14), 0, 7); g.fill(); }
+      const end = h.path[h.path.length - 1], q = this.toScreen(end.x + 0.5, end.y);
+      const label = `${h.path.length - 1} AP${h.apLeft != null ? ` · ${h.apLeft} left` : ''}`;
+      g.font = `700 ${Math.round(Math.max(11, Math.min(16, s * 0.36)))}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'bottom';
+      const tw = g.measureText(label).width + 10;
+      g.fillStyle = 'rgba(10,8,20,.85)'; g.fillRect(q.x - tw / 2, q.y - 20, tw, 18);
+      g.fillStyle = '#fff'; g.fillText(label, q.x, q.y - 4);
     }
     const ring = (r, color, dash) => {
       const p = this.refPos(r);
@@ -784,20 +908,72 @@ export class BoardView {
     if (h.selected != null) ring({ u: h.selected }, '#ffffff', false);
     if (h.selectedStruct != null) ring({ s: h.selectedStruct }, '#ffffff', false);
   }
+  // Zone growth recipes (17.23.4), ownership transition on capture. The reveal covers the
+  // whole Lane and never moves tile boundaries; it fades as the Lane's own look settles.
+  drawGrowth(l, f, t) {
+    const g = this.g, s = this.cam.s, o = this.o;
+    const r = l.rect, a = this.toScreen(r.x0, r.y0), w = (r.x1 - r.x0 + 1) * s, h = (r.y1 - r.y0 + 1) * s;
+    const cx = a.x + w / 2, cy = a.y + h / 2, p = ease(Math.min(1, t * 1.25)), fade = 1 - Math.max(0, (t - 0.7) / 0.3);
+    const peak = (o.flashSafe ? 0.14 : 0.34) * fade;
+    g.save(); g.beginPath(); g.rect(a.x, a.y, w, h); g.clip();
+    g.fillStyle = f.color; g.strokeStyle = f.color;
+    const rnd = seeded(f.seed || 7);
+    switch (f.recipe) {
+      case 'Z02': { g.globalAlpha = peak; const hh = h * p; g.fillRect(a.x, a.y + h - hh, w, hh); break; } // rising terrain
+      case 'Z03': { // root network: branching lines from the centre
+        g.globalAlpha = peak * 1.6; g.lineWidth = Math.max(1.5, s * 0.1);
+        for (let i = 0; i < 9; i++) { const ang = rnd() * Math.PI * 2, len = Math.max(w, h) * 0.6 * p; g.beginPath(); g.moveTo(cx, cy); let x = cx, y = cy; for (let k = 1; k <= 4; k++) { x += Math.cos(ang + (rnd() - 0.5)) * len / 4; y += Math.sin(ang + (rnd() - 0.5)) * len / 4; g.lineTo(x, y); } g.stroke(); }
+        g.globalAlpha = peak * 0.5; g.fillRect(a.x, a.y, w, h * p > 0 ? h : 0); break;
+      }
+      case 'Z04': { g.globalAlpha = peak; const horiz = w > h; if (horiz) g.fillRect(a.x, a.y, w * p, h); else g.fillRect(a.x, a.y, w, h * p); break; } // flooding: directional sweep
+      case 'Z05': case 'Z06': { // material conversion (seeded noise) / mechanical modules (row order)
+        const cols = r.x1 - r.x0 + 1, rows = r.y1 - r.y0 + 1, n = cols * rows;
+        const order = f.order || (f.order = Array.from({ length: n }, (_, i) => i).map((i) => [i, f.recipe === 'Z06' ? i : rnd()]).sort((x, y) => x[1] - y[1]).map((x) => x[0]));
+        g.globalAlpha = peak; const shown = Math.floor(n * p);
+        for (let i = 0; i < shown; i++) { const k = order[i]; const x = k % cols, y = Math.floor(k / cols); g.fillRect(a.x + x * s + 1, a.y + y * s + 1, s - 2, s - 2); }
+        break;
+      }
+      case 'Z07': { g.globalAlpha = peak; for (let i = 0; i < 7; i++) { const bx = a.x + rnd() * w, by = a.y + rnd() * h; g.beginPath(); g.arc(bx, by, Math.max(w, h) * 0.35 * p * (0.6 + rnd() * 0.6), 0, 7); g.fill(); } break; } // corruption blobs
+      case 'Z08': { for (let k = 0; k < 3; k++) { g.globalAlpha = peak * 0.5 * Math.max(0, Math.sin(Math.PI * Math.min(1, p * 1.4 - k * 0.2))); g.fillRect(a.x, a.y, w, h); } break; } // layered opacity
+      case 'capture': { g.globalAlpha = peak; g.fillRect(a.x, a.y, w, h * p); g.globalAlpha = Math.min(1, peak * 2.5); g.lineWidth = Math.max(2, s * 0.15); g.strokeRect(a.x + 2, a.y + 2, w - 4, h - 4); break; }
+      default: { g.globalAlpha = peak; g.beginPath(); g.arc(cx, cy, Math.hypot(w, h) * 0.55 * p, 0, 7); g.fill(); } // Z01 outward growth
+    }
+    g.restore();
+    g.globalAlpha = 1;
+  }
   drawStruct(st, now) {
     const g = this.g, s = this.cam.s, V = this.V;
     const p = this.toScreen(st.x, st.y);
     const d = getCard(st.cardId);
     const pop = this.anims.find((a) => a.kind === 'pop' && a.iid === st.iid);
-    const k = pop ? 0.4 + 0.6 * ease(pop.t) : 1;
-    const pad = s * (1 - 0.92 * k) / 2;
     const col = this.colorOf(st.owner);
+    // Construction (17.23.5): foundation 100–200 ms, the body rises 200–450, upper parts
+    // 400–600, settling 600–700. Simple Structures use one sprite and a procedural reveal.
+    const bt = pop ? pop.t * PR.STRUCTURE_BUILD_MS : PR.STRUCTURE_BUILD_MS;
+    if (pop && bt < 220) { g.fillStyle = pop.color || '#b07a45'; g.globalAlpha = 0.6 * Math.min(1, bt / 200); g.beginPath(); g.ellipse(p.x + s / 2, p.y + s * 0.85, s * 0.45 * Math.min(1, bt / 200), s * 0.12, 0, 0, 7); g.fill(); g.globalAlpha = 1; }
+    const rise = pop ? Math.max(0, Math.min(1, (bt - 150) / 300)) : 1;
+    const settle = pop && bt > 600 ? 1 + 0.06 * Math.sin(((bt - 600) / 100) * Math.PI) : 1;
+    const pad = s * 0.04;
+    g.save();
+    if (pop) { g.beginPath(); g.rect(p.x - s, p.y + s * (1 - rise), s * 3, s * 2); g.clip(); g.translate(p.x + s / 2, p.y + s); g.scale(1 / settle, settle); g.translate(-(p.x + s / 2), -(p.y + s)); }
     g.fillStyle = 'rgba(20,16,12,.85)';
     roundRect(g, p.x + pad, p.y + pad, s - pad * 2, s - pad * 2, s * 0.18); g.fill();
     g.strokeStyle = col; g.lineWidth = Math.max(2, s * 0.1);
     roundRect(g, p.x + pad, p.y + pad, s - pad * 2, s - pad * 2, s * 0.18); g.stroke();
-    g.font = `${Math.round(s * 0.62 * k)}px ${EMOJI_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const top = pop ? Math.max(0, Math.min(1, (bt - 400) / 200)) : 1;
+    g.globalAlpha = 0.35 + 0.65 * top;
+    g.font = `${Math.round(s * 0.62)}px ${EMOJI_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText(d.emoji, p.x + s / 2, p.y + s / 2 + 1);
+    g.globalAlpha = 1;
+    g.restore();
+    // Damage mask (17.23.5): cracks show existing BP only; it is not another mechanic.
+    const frac = V.curBp(st) / Math.max(1, V.maxBp(st));
+    if (frac < 0.67 && s >= 14) {
+      g.save(); g.strokeStyle = 'rgba(0,0,0,.7)'; g.lineWidth = Math.max(1, s * 0.04);
+      const rnd = seeded(st.x * 39 + st.y), n = frac < 0.34 ? 5 : 2;
+      for (let i = 0; i < n; i++) { let x = p.x + s * (0.2 + rnd() * 0.6), y = p.y + s * (0.15 + rnd() * 0.3); g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 3; k++) { x += (rnd() - 0.5) * s * 0.25; y += s * 0.12; g.lineTo(x, y); } g.stroke(); }
+      g.restore();
+    }
     // BP bar (or number, Settings → Interface) + housing
     const max = V.maxBp(st), cur = V.curBp(st);
     const res = this.o.resources;
@@ -810,19 +986,60 @@ export class BoardView {
       g.fillText(`${used}/${cap}`, p.x + s * 0.82, p.y + s * 0.18);
     }
   }
+  // Procedural motion (17.24.1–17.24.4): idle breathing, locomotion along the confirmed route,
+  // the keyframed attack, retaliation, damage flinch. Cosmetic offsets only; the logical tile
+  // and every hit target stay where the rules put them.
+  motion(u, now) {
+    const o = this.o, out = { ox: 0, oy: 0, sx: 1, sy: 1, alpha: 1 };
+    if (o.reduced || o.skipCosmetic) return out;
+    const prof = profileOf(u.cardId) || {}, mult = prof.mult || PR.NEUTRAL, L = PR.LOCOMOTION[prof.locomotion] || {};
+    const mv = this.anims.find((a) => a.kind === 'move' && a.iid === u.iid);
+    if (mv) {
+      const steps = Math.max(1, mv.path.length - 1), ph = mv.t * steps, f = ph - Math.floor(ph);
+      if (L.hop) { out.oy -= Math.sin(f * Math.PI) * L.hop; const land = f < 0.15 ? 1 - f / 0.15 : 0; out.sy *= 1 - land * L.land; out.sx *= 1 + land * L.land * 0.6; }
+      if (L.bob) out.oy -= Math.abs(Math.sin(ph * Math.PI * (L.rate || 1))) * L.bob;
+      if (L.float) out.oy -= 0.04 + Math.sin(ph * Math.PI) * L.float;
+      if (L.wave) { out.sx *= 1 + Math.sin(ph * Math.PI * 2) * L.wave; out.sy *= 1 - Math.sin(ph * Math.PI * 2) * L.wave * 0.5; }
+      if (L.vib) out.ox += Math.sin(now / 9) * L.vib;
+      if (L.fade) out.alpha = 1 - L.fade * Math.abs(Math.sin(ph * Math.PI));
+    } else if (o.env && this.cam.s >= 14) {
+      // I02 idle, 2–5 s loops scaled by temperament; amorphous and winged forms hover.
+      const per = 3200 / mult.idle, ph = (now / per + (u.iid.length * 0.37 + (u.iid.charCodeAt(1) || 0) * 0.11)) * Math.PI * 2;
+      out.sy *= 1 + Math.sin(ph) * 0.018 * mult.idle; out.sx *= 1 - Math.sin(ph) * 0.01 * mult.idle;
+      if (L.float) out.oy -= 0.03 + Math.sin(ph) * L.float * 0.4;
+      if (L.vib) out.ox += Math.sin(now / 40) * L.vib * 0.3;
+    }
+    const lunge = this.anims.find((a) => a.kind === 'lunge' && a.iid === u.iid);
+    if (lunge) {
+      // Hold at contact for a defeating blow (hit-stop), then recover to the anchor.
+      const t = lunge.hold && lunge.t > 0.47 ? Math.max(0.47, lunge.t - lunge.hold) : lunge.t;
+      const [sx, sy] = attackScale(t);
+      const reach = Math.sin(Math.min(1, t / 0.6) * Math.PI) * PR.LUNGE_LIMIT * (mult.attack || 1);
+      const dx = lunge.to.x - lunge.from.x, dy = lunge.to.y - lunge.from.y, dd = Math.hypot(dx, dy) || 1;
+      out.ox += (dx / dd) * reach; out.oy += (dy / dd) * reach;
+      out.sx *= sx; out.sy *= sy;
+      if (lunge.recipe === 'A05') out.sy *= 1 - Math.sin(t * Math.PI) * 0.08; // slam: vertical compression
+    }
+    const fl = this.anims.find((a) => a.kind === 'flinch' && a.iid === u.iid);
+    if (fl) { const k = Math.sin(fl.t * Math.PI) * 0.08; out.ox += (fl.dx || 0.7) * k; out.oy += (fl.dy || 0) * k; out.sx *= 1 - k * 0.3; }
+    return out;
+  }
   drawUnit(u, now) {
     const g = this.g, s = this.cam.s, V = this.V;
     const pos = this.disp.get(u.iid) || { x: u.x, y: u.y };
-    let ox = 0, oy = 0;
-    const lunge = this.anims.find((a) => a.kind === 'lunge' && a.iid === u.iid);
-    if (lunge) { const t = Math.sin(lunge.t * Math.PI) * 0.35; ox = (lunge.to.x - lunge.from.x) * t; oy = (lunge.to.y - lunge.from.y) * t; }
-    const hit = this.anims.find((a) => a.kind === 'hit' && a.at && Math.abs(a.at.x - u.x) < 0.01 && Math.abs(a.at.y - u.y) < 0.01);
-    if (hit) { ox += Math.sin(hit.t * 40) * 0.06; }
-    const p = this.toScreen(pos.x + ox + 0.5, pos.y + oy + 0.5);
+    const M = this.motion(u, now);
+    const p = this.toScreen(pos.x + M.ox + 0.5, pos.y + M.oy + 0.5);
     const d = getCard(u.cardId);
     const pop = this.anims.find((a) => a.kind === 'pop' && a.iid === u.iid);
-    const k = pop ? 0.3 + 0.7 * ease(pop.t) : 1;
+    const k = 1;
     const r = s * 0.44 * k;
+    // The body takes the motion (squash and stretch about its ground anchor, summon reveal);
+    // bars and numbers stay level and readable.
+    g.save();
+    if (pop) { const rv = ease(pop.t); g.beginPath(); g.rect(p.x - s, p.y + s * 0.5 - s * 1.1 * rv, s * 2, s * 1.2); g.clip(); }
+    const ay = p.y + r;
+    g.translate(p.x, ay); g.scale(M.sx, M.sy); g.translate(-p.x, -ay);
+    if (M.alpha < 1) g.globalAlpha = M.alpha;
     const col = this.colorOf(u.owner);
     const done = u.actState === 'done' && V.s.active === u.owner;
     g.globalAlpha = done ? 0.6 : 1;
@@ -836,6 +1053,7 @@ export class BoardView {
     g.font = `${Math.round(s * 0.56 * k)}px ${EMOJI_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText(d ? d.emoji : '❔', p.x, p.y + 1);
     g.globalAlpha = 1;
+    g.restore();
     // BP bar and MP pips, numbers, or both (numbers once zoomed in) — Settings → Interface
     const max = V.maxBp(u), cur = V.curBp(u);
     const res = this.o.resources, hp = this.o.pal.hp;
@@ -858,6 +1076,20 @@ export class BoardView {
       else if ((u.mods || []).some((m) => !m.bad && (m.k === 'stat' || m.k === 'shield'))) icons.push('⬆');
       if (icons.length) { g.font = `${Math.round(s * 0.26)}px ${EMOJI_FONT}`; g.fillText(icons.join(''), p.x + s * 0.32, p.y - s * 0.36); }
     }
+  }
+  // Ability effect components (17.24.6): pulse, cast, scream and environmental recipes.
+  drawFx(a, s) {
+    const g = this.g, p = this.toScreen(a.at.x + 0.5, a.at.y + 0.5);
+    g.save(); g.strokeStyle = a.color; g.fillStyle = a.color;
+    if (a.recipe === 'A09') { g.globalAlpha = 1 - a.t; g.lineWidth = Math.max(2, s * 0.1); g.beginPath(); g.arc(p.x, p.y, s * (0.4 + a.t * 1.3), 0, 7); g.stroke(); }
+    else if (a.recipe === 'A11') { for (let k = 0; k < 3; k++) { const t = Math.max(0, a.t - k * 0.15); g.globalAlpha = (1 - t) * 0.7; g.lineWidth = Math.max(1, s * 0.05); g.beginPath(); g.arc(p.x, p.y, s * (0.3 + t * 1.6), -0.9, 0.9); g.stroke(); g.beginPath(); g.arc(p.x, p.y, s * (0.3 + t * 1.6), Math.PI - 0.9, Math.PI + 0.9); g.stroke(); } }
+    else if (a.recipe === 'A12') { g.globalAlpha = 0.35 * Math.sin(a.t * Math.PI); for (const t of a.targets.length ? a.targets : [a.at]) { const q = this.toScreen(t.x, t.y); g.fillRect(q.x - s, q.y - s, s * 3, s * 3); } }
+    else { // A10 cast: rising sparks, then a line to each target
+      const rnd = seeded(7); g.globalAlpha = 1 - a.t;
+      for (let i = 0; i < 8; i++) { const ang = rnd() * Math.PI * 2; g.beginPath(); g.arc(p.x + Math.cos(ang) * s * 0.4, p.y + Math.sin(ang) * s * 0.3 - a.t * s * 0.6, Math.max(1.5, s * 0.05), 0, 7); g.fill(); }
+      for (const t of a.targets) { const q = this.toScreen(t.x + 0.5, t.y + 0.5); g.globalAlpha = 0.6 * Math.sin(a.t * Math.PI); g.lineWidth = Math.max(1, s * 0.05); g.setLineDash([s * 0.1, s * 0.1]); g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(q.x, q.y); g.stroke(); g.setLineDash([]); }
+    }
+    g.restore(); g.globalAlpha = 1;
   }
   // A small number on the battlefield, legible over any ground.
   label(text, x, y, s, color) {

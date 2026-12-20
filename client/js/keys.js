@@ -14,6 +14,7 @@ export const KEY_ACTIONS = [
   { id: 'emote', group: 'Battle', label: 'Emotes', key: 't' },
   { id: 'chat', group: 'Battle', label: 'Open chat', key: 'enter' },
   { id: 'roster', group: 'Utilities', label: 'Identity roster', key: 'r' },
+  { id: 'territory', group: 'Utilities', label: 'Territory overview', key: 'y' },
   { id: 'events', group: 'Utilities', label: 'Active Events', key: 'v' },
   { id: 'log', group: 'Utilities', label: 'Match log', key: 'l' },
   { id: 'activity', group: 'Utilities', label: 'Activity: quests and Awards', key: 'q' },
@@ -28,6 +29,10 @@ export const KEY_ACTIONS = [
   { id: 'panDown', group: 'Camera', label: 'Move the camera down', key: 'arrowdown', alt: ['s'] },
   { id: 'panLeft', group: 'Camera', label: 'Move the camera left', key: 'arrowleft', alt: ['a'] },
   { id: 'panRight', group: 'Camera', label: 'Move the camera right', key: 'arrowright', alt: ['d'] },
+  // Direct controls for frequent functions during a match (GDD 17.18).
+  { id: 'radioToggle', group: 'Audio', label: 'Radio: play or pause', key: 'o' },
+  { id: 'radioNext', group: 'Audio', label: 'Radio: next', key: 'i' },
+  { id: 'muteAudio', group: 'Audio', label: 'Mute or unmute all sound', key: 'z' },
   // Voice chat (GDD 4.8): in menus and matches alike, whenever you are in a voice channel.
   { id: 'pushToTalk', group: 'Voice', label: 'Push-to-talk (hold)', key: 'b' },
   { id: 'toggleMic', group: 'Voice', label: 'Mute or unmute your microphone', key: 'u' },

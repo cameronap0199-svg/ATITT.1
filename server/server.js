@@ -23,6 +23,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { createMatch, Game, viewFor, redactEvents } from '../shared/engine.js';
+import { planTimer } from '../shared/timers.js';
 import { validateDeck, listToDeck, deckToList, buildDeck, PERSONALITIES } from '../shared/decks.js';
 import { aiCommand } from '../shared/ai.js';
 import { makeProfile } from '../shared/opponents.js';
@@ -697,7 +698,7 @@ const HANDLERS = {
     if (cmd.t !== 'surrender' && (!d || d.p !== seat)) return reply({ ok: false, msg: d ? `Waiting for ${M.G.pname(d.p)}.` : 'The match is over.' });
     const res = M.G.act(seat, cmd);
     reply(res);
-    if (res.ok && !res.duplicate) { flush(M); armTimer(M); runAi(M); }
+    if (res.ok && !res.duplicate) { flush(M); armTimer(M, seat); runAi(M); }
   },
   'match.resume'(c, m) {
     const M = typeof m.matchId === 'string' ? matches.get(m.matchId) : null;
@@ -1151,23 +1152,33 @@ function startMatch({ mode, format, eligible, seats, rules, timers, lobby = null
 }
 // Presence carries the match friends may watch, so it changes as matches start and end.
 function announcePlayers(M) { for (const S of M.seats) if (S.kind === 'human') { const o = clients.get(S.cid); if (o) announce(o); } }
-function deadlineFor(M) { return M.deadline ? { p: M.deadline.p, kind: M.deadline.kind, ms: Math.max(0, M.deadline.at - Date.now()), total: M.deadline.total } : null; }
-function armTimer(M) {
+function deadlineFor(M) {
+  if (M.deadline) return { p: M.deadline.p, kind: M.deadline.kind, ms: Math.max(0, M.deadline.at - Date.now()), total: M.deadline.total, paused: M.turnLeft ? { p: M.turnLeft.p, ms: M.turnLeft.ms } : null };
+  return M.turnLeft ? { p: M.turnLeft.p, kind: 'paused', ms: 0, total: 0, paused: { p: M.turnLeft.p, ms: M.turnLeft.ms } } : null;
+}
+// Timers (GDD 17.11 / 18.25): a response window lasts 30 s; a turn allows 120 s without a
+// legal action, reset by each one. While another player answers a response window or a
+// retaliation, the active player's turn timer is paused and resumes where it stopped when
+// control comes back. actor: the seat whose command just succeeded (null: none).
+function armTimer(M, actor = null) {
   clearTimeout(M.timer);
+  const prev = M.deadline;
   M.deadline = null;
-  if (M.over || !M.timerScale) return;
+  if (M.over) { M.turnLeft = null; return; }
   const d = M.G.decision();
-  if (!d || M.seats[d.p].kind !== 'human') return;
-  // Response windows: 30 s; turns: 120 s without a meaningful action (reset by each one).
-  const secs = (d.kind === 'turn' ? C.INACTIVITY_SECONDS : C.RESPONSE_SECONDS) * M.timerScale;
-  M.deadline = { p: d.p, kind: d.kind, at: Date.now() + secs * 1000, total: secs };
+  const plan = planTimer({ prev, pause: M.turnLeft, s: M.G.s, d, actor, timed: (p) => !!M.seats[p] && M.seats[p].kind === 'human', scale: M.timerScale });
+  M.turnLeft = plan.pause;
+  if (!plan.deadline) return;
+  const { ms } = plan.deadline;
+  M.deadline = { p: d.p, kind: d.kind, at: Date.now() + ms, total: plan.deadline.total };
   M.timer = setTimeout(() => {
     const now = M.G.decision();
     if (M.over || !now || now.p !== d.p || now.kind !== d.kind) { armTimer(M); return; }
-    // An expired turn keeps the hand; two in a row forfeit (handled by the engine).
+    // Announced to every player (17.11): an expired turn keeps the hand; two in a row forfeit (engine).
+    M.seats.forEach((S) => { if (S.kind === 'human') send(clients.get(S.cid), { t: 'match.timeout', matchId: M.id, p: d.p, kind: d.kind }); });
     M.G.act(d.p, now.kind === 'turn' ? { t: 'timeout' } : now.kind === 'retaliate' ? { t: 'retaliate', yes: false } : { t: 'pass' });
-    flush(M); armTimer(M); runAi(M);
-  }, secs * 1000);
+    flush(M); armTimer(M, d.p); runAi(M);
+  }, ms);
 }
 function runAi(M) {
   if (M.aiTimer || M.over) return;
@@ -1191,7 +1202,7 @@ function runAi(M) {
     // A computer seat that cannot change the state at all would stall the match.
     M.aiFails = M.G.s.actionSeq === ver ? M.aiFails + 1 : 0;
     if (M.aiFails > 25) M.G.noContest('A computer-controlled participant could not act.');
-    flush(M); armTimer(M); runAi(M);
+    flush(M); armTimer(M, now.p); runAi(M);
   }, CFG.aiDelay);
 }
 function summaryFor(M, seat) {

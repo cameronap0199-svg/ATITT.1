@@ -291,3 +291,17 @@ body.in-battle:has(#overlay-root .modal-back) #toast-root { top: 14px; bottom: a
 .trial-hints { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .b-coach .good { color: var(--good, #7fe0a0); }
 .b-coach .bad { color: var(--bad, #ff8a8a); }
+/* Match Log entries (17.14): select to locate; ⓘ explains source, cost, modifiers and result. */
+.log-line { gap: 4px; align-items: flex-start; }
+.log-text { all: unset; flex: 1 1 auto; cursor: pointer; line-height: 1.35; border-radius: 4px; }
+.log-text:hover:not([disabled]), .log-text:focus-visible { background: rgba(255,255,255,.06); outline: 1px solid rgba(246,217,139,.35); }
+.log-text[disabled] { cursor: default; }
+.log-more { all: unset; cursor: pointer; color: var(--ink-dim); font-size: 12px; padding: 0 3px; border-radius: 4px; }
+.log-more[aria-expanded="true"], .log-more:hover { color: var(--gold); }
+.log-detail { margin: 2px 0 4px 10px; padding: 4px 8px; border-left: 2px solid rgba(246,217,139,.35); font-size: 12px; display: flex; flex-direction: column; gap: 1px; }
+.log-move { color: #bfe4ff; }
+/* Response sequence (17.10): newest first, the order the effects resolve. */
+.stack-list { margin-top: 4px; font-size: 13px; }
+.stack-list > summary { cursor: pointer; }
+.stack-items { margin: 4px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+.stack-items li.negated { opacity: .6; text-decoration: line-through; }

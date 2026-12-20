@@ -851,6 +851,7 @@ export class Game {
       u.x = nx; u.y = ny; moved++;
     }
     if (!moved) { this.emit({ t: 'resist', target: refOf(u), blocked: true }); return 0; }
+    this.log(`${this.cname(u)} is moved ${moved} tile${moved === 1 ? '' : 's'} by an effect.`, 'move', { d: { src: refOf(u), card: u.cardId, from, to: { x: u.x, y: u.y }, by: info.source != null ? info.source : null } });
     this.dirty();
     this.emit({ t: 'forced', unit: u.iid, from, to: { x: u.x, y: u.y }, mode });
     const byEnemy = info.p != null && this.foes(info.p, u.owner);
@@ -865,6 +866,7 @@ export class Game {
     u.x = tile.x; u.y = tile.y;
     this.dirty();
     this.emit({ t: 'blink', unit: u.iid, from, to: { x: u.x, y: u.y } });
+    this.log(`${this.cname(u)} is relocated.`, 'move', { d: { src: refOf(u), card: u.cardId, from, to: { x: u.x, y: u.y } } });
     this.fire('move', { unit: u.iid, from, to: tile, steps: cheb(from, tile), blink: true, adjEnemyAfter: this.adjacentUnits(u).some((x) => this.foes(x.owner, u.owner)) });
     return true;
   }
@@ -874,6 +876,7 @@ export class Game {
     a.x = b.x; a.y = b.y; b.x = ax; b.y = ay;
     this.dirty();
     this.emit({ t: 'swap', a: a.iid, b: b.iid });
+    this.log(`${this.cname(a)} and ${this.cname(b)} swap places.`, 'move', { d: { src: refOf(a), tgt: refOf(b), from: { x: b.x, y: b.y }, to: { x: a.x, y: a.y } } });
     return true;
   }
 
@@ -1033,7 +1036,7 @@ export class Game {
   defeat(u) {
     const snapshot = { ...u, mods: [], kind: 'unit' };
     const killer = u.lastHitBy && this.unit(u.lastHitBy);
-    this.log(`${this.cname(u)} is defeated.`, 'combat');
+    this.log(`${this.cname(u)} is defeated.`, 'combat', { d: { src: refOf(u), card: u.cardId, at: { x: u.x, y: u.y }, by: u.lastHitBy || null } });
     this.emit({ t: 'defeat', unit: u.iid, cardId: u.cardId, x: u.x, y: u.y, p: u.owner, token: !!u.token });
     this.s.stats[u.owner].losses++;
     if (killer && this.foes(killer.owner, u.owner)) { this.s.stats[killer.owner].kills++; this.contrib(killer.owner, killer.cardId); }
@@ -1056,7 +1059,7 @@ export class Game {
   destroyStruct(st) {
     const lane = this.s.lanes[st.lane];
     const P = this.s.players[st.owner];
-    this.log(`${this.cname(st)} is destroyed!`, 'territory', { hl: 'destroy', p: st.owner });
+    this.log(`${this.cname(st)} is destroyed!`, 'territory', { hl: 'destroy', p: st.owner, d: { src: refOf(st), card: st.cardId, at: { x: st.x, y: st.y }, lane: st.lane } });
     this.emit({ t: 'destroy', struct: st.iid, cardId: st.cardId, x: st.x, y: st.y, p: st.owner, lane: st.lane });
     const byFoe = st.lastHitP != null && this.foes(st.lastHitP, st.owner);
     if (byFoe) this.s.stats[st.lastHitP].structKills++;
@@ -1108,7 +1111,7 @@ export class Game {
         this.dirty();
         this.emit({ t: 'rehouse', unit: u.iid, struct: st.iid });
         this.feat(P.idx, 'rehoused');
-        this.log(`${this.cname(u)} is rehoused at ${this.cname(st)}.`, 'territory');
+        this.log(`${this.cname(u)} is rehoused at ${this.cname(st)}.`, 'territory', { d: { src: refOf(u), tgt: refOf(st) } });
       }
     }
   }
@@ -1230,15 +1233,17 @@ export class Game {
     // Simultaneous exchange: both outcomes computed above, applied together, defeat evaluated after.
     const ranged = cheb(att, def) >= 2;
     const dealt = this.damage(def, A, { p: att.owner, source: att.iid, kind: 'attack', ranged });
+    // Match Log explanation (17.14): printed SP, each modifier, the projected and final result.
+    const sd = { src: refOf(att), tgt: refOf(def), base: (this.def(att.cardId).stats || {}).sp || 0, mods: [...this.modBreakdown(att, 'sp'), ...(A - this.stat(att, 'sp') ? [{ label: 'Attack bonus', n: A - this.stat(att, 'sp') }] : [])], amount: A, dealt, bp: Math.max(0, this.curBp(def)) };
     // GP46: a basic attack that defeats its target from beyond the target's retaliation range.
     if (def.kind === 'unit' && this.curBp(def) <= 0 && cheb(att, def) > this.stat(def, 'rp')) this.feat(att.owner, 'outOfReach');
     if (retal) {
       const back = this.damage(att, R, { p: def.owner, source: def.iid, kind: 'retaliation', ranged });
       this.s.stats[def.owner].retaliations++;
       this.contrib(def.owner, def.cardId);
-      this.log(`${this.cname(att)} deals ${dealt}; ${this.cname(def)} retaliates for ${back}.`, 'combat');
+      this.log(`${this.cname(att)} deals ${dealt}; ${this.cname(def)} retaliates for ${back}.`, 'combat', { d: { ...sd, back, backBp: Math.max(0, this.curBp(att)) } });
     } else {
-      this.log(`${this.cname(att)} deals ${dealt} to ${this.cname(def)}.`, 'combat');
+      this.log(`${this.cname(att)} deals ${dealt} to ${this.cname(def)}.`, 'combat', { d: sd });
       if (it.retaliate) this.log(`${this.cname(def)}'s retaliation fails.`, 'combat');
     }
     if (splash) for (const e of this.adjacentUnits(def)) if (this.foes(e.owner, att.owner)) this.damage(e, splash, { p: att.owner, source: att.iid, kind: 'effect' });
@@ -1290,9 +1295,9 @@ export class Game {
     if (d.type === 'Event' && play.duration) {
       this.s.events.push({ iid: it.card, cardId: d.id, owner: it.p, expire: FX.expiry(this, play.duration, ctx, null), since: this.s.turn });
       this.setZone(it.card, 'field');
-      this.log(`${d.name} takes hold${FX.durText(play.duration)}.`, 'event', { hl: 'event', p: it.p });
+      this.log(`${d.name} takes hold${FX.durText(play.duration)}.`, 'event', { hl: 'event', p: it.p, d: { card: d.id } });
     } else {
-      if (d.type === 'Event') this.log(`${d.name} resolves.`, 'event', { hl: 'event', p: it.p });
+      if (d.type === 'Event') this.log(`${d.name} resolves.`, 'event', { hl: 'event', p: it.p, d: { card: d.id } });
       this.toDiscard(it.card);
     }
     this.s.stats[it.p][d.type === 'Event' ? 'events' : 'actions']++;
@@ -1698,11 +1703,11 @@ export class Game {
     this.useCard(p, d.id);
     this.dirty();
     if (from != null) {
-      this.log(`${this.pname(p)} captures the ${this.laneName(laneId)} from ${this.pname(from)} with ${d.name}!`, 'territory', { hl: 'capture', p });
+      this.log(`${this.pname(p)} captures the ${this.laneName(laneId)} from ${this.pname(from)} with ${d.name}!`, 'territory', { hl: 'capture', p, d: { card: d.id, lane: laneId } });
       this.emit({ t: 'capture', lane: laneId, p, from, cardId: d.id });
       this.fire('capture', { p, lane: laneId, from });
     } else {
-      this.log(`${this.pname(p)} claims the ${this.laneName(laneId)} with ${d.name}.`, 'territory', { hl: 'claim', p });
+      this.log(`${this.pname(p)} claims the ${this.laneName(laneId)} with ${d.name}.`, 'territory', { hl: 'claim', p, d: { card: d.id, lane: laneId } });
       this.emit({ t: 'zone', lane: laneId, p, cardId: d.id });
     }
     this.fire('zone', { p, lane: laneId, iid });
@@ -1745,7 +1750,7 @@ export class Game {
     this.s.stats[p].builds++;
     this.useCard(p, d.id);
     this.dirty();
-    this.log(`${this.pname(p)} builds ${d.name} in the ${this.laneName(chk.lane)}.`, 'territory', { hl: 'build', p });
+    this.log(`${this.pname(p)} builds ${d.name} in the ${this.laneName(chk.lane)}.`, 'territory', { hl: 'build', p, d: { src: { s: iid }, card: d.id, at: { x: tile.x, y: tile.y }, lane: chk.lane } });
     this.emit({ t: 'build', struct: iid, cardId: d.id, p, x: tile.x, y: tile.y, lane: chk.lane });
     this.fire('build', { p, struct: iid, iid });
     this.rehouse();
@@ -1779,7 +1784,7 @@ export class Game {
     this.s.stats[p].summons++;
     this.peak(p, 'peakUnits', this.unitsOf(p).length);
     this.useCard(p, d.id);
-    this.log(`${this.pname(p)} summons ${d.name}.`, 'summon');
+    this.log(`${this.pname(p)} summons ${d.name}.`, 'summon', { d: { src: { u: iid }, card: d.id, at: { x: tile.x, y: tile.y }, tgt: structIid != null ? { s: structIid } : null } });
     this.emit({ t: 'summon', unit: iid, cardId: d.id, p, x: tile.x, y: tile.y, struct: structIid });
     this.fire('summon', { unit: iid, p, struct: structIid });
     this.flushTriggers();
@@ -1812,7 +1817,7 @@ export class Game {
     this.setZone(iid, 'attached');
     if (d.type === 'Equipment') { this.s.stats[p].equips++; this.useCard(p, d.id); }
     this.dirty();
-    this.log(`${this.pname(p)} attaches ${d.name} to ${this.cname(u)}.`, 'card');
+    this.log(`${this.pname(p)} attaches ${d.name} to ${this.cname(u)}.`, 'card', { d: { card: d.id, tgt: refOf(u) } });
     this.emit({ t: 'attach', unit: uid, cardId: d.id, p, slot: chk.slot });
     this.fire('attach', { unit: uid, cardId: d.id, type: d.type });
     this.flushTriggers();
@@ -1874,6 +1879,7 @@ export class Game {
     this.voidCrossing(p, from, route);
     this.dirty();
     this.emit({ t: 'move', unit: uid, from, path: route });
+    this.log(`${this.cname(u)} moves ${route.length} tile${route.length === 1 ? '' : 's'}.`, 'move', { d: { src: { u: uid }, card: u.cardId, from, to: { x: u.x, y: u.y }, cost: route.length, unit: 'AP', path: route.map((t) => ({ x: t.x, y: t.y })) } });
     const adj = this.adjacentUnits(u);
     this.fire('move', {
       unit: uid, from, to, steps: route.length,
@@ -1909,6 +1915,7 @@ export class Game {
     this.voidCrossing(p, from, [to]);
     this.dirty();
     this.emit({ t: 'move', unit: uid, from, path: [to], free: true });
+    this.log(`${this.cname(u)} takes a free step.`, 'move', { d: { src: { u: uid }, card: u.cardId, from, to: { x: u.x, y: u.y }, cost: 0, unit: 'AP' } });
     this.fire('move', { unit: uid, from, to, steps: 1, free: true, adjEnemyAfter: this.adjacentUnits(u).some((x) => this.foes(x.owner, u.owner)) });
     this.flushTriggers();
     this.checkpoint();
@@ -1955,7 +1962,7 @@ export class Game {
     if (t.kind === 'unit') t.enemyTargeted = true;
     this.s.stats[p].attacks++;
     const item = this.pushStack({ kind: 'attack', p, unit: u.iid, cardId: u.cardId, target: refOf(t), retaliate: false });
-    this.log(`${this.cname(u)} attacks ${this.cname(t)}.`, 'combat');
+    this.log(`${this.cname(u)} attacks ${this.cname(t)}.`, 'combat', { d: { src: refOf(u), card: u.cardId, tgt: refOf(t), cost: C.ATTACK_COST, unit: 'MP' } });
     this.emit({ t: 'declare', unit: u.iid, target: refOf(t) });
     this.fire('attack', { unit: u.iid, target: t.iid, kind: 'attack' });
     if (t.kind === 'unit') this.fire('attacked', { unit: t.iid, source: u.iid, kind: 'attack' });
@@ -2026,7 +2033,7 @@ export class Game {
     this.feat(p, 'mpAbility', cost);
     for (const t of targets) { const e = this.entityRef(t); if (e && e.kind === 'unit' && this.foes(e.owner, p)) e.enemyTargeted = true; }
     this.pushStack({ kind: 'ability', p, unit: u.iid, key, name: ab.name, cardId: u.cardId, targets, cost });
-    this.log(`${this.cname(u)} uses ${ab.name}${cost ? ` (${cost} MP)` : ''}.`, 'ability');
+    this.log(`${this.cname(u)} uses ${ab.name}${cost ? ` (${cost} MP)` : ''}.`, 'ability', { d: { src: refOf(u), card: u.cardId, cost, unit: 'MP', targets: targets.filter(Boolean) } });
     this.emit({ t: 'abilityDeclare', unit: u.iid, name: ab.name, targets, recipe: ab.recipe || null });
     if (asResponse) this.s.stats[p].responses++;
     this.flushTriggers();
@@ -2053,7 +2060,7 @@ export class Game {
     this.setZone(iid, 'stack');
     this.dirty();
     this.pushStack({ kind: 'consume', p, unit: u.iid, card: iid, cardId: d.id, targets });
-    this.log(`${this.cname(u)} uses ${d.name}.`, 'card');
+    this.log(`${this.cname(u)} uses ${d.name}.`, 'card', { d: { src: refOf(u), card: d.id, targets: (targets || []).filter(Boolean) } });
     this.emit({ t: 'consumeDeclare', unit: u.iid, cardId: d.id });
     if (asResponse) this.s.stats[p].responses++;
     this.openWindow(p);
@@ -2090,7 +2097,7 @@ export class Game {
     this.setZone(iid, 'stack');
     for (const t of targets) { const e = this.entityRef(t); if (e && e.kind === 'unit' && this.foes(e.owner, p)) e.enemyTargeted = true; }
     this.pushStack({ kind: 'card', p, card: iid, cardId: d.id, targets });
-    this.log(`${this.pname(p)} plays ${d.name}${asResponse ? ' in response' : ''}.`, 'card');
+    this.log(`${this.pname(p)} plays ${d.name}${asResponse ? ' in response' : ''}.`, 'card', { d: { card: d.id, targets: (targets || []).filter(Boolean) } });
     this.emit({ t: 'cardDeclare', p, cardId: d.id, targets, response: asResponse });
     if (asResponse) this.s.stats[p].responses++;
     this.openWindow(p);

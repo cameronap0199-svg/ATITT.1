@@ -49,9 +49,15 @@ The first launch plays a short opening; click or press any key to skip it. Setti
   - a minimap with lane control, Identities, Structures, the camera frame and markers where fights, captures and defeats happen;
   - an Identity roster with filters, a Next Identity button and a Finish button, so turns with many Identities stay quick;
   - the lasting Events in play and when each ends (also shown as chips under the phase track);
-  - a filterable match log, an Activity panel (quests and Awards this match can advance, with pins), and a searchable rules reference that opens at the topic you're looking at;
+  - a territory overview: every Lane's controller by symbol and name, its Zone, Structure, housing and rebuilding protection, filters for yours, opposing, unclaimed and ready to claim, and any Identities waiting for housing; selecting a Lane shows it on the battlefield and in the inspector;
+  - a match log of movement, cards, combat and territory with All, Combat, Cards, Movement and Territory filters. ⓘ on an entry explains it (source, targets, cost, route, printed SP, each modifier, the damage and the result), and selecting it locates the card or tile, or marks where something no longer on the battlefield was;
+  - an Activity panel (quests and Awards this match can advance, with pins), and a searchable rules reference that opens at the topic you're looking at;
   - Player Cards: select a portrait for level, featured Identity, faction, showcased Awards and ratings, with Add Friend, Mute, Block and Report.
   - Reports name a category (harassment, hate speech, an inappropriate username or profile, inappropriate communication, cheating, exploiting, impersonation, spam or other misconduct) with optional details; Recent Players shows each player's relationship to you (friend, request sent or received, blocked).
+- **Tactical overlays** (◫): movement reach, attack range, housing links from each Structure to its Identities, and territory control, each patterned and labelled so colour is never the only cue. Utilities can be unpinned from the strip (right-click) and found under ⋯.
+- **Routes and projections:** 🛣 Choose route (or Shift-select) adds waypoints before the destination, with the AP used and left on the path. With an Identity selected, pointing at an opposing piece projects the attack: cost, expected damage, whether it can retaliate and for how much, marked as conditional because responses can still change it.
+- **Responses and timers:** a pending response list shows the stack in resolution order and who holds priority. Your turn timer pauses while another player responds and resumes with the time it had; the timer shows whose countdown it is, and everyone is told when a timer runs out.
+- **Presentation:** each Identity moves by its body type (bipedal, quadrupedal, winged, hopping, many-legged, undulating, mechanical or amorphous), breathes at rest with its temperament, and attacks with one of twelve recipes (strike, bite, claw, lunge, slam, charge, projectile, beam, pulse, cast, scream, environmental) within a quarter tile of its own. Structures rise in stages by material and break into that material's debris; Zones grow across their Lane by recipe. Defeating blows hold for a moment (hit-stop) and repeated or crowded effects play faster. All of it is presentation only: the rules, timers and input never wait for it.
 - **Ending a turn:** End Turn offers Keep Hand, a selection to discard, or Discard All. Choosing only marks the cards in your hand; the gold button is the one commitment.
 - **Planning while you wait:** on another player's turn, **📝 Plan** marks moves, attacks and card placements on the battlefield as dashed notes. Plans are never sent or played for you; ones the battlefield no longer allows are removed with a notice, and the rest stay as reminders on your turn until you clear them.
 - **Keeping track:** hover a changed stat to see each modifier behind it. Combat, captures and defeats off-screen raise a notice with a Jump button, then a Back button to return. The camera can instead show them briefly and come back by itself (Settings → Gameplay); it never moves while you are selecting, targeting, placing, planning or responding, and stays where you took it if you moved it meanwhile.
@@ -334,13 +340,14 @@ Settings has eight groups. Changes apply and save at once, and a gold dot marks 
   - Internal tools: the Card Editor.
 - **Gameplay:** passing response windows automatically, end-of-turn warnings, how much is confirmed, highlight and tutorial help, the computer's speed, damage previews and response timers.
 - **Interface:** text and interface scale, card preview size and delay, tooltips, how much ability text shows, the minimap, coordinates and the first-visit notes.
-- **Graphics:** quality presets (Efficiency for a steady 30 frames a second on modest hardware, Balanced, High Fidelity and High Fidelity+), with a recommendation for the device; render scale, frame rate, shadows, effects, particles and camera shake. Display changes go back after ten seconds unless you keep them. The performance overlay shows frames per second, frame-time percentiles and spikes, and how quickly input is acknowledged, measured on the device.
+- **Graphics:** quality presets (Efficiency for a steady 30 frames a second on modest hardware, Balanced, High Fidelity and High Fidelity+), with a recommendation for the device; render scale, frame rate, shadows, effects, particles and camera shake. **Game feel** (Minimal, Balanced or Cinematic) sets shake, effects, ambience, automatic camera following, cosmetic animation and haptics together; changing any of them makes it Custom. Display changes go back after ten seconds unless you keep them. The performance overlay shows frames per second, frame-time percentiles and spikes, and how quickly input is acknowledged, measured on the device.
 - **Audio:** a master volume and eight channels (music, audiobooks, podcast, effects, interface, ambience, announcer, emotes), lowering music under speech, and the Radio during matches. Voice chat has its own part: the preferred channel, microphone and output devices, push-to-talk or an open microphone, and a volume for each channel.
 - **Controls:**
   - Every match key can be rebound. Choosing a key that is already in use offers to swap the two.
   - Edge panning (also while dragging a card), camera assistance, zoom direction and speed, and mouse, keyboard or both.
   - Controller: turn it on or off, the button names (matching the controller, or Xbox, PlayStation or Nintendo), button prompts, how fast a held direction repeats, the stick dead zone and the camera stick's speed. Every controller action can be moved to another button; choosing a button that is in use swaps the two.
   - Touch: how long a press-and-hold takes.
+  - Haptics: phone vibration and controller rumble for selection, placement, invalid actions, impacts, protection, destruction and captures, with its own intensity (0% turns it off). Ordinary navigation never vibrates.
 - **Accessibility:**
   - Motion: Standard, Reduced (shorter animations, no shake) or Minimal (also no celebrations, pack reveal effects, background motion or opening), reduced flashing and high contrast.
   - Patterns as well as colours, and colour-vision modes.
@@ -370,6 +377,7 @@ Every match key below can be changed in Settings → Controls.
 | N / P | Next / previous Identity that can still act |
 | X | Finish the selected Identity's activation |
 | R / V / L | Identity roster / active Events / match log |
+| Y | Territory overview |
 | Q / K | Activity (quests and Awards) / rules reference |
 | M | Show or hide the minimap |
 | Enter | Open chat (online matches) |
@@ -377,7 +385,9 @@ Every match key below can be changed in Settings → Controls.
 | F / H / C | Fit the battlefield / go to your Home Lanes / go to the selection |
 | + / − | Zoom |
 | Arrow keys or W A S D | Move the camera |
-| Alt+M | Play or pause the Radio |
+| Alt+M or O | Play or pause the Radio |
+| I | Next Radio track |
+| Z | Mute or unmute all sound |
 
 While watching a replay:
 

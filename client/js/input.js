@@ -3,6 +3,7 @@
 // body[data-input] so layouts adapt (larger targets for touch, a visible focus and button
 // prompts for controllers). Touch has no hover, so press-and-hold stands in for it (16.4/16.5):
 // holding a card inspects it, holding anything with an explanation shows that explanation.
+import { haptic } from './haptics.js';
 import * as store from './store.js';
 import { showTip } from './ui.js';
 import { getCard } from '../../shared/cards/index.js';
@@ -46,7 +47,7 @@ function fire() {
   if (!h) return;
   h.fired = true;
   firedAt = performance.now();
-  if (navigator.vibrate) try { navigator.vibrate(12); } catch { /* not allowed */ }
+  haptic('select');
   longPress(h.target);
   // The tap that ends the hold must not also press what is under it.
   const stop = (e) => { e.preventDefault(); e.stopPropagation(); };

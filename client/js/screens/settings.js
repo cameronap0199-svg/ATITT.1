@@ -21,6 +21,8 @@ import { KINDS } from '../notify.js';
 import { CURRENCY } from '../../../shared/progression.js';
 import { GAME_TITLE, SET, RULES_VERSION } from '../../../shared/constants.js';
 import { storagePanel } from '../offline.js';
+import { feelSettings, FEEL_PRESETS } from '../../../shared/presentation.js';
+import { haptic } from '../haptics.js';
 
 const pctOpts = { min: 0, max: 1, step: 0.05, fmt: (v) => Math.round(v * 100) + '%' };
 const NOT_IN_MATCH = 'Change this from the Main Menu: it cannot change during a match.';
@@ -124,6 +126,7 @@ const GROUPS = [
     { k: 'envFx', label: 'Battlefield ambience', desc: 'Motes drifting over the battlefield.', type: 'toggle' },
     { k: 'ambientBg', label: 'Animated menu background', desc: 'Falling leaves, fireflies or snow behind the menus (themes are Menu background cosmetics).', type: 'toggle' },
     { k: 'particles', label: 'Background particles', desc: 'Turn off to keep the menu background still.', type: 'toggle' },
+    { k: 'feel', label: 'Game feel', desc: 'Sets screen shake, battlefield effects, ambience, automatic camera following, cosmetic animation and haptics together (Minimal, Balanced or Cinematic). Every option stays editable; changing one makes this Custom. Timers and rules never change.', type: 'select', opts: [['minimal', 'Minimal'], ['balanced', 'Balanced'], ['cinematic', 'Cinematic'], ['custom', 'Custom']], set: (v) => applyFeel(v) },
     { k: 'shake', label: 'Screen shake', desc: 'Shakes the battlefield for heavy hits and destroyed Structures. Reduced motion turns it off.', type: 'range', ...pctOpts },
     { k: 'perfOverlay', label: 'Performance overlay', desc: 'Frame rate, frame-time percentiles and spikes, and how quickly your input is acknowledged, measured on this device. Nothing is sent anywhere.', type: 'toggle' },
   ] },
@@ -170,6 +173,7 @@ const GROUPS = [
     { k: 'cameraAssist', label: 'Camera assistance', desc: 'Selecting an Identity brings it, its reachable tiles and its targets into view; cancelling returns to the earlier view. It never selects or plays anything for you.', type: 'select', opts: [['auto', 'With controller or touch'], ['on', 'Always'], ['off', 'Off']] },
     { k: 'interaction', label: 'Playing cards', desc: 'Select a card and then a tile, drag the card onto the battlefield, or either.', type: 'select', opts: [['both', 'Click or drag'], ['click', 'Click to select'], ['drag', 'Drag and drop']] },
     { k: 'utilityKeys', label: 'Utility panel keys', desc: 'Roster, Events, log, Activity and reference keys open their panel, or show it only while held.', type: 'select', opts: [['toggle', 'Press to open or close'], ['hold', 'Hold to show']] },
+    { k: 'haptics', label: 'Haptics', desc: 'Vibration on phones and controller rumble for selecting, placing, invalid actions, impacts, protection, destruction and captures. Ordinary navigation never vibrates. 0% turns it off.', type: 'range', ...pctOpts, after: () => haptic('impact') },
     { head: 'Controller', desc: 'A standard controller works in every menu and in matches. Using it switches to it; moving the mouse, touching the screen or pressing a key switches back.' },
     { k: 'padEnabled', label: 'Use a connected controller', type: 'toggle' },
     { k: 'padGlyphs', label: 'Button names', desc: 'Which controller’s button names the prompts use.', type: 'select', opts: [['auto', 'Match the controller'], ['xbox', 'Xbox'], ['playstation', 'PlayStation'], ['nintendo', 'Nintendo']] },
@@ -237,10 +241,25 @@ async function changeLanguage(v) {
   renderTopbar();
   router.refresh();
 }
+// Game feel presets (17.21.3): a preset writes its values; any later change makes it Custom.
+const FEEL_KEYS = { graphics: ['shake', 'effects', 'envFx', 'particles'], gameplay: ['eventFollow', 'skipCosmetic'], controls: ['haptics'] };
+export function feelOf(S) {
+  for (const name of Object.keys(FEEL_PRESETS)) {
+    const f = feelSettings(name);
+    if (Object.entries(f).every(([grp, o]) => Object.entries(o).every(([k, v]) => S[grp] && (typeof v === 'number' ? Math.abs(+S[grp][k] - v) < 0.01 : S[grp][k] === v)))) return name;
+  }
+  return 'custom';
+}
+function applyFeel(name) {
+  const f = feelSettings(name);
+  if (f) for (const [grp, o] of Object.entries(f)) for (const [k, v] of Object.entries(o)) store.setSetting(grp, k, v);
+  store.setSetting('graphics', 'feel', f ? name : 'custom');
+}
 function applyQuality(q) {
   store.setSetting('graphics', 'quality', q);
   if (!QUALITY[q]) return;
   for (const [k, v] of Object.entries(QUALITY[q])) store.setSetting('graphics', k, v);
+  store.setSetting('graphics', 'feel', feelOf(store.settings()));
 }
 // Display changes (4.5): applied at once, reverted after ten seconds unless kept.
 export async function confirmDisplay(apply, revert) {
@@ -331,6 +350,7 @@ function row(g, r, refresh, mod, inMatch) {
     else if (r.confirm) await confirmDisplay(() => store.setSetting(groupOf(g, r), r.k, x), () => store.setSetting(groupOf(g, r), r.k, old));
     else store.setSetting(groupOf(g, r), r.k, x);
     if (g.id === 'graphics' && r.k !== 'quality' && QUALITY_KEYS.includes(r.k)) store.setSetting('graphics', 'quality', presetOf(store.settings().graphics));
+    if (r.k !== 'feel' && (FEEL_KEYS[groupOf(g, r)] || []).includes(r.k)) store.setSetting('graphics', 'feel', feelOf(store.settings()));
     if (r.test) sfx(r.test);
     if (r.after) await r.after(x);
   };
@@ -340,7 +360,7 @@ function row(g, r, refresh, mod, inMatch) {
   else if (r.type === 'select') input = el('select.field', { 'aria-label': r.label, disabled: dis, onchange: async (e) => { await commit(r.num ? +e.target.value : e.target.value); refresh(); } }, optList(r).map(([val, l]) => el('option', { value: val, selected: String(v) === String(val) }, l)));
   else if (r.type === 'range') {
     const out = el('span.small', { style: { minWidth: '48px', textAlign: 'right' } }, r.fmt(v));
-    input = el('div.row.nowrap', { style: { gap: '8px' } }, el('input', { type: 'range', disabled: dis, style: { width: '200px' }, min: r.min, max: r.max, step: r.step, value: v, 'aria-label': r.label, 'aria-valuetext': r.fmt(v), oninput: (e) => { out.textContent = tx(String(r.fmt(+e.target.value))); store.setSetting(groupOf(g, r), r.k, +e.target.value); }, onchange: async (e) => { if (r.test) sfx(r.test); if (r.after) await r.after(+e.target.value); refresh(); } }), out);
+    input = el('div.row.nowrap', { style: { gap: '8px' } }, el('input', { type: 'range', disabled: dis, style: { width: '200px' }, min: r.min, max: r.max, step: r.step, value: v, 'aria-label': r.label, 'aria-valuetext': r.fmt(v), oninput: (e) => { out.textContent = tx(String(r.fmt(+e.target.value))); store.setSetting(groupOf(g, r), r.k, +e.target.value); }, onchange: async (e) => { if (r.k !== 'feel' && (FEEL_KEYS[groupOf(g, r)] || []).includes(r.k)) store.setSetting('graphics', 'feel', feelOf(store.settings())); if (r.test) sfx(r.test); if (r.after) await r.after(+e.target.value); refresh(); } }), out);
   }
   return el('div.set-row' + (dis ? '.off' : ''),
     el('div.grow', { style: { minWidth: '200px' } }, el('div', mod ? el('span', { style: { color: 'var(--gold)' }, 'data-tip': 'Changed from the default' }, '● ') : null, r.label), r.desc ? el('div.tiny.muted', r.desc) : null, why ? el('div.tiny.warn-text', why) : null, r.preview ? r.preview() : null),

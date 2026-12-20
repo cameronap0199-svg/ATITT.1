@@ -2,6 +2,7 @@
 // rules engine's own queries, so every highlight and disabled reason comes from the
 // same authoritative rules. Selection → highlights → one click acts. Responses and
 // retaliation are prompted with timers; illegal attempts explain themselves.
+import { haptic } from '../haptics.js';
 import { el, emoji, fmt, toast, modal, confirmBox, floatText, $, clear, append, hasModal, closeAllModals, download, esc, raw } from '../ui.js';
 import { clean } from '../profanity.js';
 import * as store from '../store.js';
@@ -11,7 +12,7 @@ import * as FX from '../../../shared/effects.js';
 import { Game } from '../../../shared/engine.js';
 import { getCard, cardText, setDraftCards, publishedCard, sharedFor } from '../../../shared/cards/index.js';
 import { applyDraft } from '../../../shared/cards/draft.js';
-import { tileKey, keyXY, cheb, pathTo } from '../../../shared/board.js';
+import { tileKey, keyXY, cheb, pathTo, reachable } from '../../../shared/board.js';
 import { updateSkill, advanceCycle, seedFromTutorial, competencyEvidence, updateCompetencies } from '../../../shared/opponents.js';
 import { cardEl, inspectCard, statRow, kwText, keywordNotes } from '../cardView.js';
 import { portraitIcon, frameColor, cardBack } from '../art.js';
@@ -30,7 +31,7 @@ import { SandboxBar, sandboxScript, sandboxStateFor } from './sandbox.js';
 import { shouldShow, markSeen, TIPS, pointsOf } from '../help.js';
 import { Minimap } from './minimap.js';
 import { inputMethod } from '../input.js';
-import { TABS, PINGS, pingOf, makeRoster, makeEvents, makeLog, makeChat, makeActivity, makeReference, playerCard, eventChips, canStillAct, chatChannels } from './panels.js';
+import { TABS, PINGS, pingOf, makeRoster, makeTerritory, laneStatus, symbolOf, makeEvents, makeLog, makeChat, makeActivity, makeReference, playerCard, eventChips, canStillAct, chatChannels } from './panels.js';
 import * as social from '../social.js';
 import * as net from '../net.js';
 import * as K from '../keys.js';
@@ -55,7 +56,7 @@ let live = null; // the running battle (one at a time)
 // Phase hints for Tutorial assistance: On (Rules §6).
 const STAT_HELP = { bp: 'Body: current and maximum', sp: 'Soul: basic attack damage', mp: 'Mind: remaining and maximum', ap: 'Agility: movement left and maximum', rp: 'Range: attack distance in tiles' };
 // Utility panels whose keys can be held to peek (Settings → Controls → Utility panel keys).
-const HOLDABLE = new Set(['roster', 'events', 'log', 'activity', 'reference']);
+const HOLDABLE = new Set(['roster', 'territory', 'events', 'log', 'activity', 'reference']);
 const PHASE_HINTS = {
   draw: 'Draw Phase: your hand refills to seven cards.',
   zone: 'Zone Phase: play a Zone card on a Lane to claim it, or capture a Lane. Skipping ahead is always allowed.',
@@ -164,6 +165,7 @@ class Battle {
       tool('－', 'Zoom out', K.tip('Zoom out', 'zoomOut'), () => this.zoomAt(1 / this.zoomStep())),
       tool('⤢', 'Fit battlefield', K.tip('Fit the battlefield', 'fit'), () => this.view.fit()),
       tool('⌂', 'Home Lanes', K.tip('Go to your Home Lanes', 'home'), () => this.goHome()),
+      this.ovBtn = tool('◫', 'Tactical overlays', 'Tactical overlays: movement, range, housing links and territory', () => this.overlayMenu()),
       this.pingBtn, this.emoteBtn,
       tool('📻', 'Radio', 'Radio player', () => { document.body.classList.toggle('dock-open'); import('../radio/dock.js').then((m) => m.renderDock()); }),
       tool('☰', 'Match menu', 'Menu <span class=kbd>Esc</span>', () => this.menu()));
@@ -180,7 +182,11 @@ class Battle {
     this.drawerBody = el('div.b-util-body');
     this.drawer = el('div.b-util', { hidden: true, role: 'region', 'aria-label': 'Match utilities' },
       el('div.row.nowrap.b-util-head', this.drawerTitle, el('button.icon-btn', { onclick: () => this.openUtil(null), 'aria-label': 'Close panel' }, '✕')), this.drawerBody);
-    this.tabBtns = TABS.map((t) => el('button.tab-btn', { 'data-tab': t.id, 'aria-label': t.label, 'data-tip': K.tip(t.label, t.key), onclick: () => this.openUtil(t.id) }, t.icon));
+    this.tabBtns = TABS.map((t) => el('button.tab-btn', { 'data-tab': t.id, 'aria-label': t.label, 'data-tip': K.tip(t.label, t.key) + '<br><i>Right-click to unpin</i>', onclick: () => this.openUtil(t.id), oncontextmenu: (e) => { e.preventDefault(); this.pinTab(t.id, false); } }, t.icon));
+    // Pinned shortcuts (17.18): players choose which utilities sit in the strip; the rest stay
+    // one step away under ⋯, and every utility keeps its key.
+    this.moreBtn = el('button.tab-btn', { 'aria-label': 'More utilities', 'data-tip': 'More utilities and pinning', onclick: () => this.moreMenu() }, '⋯');
+    this.tabBtns.push(this.moreBtn);
     this.mapToggle = el('button.tab-btn', { 'aria-label': 'Minimap', 'data-tip': K.tip('Show or hide the minimap', 'minimap'), onclick: () => this.toggleMinimap() }, '🗺️');
     this.mapbox = el('div.b-mapbox', el('div.b-tabs', this.tabBtns, this.mapToggle), this.minimap.cv);
     this.left = el('div.b-left', this.coach, this.drawer, this.mapbox);
@@ -188,6 +194,7 @@ class Battle {
     if (this.replay) { r.classList.add('replay'); this.bottom.append(this.replayBar); }
     r.append(this.canvas, this.top, this.prompt, this.notice, this.left, this.side, this.tools, this.bottom, this.bubbles);
     this.applyMinimap();
+    this.applyPins();
     this.keys = (e) => this.onKey(e);
     this.keysUp = (e) => this.onKeyUp(e);
     this.blurred = () => this.releaseHeld();
@@ -216,7 +223,12 @@ class Battle {
     this.offs.push(H.on('events', (evs, v) => this.onView(v, evs)));
     this.offs.push(H.on('over', (res, summary) => this.onOver(res, summary)));
     this.offs.push(H.on('out', (summary) => { this.outSummary = summary; this.checkOut(); }));
-    this.offs.push(H.on('timeout', (kind) => toast(kind === 'turn' ? 'Your turn timer expired. Your hand is kept.' : 'Response timer expired: passed.', 'warn', 3)));
+    // Timeout transitions are announced to everyone (17.11).
+    this.offs.push(H.on('timeout', (kind, p) => {
+      const mine = p == null || p === this.me, name = !mine && this.V && this.V.s.players[p] ? this.V.s.players[p].name : '';
+      if (mine) toast(kind === 'turn' ? 'Your turn timer expired. Your hand is kept.' : kind === 'retaliate' ? 'Response timer expired: no retaliation.' : 'Response timer expired: passed.', 'warn', 3);
+      else toast(kind === 'turn' ? `${name}'s turn timer expired. Their hand is kept.` : `${name}'s response timer expired: passed.`, '', 3);
+    }));
     this.offs.push(H.on('connection', (ok) => { if (!ok) toast('Connection lost — reconnecting. Your match is held on the server.', 'bad', 5); }));
     this.offs.push(H.on('chat', (m) => this.onChat(m)));
     // Settings opened over the match apply at once.
@@ -413,7 +425,7 @@ class Battle {
     this.busyAct = true;
     let r;
     try { r = await this.host.act(cmd); } finally { this.busyAct = false; }
-    if (!r || !r.ok) { if (!quiet) { sfx('error'); toast((r && r.msg) || 'That is not possible right now.', 'bad', 3); } }
+    if (!r || !r.ok) { if (!quiet) { sfx('error'); haptic('invalid'); toast((r && r.msg) || 'That is not possible right now.', 'bad', 3); } }
     else { if (!['pass', 'advance'].includes(cmd.t)) this.sel = null; if (this.tutor) this.tutor.acted(cmd); if (this.lesson) this.lesson.acted(cmd); }
     this.render();
     return r;
@@ -491,7 +503,7 @@ class Battle {
     const lane = V.laneAt(t.x, t.y);
     const s = this.sel;
     if (s) {
-      if (s.mode === 'zone') { if (lane && s.lanes.includes(lane)) return this.confirmPlay(s.card, () => this.act({ t: 'zone', card: s.card, lane })); return this.miss('Choose a highlighted Lane.'); }
+      if (s.mode === 'zone') { if (lane && s.lanes.includes(lane)) return this.confirmPlay(s.card, () => this.act({ t: 'zone', card: s.card, lane })); return this.miss(lane ? `${V.laneName(lane)}: ${V.zoneCheck(this.me, lane).msg || 'not eligible.'}` : 'The Void cannot be claimed. Choose a highlighted Lane.'); }
       if (s.mode === 'build') { if (s.tiles.some((x) => x.x === t.x && x.y === t.y)) return this.confirmPlay(s.card, () => this.act({ t: 'build', card: s.card, tile: t })); return this.miss(V.buildCheck(this.me, t).msg || 'Choose a highlighted tile.'); }
       if (s.mode === 'summon') { const o = s.opts.find((x) => x.tiles.some((y) => y.x === t.x && y.y === t.y)); if (o) return this.confirmPlay(s.card, () => this.act({ t: 'summon', card: s.card, struct: o.struct, tile: t })); return this.miss('Summon onto a vacant tile in a Lane with your Structure that has free Housing.'); }
       if (s.mode === 'attach') { if (ent && ent.kind === 'unit' && s.units.includes(ent.iid)) return this.confirmPlay(s.card, () => this.act({ t: 'attach', card: s.card, unit: ent.iid })); return this.miss('Choose one of your highlighted Identities.'); }
@@ -516,6 +528,7 @@ class Battle {
         }
         if (!ent) {
           const k = tileKey(t.x, t.y);
+          if ((s.routeMode || (e && e.shiftKey)) && s.reach && s.reach.has(k) && !(t.x === u.x && t.y === u.y)) return this.toggleWaypoint(t);
           if (s.reach && s.reach.has(k) && !(t.x === u.x && t.y === u.y)) return this.move(u, t);
           if (u.steps > 0 && cheb(u, t) === 1) return this.act({ t: 'step', unit: u.iid, to: t });
           const why = V.moveCheck(u);
@@ -531,7 +544,7 @@ class Battle {
     this.sel = null;
     this.render();
   }
-  miss(msg) { sfx('error'); toast(msg, 'warn', 2.2); }
+  miss(msg) { sfx('error'); haptic('invalid'); toast(msg, 'warn', 2.2); }
   get S() { return store.settings(); }
   // Extended confirmations (Settings → Gameplay) ask before moving, attacking and playing a card.
   get extended() { return this.S.gameplay.confirmations === 'extended' && !this.replay; }
@@ -543,8 +556,11 @@ class Battle {
     run();
   }
   async move(u, t) {
-    if (this.extended && !(await confirmBox(`Move ${this.V.cname(u)} to (${t.x}, ${t.y})?`, { yes: 'Move', title: 'Confirm' }))) return;
-    this.act({ t: 'move', unit: u.iid, to: t });
+    const via = (this.sel && this.sel.via) || [];
+    const route = via.length ? this.routeTo(u, t) : null;
+    if (via.length && !route) return this.miss('That destination is out of reach along the chosen route.');
+    if (this.extended && !(await confirmBox(`Move ${this.V.cname(u)} to (${t.x}, ${t.y})${route ? ` by your route (${route.length - 1} AP)` : ''}?`, { yes: 'Move', title: 'Confirm' }))) return;
+    this.act(route ? { t: 'move', unit: u.iid, to: t, path: route.slice(1).map((p) => ({ x: p.x, y: p.y })) } : { t: 'move', unit: u.iid, to: t });
   }
   async attack(u, tgt) {
     const V = this.V;
@@ -561,11 +577,69 @@ class Battle {
   hoverTile(t) {
     this.hoverT = t;
     const s = this.sel;
+    const proj = s && s.mode === 'unit' && t ? this.projection(t) : null;
+    if (proj !== this.hoverProj) { this.hoverProj = proj; this.renderPrompt(); }
     if (s && s.mode === 'unit' && t && s.reach && s.reach.has(tileKey(t.x, t.y))) {
-      const path = pathTo(s.reach, tileKey(t.x, t.y));
-      this.view.setHighlights({ ...this.highlights(), path });
-    } else if (s && s.mode === 'unit') this.view.setHighlights(this.highlights());
+      const u = this.V.unit(s.unit);
+      const path = u ? this.routeTo(u, t) : null;
+      if (path) this.view.setHighlights({ ...this.highlights(), path, via: s.via || [], apLeft: Math.max(0, this.routeBudget(u) - (path.length - 1)) });
+      else this.view.setHighlights(this.highlights());
+    } else if (s && s.mode === 'unit') this.view.setHighlights({ ...this.highlights(), via: s.via || [] });
     this.renderHoverTip(t);
+  }
+  // Route choice (17.8): the shortest route by default; waypoints (Shift-select, or Choose
+  // route) make it pass where the player wants. Every segment comes from the same reach rules,
+  // and the engine validates the whole route again when it is committed.
+  routeBudget(u) { const s = this.sel; let m = this.V.apLeft(u); if (s && s.reach) for (const v of s.reach.values()) m = Math.max(m, v.cost); return m; }
+  routeTo(u, t) {
+    const V = this.V, s = this.sel, via = (s && s.via) || [];
+    if (!via.length) return pathTo(s.reach, tileKey(t.x, t.y));
+    const budget = this.routeBudget(u), blocked = V.blockedFn(u);
+    let from = { x: u.x, y: u.y }, used = 0;
+    const path = [from];
+    for (const p of [...via, t]) {
+      const reach = reachable(V.topo, blocked, from, budget - used);
+      const k = tileKey(p.x, p.y);
+      if (!reach.has(k)) return null;
+      const seg = pathTo(reach, k).slice(1);
+      path.push(...seg); used += seg.length; from = p;
+    }
+    return path;
+  }
+  toggleWaypoint(t) {
+    const s = this.sel;
+    if (!s || s.mode !== 'unit') return;
+    const via = s.via || (s.via = []);
+    const i = via.findIndex((w) => w.x === t.x && w.y === t.y);
+    if (i >= 0) via.splice(i, 1);
+    else {
+      const u = this.V.unit(s.unit);
+      if (!u || !s.reach.has(tileKey(t.x, t.y)) || this.V.at(t.x, t.y)) return this.miss('A waypoint must be a reachable empty tile.');
+      via.push({ x: t.x, y: t.y });
+      if (!this.routeTo(u, t)) { via.pop(); return this.miss('That waypoint is out of reach with the AP left.'); }
+    }
+    sfx('toggle');
+    this.render();
+    this.hoverTile(t);
+  }
+  // Attack projection before commitment (17.9): legal target, MP cost, expected damage,
+  // possible defeat and retaliation eligibility, from public state only and marked as
+  // conditional, since responses and effects can still change it.
+  projection(t) {
+    const V = this.V, s = this.sel, u = V.unit(s.unit);
+    const ent = V.at(t.x, t.y);
+    if (!u || !ent || !V.foes(ent.owner, this.me) || !this.S.gameplay.damagePreview) return null;
+    const legal = V.curMp(u) >= C.ATTACK_COST && !V.combatReady(u) && V.attackTargets(u).some((r) => (r.u != null && r.u === ent.iid) || (r.s != null && r.s === ent.iid));
+    if (!legal) { const chk = V.attackCheck(u, { [ent.kind === 'unit' ? 'u' : 's']: ent.iid }); return `${V.cname(ent)}: ${chk ? chk.msg : 'not a legal attack.'}`; }
+    const dmg = V.attackDamage(u, ent), bp = V.curBp(ent), after = Math.max(0, bp - dmg);
+    // Each sentence is translated on its own; the joined text is then left as it is.
+    const parts = [`Projection: ${V.cname(u)} attacks ${V.cname(ent)} for ${C.ATTACK_COST} MP, about ${fmt(dmg)} damage (BP ${fmt(bp)} → ${fmt(after)}${after <= 0 ? ', defeated' : ''}).`];
+    if (ent.kind === 'unit') {
+      if (V.canRetaliate(ent, u)) { const back = V.attackDamage(ent, u), mine = V.curBp(u), left = Math.max(0, mine - back); parts.push(`It may retaliate (${V.retaliationCost(ent)} MP) for about ${fmt(back)} at the same time (your BP ${fmt(mine)} → ${fmt(left)}${left <= 0 ? ', defeated' : ''}).`); }
+      else parts.push('It cannot retaliate.');
+    } else parts.push('Structures do not retaliate.');
+    parts.push('Responses can still change this.');
+    return parts.map((x) => tx(x)).join(' ');
   }
   contextTile(t) {
     const ent = this.V.at(t.x, t.y);
@@ -661,8 +735,39 @@ class Battle {
     return out;
   }
 
+  // Tactical overlays (17.13): movement and attack range of the selected or inspected
+  // Identity, housing links and territory control. Toggleable, patterned and labelled, and
+  // computed by the rules engine from public state only.
+  overlay(k) { const O = this.S.interface.overlays || {}; return !!O[k]; }
+  setOverlay(k, v) {
+    const O = { ...(this.S.interface.overlays || {}) };
+    O[k] = !!v;
+    store.setSetting('interface', 'overlays', O);
+    this.render();
+  }
+  overlayMenu() {
+    if (this.pop) { this.closePop(); return; }
+    const items = [['movement', '🦶', 'Movement range', 'Tiles the selected Identity can reach with its remaining AP'], ['range', '🎯', 'Attack range', 'Tiles within the selected Identity’s Range (RP)'], ['housing', '🏠', 'Housing links', 'Lines from each Structure to the Identities assigned to it'], ['territory', '🚩', 'Territory control', 'Each Lane’s controller by symbol and pattern']];
+    this.popover(this.ovBtn, el('div.col.pop-list', el('b.small', 'Tactical overlays'), items.map(([k, ic, label, tip]) => {
+      const on = this.overlay(k);
+      return el('button.pop-item' + (on ? '.on' : ''), { role: 'menuitemcheckbox', 'aria-checked': String(on), 'data-overlay': k, 'data-tip': tip, onclick: () => { this.setOverlay(k, !this.overlay(k)); this.closePop(); this.overlayMenu(); } }, el('span.emoji', ic), label, el('span.grow'), on ? '✓' : '');
+    })));
+  }
+  overlayMarks(h) {
+    const V = this.V;
+    const uid = (this.sel && this.sel.unit) || (this.inspect && this.inspect.u);
+    const u = uid != null ? V.unit(uid) : null;
+    if (u && this.overlay('movement') && !(this.sel && this.sel.mode === 'unit')) h.ovReach = [...V.reachFor(u).keys()].map(keyXY).filter((t) => !(t.x === u.x && t.y === u.y));
+    if (u && this.overlay('range')) h.ovRange = V.tilesWithin(u, V.stat(u, 'rp')).filter((t) => !(t.x === u.x && t.y === u.y));
+    if (this.overlay('housing')) {
+      const only = this.inspect && this.inspect.s != null ? this.inspect.s : null;
+      h.links = V.allStructs().filter((st) => only == null || st.iid === only).flatMap((st) => V.housed(st).map((x) => ({ from: { x: st.x, y: st.y }, to: { x: x.x, y: x.y }, p: st.owner, far: V.laneOf(x) !== st.lane })));
+    }
+    if (this.overlay('territory')) h.terr = V.laneIds().map((id) => { const L = V.s.lanes[id]; return { id, owner: L.zone ? L.zone.owner : null, sym: symbolOf(L.zone ? L.zone.owner : null), protect: !!L.protect }; });
+    return h;
+  }
   highlights() {
-    const h = this.selectionHighlights();
+    const h = this.overlayMarks(this.selectionHighlights());
     if (this.plans.length) h.plans = this.planMarks();
     if (this.planMode && this.planPick && this.planPick.u != null) h.selected = this.planPick.u;
     const goal = this.lesson && this.lesson.goalTiles();
@@ -746,13 +851,28 @@ class Battle {
       this.spectator && !this.replay && this.host.local ? el('div.row.small', 'Speed', [0.5, 1, 2, 4].map((x) => el('button.btn.tiny' + (this.speed === x ? '.gold' : '.ghost'), { onclick: () => { this.speed = x; this.view.speed = x; this.renderTop(); } }, x + '×')), el('button.btn.tiny.ghost', { onclick: () => { this.host.paused = !this.host.paused; this.renderTop(); } }, this.host.paused ? '▶' : '⏸')) : null]);
     this.renderTimer();
   }
+  // Whose decision is pending and its countdown (17.11). A turn timer paused while another
+  // player answers a response window shows ⏸ and the time it will resume with.
   renderTimer() {
     if (!this.timerEl) return;
-    const d = this.host.deadline;
-    if (!d || !this.S.gameplay.responseTimer && d.kind !== 'turn') { this.timerEl.textContent = ''; return; }
-    const left = Math.max(0, Math.ceil((d.at - Date.now()) / 1000));
-    this.timerEl.textContent = ` ⏱ ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
-    this.timerEl.classList.toggle('urgent', left <= 10);
+    const d = this.host.deadline, P = this.host.turnPause, V = this.V;
+    const mm = (sec) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+    const whose = (p) => (p == null || p === this.me ? '' : V && V.s.players[p] ? V.s.players[p].name + ' ' : '');
+    let text = '', tip = null, urgent = false;
+    if (d && (this.S.gameplay.responseTimer || d.kind === 'turn')) {
+      const left = Math.max(0, Math.ceil((d.at - Date.now()) / 1000));
+      text = ` ⏱ ${whose(d.p)}${mm(left)}`;
+      urgent = left <= 10 && (d.p == null || d.p === this.me);
+      tip = d.kind === 'turn' ? 'Turn timer: 120 seconds without a legal action. Each action you take resets it.' : 'Response timer: when it runs out, the window is passed.';
+    }
+    if (P && V && V.s.active === P.p && !(d && d.kind === 'turn')) {
+      const sec = Math.ceil(P.ms / 1000);
+      text += ` ⏸ ${whose(P.p)}${mm(sec)}`;
+      tip = (tip ? tip + '<br>' : '') + (P.p === this.me ? 'Your turn timer is paused while another player responds. It resumes when control returns to you.' : 'Their turn timer is paused while a response is pending.');
+    }
+    if (this.timerEl.textContent !== text) this.timerEl.textContent = text;
+    this.timerEl.classList.toggle('urgent', urgent);
+    if (tip) this.timerEl.setAttribute('data-tip', tip); else this.timerEl.removeAttribute('data-tip');
   }
   renderPrompt() {
     const V = this.V, s = V.s, p = this.me;
@@ -818,7 +938,7 @@ class Battle {
       line(el('b', '⚡ Response window: '), top ? this.stackText(top) : 'an effect is pending', '. ', opts.length ? 'Respond or pass.' : 'You have no legal response.',
         ...opts.map((o) => el('button.btn.small.tear', { onclick: () => this.respond(o) }, o.kind === 'card' ? `Play ${getCard(o.cardId).name}` : o.kind === 'consume' ? `Use ${getCard(o.cardId).name}` : `${o.name} (${V.cname(V.unit(o.unit))})`)),
         el('button.btn.small.gold', { 'data-act': 'pass', onclick: () => this.act({ t: 'pass' }) }, 'Pass'));
-      if (s.stack.length > 1) line(el('span.small.muted', 'Pending, newest first: ' + [...s.stack].reverse().map((it) => this.stackText(it)).join(' ← ')));
+      if (s.stack.length) box.appendChild(this.stackList());
       return;
     }
     if (dec && (dec.p !== p || this.replay)) {
@@ -827,7 +947,7 @@ class Battle {
       // A replay narrates whose decision it is; there is nobody to wait for.
       if (this.replay) line(el('span', '🎬 '), el('b', P.name), ` ${what}.`);
       else line(el('span.loading.inline', el('span.ring')), ` ${P.name} ${what}…`);
-      if (s.stack.length) line(el('span.small.muted', 'Pending: ' + [...s.stack].reverse().map((it) => this.stackText(it)).join(' ← ')));
+      if (s.stack.length) box.appendChild(this.stackList());
       return;
     }
     // Tutorial assistance (Settings → Gameplay): Off shows only the decisions you must make;
@@ -846,6 +966,17 @@ class Battle {
         this.attackNote = null;
       }
     }
+    // Route choice and the attack projection apply whatever the assistance level.
+    if (mine && mine.kind === 'turn' && sel && sel.mode === 'unit') {
+      const u = V.unit(sel.unit);
+      if (u && !V.moveCheck(u) && V.apLeft(u) > 0) {
+        const n = (sel.via || []).length;
+        line(el('button.btn.tiny' + (sel.routeMode ? '.gold' : '.ghost'), { 'data-act': 'route', 'aria-pressed': String(!!sel.routeMode), 'data-tip': 'Choose the route: select tiles for it to pass through, then the destination. Shift-select does the same.', onclick: () => { sel.routeMode = !sel.routeMode; this.renderPrompt(); } }, sel.routeMode ? `🛣 Choosing route (${n} stop${n === 1 ? '' : 's'}): select the destination after Done` : '🛣 Choose route'),
+          sel.routeMode ? el('button.btn.tiny.ghost', { onclick: () => { sel.routeMode = false; this.renderPrompt(); } }, 'Done') : null,
+          n ? el('button.btn.tiny.ghost', { 'data-act': 'route-clear', onclick: () => { sel.via = []; this.render(); } }, `Clear ${n} waypoint${n === 1 ? '' : 's'}`) : null);
+      }
+      if (this.hoverProj) line(el('span.small.proj', '🔮 ', this.hoverProj));
+    }
   }
   stackText(it) {
     const V = this.V;
@@ -854,6 +985,30 @@ class Battle {
     if (it.kind === 'consume') return `${getCard(it.cardId).name} is used`;
     if (it.cardId) return `${V.pname(it.p)} plays ${getCard(it.cardId).name}`;
     return 'an effect';
+  }
+  // The response sequence (17.10 / 17.22.2): every publicly revealed pending effect with its
+  // player, source, targets and cost, newest first (the order they resolve), and who holds
+  // priority. Compact by default; it stays open once opened. Opponents' private options
+  // are never shown, only what has been played.
+  stackList() {
+    const V = this.V, s = V.s;
+    const items = [...s.stack].reverse();
+    const pr = s.prio, alive = V.alivePlayers ? V.alivePlayers().length : s.players.filter((P) => P.alive).length;
+    const holder = pr ? (pr.p === this.me ? 'You have priority' : `${V.pname(pr.p)} has priority`) : null;
+    const tname = (r) => { if (!r) return null; if (r.lane) return V.laneName(r.lane); if (r.stack != null) return 'an effect on the stack'; if (r.u != null || r.s != null) { const e = V.entityRef(r); return e ? V.cname(e) : 'gone'; } if (r.x != null) return `(${r.x}, ${r.y})`; return null; };
+    const det = el('details.stack-list', { open: !!this.stackOpen, ontoggle: () => { this.stackOpen = det.open; } },
+      el('summary', el('b', `${items.length} pending effect${items.length === 1 ? '' : 's'}`), holder ? ` · ${holder}` : '', pr ? el('span.tiny.muted', ` (${pr.passes}/${alive} passed)`) : null),
+      el('ol.stack-items', items.map((it, i) => {
+        const targets = [it.target, ...(it.targets || [])].map(tname).filter(Boolean);
+        const cost = it.kind === 'attack' ? `${C.ATTACK_COST} MP` : it.cost ? `${it.cost} MP` : null;
+        return el('li' + (it.negated ? '.negated' : ''), { 'data-stack': it.id != null ? it.id : i },
+          el('span.pill.small', i === 0 ? 'Resolves first' : `#${i + 1}`), ' ',
+          el('b', { style: { color: this.view.colorOf(it.p) } }, V.pname(it.p)), ': ', it.kind === 'card' && it.cardId ? `plays ${getCard(it.cardId).name}` : this.stackText(it),
+          targets.length ? el('span.small', ` → ${targets.join(', ')}`) : null,
+          cost ? el('span.tiny.muted', ` · ${cost}`) : null,
+          it.negated ? el('span.tiny.warn', ' · cancelled') : null);
+      })));
+    return det;
   }
   stackChoices() {
     const c = this.targetCandidates().filter((r) => r.stack != null);
@@ -1036,28 +1191,58 @@ class Battle {
             consD && consD.use ? el('button.btn.small', { onclick: () => this.beginTargets({ unit: e.iid, specs: consD.use.targets, ctx: { p: this.me, self: e, bearer: e }, label: consD.name, done: (t) => this.act({ t: 'consume', unit: e.iid, targets: t }), confirm: !(consD.use.targets && consD.use.targets.length) }) }, `🧪 Use ${consD.name}`) : null,
             e.actState !== 'done' ? el('button.btn.small.ghost', { 'data-act': 'finish', onclick: () => this.finishUnit(e.iid), 'data-tip': K.tip('Complete this Identity’s activation', 'finish') }, '✓ Finish') : null));
         }
-      } else {
-        box.appendChild(el('div.row.small', el('span.pill', `BP ${fmt(V.curBp(e))}/${fmt(V.maxBp(e))}`), el('span.pill', `🏠 ${V.housed(e).length}/${V.capacity(e)}`)));
-      }
+      } else this.structInfo(box, e);
       const txt = cardText(d);
       if (txt.length) box.appendChild(el('div.rules.small', txt.map((l) => el('p', l.head ? el('b', l.head + ' — ') : null, kwText(l.text))), keywordNotes(txt)));
       return;
     }
-    if (ref.lane) {
-      const L = V.s.lanes[ref.lane];
-      if (!L) { box.hidden = true; return; }
-      box.appendChild(el('div.row.nowrap', el('b.grow', V.laneName(ref.lane)), el('button.icon-btn', { onclick: () => { this.inspect = null; this.render(); }, 'aria-label': 'Close' }, '✕')));
-      box.appendChild(el('div.small.muted', L.homeOf != null ? `Home Lane of ${V.pname(L.homeOf)}` : ''));
-      if (L.zone) {
-        const d = getCard(L.zone.cardId);
-        box.appendChild(el('div.small', 'Zone: ', el('b.linkish', { onclick: () => this.inspectCardId(d.id) }, `${d.emoji} ${d.name}`), ` · controlled by ${V.pname(L.zone.owner)}`));
-        const txt = cardText(d);
-        box.appendChild(el('div.rules.small', txt.map((l) => el('p', l.head ? el('b', l.head + ' — ') : null, kwText(l.text))), keywordNotes(txt)));
-      } else box.appendChild(el('div.small', 'Unclaimed. Claim it with a Zone while one of your Identities stands here (your Home Lanes need no presence on your first two turns).'));
-      const st = L.struct && V.struct(L.struct);
-      if (st) box.appendChild(el('div.small', 'Structure: ', el('b', getCard(st.cardId).name)));
-      if (L.protect) box.appendChild(el('div.small.warn', 'Rebuilding protection: the defender gets a full turn to rebuild before capture.'));
+    if (ref.lane) this.laneInfo(box, ref.lane);
+  }
+  // Structure inspection (17.6): BP, capacity (the most Identities assigned at once, not a
+  // summon limit per turn), who is assigned (even outside its Lane), free slots and whether
+  // a summon can use it now, with the reason when not. Housing links can be traced on demand.
+  structInfo(box, e) {
+    const V = this.V, me = this.me;
+    const housed = V.housed(e), cap = V.capacity(e);
+    box.appendChild(el('div.row.small', el('span.pill', `BP ${fmt(V.curBp(e))}/${fmt(V.maxBp(e))}`), el('span.pill', { 'data-tip': 'Capacity is the most Identities assigned to it at once, not a limit on summons per turn.' }, `🏠 ${housed.length}/${cap}`), el('span.pill' + (housed.length < cap ? '.good' : ''), `${Math.max(0, cap - housed.length)} free`)));
+    if (housed.length) box.appendChild(el('div.col.housed-list', { style: { gap: '2px', marginTop: '4px' } }, housed.map((u) => el('button.linkish.small', { 'data-unit': u.iid, onclick: () => this.locateUnit(u.iid, u.owner === me) }, `${getCard(u.cardId).emoji} ${V.cname(u)}${V.laneOf(u) !== e.lane ? ` · ${V.laneOf(u) ? V.laneName(V.laneOf(u)) : 'the Void'}` : ''}`))));
+    else box.appendChild(el('div.tiny.muted', 'No Identities assigned.'));
+    if (e.owner === me && !this.spectator) {
+      const waiting = V.unitsOf(me).filter((u) => !u.token && !u.house).length;
+      const open = V.topo.laneTiles(e.lane).filter((t) => !V.occupied(t.x, t.y)).length;
+      const dec = this.host.myDecision();
+      let why = null;
+      if (housed.length >= cap) why = 'Every slot is taken.';
+      else if (waiting) why = `${waiting} unhoused Identit${waiting === 1 ? 'y is' : 'ies are'} rehoused first.`;
+      else if (!open) why = 'No vacant tile in its Lane.';
+      else if (!dec || dec.kind !== 'turn') why = 'Summon on your turn.';
+      else if (C.PHASES.indexOf(V.s.phase) > C.PHASES.indexOf('summon')) why = 'The Summon Phase has passed this turn.';
+      box.appendChild(el('div.small' + (why ? '.muted' : '.good'), why ? `Summon here: ${why}` : `Summon here: ${open} vacant tile${open === 1 ? '' : 's'} in its Lane.`));
     }
+    const on = !!this.overlay('housing');
+    box.appendChild(el('button.btn.tiny' + (on ? '.gold' : '.ghost'), { 'data-act': 'housing-links', 'aria-pressed': String(on), onclick: () => this.setOverlay('housing', !on) }, on ? '🏠 Hide housing links' : '🏠 Trace housing links'));
+  }
+  // Lane inspection (17.5): current controller (by symbol and name, not colour alone), the
+  // original Home Lane designation, Zone, Structure, destruction and rebuilding protection
+  // from the authoritative turn count, and whether you can claim or capture it now.
+  laneInfo(box, id) {
+    const V = this.V, me = this.spectator ? null : this.me;
+    if (!V.s.lanes[id]) { box.hidden = true; return; }
+    const r = laneStatus(V, id, me), L = r.L;
+    box.appendChild(el('div.row.nowrap', el('b.grow', V.laneName(id)), el('button.icon-btn', { onclick: () => { this.inspect = null; this.render(); }, 'aria-label': 'Close' }, '✕')));
+    box.appendChild(el('div.small', { style: { color: this.view.colorOf(r.owner) } }, r.owner == null ? `${symbolOf(null)} Unclaimed` : `${symbolOf(r.owner)} Controlled by ${r.owner === me ? 'you' : V.pname(r.owner)}`));
+    if (L.homeOf != null) box.appendChild(el('div.tiny.muted', L.homeOf === r.owner ? `Home Lane of ${L.homeOf === me ? 'yours' : V.pname(L.homeOf)}` : `Originally ${L.homeOf === me ? 'your' : V.pname(L.homeOf) + '’s'} Home Lane`));
+    if (L.zone) {
+      const d = getCard(L.zone.cardId);
+      box.appendChild(el('div.small', 'Zone: ', el('b.linkish', { onclick: () => this.inspectCardId(d.id) }, `${d.emoji} ${d.name}`)));
+      const txt = cardText(d);
+      box.appendChild(el('div.rules.small', txt.map((l) => el('p', l.head ? el('b', l.head + ' — ') : null, kwText(l.text))), keywordNotes(txt)));
+    } else box.appendChild(el('div.small', 'Unclaimed. Claim it with a Zone while one of your Identities stands here (your Home Lanes need no presence on your first two turns).'));
+    if (r.st) box.appendChild(el('div.small', 'Structure: ', el('b.linkish', { onclick: () => { this.inspect = { s: r.st.iid }; this.render(); } }, getCard(r.st.cardId).name), ` · BP ${fmt(V.curBp(r.st))}/${fmt(V.maxBp(r.st))} · 🏠 ${r.housed}/${r.cap}`));
+    else if (r.destroyed != null) box.appendChild(el('div.small.bad', `💥 Its Structure was destroyed on turn ${r.destroyed}.`));
+    if (r.protect) box.appendChild(el('div.small.warn', 'Rebuilding protection: the defender gets a full turn to rebuild before capture.'));
+    if (me != null && r.owner !== me && !(r.owner != null && V.allied(r.owner, me))) box.appendChild(el('div.small' + (r.ready ? '.good' : '.muted'), r.ready ? (r.capture ? '🚩 You can capture this Lane with a Zone now. Defeating every opposing Identity is not required.' : '🚩 You can claim this Lane with a Zone now.') : `Not claimable by you now: ${r.why}`));
+    box.appendChild(el('div.tiny.muted', `Identities here: ${r.mine} yours · ${r.others} others`));
   }
   renderHoverTip() { /* tooltips come from the side panel; keep the board uncluttered */ }
   // Settings → Interface → Identity statistics: Expanded. Every statistic with its printed
@@ -1120,6 +1305,9 @@ class Battle {
       emote: () => this.emoteMenu(),
       chat: () => this.openUtil('chat', null, true),
       minimap: () => this.toggleMinimap(),
+      radioToggle: () => { radio.togglePlay(); const m = radio.currentMeta && radio.currentMeta(); toast(radio.state().playing ? `📻 ${m && m.title ? m.title : 'Radio'}` : '📻 Paused', '', 1.4); },
+      radioNext: () => { radio.next(); },
+      muteAudio: () => { const m = !store.settings().audio.muted; store.setSetting('audio', 'muted', m); toast(m ? '🔇 Sound muted' : '🔊 Sound on', '', 1.4); },
     }[a];
     if (!did) return;
     if (did() !== false) e.preventDefault();
@@ -1238,7 +1426,7 @@ class Battle {
   // Utilities drawer (GDD 17.18): roster, Events, log, chat, Activity, Reference.
   // ---------------------------------------------------------------------------
   panel(id) {
-    const make = { roster: makeRoster, events: makeEvents, log: makeLog, chat: makeChat, activity: makeActivity, reference: makeReference }[id];
+    const make = { roster: makeRoster, territory: makeTerritory, events: makeEvents, log: makeLog, chat: makeChat, activity: makeActivity, reference: makeReference }[id];
     return this.panels[id] || (this.panels[id] = make(this));
   }
   openUtil(id, ctx = null, force = false) {
@@ -1265,6 +1453,26 @@ class Battle {
     const p = this.panel(this.util.tab);
     if (full || this.drawerBody.firstChild !== p.el) { this.drawerTitle.textContent = `${t.icon} ${tx(t.label)}`; clear(this.drawerBody).appendChild(p.el); }
     if (this.util.tab !== 'reference') p.update();
+  }
+  pins() { const p = this.S.interface.utilityPins; return Array.isArray(p) ? p.filter((id) => TABS.some((t) => t.id === id)) : TABS.map((t) => t.id); }
+  pinTab(id, on) {
+    const cur = new Set(this.pins());
+    if (on) cur.add(id); else cur.delete(id);
+    store.setSetting('interface', 'utilityPins', TABS.map((t) => t.id).filter((x) => cur.has(x)));
+    this.applyPins();
+    toast(on ? 'Pinned to the utility strip.' : 'Unpinned: find it under ⋯.', '', 1.6);
+  }
+  applyPins() {
+    const pins = new Set(this.pins());
+    for (const b of this.tabBtns) if (b.dataset.tab) b.hidden = !pins.has(b.dataset.tab);
+    this.moreBtn.classList.toggle('has', pins.size < TABS.length);
+  }
+  moreMenu() {
+    if (this.pop) { this.closePop(); return; }
+    const pins = new Set(this.pins());
+    this.popover(this.moreBtn, el('div.col.pop-list', el('b.small', 'Utilities'), TABS.map((t) => el('div.row.nowrap', { style: { gap: '4px' } },
+      el('button.pop-item.grow', { role: 'menuitem', onclick: () => { this.closePop(); this.openUtil(t.id, null, true); } }, el('span.emoji', t.icon), t.label, el('span.grow'), el('span.kbd.tiny', K.label ? K.label(t.key) : '')),
+      el('button.icon-btn', { 'data-pin': t.id, 'aria-pressed': String(pins.has(t.id)), 'aria-label': pins.has(t.id) ? 'Unpin' : 'Pin', 'data-tip': pins.has(t.id) ? 'Unpin from the strip' : 'Pin to the strip', onclick: () => { this.pinTab(t.id, !pins.has(t.id)); this.closePop(); this.moreMenu(); } }, pins.has(t.id) ? '📌' : '📍')))));
   }
   applyMinimap() {
     const on = !!store.settings().interface.minimap;
@@ -1347,6 +1555,17 @@ class Battle {
     clearTimeout(this.noticeT);
     this.noticeT = setTimeout(() => { this.notice.hidden = true; this.noticeRank = 0; }, 6000);
   }
+  // Territory overview (17.6): select a Lane, show what holds it, bring it into view.
+  locateLane(id) {
+    const V = this.V;
+    if (!V || !V.s.lanes[id]) return;
+    this.inspect = { lane: id };
+    this.sel = null;
+    const c = V.laneCenter(id);
+    if (!this.view.onScreen(c.x, c.y, 120)) this.view.centerOn(c.x, c.y);
+    sfx('select');
+    this.render();
+  }
   locateSelected() {
     const V = this.V;
     const ref = this.sel && this.sel.unit ? { u: this.sel.unit } : this.inspect;
@@ -1354,6 +1573,41 @@ class Battle {
     if (ref.lane) { const c = V.laneCenter(ref.lane); this.view.centerOn(c.x, c.y); return; }
     const e = V.entityRef(ref);
     if (e) this.view.centerOn(e.x, e.y);
+  }
+  // Match Log (17.14): where an entry happened. A living source or target is located and
+  // selected; one that is gone shows its last recorded tile as a historical marker.
+  logTarget(l) {
+    const V = this.V, d = l && l.d;
+    if (!V || !d) return null;
+    for (const r of [d.src, d.tgt, ...(d.targets || [])]) {
+      if (!r || (r.u == null && r.s == null)) continue;
+      const e = V.entityRef(r);
+      if (e) return { ref: r, pos: { x: e.x, y: e.y } };
+    }
+    if (d.lane && V.s.lanes[d.lane]) return { lane: d.lane, pos: V.laneCenter(d.lane) };
+    const t = d.to || d.at || (d.targets || []).find((r) => r && r.x != null && r.u == null && r.s == null);
+    if (t) return { pos: { x: t.x, y: t.y }, gone: !!(d.src && (d.src.u != null || d.src.s != null)) };
+    const lane = (d.targets || []).find((r) => r && r.lane);
+    if (lane && V.s.lanes[lane.lane]) return { lane: lane.lane, pos: V.laneCenter(lane.lane) };
+    return null;
+  }
+  locateLog(l) {
+    const w = this.logTarget(l);
+    if (!w) return;
+    sfx('select');
+    if (w.ref && w.ref.u != null) { this.locateUnit(w.ref.u, false); if (!this.view.onScreen(w.pos.x, w.pos.y, 120)) this.view.centerOn(w.pos.x, w.pos.y); return; }
+    if (w.ref && w.ref.s != null) { this.inspect = { s: w.ref.s }; this.view.centerOn(w.pos.x, w.pos.y); this.render(); return; }
+    if (w.lane) { this.inspect = { lane: w.lane }; this.view.centerOn(w.pos.x, w.pos.y); this.render(); return; }
+    this.view.centerOn(w.pos.x, w.pos.y);
+    this.view.ping({ x: w.pos.x, y: w.pos.y, icon: '📜', color: '#f6d98b', dur: 3000 });
+    this.minimap.mark(w.pos.x, w.pos.y, 'combat');
+    if (w.gone) {
+      const name = l.d.card ? getCard(l.d.card).name : null;
+      append(clear(this.notice), [el('span', '📜 ', name ? `${name} is no longer on the battlefield. This is where it was.` : 'No longer on the battlefield. This is where it was.')]);
+      this.notice.hidden = false;
+      clearTimeout(this.noticeT);
+      this.noticeT = setTimeout(() => { this.notice.hidden = true; }, 4000);
+    }
   }
   // Select (never activate) an Identity from a panel or shortcut, and bring it into view.
   locateUnit(iid, select = false) {
