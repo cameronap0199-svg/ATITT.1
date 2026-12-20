@@ -101,7 +101,7 @@ export async function send({ to, toName, product, qty = 1, note = '' }) {
     a.purchases.unshift({ at: Date.now(), what: `🎁 Gift to ${toName}: ${G.giftLabel(product, qty)}`, price: cost, gift: id });
     return true;
   });
-  if (!ok) throw new Error('Not enough currency.');
+  if (!ok) throw new Error(store.spendProblem(cost) || 'Not enough currency.');
   changed();
   busy.add(id);
   try {
@@ -126,6 +126,8 @@ function refund(a, g, why) {
   if (g.refunded) return false;
   g.refunded = true;
   PG.grant(a, g.price);
+  // a refunded gift no longer counts toward the spending limits (8.6)
+  PG.spending(a).log.push({ at: g.at || Date.now(), lesser: -(g.price.lesser || 0), primary: -(g.price.primary || 0) });
   a.purchases.unshift({ at: Date.now(), what: `↩️ Refund: gift to ${g.toName} (${G.giftLabel(g.product, g.qty)})${why ? ' · ' + why : ''}`, price: g.price, gift: g.id, refund: true });
   return true;
 }

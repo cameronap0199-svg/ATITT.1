@@ -8,7 +8,7 @@ import { openProduct } from '../../shared/packs.js';
 import { productInfo } from '../../shared/redeem.js';
 import * as K from '../../shared/catalog.js';
 import { onSale, collection } from '../../shared/liveops.js';
-import { getCard } from '../../shared/cards/index.js';
+import { getCard, allCards } from '../../shared/cards/index.js';
 import { makeRng, hashString } from '../../shared/rng.js';
 import { setVolumes, setMuted, setAudioPrefs } from './sfx.js';
 
@@ -110,6 +110,8 @@ function migrate(a) {
   for (const u of PG.UNLOCKABLES) if (u.source.type === 'default' && !a.unlocks.includes(u.id)) a.unlocks.push(u.id);
   a.equipped.finale = a.equipped.finale || 'finale-leaves';
   a.equipped.announcer = a.equipped.announcer || 'announcer-warden';
+  a.equipped.decor = a.equipped.decor || 'decor-none';
+  if (!a.unlocks.includes('decor-none')) a.unlocks.push('decor-none');
   a.favorites = a.favorites || [];
   a.onboarding = a.onboarding || { stage: 'welcome', starterClaimed: false, tutorialDone: false };
   a.lastFormat = a.lastFormat || '1v1';
@@ -329,7 +331,7 @@ export function coverFor(cards) {
 export function getDeck(id) { return A.decks.find((d) => d.id === id) || null; }
 // Gameplay cosmetics a deck uses (GDD 2.2, 7.2.1): the account's equipped defaults, except where
 // the deck overrides one with an item the player still owns.
-export const DECK_COSMETIC_KINDS = ['cardBack', 'board', 'finale'];
+export const DECK_COSMETIC_KINDS = ['cardBack', 'board', 'decor', 'finale'];
 export function deckCosmetics(deck, a = A) {
   const out = {};
   for (const k of DECK_COSMETIC_KINDS) {
@@ -347,7 +349,8 @@ export function saveDeck(deck) {
   if (i >= 0) {
     const prev = A.decks[i];
     if (JSON.stringify(prev.cards) !== JSON.stringify(deck.cards)) {
-      deck.versions = [{ at: prev.updated, cards: prev.cards, name: prev.name }, ...(prev.versions || [])].slice(0, 8);
+      // The rules version is kept apart from the revision itself (7.2.2).
+      deck.versions = [{ at: prev.updated, cards: prev.cards, name: prev.name, rules: C.RULES_VERSION }, ...(prev.versions || [])].slice(0, 8);
     }
     A.decks[i] = deck;
   } else A.decks.unshift(deck);
@@ -431,6 +434,18 @@ export const PACKS = {
 };
 export function packKey(kind, faction) { return kind === 'themed' ? 'themed:' + (faction || C.FACTIONS[0]) : kind; }
 export function packLabel(key) { const [kind, f] = key.split(':'); return f ? `${PACKS[kind].name} · ${f}` : PACKS[kind].name; }
+// Spending controls (GDD 8.6): see PG.setSpending.
+export const spendingState = () => ({ ...PG.spending(A), spent: PG.spentRecently(A) });
+export function setSpending(change) { const r = PG.setSpending(A, change); save(); return r; }
+export function spendProblem(price) {
+  const why = PG.spendBlocked(A, price);
+  if (why === 'paused') return 'Purchases are paused on this account. Shop → Purchases → Spending controls.';
+  if (why.startsWith('limit:')) {
+    const k = why.slice(6), c = PG.CURRENCY[k], s = PG.spending(A);
+    return `This would go over your limit of ${s.limit[k]} ${c.name} in seven days: ${PG.spentRecently(A)[k]} spent so far.`;
+  }
+  return PG.canAfford(A, price) ? '' : 'Not enough currency.';
+}
 export function buyPack(kind, faction, n = 1) {
   const p = PACKS[kind];
   if (!p || !onSale(`pack:${kind}`)) return false;
@@ -445,9 +460,37 @@ export function buyPack(kind, faction, n = 1) {
 // Bulk opening (GDD 8.8): every unopened pack of the given keys (all common packs when none are
 // given), one at a time through openPack, with consolidated pulls. Returns the pulls and the
 // number of packs opened.
+// Collection completion (GDD 8.2.2, 9.5): lifetime-acquired Identities of each faction, and
+// every card of the region. Pack results celebrate a faction collection completed and each
+// quarter of the region reached, not every copy.
+export function collectionMarks(a = A) {
+  const factions = {}, region = { have: 0, total: 0 };
+  for (const c of allCards()) {
+    if (c.token) continue;
+    region.total++; if (a.collection[c.id]) region.have++;
+    if (c.type !== 'Identity' || !c.faction) continue;
+    const f = factions[c.faction] || (factions[c.faction] = { have: 0, total: 0 });
+    f.total++; if (a.collection[c.id]) f.have++;
+  }
+  return { factions, region };
+}
+export const REGION_MARKS = [25, 50, 75, 100];
+export function completionsBetween(before, after) {
+  const out = [];
+  for (const [f, x] of Object.entries(after.factions)) {
+    const b = before.factions[f];
+    if (x.total && x.have >= x.total && (!b || b.have < b.total)) out.push({ kind: 'faction', name: f, total: x.total });
+  }
+  const pct = (r) => (r.total ? (100 * r.have) / r.total : 0);
+  const p0 = pct(before.region), p1 = pct(after.region);
+  const hit = REGION_MARKS.filter((m) => p0 < m && p1 >= m).pop();
+  if (hit) out.push({ kind: 'region', name: C.SET.region, pct: hit, have: after.region.have, total: after.region.total });
+  return out;
+}
 export function openAllPacks(keys = null) {
   const list = keys || Object.keys(A.inventory.packs);
   const pulls = []; let opened = 0;
+  const before = collectionMarks();
   for (const key of list) {
     while (A.inventory.packs[key] > 0) {
       const p = openPack(key);
@@ -456,6 +499,7 @@ export function openAllPacks(keys = null) {
       pulls.push(...p.map((c) => ({ ...c, pack: key })));
     }
   }
+  if (opened) pulls.completed = completionsBetween(before, collectionMarks());
   return { pulls, opened };
 }
 export function openPack(key) {
@@ -466,8 +510,10 @@ export function openPack(key) {
   A.inventory.packs[key]--;
   if (!A.inventory.packs[key]) delete A.inventory.packs[key];
   const tags = acquisitionTags(cards);
+  const before = collectionMarks();
   grantCards(cards.map((c) => ({ id: c.id, n: 1, variant: c.variant, foil: c.foil })));
   const pulls = cards.map((c, i) => ({ ...c, ...tags[i] }));
+  pulls.completed = completionsBetween(before, collectionMarks());
   PG.bump(A, 'packsOpened', 1);
   PG.checkAwards(A);
   save();
@@ -486,9 +532,12 @@ export function grantExact(claim, product, cards) {
   const info = productInfo(product);
   const list = (Array.isArray(cards) ? cards : []).filter((c) => c && getCard(c.id) && !getCard(c.id).token).map((c) => ({ id: c.id, variant: c.variant | 0, foil: !!c.foil }));
   const tags = acquisitionTags(list);
+  const before = collectionMarks();
   grantCards(list.map((c) => ({ id: c.id, n: 1, variant: c.variant, foil: c.foil })));
   const booster = !!info && info.kind === 'booster';
+  const completed = completionsBetween(before, collectionMarks());
   const pulls = list.map((c, i) => { const d = getCard(c.id); return { ...c, rarity: d.rarity, type: d.type, slot: booster && i === list.length - 1 ? 'Wildcard' : null, ...tags[i] }; });
+  pulls.completed = completed;
   if (booster) PG.bump(A, 'packsOpened', 1);
   if (info && info.kind === 'deck' && list.length) {
     const comp = {};

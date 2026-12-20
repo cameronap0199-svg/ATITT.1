@@ -66,3 +66,34 @@ Status: ✅ done · 🟡 partial (what remains is named) · ⬜ open · ➖ out 
 | 6.7 | Voluntary search expansion, never switching formats silently | ✅ after 30 s, Widen adds formats the player picks; the server keeps their place |
 | 6.7 | Transparent wait estimates when reliable | ✅ the server's median wait over recent matches of the mode, shown only with at least five in the last 30 minutes |
 | 6.7 | Resolve the active search before incompatible actions (editing the queued deck, entering another match) | ✅ also entering a Custom Game lobby; spectating and replays stay compatible |
+
+## 07 Decks
+
+| Section | Requirement | Status |
+|---|---|---|
+| 7.2.1 | Deck description, banner and emblem | ✅ Manage → Description, Banner and emblem (owned banners, earned level emblems); shown on the tile and overview; offered as the Online Decks description |
+| 7.2.2 | Duplicate an older version; each version keeps its rules version | ✅ revision rows show the rules version and a Duplicate button |
+| 7.2.2 | Balance updates: what changed in the deck's cards, before and after | ✅ overview panel from published Card Editor changes; hidden for undiscovered cards |
+| 7.2.3 | Deck statistics: playtime, average length, longest streak, solo/team, combat, territory, deployment, per-card draws/plays/discards, matchups by faction | ✅ Profile → Statistics → Decks → a deck; every figure with its sample size |
+| 7.1–7.10 | Tags, archive, recently deleted, notes, quest decks, revisions, Online Decks filters and lineage, Lab modes, collection management | ✅ found implemented |
+
+## 08 Shop
+
+| Section | Requirement | Status |
+|---|---|---|
+| 8.2.2 | Celebrate meaningful faction or regional collection completion, not every copy | ✅ the pack summary celebrates a faction's Identities completed and each quarter of the region, with a link to its Codex page |
+| 8.3 | Battlefield Decorations cosmetic kind | ✅ five decorations (one free, one level reward, three sold), drawn only on the empty ground beyond the board's corners for the player who equips them; a deck can override; Reduce cosmetic effects hides them |
+| 8.6 | Account purchasing restrictions and spending controls | ✅ pause all purchases, seven-day limits per currency; tightening applies at once, loosening after a day; enforced in the one payment function, so gifts and bundles are covered |
+| 8.6 | Transaction receipts, spending history, refunds | ✅ Purchases history; refunded gifts no longer count toward a limit |
+| 8.1–8.11 | Packs, previews, wishlist and gifting, bulk opening, navigation, live operations, physical code redemption (including QR scanning) | ✅ found implemented |
+| 8.6 | Real-money purchases and their policy | ➖ placeholder |
+
+## 09 Codex
+
+| Section | Requirement | Status |
+|---|---|---|
+| 9.8 | Collection milestones: 25 / 50 / 75 / 100% of a region, faction collection, regional Identity collection, rarity collection | ✅ portrait, card back, banner and battlefield for the region quarters; a portrait per faction (all eight); a title with the Complete Bestiary Award; a frame per rarity |
+| 9.8 | Lifetime acquired IDs; delivered once to the Mailbox; never revoked or repeated | ✅ recorded once per account; recycling to zero changes nothing |
+| 9.7 | Unlockables filters: ownership (locked / in progress / unlocked), availability, source, near completion; date acquired | ✅ |
+| 9.4 | Region and faction pages show their rewards with progress | ✅ milestone tracks with lifetime progress and a Mailbox note while unclaimed |
+| 9.1–9.6, 9.9–9.14 | Tabs and restored context, catalog views, discovery-gated search and inspection, encyclopedia, progress drill-downs, history dates, discovery ledger | ✅ found implemented |

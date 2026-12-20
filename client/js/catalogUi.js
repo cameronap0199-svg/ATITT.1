@@ -4,6 +4,7 @@
 // the player may equip at once or keep browsing.
 import { el, emoji, fmt, toast, modal, raw } from './ui.js';
 import * as store from './store.js';
+import { spendGate } from './spendingUi.js';
 import * as PG from '../../shared/progression.js';
 import * as K from '../../shared/catalog.js';
 import * as L from '../../shared/liveops.js';
@@ -67,6 +68,15 @@ function announcerPreview(u, big) {
     el('div.row', { style: { gap: '6px', flexWrap: 'wrap' } }, [['turn', '▶ Your turn'], ['alert', '▶ Alert'], ['victory', '▶ Victory'], ['loss', '▶ Defeat']].map(([c, l]) => el('button.btn.tiny.ghost', { 'data-preview-cue': c, onclick: () => play(c) }, l))),
     el('p.tiny.muted', 'Announcer volume: Settings → Audio. Each cue keeps its rhythm in every voice.'));
 }
+// Battlefield decorations: the board's corner in miniature, with the objects on the bare ground.
+function decorPreview(u, big) {
+  const icons = u.icons || [];
+  const box = el('div.cos-prev.decor-prev', { 'data-decor-preview': u.id, style: { height: big ? '150px' : '70px', fontSize: big ? '30px' : '18px' } },
+    el('div.decor-board'), ...(icons.length ? icons.map((ic, i) => el('span.decor-ic', { style: { left: `${[8, 64, 18, 72][i % 4]}%`, top: `${[10, 14, 66, 62][i % 4]}%` } }, ic)) : [el('span.tiny.muted', '—')]));
+  if (!big) return box;
+  return el('div.col', { style: { gap: '6px' } }, box, u.desc ? el('p.small.muted', u.desc) : null,
+    el('p.tiny.muted', 'Only you see your decorations, on the empty ground beyond the battlefield\'s corners. Settings → Accessibility → Reduce cosmetic effects hides them.'));
+}
 // A match conclusion effect plays in its box once, and again on Replay.
 function finalePreview(u, big) {
   const box = el('div.cos-prev.finale-prev', { style: { height: big ? '150px' : '70px', fontSize: big ? '44px' : '30px' } }, u.icon || '✨');
@@ -86,6 +96,7 @@ export function cosPreview(u, A, big = false) {
   if (u.kind === 'title') return el('div.cos-prev', { style: { height: h, fontFamily: 'var(--font-title)', color: 'var(--gold)', fontSize: big ? '22px' : '14px', textAlign: 'center', padding: '4px' } }, u.name);
   if (u.kind === 'finale') return finalePreview(u, big);
   if (u.kind === 'announcer') return announcerPreview(u, big);
+  if (u.kind === 'decor') return decorPreview(u, big);
   return el('div.cos-prev', { style: { height: h, fontSize: big ? '64px' : '34px' } }, u.icon || '✨');
 }
 // How an earned cosmetic is earned, in a few words.
@@ -94,7 +105,7 @@ export function earnedText(u, A) {
   if (s.type === 'default') return 'Free for everyone';
   if (s.type === 'level') return `Earned at player level ${s.level}`;
   if (s.type === 'quest') return 'Earned from quests';
-  if (s.type === 'collection') return `Earned by owning every ${s.faction} Identity`;
+  if (s.type === 'collection') return `Collection milestone: ${PG.collectionGoal(A, s).text.replace(/^Own/, 'own')}`;
   if (s.type === 'award') { const a = PG.awardById(s.award); return a && !(a.hidden && !(A.awards[a.id] && A.awards[a.id].tier)) ? `Earned with the ${a.name} Award` : 'Earned with an Award'; }
   return 'Earned in play';
 }
@@ -138,9 +149,10 @@ export function cosmeticDialog(id, { refresh = () => {} } = {}) {
 }
 // Buy one cosmetic after confirming its price; it is never equipped by buying it.
 export async function buyCosmetic(u, after = () => {}) {
+  if (!(await spendGate(u.source.price))) return false;
   if (!(await modal({ title: 'Confirm purchase', body: el('p', `Buy ${u.name} for ${priceText(u.source.price)}?`), actions: [{ label: 'Cancel', value: false, cls: 'ghost' }, { label: 'Buy', value: true, cls: 'gold' }] }))) return false;
   if (store.buyCosmetic(u.id)) { sfx('coin'); toast(`${u.name} unlocked. Equip it whenever you like.`, 'good'); after(); return true; }
-  toast(L.onSale(`cos:${u.id}`) ? 'Not enough currency.' : 'That item is not on sale right now.', 'bad');
+  toast(L.onSale(`cos:${u.id}`) ? store.spendProblem(u.source.price) || 'Not enough currency.' : 'That item is not on sale right now.', 'bad');
   after();
   return false;
 }
@@ -204,6 +216,7 @@ export async function bundleFlow(id, refresh = () => {}) {
   let q = K.bundleQuote(id, store.acct());
   for (let i = 0; i < 3; i++) {
     if (q.buy.length < 2) { toast('There is no bundle to buy: buy the item on its own.', 'warn'); refresh(); return false; }
+    if (!(await spendGate(q.price))) return false;
     const ok = await modal({ title: 'Confirm purchase', body: el('div.col',
       el('p', { style: { margin: 0 } }, `Buy ${q.buy.length} items of the ${c.name} collection for ${priceText(q.price)}?`),
       el('ul.small', q.buy.map((x) => el('li', x.p.name, ' · ', el('span.muted', PG.UNLOCK_KINDS[x.p.sub] || x.p.sub)))),
@@ -212,7 +225,7 @@ export async function bundleFlow(id, refresh = () => {}) {
     if (!ok) return false;
     const r = store.buyBundle(id, q.price);
     if (r.ok) { sfx('coin'); toast(`${c.name}: ${r.quote.buy.length} items unlocked. Equip them whenever you like.`, 'good', 5); refresh(); return true; }
-    if (r.why === 'funds') { toast('Not enough currency.', 'bad'); return false; }
+    if (r.why === 'funds') { toast(store.spendProblem(q.price) || 'Not enough currency.', 'bad'); return false; }
     if (r.why !== 'changed') break;
     q = r.quote;
     toast('The bundle changed since you opened it: check the new price.', 'warn', 4);

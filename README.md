@@ -169,7 +169,7 @@ The workspace is kept in the browser. **Load workspace** and **Export workspace*
   - **Compatibility explorer:** 🧩 Compatibility on any inspected card (in the Codex too) shows what its rules work with, which cards' rules ask for it, the tokens it creates and the Identities that share its ability. Suggestions that share only a faction or Archetype are listed apart and marked as speculative. From the Deck Builder, + adds a copy directly.
 - **Compare cards:** ⚖️ Compare in any card inspector (or a selection in the Deck Builder) gathers up to four cards in a tray at the bottom of the screen; Compare shows them side by side. Statistics, roles and rules show only for cards you have discovered, and ▲ marks the highest value in each row.
 - **Choosing a deck:** the deck selector in Play, lobbies, Practice and tournaments has search, sorting, a folder filter and **🃏 Cards**, which lists the selected deck by type with what you are missing and its record, without leaving the mode.
-- **Saved Decks:** search, sort, tags and favourites, and folders: Manage → Folder puts a deck in one, and the folder menu shows one folder at a time. Manage → Customize gives a deck its own card back, battlefield and Match conclusion effect for its matches; anything left on Account default follows what you have equipped.
+- **Saved Decks:** search, sort, tags and favourites, and folders: Manage → Folder puts a deck in one, and the folder menu shows one folder at a time. Manage → Customize gives a deck its own card back, battlefield, decorations and Match conclusion effect for its matches; Manage → Description and Banner and emblem give it a short description and its own look on its tile and overview. An overview lists every revision with the rules version it was saved under (Duplicate turns an older one into its own deck) and the balance updates of its cards, before and now; anything left on Account default follows what you have equipped.
 - **Codex:** every card, with its stats, level and mastery, and an encyclopedia of the world:
   - **Cards:** filters, grid or list, **Recently viewed** (newest first) and saved filters.
   - **Card entries:** an Identity has a bestiary entry (temperament, habitat, anatomy, movement and behavior); other cards have an encyclopedia entry. Each entry also lists the stories that feature the card. The entry and the flavour text unlock when you obtain the card. A field nobody has written yet says "Not yet recorded": nothing is made up.
@@ -179,6 +179,8 @@ The workspace is kept in the browser. **Load workspace** and **Export workspace*
     - A region page shows its places, inhabitants, buildings and events, its stories and music, your progress and its rewards.
     - A faction page shows its members, its other cards, the stories that feature it, your progress and its rewards.
   - **Progress:** what you have discovered, own now and have ever obtained, by region, faction, card type and rarity. Each group opens the cards you are missing.
+  - **Collection milestones:** a quarter, half, three quarters and all of the region, every faction's Identities and every rarity each earn a cosmetic, counted from the cards you have ever obtained (recycling never takes progress away) and delivered once to the Mailbox. Region and faction pages show each milestone's progress.
+  - **Unlockables:** filter by kind, ownership (unlocked, in progress, near completion, locked), availability (permanent, limited, expired) and source; an unlocked item shows the date you got it.
 - **Progression:** player levels, quests (below), Faction mastery tracks and a Mailbox for rewards.
   - Mail filters: All, Unread, Unclaimed, Claimed and Archived, with counts. **Select** claims several messages at once; Archive moves a message out of the inbox, but never one with unclaimed rewards.
   - **Announcements:** notices from the game server, what is on now and coming up (seasonal and limited Shop windows, and the end of the Competitive season), and the game's update notes (`shared/updates.js`).
@@ -186,7 +188,7 @@ The workspace is kept in the browser. **Load workspace** and **Export workspace*
 - **Profile → Statistics** (Summary, Competitive, Gameplay, Decks, Cards), filtered by mode, format, period (last 7 or 30 days, this or an earlier season) and opponents (human only or with computer-controlled players). Every figure shows its sample, marked limited under 10 matches.
   - Summary keeps **personal records** (longest match, most defeats, builds, damage, Identities at once, Lanes captured, best streak), each linked to its match.
   - Gameplay adds Lanes lost and reclaimed, Structures lost, MP by purpose (attacks, retaliation, abilities), cards drawn and discarded, hands flushed, peak Identities and Void crossings.
-  - Decks: each saved deck's record and its **statistical revisions** (a revision is recorded only when a changed list plays), deleted decks included; 📊 Statistics in Saved Decks and the Deck Builder opens it.
+  - Decks: each saved deck's record (playtime, average length, longest winning streak, solo and team results, combat, territory and deployment totals, each card's draws, plays and discards, and results by the opponents' main faction) and its **statistical revisions** (a revision is recorded only when a changed list plays), deleted decks included; 📊 Statistics in Saved Decks and the Deck Builder opens it.
   - Cards: inclusion (matches the card was in, and their win rate) apart from usage (drawn, played, discarded), with filters and totals by faction, class, archetype, type and rarity; 📊 Card statistics in the inspector opens a card's line.
 - **Match History** is grouped by date with the rating change on each row; filter by mode, format and result, then by deck, date, participant or Bookmarked. The Match Report shows how the match ended and the rating change, opens any participant (View Profile, Add Friend, invite, Block, Report with the match ID) and compares the deck you played with the same deck now.
 - **Visitor profiles:** 👤 View Profile in Friends, results and the Match Report shows another player's portrait, Player Card, career totals, ratings and earlier seasons as their privacy allows (career totals and ratings follow the statistics setting), with Add Friend, Invite to Game, Block and Report.
@@ -198,15 +200,16 @@ The workspace is kept in the browser. **Load workspace** and **Export workspace*
   - Filter by category, status or reward, or search.
   - Select an Award for each tier's exact requirement, your progress, its reward, the date you earned it and a link to the match that earned it.
   - Two Awards stay secret until earned. Awards from events that have ended, or are not available yet, don't count against completion.
-- **131 unlockables:** 23 portraits, 17 banners, 10 card backs, 22 frames, 28 titles, 7 battlefields, 7 menu backgrounds, 12 emotes and 5 Match conclusion effects. A Match conclusion effect plays over the results when a match ends, whether you win or lose; Settings → Accessibility → Reduce cosmetic effects turns it off.
+- **157 unlockables:** 29 portraits, 18 banners, 11 card backs, 29 frames, 29 titles, 8 battlefields, 5 battlefield decorations, 7 menu backgrounds, 12 emotes, 5 Match conclusion effects and 4 announcer voices. Battlefield decorations are objects on the empty ground beyond the battlefield's corners that only you see; Reduce cosmetic effects hides them. A Match conclusion effect plays over the results when a match ends, whether you win or lose; Settings → Accessibility → Reduce cosmetic effects turns it off.
 - **Currency:** Acorns are earned by playing; Tearstones are the scarce currency. Nothing here costs real money.
 - **Recycling:** extra copies can be recycled for Acorns. Copies of Gold rarity or higher are protected (favorited) when you get them.
 - **Public profile preview:** Profile → 👁 Preview public profile shows what any player, a friend and you see under your privacy settings. The game server applies the same rule (`shared/privacy.js`).
 
 ### The Shop
 
-- **Tabs:** Featured, New Releases, Packs (your unopened packs, the boosters with their published odds, and the starter decks), Cosmetics, Audio, Wishlist, Redeem Code and Purchases (purchases, gifts sent and gifts received). The search box looks through the whole Shop; Cosmetics and Audio can hide what you own and sort by catalog order, newest, price or name.
-- **Opening packs:** **Open all (N)** opens every unopened pack at once into one summary. Each card is labelled New card, New palette, Reacquired, Duplicate or Protected, with the copies you now own. **Manage Collection** is one click from the summary; nothing is recycled during opening. **📜 Cards** on a booster lists every card it can contain, with your completion, filters by type, rarity and ownership, inspection and the wishlist.
+- **Tabs:** Featured, New Releases, Packs (your unopened packs, the boosters with their published odds, and the starter decks), Cosmetics, Audio, Wishlist, Redeem Code and Purchases (purchases, gifts sent, gifts received and spending controls). The search box looks through the whole Shop; Cosmetics and Audio can hide what you own and sort by catalog order, newest, price or name.
+- **Spending controls:** Shop → Purchases → Spending controls can pause every purchase and gift, and limit how much of each currency is spent in any seven days. A stricter setting applies at once; a looser one waits a day. Every payment goes through them.
+- **Opening packs:** **Open all (N)** opens every unopened pack at once into one summary. Each card is labelled New card, New palette, Reacquired, Duplicate or Protected, with the copies you now own. **Manage Collection** is one click from the summary, and the summary celebrates a faction collection completed or a quarter of the region reached; nothing is recycled during opening. **📜 Cards** on a booster lists every card it can contain, with your completion, filters by type, rarity and ownership, inspection and the wishlist.
 - **Featured:** what is on for a limited time, ending soonest first; new collections; four picks from the permanent catalog, chosen again every Monday; and what is coming soon or returning.
 - **New Releases:** what came out in the last 60 days, by day. When nothing has, it shows the most recent releases instead.
 - **Availability:** every product is permanent, limited (on sale until a date, and it says whether it may return in a later event), seasonal (on sale in the same window every year: Midwinter from December 10 to January 6, the Harvest Moon from September 22 to November 2), coming soon, or retired. Tiles show when a product ends or returns. Whoever owns an item keeps it after it leaves the Shop, and an item that is not on sale cannot be bought or given (the server checks gifts against its own clock). The windows are whole days in UTC, kept in `shared/liveops.js`.
@@ -449,7 +452,7 @@ The server only serves `index.html`, `favicon.svg`, `client/`, `shared/` and `do
 npm test
 ```
 
-This runs 310 tests:
+This runs 316 tests:
 - the rules engine
 - the Custom Game rules and deck restrictions, including whole computer matches under every preset
 - cards
@@ -478,6 +481,7 @@ This runs 310 tests:
 - meaningful participation: what counts as taking part, matches recorded without progression (surrenders on either side), surrenders tracked apart, and the engine's surrender flag
 - the camera: smoothed focus transitions and reduced motion, immediate manual override, zoom about a focal point, the adaptive farthest zoom, capped framing, recoil and shake
 - the GDD audit of sections 4–6: notifications by activity, voice invitations and their privacy, widening a search in place and the typical wait
+- the GDD audit of sections 7–9: deck performance, spending controls, Battlefield Decorations, completion on pack results and collection milestones in the Mailbox
 - the translation layer and the Spanish dictionary, the strong-language filter and key bindings
 
 The whole run takes about a minute.

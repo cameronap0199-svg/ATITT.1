@@ -62,7 +62,7 @@ test('a deck uses its own owned cosmetics, otherwise the account defaults; folde
   assert.equal(cos.board, owned.id);
   assert.equal(cos.cardBack, A().equipped.cardBack, 'an item no longer owned falls back to the default');
   assert.equal(cos.finale, A().equipped.finale);
-  assert.deepEqual(store.deckCosmetics(null), { cardBack: A().equipped.cardBack, board: A().equipped.board, finale: A().equipped.finale });
+  assert.deepEqual(store.deckCosmetics(null), { cardBack: A().equipped.cardBack, board: A().equipped.board, decor: A().equipped.decor, finale: A().equipped.finale });
   store.mutate((a) => {
     a.decks.push(store.newDeckRecord('One', {}, { folder: 'Ladder' }), store.newDeckRecord('Two', {}, { folder: 'Casual' }), store.newDeckRecord('Three', {}, { folder: 'Ladder' }));
   });

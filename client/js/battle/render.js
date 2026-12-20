@@ -21,6 +21,7 @@ export const BOARD_THEMES = {
   legend: { arm: ['#28220f', '#2e2713'], void: ['#190e27', '#1f122e'], bg: '#080603' },
   frost: { arm: ['#17222f', '#1b2836'], void: ['#0e1426', '#12192d'], bg: '#04070c' },
   grove: { arm: ['#18231a', '#1c291e'], void: ['#11160f', '#151b12'], bg: '#040805' },
+  heartwood: { arm: ['#2a1d12', '#312216'], void: ['#13200f', '#172713'], bg: '#090603' },
 };
 export const SEAT_COLORS = { me: '#5aa9ff', ally: '#5fe0a0', foe: ['#ff6b6b', '#ffb547', '#c07dff'] };
 // Presentation options read from Settings once per frame (graphics, accessibility, interface).
@@ -32,13 +33,14 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
 
 export class BoardView {
-  constructor(canvas, { format, me, spectator = false, onTile, onHover, onContext, theme = 'forest', prefs = null, settings = null }) {
+  constructor(canvas, { format, me, spectator = false, onTile, onHover, onContext, theme = 'forest', decor = [], prefs = null, settings = null }) {
     this.cv = canvas;
     this.prefs = prefs || (() => ({}));
     this.all = settings || (() => null);
     this.o = this.readOpts();
     this.motes = [];
     this.th = BOARD_THEMES[theme] || BOARD_THEMES.forest;
+    this.decor = Array.isArray(decor) ? decor.slice(0, 6) : [];
     canvas.style.background = this.th.bg;
     this.g = canvas.getContext('2d');
     this.topo = topology(format);
@@ -89,6 +91,7 @@ export class BoardView {
       pal: palette(a.colorVision), patterns: !!a.colorPatterns, reduced: !!a.reducedMotion, flashSafe: !!a.flashReduction,
       effects: gr.effects || 'high', shadows: gr.shadows !== false, shake: a.reducedMotion ? 0 : Math.max(0, +gr.shake || 0),
       env: !!gr.envFx && gr.effects !== 'off' && !a.reducedMotion && !a.reduceCosmetic,
+      decor: !a.reduceCosmetic,
       fps: +gr.fps || 0, bgFps: +S.general.bgFps || 0, scale: +gr.renderScale || 1,
       resources: ui.resources || 'both', coords: !!ui.showCoords, assist: !!gp.highlightAssist, skipCosmetic: !!gp.skipCosmetic,
     };
@@ -551,6 +554,7 @@ export class BoardView {
       // mask off-board grid (redraw outside as background)
     }
     this.drawOffMask(vis);
+    this.drawDecor(vis);
     // flashes
     for (const f of this.flashes) {
       const l = this.topo.laneById[f.lane];
@@ -667,6 +671,35 @@ export class BoardView {
     const a = this.toScreen(r.x1 + 1, r.y0); return { x: a.x - th, y: a.y, w: th, h: (r.y1 - r.y0 + 1) * s };
   }
   drawOffMask() { /* tiles off the board are simply not painted */ }
+  // Battlefield decorations (GDD 8.4): the player's own objects on the empty ground in the four
+  // corners outside the arms. Off-board tiles only, so nothing covers a playable tile; still,
+  // never animated, so reduced motion is respected.
+  decorSpots() {
+    if (this._decorSpots) return this._decorSpots;
+    const out = [], n = C.SIZE, arm = 12;
+    const corners = [[0, 0], [n - arm, 0], [0, n - arm], [n - arm, n - arm]];
+    const offs = [[2.5, 3], [7.5, 2], [4, 8], [9, 7.5], [1.5, 10], [10, 4.5]];
+    corners.forEach(([cx, cy], ci) => offs.forEach(([ox, oy], i) => {
+      const x = cx + ((ci & 1) ? arm - ox : ox), y = cy + ((ci & 2) ? arm - oy : oy);
+      if (!this.topo.onBoard(Math.floor(x), Math.floor(y))) out.push({ x, y, i: (i + ci) });
+    }));
+    return (this._decorSpots = out);
+  }
+  drawDecor(vis) {
+    if (!this.decor.length || !this.o.decor) return;
+    const g = this.g, s = this.cam.s;
+    if (s < 6) return;
+    g.save();
+    g.font = `${Math.round(s * 1.5)}px ${EMOJI_FONT}`;
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.globalAlpha = 0.75;
+    for (const p of this.decorSpots()) {
+      if (p.x < vis.x0 - 2 || p.x > vis.x1 + 2 || p.y < vis.y0 - 2 || p.y > vis.y1 + 2) continue;
+      const q = this.toScreen(p.x, p.y);
+      g.fillText(this.decor[p.i % this.decor.length], q.x, q.y);
+    }
+    g.restore();
+  }
   visibleRect() {
     const a = this.toWorld(0, 0), b = this.toWorld(this.cw, this.ch);
     return { x0: Math.max(0, Math.floor(a.x)), y0: Math.max(0, Math.floor(a.y)), x1: Math.min(C.SIZE - 1, Math.ceil(b.x)), y1: Math.min(C.SIZE - 1, Math.ceil(b.y)) };

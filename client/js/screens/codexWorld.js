@@ -16,7 +16,7 @@ import { cardEl, inspectCard } from '../cardView.js';
 
 const STATE_ICON = { undiscovered: '🔒', encountered: '👁', obtained: '✓' };
 const STATE_WORD = { undiscovered: 'Undiscovered', encountered: 'Encountered', obtained: 'Obtained' };
-const KIND_ONE = { portrait: 'Portrait', banner: 'Banner', cardBack: 'Card back', frame: 'Frame', title: 'Title', board: 'Battlefield', menuBg: 'Menu background', emote: 'Emote', finale: 'Match conclusion effect', emblem: 'Emblem' };
+const KIND_ONE = { portrait: 'Portrait', banner: 'Banner', cardBack: 'Card back', frame: 'Frame', title: 'Title', board: 'Battlefield', menuBg: 'Menu background', emote: 'Emote', finale: 'Match conclusion effect', decor: 'Battlefield decoration', emblem: 'Emblem' };
 const others = (n) => (n === 1 ? '1 other card' : `${n} other cards`);
 const bar = (have, total, tone = '') => el('div.bar' + tone, { style: { width: '100%' } }, el('i', { style: { width: (total ? (have / total) * 100 : 0) + '%' } }));
 // A clickable tile that also answers Enter and Space.
@@ -234,8 +234,17 @@ export function regionPage(region) {
     el('h3', 'By faction'), breakdown(C.FACTIONS.map((f) => ({ label: raw(f), icon: C.FACTION_INFO[f].icon, cards: cards.filter((c) => c.faction === f), filter: { region, faction: f } }))),
     mediaPanel(media.books, media.albums),
     el('div.panel', { 'data-rewards': '' }, el('div.panel-title', '🎁 Rewards and collections'),
+      PG.UNLOCKABLES.filter((u) => u.source.type === 'collection' && u.source.region === region).map((u) => milestoneTrack(A, u)),
       awardTrack(A, info.award),
       collectionTiles(LO.collectionsFor({ region }))));
+}
+
+// A collection milestone (9.8) with its lifetime progress and where its reward stands.
+function milestoneTrack(A, u) {
+  const g = PG.collectionGoal(A, u.source);
+  const own = A.unlocks.includes(u.id), sent = !own && A.milestones && A.milestones[u.id];
+  return el('div.reward-track', { 'data-unlock': u.id }, el('div.row', el('b', own ? '✓ ' : sent ? '📬 ' : '🔒 ', KIND_ONE[u.kind] || u.kind, ': ', raw(u.name)), el('span.grow'), el('span.small.muted', `${Math.min(g.have, g.need)}/${g.need}`)),
+    bar(Math.min(g.have, g.need), g.need), el('div.tiny.muted', g.text, sent ? [' · ', 'In your Mailbox to claim'] : null));
 }
 
 // ---------------------------------------------------------------------------
@@ -268,12 +277,7 @@ export function factionPage(faction) {
       C.CARD_TYPES.filter((t) => t !== 'Identity' && assoc.some((c) => c.type === t)).map((t) => el('div.class-group', el('div.small.muted', emoji(C.TYPE_ICONS[t]), ' ', t), miniCards(assoc.filter((c) => c.type === t))))] : null,
     storyPanel(LO.factionStories(faction)),
     el('div.panel', { 'data-rewards': '' }, el('div.panel-title', '🎁 Rewards and collections'),
-      reward.map((u) => {
-        const have = members.filter((c) => PG.owned(A, c.id) > 0).length;
-        const own = A.unlocks.includes(u.id);
-        return el('div.reward-track', { 'data-unlock': u.id }, el('div.row', el('b', own ? '✓ ' : '🔒 ', KIND_ONE[u.kind] || u.kind, ': ', raw(u.name)), el('span.grow'), el('span.small.muted', `${have}/${members.length}`)),
-          bar(have, members.length), el('div.tiny.muted', `Own every ${faction} Identity`));
-      }),
+      reward.map((u) => milestoneTrack(A, u)),
       awardTrack(A, 'MF-' + faction),
       collectionTiles(LO.collectionsFor({ faction }))));
 }

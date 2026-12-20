@@ -120,8 +120,10 @@ for (const p of PATCHES) {
   BY_NAME.delete(base.name.toLowerCase());
   BY_NAME.set(card.name.toLowerCase(), card);
   LIST[LIST.indexOf(base)] = card;
-  PUBLISHED.push({ id: p.id, version: p.version, publishedAt: p.publishedAt, author: p.author, approvedBy: p.approvedBy, note: p.note || '' });
+  PUBLISHED.push({ id: p.id, version: p.version, publishedAt: p.publishedAt, author: p.author, approvedBy: p.approvedBy, note: p.note || '', changes: p.changes || [], before: base, after: card });
 }
+// A card's balance updates (GDD 7.2.2), oldest first: each with the card as it was and as it became.
+export const balanceChanges = (id) => PUBLISHED.filter((p) => p.id === id);
 
 export const TOKENS = TOKEN_DATA.map((t) => {
   const card = {

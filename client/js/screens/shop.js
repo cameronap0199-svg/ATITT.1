@@ -28,6 +28,7 @@ import * as gifts from '../gifts.js';
 import { wishButton, giftButton, myWishlist, friendWishlistPanel, giftHistory } from '../giftUi.js';
 import * as redeem from '../redeem.js';
 import { redeemPanel, redeemDialog, receiptsPanel } from '../redeemUi.js';
+import { spendGate, spendingPanel } from '../spendingUi.js';
 import { productInfo } from '../../../shared/redeem.js';
 import { priceEl, priceText, cosPreview, cosmeticDialog, collectionCard, collectionDialog, buyCosmetic, equipCosmetic, isEquipped } from '../catalogUi.js';
 import { availBadge, availText, dayText } from '../avail.js';
@@ -188,9 +189,10 @@ function boosterTile(P, ctx) {
         el('button.btn.small.ghost', { 'data-act': 'pack-pool', 'data-tip': 'Every card this pack can contain, and how much of it you own', onclick: () => poolDialog(P, faction) }, '📜 Cards'),
         giftButton(P.themed ? `pack:themed:${faction}` : `pack:${P.id}`),
         el('button.btn.gold' + (afford ? '' : '.disabled'), { disabled: !afford, 'data-buy': P.id, 'data-tip': afford ? null : 'Not enough currency', onclick: async () => {
+          if (!(await spendGate(price))) return;
           if (!(await confirmBox(`Buy ${state.qty} × ${P.name}${faction ? ' (' + faction + ')' : ''} for ${priceText(price)}?`, { yes: 'Buy', title: 'Confirm purchase' }))) return;
           if (store.buyPack(P.id, faction, state.qty)) { sfx('coin'); toast(`${state.qty} × ${P.name} added to your packs.`, 'good'); const key = store.packKey(P.id, faction); if (state.qty === 1 && await confirmBox('Open it now?', { yes: 'Open', no: 'Later', title: 'Pack purchased' })) openFlow(key, refresh); else refresh(); }
-          else toast('Not enough currency.', 'bad');
+          else toast(store.spendProblem(price) || 'Not enough currency.', 'bad');
         } }, 'Buy'))));
 }
 function packs(ctx) {
@@ -392,14 +394,27 @@ function showOpening({ pulls, label, css, icon, refresh, next, list = false, not
       el('h2.gold-text', 'Pack opened'),
       el('p.small.dim', `${pulls.length === 1 ? '1 card' : `${pulls.length} cards`} · ${fresh} new to your collection · best pull: ${getCard(best.id).name} (${best.rarity})`),
       note ? el('p.small', note) : null,
+      completionBanner(pulls.completed, close),
       rows,
       el('div.row', { style: { justifyContent: 'center' } },
         more ? el('button.btn', { onclick: () => { stage.remove(); document.removeEventListener('keydown', key2, true); more.go(); } }, more.text) : null,
         // Nothing is recycled during opening; recycling stays a separate, explicit step (8.2.2).
         el('button.btn.ghost', { 'data-act': 'manage-collection', onclick: () => { close(); router.go('decks', { view: 'collection' }); } }, '🧺 Manage Collection'),
         el('button.btn.gold', { onclick: close }, 'Done'))));
-    sfx('reward');
+    sfx(pulls.completed && pulls.completed.length ? 'legend' : 'reward');
   }
+}
+// A faction collection completed, or a quarter of the region reached, by this opening (8.2.2):
+// one celebration on the summary, with a way to the Codex page that counts it.
+function completionBanner(list, close) {
+  if (!list || !list.length) return null;
+  return el('div.pack-complete', { 'data-pack-complete': list.map((x) => x.kind + ':' + x.name).join(','), role: 'status' },
+    el('div.pc-burst', { 'aria-hidden': 'true' }, '🎉'),
+    el('div.col', { style: { gap: '4px' } }, list.map((x) => x.kind === 'faction'
+      ? el('div', el('b', `${C.FACTION_INFO[x.name] ? C.FACTION_INFO[x.name].icon + ' ' : ''}${x.name} collection complete!`), ' ', el('span.small.muted', `All ${x.total} ${x.name} Identities are in your collection.`), ' ',
+        el('button.btn.tiny.ghost', { 'data-act': 'complete-codex', onclick: () => { close(); router.go('codex', { page: 'faction', id: x.name }); } }, 'Open in Codex'))
+      : el('div', el('b', x.pct === 100 ? `${x.name} complete!` : `${x.pct}% of ${x.name} collected`), ' ', el('span.small.muted', `${x.have} of ${x.total} cards obtained.`), ' ',
+        el('button.btn.tiny.ghost', { 'data-act': 'complete-codex', onclick: () => { close(); router.go('codex', { page: 'region', id: x.name }); } }, 'Open in Codex')))));
 }
 
 // The labels a pull carries (GDD 8.2.2): one on its face-down tile, all of them in the summary.
@@ -432,6 +447,7 @@ function starterTile(d, ctx) {
       el('div.tiny.muted', C.CARD_TYPES.map((k) => `${k} ${t[k]}`).join(' · ')),
       el('div.row', el('button.btn.small.ghost', { onclick: () => previewDeck(d.name, cards) }, 'Preview list'), el('span.grow'), priceEl(PG.PRICES.starterDeck)),
       el('button.btn' + (bought ? '.ghost' : '.gold'), { disabled: bought || !afford, 'data-buy-starter': d.id, onclick: async () => {
+        if (!(await spendGate(PG.PRICES.starterDeck))) return;
         if (!(await confirmBox(`Buy ${d.name} for ${priceText(PG.PRICES.starterDeck)}?`, { yes: 'Buy', title: 'Confirm purchase' }))) return;
         const deck = store.buyStarterProduct(d.id);
         if (deck) { sfx('coin'); toast(`${d.name} added to Saved Decks.`, 'good'); ctx.refresh(); } else toast('That purchase could not be completed.', 'bad');
@@ -521,8 +537,9 @@ function audioTile(m, ctx) {
         m.tracks && m.tracks.length ? el('button.btn.small.ghost', { onclick: () => { radio.playTrack(m.tracks[0]) || toast('Previews play once the album is yours; sample the free soundtrack in Radio.', 'warn'); } }, '▶ Sample') : null,
         el('span.grow'), own ? el('span.pill.good', '✓ In your Radio') : priceEl(price), own ? null : wishButton(key)),
       el('div.row', av.onSale ? giftButton(key) : null, el('span.grow'), own ? null : !av.onSale ? el('span.small.muted', availText(key)) : gifts.waiting(key) ? el('span.pill.tear', { 'data-tip': 'A friend sent you this: open it in your Mailbox' }, '🎁 In your Mailbox') : el('button.btn.gold', { disabled: !PG.canAfford(A, price), onclick: async () => {
+        if (!(await spendGate(price))) return;
         if (!(await confirmBox(`Buy ${m.title} for ${priceText(price)}? It is added to your Radio library.`, { yes: 'Buy', title: 'Confirm purchase' }))) return;
-        if (store.buyMedia({ ...m, source: { ...m.source, price } })) { sfx('coin'); toast(`${m.title} added to your Radio.`, 'good'); ctx.refresh(); } else toast('Not enough currency.', 'bad');
+        if (store.buyMedia({ ...m, source: { ...m.source, price } })) { sfx('coin'); toast(`${m.title} added to your Radio.`, 'good'); ctx.refresh(); } else toast(store.spendProblem(price) || 'Not enough currency.', 'bad');
       } }, PG.canAfford(A, price) ? 'Buy' : 'Not enough currency'))));
 }
 function audio(ctx) {
@@ -572,7 +589,8 @@ function history(ctx) {
   const { state, params, refresh } = ctx;
   const A = store.acct();
   state.sub = state.sub || params.sub || 'purchases';
-  const subs = el('div.chipset', [['purchases', '🧾 Purchases'], ['sent', '🎁 Gifts sent'], ['received', '📬 Gifts received']].map(([id, label]) => el('button.chip' + (state.sub === id ? '.on' : ''), { 'data-sub': id, onclick: () => { state.sub = id; refresh(); } }, label)));
+  const subs = el('div.chipset', [['purchases', '🧾 Purchases'], ['sent', '🎁 Gifts sent'], ['received', '📬 Gifts received'], ['spending', '🛡️ Spending controls']].map(([id, label]) => el('button.chip' + (state.sub === id ? '.on' : ''), { 'data-sub': id, onclick: () => { state.sub = id; refresh(); } }, label)));
+  if (state.sub === 'spending') return el('div.col', subs, spendingPanel(refresh));
   if (state.sub !== 'purchases') return el('div.col', subs, giftHistory(state.sub));
   if (!A.purchases.length) return el('div.col', subs, el('div.empty', el('span.big', '🧾'), 'No purchases yet.'));
   return el('div.col', subs, el('div.panel', el('table.list-table', el('tr', el('th', 'When'), el('th', 'Item'), el('th', 'Price')),

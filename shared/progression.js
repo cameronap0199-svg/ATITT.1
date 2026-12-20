@@ -22,7 +22,7 @@ export const PRICES = {
   standardPack: { lesser: 500 }, themedPack: { lesser: 750 }, collectorPack: { primary: 100 }, starterDeck: { lesser: 2500 },
   portrait: { lesser: 300 }, banner: { lesser: 750 }, cardBack: { lesser: 1000 }, frame: { lesser: 900 }, title: { lesser: 400 },
   animated: { primary: 200 }, board: { primary: 300 }, menuBg: { primary: 250 }, audiobook: { primary: 150 }, album: { primary: 100 },
-  emote: { lesser: 200 }, finale: { primary: 150 }, announcer: { primary: 120 },
+  emote: { lesser: 200 }, finale: { primary: 150 }, announcer: { primary: 120 }, decor: { lesser: 600 },
 };
 // Manual recycling refunds by mechanical rarity (GDD 13.6.1), lesser currency per copy.
 export const RECYCLE = { Base: 5, Bronze: 10, Silver: 20, Gold: 40, Crystal: 75, Void: 150, Infinite: 300 };
@@ -107,6 +107,14 @@ export const UNLOCKABLES = [
   P('portrait-gear', 'Knot-Bot', '⚙️', { type: 'collection', faction: 'Knot-Bot' }),
   P('portrait-skull', 'Ghoul', '💀', { type: 'collection', faction: 'Ghoul' }),
   P('portrait-feather', 'Feathered', '🪶', { type: 'collection', faction: 'Feathered' }),
+  P('portrait-paw', 'Pelted', '🐾', { type: 'collection', faction: 'Pelted' }),
+  P('portrait-scale', 'Scaled', '🦎', { type: 'collection', faction: 'Scaled' }),
+  P('portrait-shell', 'Artho', '🦂', { type: 'collection', faction: 'Artho' }),
+  P('portrait-wisp', 'Unnatural', '👻', { type: 'collection', faction: 'Unnatural' }),
+  P('portrait-mask', 'Character', '🎭', { type: 'collection', faction: 'Character' }),
+  // Collection milestones (GDD 9.8): a quarter, half, three quarters and all of the region, the
+  // regional Identity collection (the Complete Bestiary Award) and each rarity collection.
+  P('portrait-sapling', 'Knotwood Sapling', '🌱', { type: 'collection', region: 'Knotwood Forest', pct: 25 }),
   P('portrait-moon', 'Tear Moon', '🌙', { type: 'level', level: 25 }),
   P('portrait-eye', 'The Watcher', '👁️', { type: 'award', award: 'CL09', tier: 1 }),
   P('portrait-dragon', 'Old Wyrm', '🐉', { type: 'shop', price: PRICES.animated, animated: true }),
@@ -119,6 +127,10 @@ export const UNLOCKABLES = [
   { id: 'banner-void', kind: 'banner', name: 'The Tear', css: 'radial-gradient(circle at 70% 50%,#c86bff,#3b0d5c 40%,#08030f)', source: { type: 'award', award: 'GP07', tier: 2 } },
   { id: 'banner-career', kind: 'banner', name: 'Career', css: 'linear-gradient(120deg,#1a1a1a,#4a3b1a 60%,#d4af37)', source: { type: 'award', award: 'CR05', tier: 1 } },
   { id: 'banner-traveler', kind: 'banner', name: 'Traveler', css: 'linear-gradient(120deg,#102030,#2f5d73 60%,#9fd3c7)', source: { type: 'award', award: 'GP08', tier: 4 } },
+  { id: 'back-canopy', kind: 'cardBack', name: 'Knotwood Canopy', pattern: 'knot', colors: ['#0f1f12', '#9cc77a'], source: { type: 'collection', region: 'Knotwood Forest', pct: 50 } },
+  { id: 'banner-old-growth', kind: 'banner', name: 'Old Growth', css: 'linear-gradient(120deg,#0c1a0e,#2f5a2a 45%,#b8d48a)', source: { type: 'collection', region: 'Knotwood Forest', pct: 75 } },
+  { id: 'board-heartwood', kind: 'board', name: 'Heartwood', theme: 'heartwood', source: { type: 'collection', region: 'Knotwood Forest', pct: 100 } },
+  { id: 'title-bestiarist', kind: 'title', name: 'Keeper of the Bestiary', source: { type: 'award', award: 'CL10', tier: 1 } },
   { id: 'banner-bestiary', kind: 'banner', name: 'Bestiary', css: 'linear-gradient(120deg,#13200f,#43612a 50%,#c2a35a)', source: { type: 'award', award: 'CL10', tier: 1 } },
   { id: 'banner-excellence', kind: 'banner', name: 'Consistent Excellence', css: 'linear-gradient(120deg,#0b1626,#1f4f7a 55%,#6fe3ff)', source: { type: 'award', award: 'CP08', tier: 1 } },
   { id: 'banner-forest-dweller', kind: 'banner', name: 'Forest Dweller', css: 'linear-gradient(120deg,#0c1a0e,#2f5a2c 55%,#9bc46a)', source: { type: 'award', award: 'MR09', tier: 2 } },
@@ -180,6 +192,13 @@ export const UNLOCKABLES = [
   { id: 'emote-leaf', kind: 'emote', name: 'Falling leaf', icon: '🍂', source: { type: 'quest' } },
   { id: 'emote-tea', kind: 'emote', name: 'Tea break', icon: '🍵', source: { type: 'shop', price: PRICES.emote } },
   // Match conclusion effects (GDD 8.3): one plays when a match ends, whoever won, over the results.
+  // Battlefield decorations (GDD 8.4): objects scattered on the empty ground beyond the board's
+  // corners. Only the player who equips them sees them; they never touch a playable tile.
+  { id: 'decor-none', kind: 'decor', name: 'Bare Ground', icon: '▫️', icons: [], desc: 'Nothing beyond the battlefield.', source: { type: 'default' } },
+  { id: 'decor-stones', kind: 'decor', name: 'Standing Stones', icon: '🪨', icons: ['🪨', '🌿', '🪨', '🌾'], desc: 'Old stones and long grass at the four corners.', source: { type: 'level', level: 10 } },
+  { id: 'decor-mushrooms', kind: 'decor', name: 'Mushroom Rings', icon: '🍄', icons: ['🍄', '🍄', '🌱', '🪵'], desc: 'Fairy rings and fallen logs.', source: { type: 'shop', price: PRICES.decor } },
+  { id: 'decor-campfire', kind: 'decor', name: 'Scouts\' Camps', icon: '🏕️', icons: ['🏕️', '🔥', '🪵', '🌲'], desc: 'A quiet camp in every corner.', source: { type: 'shop', price: PRICES.decor } },
+  { id: 'decor-gears', kind: 'decor', name: 'Brassworks Scrap', icon: '⚙️', icons: ['⚙️', '🔩', '🛢️', '⚙️'], desc: 'Gears and drums left by Knot-Bot crews.', source: { type: 'shop', price: PRICES.decor } },
   { id: 'finale-leaves', kind: 'finale', name: 'Falling Leaves', icon: '🍂', fx: 'leaves', source: { type: 'default' } },
   { id: 'finale-quiet', kind: 'finale', name: 'Quiet Ending', icon: '🤫', fx: null, source: { type: 'default' } },
   // Announcer voices (2.2, 8.4): the timbre of turn, alert and result announcements. Every voice
@@ -225,13 +244,16 @@ export const UNLOCKABLES = [
   { id: 'back-harvest', kind: 'cardBack', name: 'Bonfire', pattern: 'ember', colors: ['#1f0d05', '#f0a33a'], source: { type: 'shop', price: PRICES.cardBack } },
   { id: 'emote-apple', kind: 'emote', name: 'Crisp apple', icon: '🍎', source: { type: 'shop', price: PRICES.emote } },
 ];
+// Rarity collections (GDD 9.8): a frame in the rarity's colour for owning every card of it.
+const RARITY_FRAME = { Base: '#9aa3a0', Bronze: '#c0804a', Silver: '#d6dde4', Gold: '#f2c14e', Crystal: '#8fe3ff', Void: '#9b6bff', Infinite: '#ff9de6' };
+for (const r of C.RARITIES) UNLOCKABLES.push({ id: `frame-rarity-${r.toLowerCase()}`, kind: 'frame', name: `${r} Collector`, css: RARITY_FRAME[r], source: { type: 'collection', rarity: r } });
 // Faction mastery rewards (GDD 2.5): a frame at Devotee, the faction's title at Paragon.
 for (const [f, info] of Object.entries(C.FACTION_INFO)) {
   const slug = f.toLowerCase().replace(/[^a-z]+/g, '');
   UNLOCKABLES.push({ id: `frame-mf-${slug}`, kind: 'frame', name: `${info.mastery}`, css: info.color, source: { type: 'award', award: 'MF-' + f, tier: 3 } });
   UNLOCKABLES.push({ id: `title-mf-${slug}`, kind: 'title', name: info.capstone, source: { type: 'award', award: 'MF-' + f, tier: 4 } });
 }
-export const UNLOCK_KINDS = { portrait: 'Portraits', banner: 'Banners', cardBack: 'Card backs', frame: 'Frames', title: 'Titles', board: 'Battlefields', menuBg: 'Menu backgrounds', emote: 'Emotes', finale: 'Match conclusion effects', announcer: 'Announcer voices', emblem: 'Emblems' };
+export const UNLOCK_KINDS = { portrait: 'Portraits', banner: 'Banners', cardBack: 'Card backs', frame: 'Frames', title: 'Titles', board: 'Battlefields', menuBg: 'Menu backgrounds', emote: 'Emotes', finale: 'Match conclusion effects', announcer: 'Announcer voices', decor: 'Battlefield decorations', emblem: 'Emblems' };
 export const unlockable = (id) => UNLOCKABLES.find((u) => u.id === id) || null;
 
 // ---------------------------------------------------------------------------
@@ -510,7 +532,7 @@ export function newAccount({ name = 'Wanderer', id = null, now = Date.now() } = 
     decks: [],            // saved decks
     activeDeck: null,
     unlocks: UNLOCKABLES.filter((u) => u.source.type === 'default').map((u) => u.id),
-    equipped: { portrait: 'portrait-acorn', banner: 'banner-dusk', cardBack: 'back-knotwood', frame: 'frame-bark', title: 'title-wanderer', board: 'board-knotwood', menuBg: 'menu-canopy', finale: 'finale-leaves', announcer: 'announcer-warden', emotes: ['emote-wave', 'emote-gg', 'emote-think'], showcase: [] },
+    equipped: { portrait: 'portrait-acorn', banner: 'banner-dusk', cardBack: 'back-knotwood', frame: 'frame-bark', title: 'title-wanderer', board: 'board-knotwood', menuBg: 'menu-canopy', finale: 'finale-leaves', announcer: 'announcer-warden', decor: 'decor-none', emotes: ['emote-wave', 'emote-gg', 'emote-think'], showcase: [] },
     awards: {},           // id -> { tier, at: [] }
     tracked: [],          // up to three tracked Awards
     counters: {},         // lifetime counters
@@ -581,6 +603,7 @@ export function grantMedia(acct, id, lines = []) {
 export function unlock(acct, id, lines = []) {
   if (acct.unlocks.includes(id)) return false;
   acct.unlocks.push(id);
+  (acct.unlockedAt || (acct.unlockedAt = {}))[id] = Date.now(); // the date acquired (GDD 9.7)
   const u = unlockable(id);
   lines.push(`✨ Unlocked ${u ? u.name : id}`);
   return true;
@@ -691,13 +714,32 @@ export function checkAwards(acct, now = Date.now(), ctx = {}) {
     }
     acct.awards[a.id] = st;
   }
-  // collection unlocks (portraits per completed faction)
+  // Collection milestones (GDD 9.8): from lifetime acquisitions, so recycling never resets or
+  // repeats them; each is recorded once and its reward goes to the Mailbox to claim.
+  acct.milestones = acct.milestones || {};
   for (const u of UNLOCKABLES) {
-    if (u.source.type !== 'collection' || acct.unlocks.includes(u.id)) continue;
-    const ids = allCards().filter((c) => c.type === 'Identity' && c.faction === u.source.faction);
-    if (ids.every((c) => acct.collection[c.id])) unlock(acct, u.id);
+    if (u.source.type !== 'collection' || acct.milestones[u.id]) continue;
+    if (acct.unlocks.includes(u.id)) { acct.milestones[u.id] = now; continue; }
+    const g = collectionGoal(acct, u.source);
+    if (!g.done) continue;
+    acct.milestones[u.id] = now;
+    mail(acct, { from: 'Codex', subject: `Collection milestone: ${g.label}`, body: `${g.text}: ${g.have} of ${g.total}. Your reward: ${u.name} (${UNLOCK_KINDS[u.kind] || u.kind}).`, rewards: [{ unlocks: [u.id] }], now });
   }
   return earned;
+}
+// A collection goal (GDD 9.8) by lifetime acquisitions: a faction's Identities, a rarity, or a
+// share of the region. { have, total, need, done, text, label }.
+export function collectionGoal(acct, s) {
+  let list;
+  if (s.faction) list = allCards().filter((c) => c.type === 'Identity' && c.faction === s.faction);
+  else if (s.rarity) list = CARD_IDS.map(getCard).filter((c) => c && c.rarity === s.rarity);
+  else list = CARD_IDS.map(getCard).filter(Boolean);
+  const total = list.length, have = list.filter((c) => acct.collection[c.id]).length;
+  const need = s.pct ? Math.ceil((total * s.pct) / 100) : total;
+  const region = s.region || C.SET.region;
+  const text = s.faction ? `Own every ${s.faction} Identity` : s.rarity ? `Own every ${s.rarity} card` : s.pct && s.pct < 100 ? `Own ${s.pct}% of ${region}` : `Own every ${region} card`;
+  const label = s.faction ? `${s.faction} collection complete` : s.rarity ? `${s.rarity} collection complete` : s.pct && s.pct < 100 ? `${s.pct}% of ${region}` : `${region} complete`;
+  return { have, total, need, done: total > 0 && have >= need, text, label };
 }
 export function roman(n) { return ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII'][n] || String(n); }
 
@@ -878,6 +920,43 @@ export function noteDeckMatch(acct, deckId, sum, now = Date.now()) {
   if (h) { h.deckId = deck.id; h.revN = R.n; }
   return deck;
 }
+// Per-card use in one match with a saved deck (GDD 7.2.3): [drawn, played, discarded] for each
+// card of the deck or played from it, so deck statistics can show card-level use.
+export function matchCardFlow(sum) {
+  const flow = sum.flow || { drawn: {}, discarded: {} };
+  const out = {};
+  for (const id of new Set([...(sum.deckList || []), ...Object.keys(sum.used || {}), ...Object.keys(flow.drawn || {}), ...Object.keys(flow.discarded || {})])) {
+    const row = [(flow.drawn || {})[id] || 0, ((sum.used || {})[id] && sum.used[id].used) || 0, (flow.discarded || {})[id] || 0];
+    if (row.some(Boolean)) out[id] = row;
+  }
+  return out;
+}
+// Deck performance over a list of history entries (GDD 7.2.3): general, combat, territory,
+// deployment, card-level use and results by the opponents' main faction. Every figure carries
+// its sample size; entries recorded before a measure existed count as zero for it.
+export function deckPerformance(list) {
+  const P = { matches: 0, wins: 0, losses: 0, draws: 0, time: 0, best: 0, combat: { dmgDealt: 0, dmgTaken: 0, kills: 0, losses: 0 }, territory: { zones: 0, captures: 0, lanesLost: 0, reclaims: 0, builds: 0, structKills: 0, structLost: 0 }, deploy: { summons: 0 }, cards: {}, cardMatches: 0, vs: {}, team: { matches: 0, wins: 0 }, solo: { matches: 0, wins: 0 } };
+  let streak = 0;
+  for (const h of [...list].sort((a, b) => (a.at || 0) - (b.at || 0))) {
+    if (h.noContest) continue;
+    P.matches++; P.time += h.duration || 0;
+    if (h.won) { P.wins++; streak++; P.best = Math.max(P.best, streak); } else { streak = 0; if (h.draw) P.draws++; else P.losses++; }
+    const s = h.stats || {};
+    for (const k of Object.keys(P.combat)) P.combat[k] += s[k] || 0;
+    for (const k of Object.keys(P.territory)) P.territory[k] += s[k] || 0;
+    P.deploy.summons += s.summons || 0;
+    if (h.cards) { P.cardMatches++; for (const [id, r] of Object.entries(h.cards)) { const c = P.cards[id] || (P.cards[id] = [0, 0, 0, 0]); c[0] += r[0]; c[1] += r[1]; c[2] += r[2]; if (r[1]) c[3]++; } }
+    const side = h.format === '2v2' ? P.team : P.solo;
+    side.matches++; if (h.won) side.wins++;
+    for (const o of h.opponents || []) {
+      if (o.ally || !o.faction) continue;
+      const v = P.vs[o.faction] || (P.vs[o.faction] = { matches: 0, wins: 0, draws: 0 });
+      v.matches++; if (h.won) v.wins++; else if (h.draw) v.draws++;
+    }
+  }
+  P.avg = P.matches ? P.time / P.matches : 0;
+  return P;
+}
 export function applyMatch(acct, sum, now = Date.now()) {
   const lines = [];
   const cardLines = [];
@@ -887,7 +966,7 @@ export function applyMatch(acct, sum, now = Date.now()) {
     placement: sum.placement, rounds: sum.rounds, duration: sum.duration, deckName: sum.deckName, deckList: sum.deckList,
     opponents: sum.opponents, stats: sum.stats, saved: false, eligible: sum.eligible, seat: sum.seat, rules: sum.rules, replay: sum.replay || null,
     surrendered: !!sum.surrendered, ...(sum.eligible && !sum.noContest && !participated(sum) ? { noProgress: true } : {}),
-    deckId: sum.deckId || null, rev,
+    deckId: sum.deckId || null, rev, ...(sum.deckId ? { cards: matchCardFlow(sum) } : {}),
   });
   if (acct.history.length > 200) acct.history = acct.history.filter((h, i) => i < 150 || h.saved);
   // Per-mode statistics are kept for every mode; progression only for eligible matches.
@@ -1118,10 +1197,64 @@ export function canAfford(acct, price) {
   return (!price.lesser || acct.currency.lesser >= price.lesser) && (!price.primary || acct.currency.primary >= price.primary);
 }
 export function pay(acct, price) {
-  if (!canAfford(acct, price)) return false;
+  if (!canAfford(acct, price) || spendBlocked(acct, price)) return false;
   if (price.lesser) acct.currency.lesser -= price.lesser;
   if (price.primary) acct.currency.primary -= price.primary;
+  if (price.lesser || price.primary) spending(acct).log.push({ at: Date.now(), lesser: price.lesser || 0, primary: price.primary || 0 });
   return true;
+}
+// Spending controls and purchasing restrictions (GDD 8.6): purchases can be paused, and each
+// currency can have a limit over any seven days. Tightening a control applies at once;
+// loosening one (resuming purchases, raising or removing a limit) waits a day, so a decision is
+// not undone on impulse. Every payment goes through pay(), so no purchase path escapes them.
+export const SPEND_WINDOW = 7 * 86400000, SPEND_COOLDOWN = 86400000;
+export const SPEND_LIMITS = { lesser: [0, 500, 1000, 2500, 5000, 10000], primary: [0, 50, 100, 200, 300, 600] };
+export function spending(acct, now = Date.now()) {
+  const s = acct.spending || (acct.spending = { paused: false, limit: { lesser: 0, primary: 0 }, pending: null, log: [] });
+  s.limit = s.limit || { lesser: 0, primary: 0 };
+  s.log = (s.log || []).filter((e) => now - e.at < SPEND_WINDOW);
+  if (s.pending && now >= s.pending.at) {
+    if ('paused' in s.pending) s.paused = s.pending.paused;
+    for (const k of ['lesser', 'primary']) if (s.pending.limit && k in s.pending.limit) s.limit[k] = s.pending.limit[k];
+    s.pending = null;
+  }
+  return s;
+}
+export function spentRecently(acct, now = Date.now()) {
+  const out = { lesser: 0, primary: 0 };
+  for (const e of spending(acct, now).log) { out.lesser += e.lesser || 0; out.primary += e.primary || 0; }
+  return out;
+}
+// Why a payment may not be made: '' when it may, 'paused', or 'limit:<currency>'.
+export function spendBlocked(acct, price, now = Date.now()) {
+  const s = spending(acct, now);
+  if (!(price.lesser || price.primary)) return '';
+  if (s.paused) return 'paused';
+  const spent = spentRecently(acct, now);
+  for (const k of ['lesser', 'primary']) if (s.limit[k] && price[k] && spent[k] + price[k] > s.limit[k]) return 'limit:' + k;
+  return '';
+}
+// change: { paused?, limit?: { lesser?, primary? } } (a limit of 0 means none).
+// Returns { now: [fields applied], later: [fields waiting], at } .
+export function setSpending(acct, change, now = Date.now()) {
+  const s = spending(acct, now);
+  const applied = [], waiting = [];
+  const pend = () => (s.pending = s.pending || { at: now + SPEND_COOLDOWN });
+  if ('paused' in change) {
+    const want = !!change.paused;
+    if (want === s.paused) { if (s.pending) delete s.pending.paused; }
+    else if (want) { s.paused = true; if (s.pending) delete s.pending.paused; applied.push('paused'); }
+    else { pend().paused = false; s.pending.at = now + SPEND_COOLDOWN; waiting.push('paused'); }
+  }
+  for (const k of ['lesser', 'primary']) {
+    if (!change.limit || !(k in change.limit)) continue;
+    const v = Math.max(0, Math.floor(+change.limit[k] || 0)), old = s.limit[k];
+    if (v === old) { if (s.pending && s.pending.limit) delete s.pending.limit[k]; continue; }
+    if (v && (!old || v < old)) { s.limit[k] = v; if (s.pending && s.pending.limit) delete s.pending.limit[k]; applied.push(k); }
+    else { pend(); s.pending.limit = s.pending.limit || {}; s.pending.limit[k] = v; s.pending.at = now + SPEND_COOLDOWN; waiting.push(k); }
+  }
+  if (s.pending && !('paused' in s.pending) && !Object.keys(s.pending.limit || {}).length) s.pending = null;
+  return { now: applied, later: waiting, at: s.pending ? s.pending.at : null };
 }
 // Only while it is on sale (GDD 8.10): a seasonal, limited or retired cosmetic stays owned, and
 // stays visible, after it comes off sale.

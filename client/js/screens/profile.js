@@ -216,7 +216,7 @@ async function pickIdentity(ctx) {
 // ---------------------------------------------------------------------------
 // Customize (2.2): category nav, inventory grid, live preview and Equip
 // ---------------------------------------------------------------------------
-const CUST_KINDS = ['portrait', 'banner', 'frame', 'title', 'cardBack', 'board', 'menuBg', 'emote', 'finale', 'announcer'];
+const CUST_KINDS = ['portrait', 'banner', 'frame', 'title', 'cardBack', 'board', 'menuBg', 'decor', 'emote', 'finale', 'announcer'];
 function requirement(u, A) {
   const s = u.source;
   if (s.type === 'default') return 'Available from the start';
@@ -229,7 +229,7 @@ function requirement(u, A) {
   }
   if (s.type === 'award') { const a = PG.awardById(s.award); if (!a) return 'Award reward'; if (a.hidden && !(A.awards[a.id] && A.awards[a.id].tier)) return 'Earn a Secret Award'; const tn = PG.awardTierName(a, s.tier || 1); return `Award: ${a.name}${tn ? ' ' + tn : ''} — ${PG.awardDesc(a, (s.tier || 1) - 1)}`; }
   if (s.type === 'quest') return 'A quest reward, delivered by Mailbox';
-  if (s.type === 'collection') return `Own every ${s.faction} Identity`;
+  if (s.type === 'collection') { const g = PG.collectionGoal(A, s); return `${g.text} (${Math.min(g.have, g.need)} of ${g.need})`; }
   return s.type;
 }
 const equip = equipCosmetic;
@@ -435,6 +435,7 @@ function deckDetail(ctx, A, id) {
     el('div.stat-grid', tileStat(fmt(d ? d.stats.matches : all.length), 'Lifetime matches'), tileStat(fmt(d ? d.stats.wins : totals(all).wins), 'Lifetime victories'), tileStat(fmt(T.matches), 'Matches in view'), tileStat(wr(T.wins, decided(T)), 'Win rate in view', null, wrTip(T))),
     el('div.filters', sel('Mode', 'mode', [['all', 'All modes'], ...Object.entries(MODES)]), sel('Format', 'format', [['all', 'All formats'], ...C.FORMAT_IDS.map((x) => [x, C.FORMATS[x].name])])),
     d ? el('div.row.small.muted', Object.entries(types).map(([t, n]) => el('span.pill', `${n} ${t}`))) : null,
+    deckPerfPanels(list, d),
     revs.length ? el('div.panel', el('div.panel-title', '🧬 Revisions', el('span.grow'), el('span.tiny.muted', 'Results of each card list that played')),
       el('table.list-table', el('tr', el('th', 'Revision'), el('th', 'First played'), el('th', 'Matches'), el('th', 'W–L–D'), el('th', 'Win rate'), el('th', 'Changes from the previous')),
         revs.map((R, i) => {
@@ -447,6 +448,33 @@ function deckDetail(ctx, A, id) {
       el('p.tiny.muted', `Rules version at each revision's first match is kept with it; small samples are marked. ${revs.some((R) => R.rules && R.rules !== C.RULES_VERSION) ? 'Some revisions played under an earlier rules version.' : ''}`)) : null,
     list.length ? el('div.panel', el('div.panel-title', '🗂 Matches with this deck'), list.slice(0, 30).map((h) => { const o = outcomeOf(h); return el('div.row.small', { style: { cursor: 'pointer' }, onclick: () => openMatch(h) }, el('b.' + o.cls, o.label), el('span', `${MODES[h.mode] || h.mode} · ${C.FORMATS[h.format] ? C.FORMATS[h.format].name : h.format}${h.revN ? ` · revision #${h.revN}` : ''}`), el('span.grow'), el('span.tiny.muted', timeAgo(h.at))); }))
       : el('p.small.muted', 'No recorded matches with this deck in this view.'));
+}
+// Deck performance (7.2.3) for the matches in view: general, combat, territory, deployment,
+// card-level use and matchups by the opponents' main faction, each with its sample size.
+function deckPerfPanels(list, d) {
+  const P = PG.deckPerformance(list);
+  if (!P.matches) return null;
+  const per = (n) => (P.matches ? (n / P.matches).toFixed(1) : '0');
+  const row = (label, total, tip) => el('div.stat-tile', { 'data-tip': tip || `${fmt(total)} in ${P.matches} ${P.matches === 1 ? 'match' : 'matches'}` }, el('b', fmt(total)), el('span', label), el('span.tiny.muted', `${per(total)} a match`));
+  const section = (title, tiles) => el('div.panel', { 'data-deck-perf': title }, el('div.panel-title', title, el('span.grow'), el('span.tiny.muted', `${P.matches} ${P.matches === 1 ? 'match' : 'matches'}`), sample(P.matches)), el('div.stat-grid', tiles));
+  const ids = Object.keys(P.cards).filter((id) => getCard(id)).sort((a, b) => P.cards[b][1] - P.cards[a][1] || P.cards[b][0] - P.cards[a][0]);
+  const vs = Object.entries(P.vs).sort((a, b) => b[1].matches - a[1].matches);
+  return el('div.col', { style: { gap: '10px' } },
+    section('General', [
+      tileStat(fmtDuration(P.time), 'Playtime'), tileStat(fmtDuration(P.avg), 'Average duration'), tileStat(fmt(P.best), 'Longest winning streak'),
+      tileStat(`${P.wins}–${P.losses}–${P.draws}`, 'Victories–defeats–draws'),
+      P.solo.matches && P.team.matches ? tileStat(`${wr(P.solo.wins, P.solo.matches)} / ${wr(P.team.wins, P.team.matches)}`, 'Win rate solo / team', null, `Solo formats: ${P.solo.wins} of ${P.solo.matches}. 2v2: ${P.team.wins} of ${P.team.matches}.`) : null].filter(Boolean)),
+    section('Combat', [row('Damage dealt', P.combat.dmgDealt), row('Damage received', P.combat.dmgTaken), row('Identities eliminated', P.combat.kills), row('Identities lost', P.combat.losses)]),
+    section('Territory', [row('Zones claimed', P.territory.zones), row('Lanes captured', P.territory.captures), row('Lanes lost', P.territory.lanesLost), row('Lanes reclaimed', P.territory.reclaims),
+      row('Structures built', P.territory.builds), row('Structures destroyed', P.territory.structKills), row('Structures lost', P.territory.structLost)]),
+    section('Deployment', [row('Identities summoned', P.deploy.summons)]),
+    ids.length ? el('div.panel', { 'data-deck-cards': '' }, el('div.panel-title', 'Cards in this deck', el('span.grow'), el('span.tiny.muted', `${P.cardMatches} ${P.cardMatches === 1 ? 'match' : 'matches'} with card detail`), sample(P.cardMatches)),
+      el('div.table-scroll', el('table.list-table', el('tr', el('th', 'Card'), el('th', 'Drawn'), el('th', 'Played'), el('th', 'Discarded'), el('th', { 'data-tip': 'Matches in which at least one copy was played' }, 'Played in')),
+        ids.slice(0, 60).map((id) => { const c = getCard(id); const r = P.cards[id]; return el('tr', { onclick: () => inspectCard(id, { mode: 'codex' }) }, el('td', emoji(c.emoji), ' ', c.name, d && !d.cards[id] ? el('span.pill.tiny', { style: { marginLeft: '4px' } }, 'Not in the deck now') : null), el('td', fmt(r[0])), el('td', fmt(r[1])), el('td', fmt(r[2])), el('td', `${r[3]} of ${P.cardMatches}`)); }))),
+      el('p.tiny.muted', 'Matches recorded before card detail was kept are not included here.')) : null,
+    vs.length ? el('div.panel', { 'data-deck-matchups': '' }, el('div.panel-title', 'Matchups', el('span.grow'), el('span.tiny.muted', 'by the main faction of the cards each opponent played')),
+      el('table.list-table', el('tr', el('th', 'Opponent faction'), el('th', 'Matches'), el('th', 'Win rate')),
+        vs.map(([f, v]) => el('tr', { style: { cursor: 'default' } }, el('td', f), el('td', fmt(v.matches)), wrCell(v.wins, v.matches, v.draws))))) : null);
 }
 function cardDiff(a, b) {
   const out = [];
@@ -579,7 +607,7 @@ const STATE_TEXT = {
   upcoming: 'Special: earned during an upcoming event.',
   expired: 'Special: its event has ended. Missing it never blocks completion.',
 };
-const REWARD_KIND = { portrait: 'Portrait', banner: 'Banner', cardBack: 'Card back', frame: 'Frame', title: 'Title', board: 'Battlefield', menuBg: 'Menu background', emote: 'Emote', finale: 'Match conclusion effect', announcer: 'Announcer voice', emblem: 'Emblem' };
+const REWARD_KIND = { portrait: 'Portrait', banner: 'Banner', cardBack: 'Card back', frame: 'Frame', title: 'Title', board: 'Battlefield', menuBg: 'Menu background', emote: 'Emote', finale: 'Match conclusion effect', announcer: 'Announcer voice', decor: 'Battlefield decoration', emblem: 'Emblem' };
 function awardInfo(a, A, meter, now = Date.now()) {
   const S = PG.awardStatus(a, A, now);
   const maxed = S.tier >= a.tiers.length;

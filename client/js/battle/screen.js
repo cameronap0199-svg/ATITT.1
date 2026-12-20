@@ -66,6 +66,14 @@ const PHASE_HINTS = {
   end: 'End Phase: discard any cards you choose, then play passes on.',
 };
 const PHASE_REF = { draw: 'turn', zone: 'capture', build: 'housing', summon: 'housing', equip: 'attachments', combat: 'combat', end: 'turn' };
+// An opponent's main faction for matchup statistics (7.2.3): from the cards they played,
+// which everyone at the table saw, never from their hidden deck.
+function mainFaction(st) {
+  const n = {};
+  for (const [id, k] of Object.entries((st && st.cardsUsed) || {})) { const c = getCard(id); if (c && c.faction && !c.token) n[c.faction] = (n[c.faction] || 0) + k; }
+  const top = Object.entries(n).sort((a, b) => b[1] - a[1])[0];
+  return top ? top[0] : null;
+}
 // The rating change a ranked match made, kept on its history entry (rank history, 6.3).
 function noteRating(a, id, delta) { const h = a.history.find((x) => x.id === id); if (h) h.rated = { delta, r: a.rating[h.format] ? a.rating[h.format].r : null }; }
 
@@ -160,7 +168,7 @@ class Battle {
       tool('📻', 'Radio', 'Radio player', () => { document.body.classList.toggle('dock-open'); import('../radio/dock.js').then((m) => m.renderDock()); }),
       tool('☰', 'Match menu', 'Menu <span class=kbd>Esc</span>', () => this.menu()));
     this.view = new BoardView(this.canvas, {
-      format: this.setup.format || (this.host.V && this.host.V.format) || '1v1', me: this.me, spectator: this.spectator, theme: (PG.unlockable(this.cos.board) || {}).theme || 'forest', prefs: () => store.settings().controls, settings: () => store.settings(),
+      format: this.setup.format || (this.host.V && this.host.V.format) || '1v1', me: this.me, spectator: this.spectator, theme: (PG.unlockable(this.cos.board) || {}).theme || 'forest', decor: this.spectator ? [] : (PG.unlockable(this.cos.decor) || {}).icons || [], prefs: () => store.settings().controls, settings: () => store.settings(),
       onTile: (t, e) => this.clickTile(t, e), onHover: (t) => this.hoverTile(t), onContext: (t) => this.contextTile(t),
     });
     // Left edge: coach (introduction), the utility drawer, and the minimap with its tabs.
@@ -1638,7 +1646,7 @@ class Battle {
         out.lines = ['🎓 Introduction complete: the match reached its end.', 'Every menu is now open to you.'];
         out.conclusion = 'match'; out.witnesses = st.witnesses || [];
       } else if (H.local) {
-        const meta = { id: localId, deckId: st.deckId || null, replay: H.rec ? 'local' : null, mode: st.mode, eligible: !!st.eligible, deckName: st.deckName, deckList: st.players[this.me].deck, deckSize: st.players[this.me].deck.length, duration, opponents: V.s.players.filter((P) => P.idx !== this.me).map((P) => ({ name: P.name, ai: !!P.ai })), band: st.band, aiSkill: st.aiSkill, quest: st.quest || null, loan: !!st.loan, experiment: st.experiment || null };
+        const meta = { id: localId, deckId: st.deckId || null, replay: H.rec ? 'local' : null, mode: st.mode, eligible: !!st.eligible, deckName: st.deckName, deckList: st.players[this.me].deck, deckSize: st.players[this.me].deck.length, duration, opponents: V.s.players.filter((P) => P.idx !== this.me).map((P) => ({ name: P.name, ai: !!P.ai, ...(P.team === V.s.players[this.me].team ? { ally: true } : {}), ...(mainFaction(V.s.stats && V.s.stats[P.idx]) ? { faction: mainFaction(V.s.stats[P.idx]) } : {}) })), band: st.band, aiSkill: st.aiSkill, quest: st.quest || null, loan: !!st.loan, experiment: st.experiment || null };
         const sum = PG.summarizeMatch(H.full(), this.me, meta);
         const res = store.mutate((a) => {
           const r = PG.applyMatch(a, sum);

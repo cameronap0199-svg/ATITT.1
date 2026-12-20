@@ -5,7 +5,8 @@ import { el, emoji, fmt, tabs, toast, modal, confirmBox, promptBox, copyText, do
 import * as store from '../store.js';
 import * as C from '../../../shared/constants.js';
 import * as PG from '../../../shared/progression.js';
-import { getCard, allCards } from '../../../shared/cards/index.js';
+import { getCard, allCards, balanceChanges, cardText } from '../../../shared/cards/index.js';
+import { bannerCss } from '../art.js';
 import { deckSize, deckTypeCounts, deckHousing } from '../../../shared/decks.js';
 import { cardEl, inspectCard, miniLine } from '../cardView.js';
 import { readiness, coverSvg, factionIcons, deckTile, explain } from '../deckPicker.js';
@@ -102,8 +103,9 @@ function deckCard(d, go) {
   return el('div.deck-card', { role: 'button', tabindex: 0, 'data-deck': d.id, onclick: () => go('decks', { deck: d.id }), onkeydown: (e) => { if (e.key === 'Enter') go('decks', { deck: d.id }); } },
     el('div.dc-art', { html: coverSvg(d) }, el('div.dc-flags', d.favorite ? el('span.pill.gold', '★') : null, d.starter ? el('span.pill', 'Starter') : null, d.imported ? el('span.pill', 'Imported') : null,
       d.listing ? el('span.pill', { 'data-tip': 'Published to Online Decks' }, '📤') : null, OD.updateFor(d) ? el('span.pill.gold', { 'data-tip': 'A newer revision of this deck is published', 'data-update-flag': '' }, '🔁') : null)),
+    d.banner ? el('div.dc-banner', { 'data-deck-banner': d.banner, style: { background: bannerCss(d.banner) } }) : null,
     el('div.dc-body',
-      el('b', d.name),
+      el('b', d.emblem ? emblemBadge(d.emblem) : null, d.emblem ? ' ' : null, d.name),
       el('div.row.small', el('span.muted', `${deckSize(d.cards)} cards`), factionIcons(d.cards), el('span.grow'), d.stats.matches ? el('span.muted', `${d.stats.wins}W ${d.stats.matches - d.stats.wins}L`) : null),
       el('span.pill.small.' + r.cls, { 'data-tip': explain(r), style: { alignSelf: 'flex-start' } }, r.icon + ' ' + r.label),
       d.folder || (d.tags || []).length ? el('div.tiny.muted', d.folder ? `📁 ${d.folder}  ` : '', (d.tags || []).map((t) => '#' + t).join(' ')) : null));
@@ -142,6 +144,9 @@ function overview(ctx, id) {
   const ids = Object.keys(d.cards).sort((a, b) => C.CARD_TYPES.indexOf(getCard(a).type) - C.CARD_TYPES.indexOf(getCard(b).type) || getCard(a).num - getCard(b).num);
   state.view = state.view || 'list';
   const left = el('div.panel',
+    d.banner || d.emblem || d.description ? el('div.deck-identity', { 'data-deck-identity': '', style: d.banner ? { background: bannerCss(d.banner) } : {} },
+      d.emblem ? emblemBadge(d.emblem, true) : null,
+      el('div.col', { style: { gap: '2px', minWidth: 0 } }, el('b', d.name), d.description ? el('div.small', { 'data-deck-description': '' }, d.description) : null)) : null,
     el('div.row', { style: { alignItems: 'stretch', gap: '16px', flexWrap: 'wrap' } },
       el('div', { style: { width: '220px', borderRadius: '12px', overflow: 'hidden', flex: 'none' }, html: coverSvg(d) }),
       el('div.col', { style: { flex: 1, minWidth: '240px', gap: '6px' } },
@@ -171,15 +176,40 @@ function overview(ctx, id) {
         r.warnings.map((w) => el('span.w', { 'data-tip': 'Strategic observation: never blocks play' }, '💡 ' + w)))),
     el('div.panel', el('div.panel-title', 'Performance'),
       st.matches ? el('div.stat-grid', [['Matches', st.matches], ['Wins', st.wins], ['Losses', st.matches - st.wins], ['Win rate', pct(st.wins / st.matches)]].map(([k, v]) => el('div.stat-tile', el('b', v), el('span', k)))) : el('p.small.muted', 'No matches yet. Statistics appear after the first match with this deck (sample size is shown so small numbers are not misleading).')),
+    balancePanel(d),
     el('div.panel', el('div.panel-title', '📝 Private notes'), el('textarea.field', { rows: 3, placeholder: 'Notes are private and never shared.', value: d.notes || '', onchange: (e) => { d.notes = e.target.value.slice(0, 2000); store.save('deck'); toast('Notes saved.'); } })),
     d.versions.length ? el('div.panel', el('div.panel-title', '🕘 Revisions'), d.versions.map((v, i) => el('div.row.small', el('span', `Revision ${d.versions.length - i}`), el('span.muted', `${deckSize(v.cards)} cards · ${timeAgo(v.at)}`), el('span.grow'),
+      v.rules ? el('span.tiny.muted', { 'data-tip': 'Rules version when this revision was replaced' }, `rules ${v.rules}`) : null,
       el('button.btn.tiny.ghost', { onclick: () => compare(d, v) }, 'Compare'),
+      el('button.btn.tiny.ghost', { 'data-act': 'dup-revision', onclick: () => { const copy = store.saveDeck(store.newDeckRecord(`${d.name} (revision ${d.versions.length - i})`, { ...v.cards }, { tags: [...(d.tags || [])], folder: d.folder || null })); toast(`Saved as “${copy.name}”.`, 'good'); go('decks', { deck: copy.id }); } }, 'Duplicate'),
       el('button.btn.tiny', { onclick: async () => { if (await confirmBox('Restore this revision? The current composition is kept in the history.', { yes: 'Restore' })) { store.saveDeck({ ...d, cards: { ...v.cards } }); toast('Revision restored.'); } } }, 'Restore')))) : null);
   return el('div',
     el('div.screen-head', el('h1', d.name), el('span.crumb', 'Deck overview'), el('span.grow'), el('button.btn.small.ghost', { onclick: () => go('decks', {}) }, 'Saved Decks')),
     el('div.two-col', left, right));
 }
 
+// A level emblem the player earned (every 25 levels), as a deck's emblem (7.2.1).
+const emblemLevel = (id) => +(String(id).match(/^emblem-player-(\d+)$/) || [])[1] || 0;
+export const ownedEmblems = (A = store.acct()) => A.unlocks.filter((u) => emblemLevel(u)).sort((a, b) => emblemLevel(a) - emblemLevel(b));
+function emblemBadge(id, big = false) {
+  const lv = emblemLevel(id);
+  return el('span.deck-emblem' + (big ? '.big' : ''), { 'data-deck-emblem': id, 'aria-label': `Level ${lv} emblem`, title: `Level ${lv} emblem` }, String(lv));
+}
+// Balance updates to cards in this deck (7.2.2): which cards changed, with the text before and
+// after. Saved compositions are never changed; past results keep the rules they were played under.
+function balancePanel(d) {
+  const changed = Object.keys(d.cards).map((id) => [id, balanceChanges(id)]).filter(([, l]) => l.length);
+  return el('div.panel', { 'data-balance': '' }, el('div.panel-title', '⚖️ Balance updates', el('span.grow'), el('span.tiny.muted', `rules ${C.RULES_VERSION}`)),
+    changed.length ? changed.map(([id, list]) => el('details.small', el('summary', `${getCard(id).name} · changed ${list.length === 1 ? 'once' : list.length + ' times'}`),
+      list.map((p) => el('div.col', { style: { gap: '4px', margin: '6px 0' } },
+        el('div.tiny.muted', `Update ${p.version} · ${p.publishedAt ? fmtDay(p.publishedAt) : ''}${p.note ? ' · ' + p.note : ''}`),
+        store.discoveryState(id) === 'undiscovered' ? el('div.tiny.muted', 'Discover this card to see how its rules changed.') : el('div.row', { style: { gap: '8px', alignItems: 'flex-start' } },
+          el('div.col', { style: { flex: 1 } }, el('b.tiny', 'Before'), el('div.tiny', cardText(p.before) || '—')),
+          el('div.col', { style: { flex: 1 } }, el('b.tiny', 'Now'), el('div.tiny', cardText(p.after) || '—'))))))) 
+      : el('p.small.muted', { style: { margin: 0 } }, 'No card in this deck has changed since release.'),
+    el('p.tiny.muted', { style: { margin: '6px 0 0' } }, 'Balance updates never change your saved list. Results stay tied to the rules they were played under.'));
+}
+const fmtDay = (iso) => { const t = Date.parse(iso); return Number.isFinite(t) ? new Date(t).toLocaleDateString() : ''; };
 function compare(d, v) {
   const all = new Set([...Object.keys(d.cards), ...Object.keys(v.cards)]);
   const rows = [];
@@ -209,7 +239,7 @@ async function manage(d, { go }) {
       el('p.small.muted', 'Cosmetic changes never create a mechanical revision.')),
     actions: [
       { label: 'Rename', value: 'rename' }, { label: 'Duplicate', value: 'dup' }, { label: d.favorite ? 'Unfavorite' : 'Favorite', value: 'fav' },
-      { label: 'Cover art', value: 'cover' }, { label: 'Customize', value: 'cosmetics' }, { label: 'Folder', value: 'folder' }, { label: 'Tags', value: 'tags' }, { label: d.archived ? 'Unarchive' : 'Archive', value: 'arch' },
+      { label: 'Cover art', value: 'cover' }, { label: 'Description', value: 'desc' }, { label: 'Banner and emblem', value: 'identity' }, { label: 'Customize', value: 'cosmetics' }, { label: 'Folder', value: 'folder' }, { label: 'Tags', value: 'tags' }, { label: d.archived ? 'Unarchive' : 'Archive', value: 'arch' },
       { label: 'Delete', value: 'del', cls: 'red' },
     ],
   });
@@ -218,6 +248,8 @@ async function manage(d, { go }) {
   if (v === 'fav') { d.favorite = !d.favorite; store.save(); }
   if (v === 'folder') await folderDialog(d);
   if (v === 'cosmetics') await deckCosmeticsDialog(d);
+  if (v === 'desc') { const n = await promptBox('A short description, shown on the deck and offered when you publish it', { value: d.description || '', max: 240, title: 'Deck description' }); if (n != null) { d.description = n.trim().replace(/\s+/g, ' ').slice(0, 240) || undefined; if (!d.description) delete d.description; store.save(); } }
+  if (v === 'identity') await identityDialog(d);
   if (v === 'arch') { d.archived = !d.archived; store.save(); toast(d.archived ? 'Archived. Find it under 📦 Archived.' : 'Unarchived.'); }
   if (v === 'tags') { const n = await promptBox('Tags, separated by commas', { value: (d.tags || []).join(', '), max: 80, title: 'Deck tags' }); if (n != null) { d.tags = [...new Set(n.split(',').map((x) => x.trim().toLowerCase().replace(/[^a-z0-9-]/g, '')).filter(Boolean))].slice(0, 6); store.save(); } }
   if (v === 'cover') {
@@ -227,6 +259,26 @@ async function manage(d, { go }) {
   if (v === 'del') {
     if (await confirmBox(`Delete “${d.name}”? It can be restored from Recently deleted for 7 days.`, { yes: 'Delete', danger: true })) { store.deleteDeck(d.id); toast('Deck deleted.'); go('decks', {}, { replace: true }); }
   }
+}
+
+// A deck's banner and emblem (7.2.1): chosen from banners the player owns and the level
+// emblems they earned; shown on the deck's tile and overview. Cosmetic only.
+async function identityDialog(d) {
+  const A = store.acct();
+  const banners = PG.UNLOCKABLES.filter((u) => u.kind === 'banner' && A.unlocks.includes(u.id));
+  const emblems = ownedEmblems(A);
+  let banner = d.banner || '', emblem = d.emblem || '';
+  const body = el('div.col', { style: { gap: '10px' } },
+    el('p.small.muted', 'Shown on this deck in Saved Decks. Cosmetics never change gameplay or create a deck revision.'),
+    el('label.col', el('b.small', 'Banner'), el('select.field', { 'aria-label': 'Banner', 'data-deck-banner-pick': '', onchange: (e) => { banner = e.target.value; } }, el('option', { value: '' }, 'None'), banners.map((u) => el('option', { value: u.id, selected: banner === u.id }, u.name)))),
+    el('label.col', el('b.small', 'Emblem'), emblems.length
+      ? el('select.field', { 'aria-label': 'Emblem', 'data-deck-emblem-pick': '', onchange: (e) => { emblem = e.target.value; } }, el('option', { value: '' }, 'None'), emblems.map((id) => el('option', { value: id, selected: emblem === id }, `Level ${emblemLevel(id)} emblem`)))
+      : el('span.small.muted', 'You earn an emblem every 25 player levels.')));
+  const v = await modal({ title: `🎨 Banner and emblem · ${d.name}`, body, actions: [{ label: 'Cancel', value: null, cls: 'ghost' }, { label: 'Save', value: true, cls: 'gold' }] });
+  if (!v) return;
+  if (banner) d.banner = banner; else delete d.banner;
+  if (emblem) d.emblem = emblem; else delete d.emblem;
+  store.save();
 }
 
 // Move a deck into a folder: an existing one, a new one, or none.
@@ -248,7 +300,7 @@ async function folderDialog(d) {
 
 // Per-deck gameplay cosmetics (2.2, 7.2.1): each one follows the account default unless the
 // deck chooses its own. Only owned items are offered; nothing here changes the deck's cards.
-const DECK_COS_LABEL = { cardBack: 'Card back', board: 'Battlefield', finale: 'Match conclusion effect' };
+const DECK_COS_LABEL = { cardBack: 'Card back', board: 'Battlefield', decor: 'Battlefield decorations', finale: 'Match conclusion effect' };
 async function deckCosmeticsDialog(d) {
   const A = store.acct();
   const pick = { ...(d.cosmetics || {}) };

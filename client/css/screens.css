@@ -83,6 +83,11 @@
 .deck-card .dc-art { height: 120px; position: relative; }
 .deck-card .dc-art svg { width: 100%; height: 100%; display: block; }
 .deck-card .dc-body { padding: 10px 12px; display: flex; flex-direction: column; gap: 5px; }
+/* Deck banner and emblem (GDD 7.2.1): cosmetic identity on the tile and the overview. */
+.deck-card .dc-banner { height: 6px; }
+.deck-emblem { display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 4px; border-radius: 7px; font-size: 11px; font-weight: 800; color: #1b1205; background: radial-gradient(circle at 35% 30%, #ffe7a3, #c9932e); border: 1px solid #7a5418; vertical-align: middle; }
+.deck-emblem.big { min-width: 40px; height: 40px; font-size: 15px; border-radius: 12px; }
+.deck-identity { display: flex; align-items: center; gap: 12px; padding: 10px 12px; margin: -4px -4px 12px; border-radius: 10px; background: rgba(255,255,255,.04); text-shadow: 0 1px 2px rgba(0,0,0,.6); }
 .deck-card .dc-body b { font-size: 16px; }
 .deck-card .dc-flags { position: absolute; top: 8px; right: 8px; display: flex; gap: 4px; }
 .deck-card.new-deck { display: grid; place-items: center; min-height: 220px; border-style: dashed; color: var(--ink-dim); font-size: 18px; }
@@ -156,6 +161,16 @@
 .cos-tile.locked { opacity: .55; }
 .cos-prev { border-radius: 10px; display: grid; place-items: center; font-family: var(--emoji); background: rgba(255,255,255,.04); overflow: hidden; }
 .cos-prev > canvas { max-height: 100%; width: auto; }
+.pack-complete { display: flex; gap: 12px; align-items: center; padding: 10px 16px; border-radius: 12px; border: 1px solid var(--gold); background: linear-gradient(120deg, rgba(246,214,140,.16), rgba(0,0,0,.3)); max-width: min(620px, 92vw); }
+.pack-complete .pc-burst { font-size: 34px; font-family: var(--emoji); animation: pc-pop .7s ease-out; }
+@keyframes pc-pop { 0% { transform: scale(.3) rotate(-20deg); opacity: 0; } 70% { transform: scale(1.25); opacity: 1; } 100% { transform: scale(1); } }
+body.reduced-motion .pack-complete .pc-burst { animation: none; }
+@media (prefers-reduced-motion: reduce) { .pack-complete .pc-burst { animation: none; } }
+.spend-bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.08); margin-top: 4px; max-width: 320px; overflow: hidden; }
+.spend-bar > i { display: block; height: 100%; background: var(--gold); }
+.decor-prev { position: relative; background: #0d1410; }
+.decor-prev .decor-board { position: absolute; right: 0; bottom: 0; width: 46%; height: 46%; background: repeating-conic-gradient(#2f4a2a 0 25%, #355431 0 50%) 0 0/14px 14px; border-top-left-radius: 4px; opacity: .9; }
+.decor-prev .decor-ic { position: absolute; transform: translate(-50%, -50%); opacity: .85; }
 .cos-tile .cos-prev { width: 100%; height: 70px; border-radius: 10px; display: grid; place-items: center; font-size: 34px; font-family: var(--emoji); background: rgba(255,255,255,.04); overflow: hidden; }
 .cos-tile .cos-prev .cardback { --w: 48px; }
 .cos-tile .lock { position: absolute; top: 6px; right: 8px; }

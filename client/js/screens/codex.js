@@ -3,7 +3,7 @@
 // mastery on acquisition (9.12). Search never reveals locked text (9.3). The Cards tab also
 // holds the world directories (regions, factions, Classes, Archetypes) and the region and
 // faction pages open from Cards or Progress (9.4, codexWorld.js), never as a new tab.
-import { el, emoji, fmt, pct, tabs, debounce, timeAgo } from '../ui.js';
+import { el, emoji, fmt, pct, tabs, debounce, timeAgo, fmtDate } from '../ui.js';
 import * as store from '../store.js';
 import * as router from '../router.js';
 import * as C from '../../../shared/constants.js';
@@ -13,6 +13,7 @@ import { ALBUMS, AUDIOBOOKS } from '../../../shared/radio.js';
 import { cardEl, inspectCard } from '../cardView.js';
 import { cardBack, bannerCss, portraitIcon } from '../art.js';
 import { availBadge } from '../avail.js';
+import * as L from '../../../shared/liveops.js';
 import * as W from './codexWorld.js';
 import { RELEASED_REGIONS, REGION_INFO, regionOf, factionMembers } from '../../../shared/lore.js';
 import { presetControls } from '../filterPresets.js';
@@ -198,7 +199,8 @@ function requirement(u, A) {
   if (s.type === 'shop') return { text: `Shop · ${[s.price.lesser ? fmt(s.price.lesser) + ' ' + PG.CURRENCY.lesser.name : '', s.price.primary ? fmt(s.price.primary) + ' ' + PG.CURRENCY.primary.name : ''].filter(Boolean).join(' + ')}`, prog: null, link: 'shop' };
   if (s.type === 'award') { const aw = PG.awardById(s.award); if (!aw) return { text: 'Award reward', prog: null }; const tier = s.tier || 1; const need = aw.tiers[tier - 1]; const have = Math.min(need, PG.awardMeter(A)(aw)); const secret = aw.hidden && !(A.awards[aw.id] && A.awards[aw.id].tier); const tn = PG.awardTierName(aw, tier); return { text: secret ? 'Secret Award' : `Award: ${aw.name}${tn ? ` (${tn})` : ''}`, prog: secret ? null : [have, need], link: 'profile' }; }
   if (s.type === 'quest') return { text: 'Quest reward (Mailbox)', prog: null, link: 'mailbox' };
-  if (s.type === 'collection') { const l = allCards().filter((c) => c.type === 'Identity' && c.faction === s.faction); return { text: `Own every ${s.faction} Identity`, prog: [l.filter((c) => PG.owned(A, c.id) > 0).length, l.length] }; }
+  // collection milestones count lifetime acquisitions (9.8): recycling never takes progress away
+  if (s.type === 'collection') { const g = PG.collectionGoal(A, s); return { text: g.text, prog: [Math.min(g.have, g.need), g.need] }; }
   return { text: s.text || s.type, prog: null };
 }
 function preview(u, A) {
@@ -214,16 +216,31 @@ function unlockables(ctx) {
   const kinds = Object.keys(PG.UNLOCK_KINDS).filter((k) => PG.UNLOCKABLES.some((u) => u.kind === k));
   state.uk = state.uk || 'all';
   state.uo = state.uo || 'all';
+  state.ua = state.ua || 'all';
+  state.us = state.us || 'all';
   const media = [...ALBUMS, ...AUDIOBOOKS].map((m) => ({ id: m.id, kind: 'audio', name: m.title, icon: m.cover.icon, css: m.cover.css, source: m.source || { type: 'default' }, media: true }));
   let list = [...PG.UNLOCKABLES, ...media];
   if (state.uk !== 'all') list = list.filter((u) => u.kind === state.uk);
   const ownedU = (u) => (u.media ? A.radio.owned.includes(u.id) : A.unlocks.includes(u.id));
+  // Ownership, availability and visibility are separate attributes (9.7): in progress means
+  // locked with some measurable progress; near completion, three quarters or more.
+  const progOf = (u) => { if (ownedU(u)) return 1; const r = requirement(u, A); return r.prog && r.prog[1] ? r.prog[0] / r.prog[1] : 0; };
   if (state.uo === 'owned') list = list.filter(ownedU);
+  if (state.uo === 'progress') list = list.filter((u) => !ownedU(u) && progOf(u) > 0);
+  if (state.uo === 'near') list = list.filter((u) => !ownedU(u) && progOf(u) >= 0.75).sort((a, b) => progOf(b) - progOf(a));
   if (state.uo === 'locked') list = list.filter((u) => !ownedU(u));
+  const availOf = (u) => { if (u.source.type !== 'shop') return u.source.type === 'award' && PG.awardById(u.source.award) && PG.awardById(u.source.award).event ? 'limited' : 'permanent'; const st = L.availability(u.media ? `audio:${u.id}` : `cos:${u.id}`).state; return st === 'permanent' ? 'permanent' : st === 'retired' ? 'expired' : 'limited'; };
+  if (state.ua !== 'all') list = list.filter((u) => availOf(u) === state.ua);
+  if (state.us !== 'all') list = list.filter((u) => (state.us === 'free' ? u.source.type === 'default' : u.source.type === state.us));
   const total = [...PG.UNLOCKABLES, ...media];
   return el('div.col',
     el('div.row', el('span.pill.gold', `${total.filter(ownedU).length}/${total.length} unlocked`), el('span.grow'),
-      ['all', 'owned', 'locked'].map((o) => el('button.chip' + (state.uo === o ? '.on' : ''), { onclick: () => { state.uo = o; refresh(); } }, o === 'all' ? 'All' : o === 'owned' ? 'Unlocked' : 'Locked'))),
+      [['all', 'All'], ['owned', 'Unlocked'], ['progress', 'In progress'], ['near', 'Near completion'], ['locked', 'Locked']].map(([o, label]) => el('button.chip' + (state.uo === o ? '.on' : ''), { 'data-uo': o, onclick: () => { state.uo = o; refresh(); } }, label))),
+    el('div.row.small', { style: { gap: '8px', flexWrap: 'wrap' } },
+      el('label.row', { style: { gap: '4px' } }, el('span.muted', 'Availability'), el('select.field', { 'data-ua': '', onchange: (e) => { state.ua = e.target.value; refresh(); } },
+        [['all', 'Any'], ['permanent', 'Permanent'], ['limited', 'Limited'], ['expired', 'Expired']].map(([v, l]) => el('option', { value: v, selected: state.ua === v }, l)))),
+      el('label.row', { style: { gap: '4px' } }, el('span.muted', 'Source'), el('select.field', { 'data-us': '', onchange: (e) => { state.us = e.target.value; refresh(); } },
+        [['all', 'Any'], ['free', 'Free'], ['level', 'Player level'], ['award', 'Awards'], ['collection', 'Collection milestones'], ['quest', 'Quests'], ['shop', 'Shop']].map(([v, l]) => el('option', { value: v, selected: state.us === v }, l))))),
     el('div.chipset', el('button.chip' + (state.uk === 'all' ? '.on' : ''), { onclick: () => { state.uk = 'all'; refresh(); } }, 'Everything'),
       [...kinds, 'audio'].map((k) => el('button.chip' + (state.uk === k ? '.on' : ''), { onclick: () => { state.uk = k; refresh(); } }, k === 'audio' ? 'Audio' : PG.UNLOCK_KINDS[k]))),
     el('div.cos-grid', list.map((u) => {
@@ -234,7 +251,7 @@ function unlockables(ctx) {
         u.media ? el('div.cos-prev', { style: { background: u.css } }, u.icon) : preview(u, A),
         !own ? el('span.lock', '🔒') : null,
         el('b.small', u.name), el('div.tiny.muted', u.media ? 'Audio' : PG.UNLOCK_KINDS[u.kind] || u.kind),
-        el('div.tiny', r.text), r.link === 'shop' && !own ? availBadge(u.media ? `audio:${u.id}` : `cos:${u.id}`) : null, r.prog ? [bar(r.prog[0], r.prog[1]), el('div.tiny.muted', `${fmt(r.prog[0])}/${fmt(r.prog[1])}`)] : null,
+        el('div.tiny', r.text), own && A.unlockedAt && A.unlockedAt[u.id] ? el('div.tiny.muted', { 'data-unlocked-at': '' }, `Unlocked ${fmtDate(A.unlockedAt[u.id])}`) : null, r.link === 'shop' && !own ? availBadge(u.media ? `audio:${u.id}` : `cos:${u.id}`) : null, r.prog ? [bar(r.prog[0], r.prog[1]), el('div.tiny.muted', `${fmt(r.prog[0])}/${fmt(r.prog[1])}`)] : null,
         own ? (u.media ? el('button.btn.tiny', { onclick: () => go('radio', { open: u.id }) }, '▶ Open in Radio') : equipped ? el('span.pill.good.small', 'Equipped') : el('button.btn.tiny', { onclick: () => go('profile', { tab: 'customize', kind: u.kind }) }, 'Equip in Profile'))
           : r.link === 'shop' ? el('button.btn.tiny.ghost', { onclick: () => go('shop', u.media ? { tab: 'audio' } : { tab: 'cosmetics', item: u.id }) }, 'View in Shop') : r.link === 'profile' ? el('button.btn.tiny.ghost', { onclick: () => go('profile', { tab: 'awards' }) }, 'View Award') : null);
     })));

@@ -426,7 +426,7 @@ export async function publishDialog({ deck = null, listing = null, go = router.g
   const sorted = (o) => JSON.stringify(Object.keys(o).sort().map((k) => [k, o[k]]));
   const changed = !!(listing && deck && sorted(deck.cards) !== sorted(listing.cards));
   const F = {
-    name: listing ? listing.name : deck.name, desc: listing ? listing.desc : '', guide: listing ? listing.guide : '', spoiler: listing ? !!listing.spoiler : false,
+    name: listing ? listing.name : deck.name, desc: listing ? listing.desc : deck.description || '', guide: listing ? listing.guide : '', spoiler: listing ? !!listing.spoiler : false,
     tags: (listing ? listing.tags : deck.tags || []).join(', '), visibility: listing ? listing.visibility : 'public', note: '', notes: false,
     cover: (listing && listing.cover && cards[listing.cover] ? listing.cover : null) || (deck && deck.cover && cards[deck.cover] ? deck.cover : null) || store.coverFor(cards) || '',
   };
