@@ -1194,3 +1194,27 @@ test('voice invitations: members ask party members to join; the invitee chooses 
   assert.match((await a.wait((m) => m.t === 'error' && m.re === 'voice.invite')).msg, /not accepting/, 'nobody means nobody, friends included');
   for (const p of [a, b, c, d]) p.close();
 });
+
+test('internal usage counts (GDD A.12): consented events count once, and only the token reads them', async () => {
+  assert.equal((await get('/internal/analytics')).status, 404, 'no endpoint without a token configured');
+  CFG.analyticsToken = 'test-token-123';
+  try {
+    const a = await player('Counter', 'KW-800090');
+    const ev = { id: 'abcdefgh12345678-1', type: 'route.enter', at: Date.now(), data: { route: 'mailbox' } };
+    a.send({ t: 'analytics', events: [ev, ev, { id: 'abcdefgh12345678-2', type: 'reward.claimed', at: Date.now() }] });
+    a.send({ t: 'analytics', events: [ev] });
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal((await get('/internal/analytics')).status, 404, 'no token: nothing to see');
+    const bad = await fetch(`http://127.0.0.1:${srv.port}/internal/analytics`, { headers: { authorization: 'Bearer wrong' } });
+    assert.equal(bad.status, 404);
+    const res = await fetch(`http://127.0.0.1:${srv.port}/internal/analytics`, { headers: { authorization: 'Bearer test-token-123' } });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    const day = new Date().toISOString().slice(0, 10);
+    assert.equal(body.days[day]['route.enter'], 1);
+    assert.equal(body.days[day]['route.enter:mailbox'], 1);
+    assert.equal(body.days[day]['reward.claimed'], 1);
+    assert.ok(!JSON.stringify(body).includes('Counter'));
+    a.close();
+  } finally { CFG.analyticsToken = ''; }
+});

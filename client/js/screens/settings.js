@@ -3,6 +3,7 @@
 // except display changes, which revert unless confirmed. The same page opens over a match
 // (openSettingsOverlay), where options that cannot change mid-match are disabled with the
 // reason. Only options that work in this build are listed.
+import * as analytics from '../analytics.js';
 import { el, toast, confirmBox, promptBox, download, alertBox, modal, copyText, fmt, timeAgo, fmtDate, fmtDateTime } from '../ui.js';
 import * as store from '../store.js';
 import * as net from '../net.js';
@@ -78,6 +79,9 @@ const GROUPS = [
     { k: 'radioAlerts', label: 'Alerts while on the Radio', desc: 'How alerts appear while the Radio screen is open. Every alert is still kept in the notification history.', type: 'select', opts: [['both', 'Banner and sound'], ['visual', 'Banner only'], ['off', 'History only']] },
     { head: 'Storage and downloads', desc: 'Keep the game on this device so it starts without a connection. Online play still needs the game server.' },
     { custom: (refresh) => storagePanel(refresh), label: 'Offline storage', desc: 'Kept game files, their integrity and the space they use' },
+    { head: 'Usage data', desc: 'Helps the developers find confusing screens and failed requests.' },
+    { k: 'analytics', label: 'Share anonymous usage data', desc: 'Screens opened and closed, navigation errors, connection retries, queue interruptions, reward deliveries and claims, and introduction steps, under a random id for this device. Never your name, friend code, decks, cards or messages. Sent to the game server you connect to, which only counts them. Turning this off forgets what this device recorded.', type: 'toggle',
+      set: (v) => { store.setSetting('general', 'analytics', v); if (!v) analytics.forget(); }, preview: () => usagePreview() },
     { head: 'Internal tools', desc: 'Development tools. They are shown in English.' },
     { k: 'internalTools', label: 'Card Editor', desc: 'Show the Card Editor on the Main Menu and in the card inspector: edit, test and review card rules before publication.', type: 'toggle' },
   ] },
@@ -366,6 +370,14 @@ function row(g, r, refresh, mod, inMatch) {
     el('div.grow', { style: { minWidth: '200px' } }, el('div', mod ? el('span', { style: { color: 'var(--gold)' }, 'data-tip': 'Changed from the default' }, '● ') : null, r.label), r.desc ? el('div.tiny.muted', r.desc) : null, why ? el('div.tiny.warn-text', why) : null, r.preview ? r.preview() : null),
     input);
 }
+// What this device recorded (GDD A.12), so consent is informed.
+function usagePreview() {
+  if (!store.settings().general.analytics) return null;
+  const log = analytics.recent();
+  return el('div.row.tiny', { style: { gap: '6px', marginTop: '4px' } }, el('span.muted', `${log.length} event${log.length === 1 ? '' : 's'} recorded on this device`),
+    log.length ? el('button.btn.tiny.ghost', { 'data-act': 'usage-log', onclick: () => modal({ title: 'Recorded usage data', body: el('div.col', { style: { gap: '4px', maxHeight: '50vh', overflow: 'auto' } }, el('p.small.muted', 'The most recent events, as sent to the game server.'), ...log.slice(-30).reverse().map((e) => el('div.tiny', el('b', e.type), ' · ', fmtDateTime(e.at), e.data ? el('span.muted', ' · ' + Object.entries(e.data).map(([k, v]) => `${k}: ${v}`).join(', ')) : null))), actions: [{ label: 'Close', value: true }] }) }, 'What is recorded') : null);
+}
+
 // First-visit notes can be shown again; the introduction itself is never reset (A.1.3).
 function helpRow() {
   const n = Object.keys(store.acct().helpSeen || {}).length;

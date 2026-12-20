@@ -444,6 +444,7 @@ npm start
 | `REPLAY_MAX` | 300 | The most replays held at once; the oldest go first |
 | `NEWCOMER_SECONDS` | 12 | Seconds Quick Play keeps new players among themselves before matching them with anyone |
 | `ANNOUNCEMENT` | unset | A short message (up to 280 characters) shown to every player who connects |
+| `ANALYTICS_TOKEN` | unset | Enables the internal usage counts at `/internal/analytics` (send `Authorization: Bearer <token>`; `?from=YYYY-MM-DD` limits the days). Only events from players who consented in Settings → General are counted, by day and type, never by player. Without a token the endpoint does not exist |
 | `QUESTS_OFF` | unset | Quest template ids to switch off in an emergency, separated by commas. Players' open quests built on one are replaced with a quest of the same slot and reward; earned rewards stay. |
 | `CAMPAIGN_POP` | 25 | The fewest players a season's Community Campaign targets assume. The targets also grow with the players the server has seen, and stay fixed for the season once set. |
 | `DATA_DIR` | `server/data` | Folder for what survives a restart (leaderboards, tournaments, published decks, gifts, redeemed pack codes and friend-code owners), saved as small JSON files a few seconds after a change and when the server stops. `off` keeps everything in memory. The codes tool (below) writes the physical packs' codes and manifests to `redeem-codes.json` in the same folder, and a running server reads that file again when it changes; claims go to `redeem-claims.json`, which the server writes at once. |

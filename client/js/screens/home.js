@@ -1,7 +1,8 @@
 // Main Menu (GDD 01 / A.1.1): five prominent primary destinations, compact identity,
 // currencies, Mailbox indicator (top bar), Radio controls (dock) and a featured regional area.
-import { el, emoji, fmt, untilText, timeAgo, confirmBox } from '../ui.js';
+import { el, emoji, fmt, untilText, timeAgo, confirmBox, toast } from '../ui.js';
 import { savedMatch } from '../battle/host.js';
+import * as net from '../net.js';
 import * as store from '../store.js';
 import { PRIMARY } from '../shell.js';
 import { playerLevel, PLAYER_XP_PER_LEVEL } from '../../../shared/progression.js';
@@ -48,6 +49,20 @@ export default {
     const saved = !tut && savedMatch();
     const MODE = { quick: 'Quick Play', competitive: 'Competitive', practice: 'Practice', custom: 'Custom Game', quest: 'Quest battle', experimental: 'Experiment' };
     const FMT = { '1v1': '1v1', '2v2': '2v2', ffa4: 'Free-for-All' };
+    // An online match this tab was playing (GDD A.1.2): the server holds the seat for a while.
+    const live = net.liveMatch();
+    const rejoin = async () => {
+      if (!net.connected()) {
+        try { await net.connect(); } catch { toast('Could not reach the game server. Try again in a moment.', 'bad', 4); return; }
+      }
+      go('battle', { remote: { matchId: live.matchId, seat: live.seat, mode: live.mode, eligible: !!live.eligible, lobby: live.lobby || null, tourney: live.tourney || null } }, { force: true });
+    };
+    const liveBox = live ? el('div.panel.home-resume', { 'data-live': live.matchId },
+      el('b', `📡 Online match in progress: ${MODE[live.mode] || 'Match'}`),
+      el('p.small.muted', 'Your seat is held on the game server for a short while. Reconnect to carry on, or to see the final result if it has ended.'),
+      el('div.row',
+        el('button.btn.gold', { 'data-act': 'reconnect', onclick: rejoin }, '📡 Reconnect'),
+        el('button.btn.small.ghost', { 'data-act': 'forget-live', 'data-tip': 'Hide this. An unfinished match still concedes once your seat times out.', onclick: (e) => { net.setLiveMatch(null); e.currentTarget.closest('[data-live]').remove(); } }, 'Dismiss'))) : null;
     const cont = tut ? el('div.panel.home-resume', el('b', '⏸ Your introduction match is waiting.'), el('p.small.muted', 'Resume from the saved checkpoint.'), el('button.btn.gold', { onclick: () => go('play', { tab: 'quick' }) }, 'Resume'))
       : saved ? el('div.panel.home-resume',
         el('b', `⏸ Unfinished match: ${MODE[saved.setup.mode] || 'Match'} · ${FMT[saved.setup.format] || saved.setup.format}`),
@@ -67,7 +82,7 @@ export default {
     const tools = store.settings().general.internalTools ? el('div.panel.home-resume', el('b', '✎ Card Editor'), el('p.small.muted', 'Internal tool: edit, test and review card rules.'), el('button.btn.small', { 'data-home': 'cardEditor', onclick: () => go('cardEditor') }, 'Open the Card Editor')) : null;
     const node = el('div.home',
       left,
-      el('div.home-right', featured, cont, tools, el('div.home-cols', qp, rp)));
+      el('div.home-right', featured, liveBox, cont, tools, el('div.home-cols', qp, rp)));
     return node;
   },
 };

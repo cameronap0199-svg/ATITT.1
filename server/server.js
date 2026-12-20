@@ -43,6 +43,7 @@ import { installOnlineDecks } from './onlineDecks.js';
 import { installGifts } from './gifts.js';
 import { installRedeem } from './redeem.js';
 import { makeDataStore } from './data.js';
+import { installAnalytics } from './analytics.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CFG = {
@@ -71,6 +72,7 @@ export const CFG = {
   // Quest templates switched off in an emergency (GDD 13.5.7), comma-separated template ids.
   // Players' open quests built on one are replaced at their next refresh; rewards already earned stay.
   questsOff: String(process.env.QUESTS_OFF || '').split(',').map((s) => s.trim()).filter((s) => /^[a-z0-9-]{1,40}$/.test(s)).slice(0, 60),
+  analyticsToken: String(process.env.ANALYTICS_TOKEN || '').trim(), // reads /internal/analytics (A.12); unset: no endpoint
   announcement: String(process.env.ANNOUNCEMENT || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 280),
   // Competitive standings: rated matches a player needs in a season before taking a position.
   ladderPlacement: Math.max(1, +(process.env.LADDER_PLACEMENT ?? 5)),
@@ -139,6 +141,17 @@ function serveStatic(req, res) {
   if (rel === 'asset-manifest.json') {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end(req.method === 'HEAD' ? undefined : assetManifest());
+    return;
+  }
+  // Internal usage counts (GDD A.12): only with the ANALYTICS_TOKEN, never from a player menu.
+  if (rel === 'internal/analytics') {
+    const auth = String(req.headers.authorization || '');
+    const ok = !!CFG.analyticsToken && samePassword(auth, 'Bearer ' + CFG.analyticsToken);
+    if (!ok) { res.writeHead(404); res.end(); return; }
+    let from = null;
+    try { const f = new URL(req.url, 'http://local').searchParams.get('from'); if (f && /^\d{4}-\d{2}-\d{2}$/.test(f)) from = f; } catch { /* ignore */ }
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ game: C.GAME_TITLE, days: ANALYTICS.summary(from) }));
     return;
   }
   if (rel === 'health') {
@@ -1458,6 +1471,9 @@ const DECKS = installOnlineDecks(X);
 const GIFTS = installGifts(X);
 // Physical pack codes (redeem.js): claims and exact contents.
 const REDEEM = installRedeem(X);
+// Consent-aware usage counts (analytics.js): by day and type only.
+const ANALYTICS = installAnalytics(X);
+export { ANALYTICS };
 const savedCodes = () => ({ v: 1, owners: [...codeOwner].filter(([, v]) => !v.startsWith('p-')) });
 let loaded = false;
 function loadData() {
@@ -1470,6 +1486,7 @@ function loadData() {
   const d = DECKS.load(DATA.read('decks'));
   const g = GIFTS.load(DATA.read('gifts'));
   const r = REDEEM.load(DATA.read('redeem-claims'));
+  ANALYTICS.load(DATA.read('analytics'));
   log(`[server] data in ${CFG.dataDir}: ${n} Competitive record${n === 1 ? '' : 's'}, ${t} tournament${t === 1 ? '' : 's'}, ${d} published deck${d === 1 ? '' : 's'}, ${g} gift${g === 1 ? '' : 's'}, ${r} redeemed pack${r === 1 ? '' : 's'}, ${codeOwner.size} friend code${codeOwner.size === 1 ? '' : 's'}`);
 }
 

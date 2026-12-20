@@ -243,6 +243,13 @@ export class RemoteHost extends Emitter {
       net.on('reconnected', () => net.send(this.watching ? { t: 'spectate.join', matchId: this.matchId } : { t: 'match.resume', matchId: this.matchId })),
       net.on('disconnected', () => this.emit('connection', false)),
     ];
+    if (!this.watching) {
+      net.setLiveMatch({ matchId: this.matchId, seat: this.me, mode: this.setup.mode, eligible: this.setup.eligible, lobby: this.setup.lobbyCode || null, tourney: this.setup.tourney, at: Date.now() });
+      // A match the server no longer runs cannot be resumed: forget it and go back.
+      this.offs.push(net.on('error', (m) => { if (m.re === 'match.resume') { net.setLiveMatch(null); this.emit('spectateEnd', m.msg || 'That match is no longer running.'); } }));
+      this.offs.push(net.on('match.events', (m) => { if (m.matchId === this.matchId && m.view && m.view.over) net.setLiveMatch(null); }));
+      this.offs.push(net.on('match.out', (m) => { if (m.matchId === this.matchId) net.setLiveMatch(null); }));
+    }
     net.send(this.watching ? { t: 'spectate.join', matchId: this.matchId } : { t: 'match.resume', matchId: this.matchId });
   }
   apply(m) {
@@ -256,7 +263,7 @@ export class RemoteHost extends Emitter {
     // The active player's turn timer, paused while another player responds (17.11).
     this.turnPause = dl && dl.paused ? { p: dl.paused.p, ms: dl.paused.ms } : null;
   }
-  destroy() { for (const f of this.offs || []) f(); net.send({ t: this.watching ? 'spectate.leave' : 'match.leave', matchId: this.matchId }); if (!this.spectator) voice.setMatch(null); }
+  destroy() { for (const f of this.offs || []) f(); if (!this.watching) { const L = net.liveMatch(); if (L && L.matchId === this.matchId) net.setLiveMatch(null); } net.send({ t: this.watching ? 'spectate.leave' : 'match.leave', matchId: this.matchId }); if (!this.spectator) voice.setMatch(null); }
   view() { return this.V; }
   full() { return null; }
   isOver() { return !!(this.V && this.V.over); }

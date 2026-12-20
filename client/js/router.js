@@ -16,6 +16,8 @@ export function register(name, def) { routes[name] = def; }
 const enterChecks = {};
 export function beforeEnter(name, fn) { (enterChecks[name] = enterChecks[name] || []).push(fn); }
 export function onRoute(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+const navErrors = new Set();
+export function onNavError(fn) { navErrors.add(fn); return () => navErrors.delete(fn); }
 export function current() { return stack[stack.length - 1] || null; }
 export function currentName() { const c = current(); return c ? c.name : null; }
 export function previousName() { const c = stack[stack.length - 2]; return c ? c.name : null; }
@@ -37,6 +39,7 @@ export async function go(name, params = {}, { replace = false, force = false } =
   if (!routes[name]) {
     // An invalid or stale route never strands the player: report it and go Home.
     console.warn('No route ' + name);
+    for (const f of [...navErrors]) try { f(name); } catch { /* ignore */ }
     if (name === 'home') throw new Error('No route home');
     toast('That screen is not available. Returning to the Main Menu.', 'warn', 3);
     return home({ force: true });

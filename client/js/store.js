@@ -35,6 +35,7 @@ export const DEFAULT_SETTINGS = {
     dndInMatch: false,
     radioAlerts: 'both',        // on the Radio screen: 'both' banner and sound, 'visual' banner only, 'off' history only (GDD 5.10)          // hold nonessential alerts and invitations until a match ends
     internalTools: false,       // show the internal Card Editor (GDD 18.21)
+    analytics: false,           // consent to anonymous usage events (GDD A.12): off until given
   },
   gameplay: { deckAssistant: true, autoPass: true, endTurnWarnings: 'standard', confirmations: 'standard', highlightAssist: false, tutorialAssist: 'contextual', skipCosmetic: false, aiSpeed: 1, damagePreview: true, eventFollow: false, responseTimer: true, nextIdentity: true },
   interface: { textScale: 1, uiScale: 1, previewSize: 'medium', previewDelay: 250, tooltipDelay: 250, abilityText: 'detailed', keywordHelp: true, identityStats: 'standard', resources: 'both', floatingNumbers: true, logDetail: 'expanded', uiAnimations: true, cosmeticFx: 'all', showCoords: false, compactHand: false, showLogTimes: false, cardTilt: true, minimap: true, eventChips: true, firstVisitTips: true,

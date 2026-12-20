@@ -772,23 +772,56 @@ export function bump(acct, counter, n = 1, now = Date.now(), subject = null) {
   return questActivity(acct, { counter, n, ...(subject || {}) }, now);
 }
 
-export function claimMail(acct, id) {
+// Claiming (GDD A.8.1): each message is claimed whole or not at all, under a receipt named
+// after the message's stable id. A second claim of the same message grants nothing and
+// returns null (its receipt stays on the message); a claim that fails part way puts the
+// account back as it was, so the message stays unclaimed and can be claimed again.
+export const RECEIPTS_KEPT = 200;
+function restore(acct, snap) {
+  for (const k of Object.keys(acct)) if (!(k in snap)) delete acct[k];
+  Object.assign(acct, snap);
+}
+export function claimMail(acct, id, now = Date.now()) {
   const m = acct.mailbox.find((x) => x.id === id);
   if (!m || m.claimed) return null;
+  acct.claimReceipts = Array.isArray(acct.claimReceipts) ? acct.claimReceipts : [];
+  const rid = 'rc-' + m.id;
+  if (acct.claimReceipts.some((r) => r.id === rid)) { m.claimed = true; m.read = true; return null; }
+  const snap = JSON.parse(JSON.stringify(acct));
   const lines = [];
-  for (const r of m.rewards) {
-    if (r.kind === 'starter') continue; // handled by the client flow (claimStarter)
-    grant(acct, r, lines);
+  try {
+    for (const r of m.rewards) {
+      if (r.kind === 'starter') continue; // handled by the client flow (claimStarter)
+      grant(acct, r, lines);
+    }
+  } catch (e) {
+    restore(acct, snap);
+    const failed = acct.mailbox.find((x) => x.id === id);
+    if (failed) failed.claimError = String((e && e.message) || e).slice(0, 120);
+    return null;
   }
   m.claimed = true;
   m.read = true;
+  delete m.claimError;
+  m.receipt = { id: rid, at: now };
+  acct.claimReceipts.unshift({ id: rid, mail: m.id, subject: m.subject, at: now, lines: lines.slice(0, 20) });
+  if (acct.claimReceipts.length > RECEIPTS_KEPT) acct.claimReceipts.length = RECEIPTS_KEPT;
   checkAwards(acct);
   return lines;
 }
-export function claimAll(acct) {
+// Claim All: every independent eligible message on its own receipt. One that fails stays
+// unclaimed and is counted in lines.failed; the others are kept.
+export function claimAll(acct, now = Date.now()) {
   const lines = [];
+  let failed = 0;
   // Gifts are opened one by one, through the game server (client/js/gifts.js).
-  for (const m of acct.mailbox) if (!m.claimed && !m.gift && m.rewards.length && !m.rewards.some((r) => r.kind === 'starter')) lines.push(...(claimMail(acct, m.id) || []));
+  const ids = acct.mailbox.filter((m) => !m.claimed && !m.gift && m.rewards.length && !m.rewards.some((r) => r.kind === 'starter')).map((m) => m.id);
+  for (const id of ids) {
+    const got = claimMail(acct, id, now);
+    if (got) lines.push(...got);
+    else if (acct.mailbox.some((m) => m.id === id && !m.claimed)) failed++;
+  }
+  lines.failed = failed;
   return lines;
 }
 

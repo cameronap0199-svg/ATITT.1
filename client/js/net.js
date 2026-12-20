@@ -99,6 +99,11 @@ export function disconnect(keepUrl = false) {
   if (ws) { const w = ws; ws = null; w.onclose = null; try { w.close(); } catch { /* ignore */ } }
   if (state !== 'offline') setState('offline');
 }
+// The online match this tab is playing (GDD A.1.2): kept for the tab's session, so a reload
+// or a closed connection can reconnect to it from the Main Menu while the server holds the seat.
+const LIVE_KEY = 'atitt.live';
+export function liveMatch() { try { const v = JSON.parse(sessionStorage.getItem(LIVE_KEY) || 'null'); return v && typeof v.matchId === 'string' ? v : null; } catch { return null; } }
+export function setLiveMatch(v) { try { if (v) sessionStorage.setItem(LIVE_KEY, JSON.stringify(v)); else sessionStorage.removeItem(LIVE_KEY); } catch { /* ignore */ } }
 export function send(m) { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(m)); return true; } return false; }
 export function on(type, fn) {
   if (!subs.has(type)) subs.set(type, new Set());

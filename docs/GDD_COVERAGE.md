@@ -233,3 +233,29 @@ Status: ✅ done · 🟡 partial (what remains is named) · ⬜ open · ➖ out 
 | 20.9 / 20.16 | Eligibility, rating against computer opponents by relative strength | ✅ found implemented |
 | 20.18 | Automated simulations for balance, seat bias, match length | ✅ `tests/simulate.js` and the Deck Lab simulations |
 | 20.3 / 20.18 | Empirical calibration against human outcomes; human playtesting | ➖ needs real players |
+
+## Appendix A Navigation map
+
+| Section | Requirement | Status |
+|---|---|---|
+| A.1.1 | Main Menu: five primary destinations, currencies, Mailbox, Friends, Settings, Radio controls, featured region | ✅ found implemented |
+| A.1.2 | Returning player: resume the introduction, resume an unfinished local match, recover unseen results | ✅ found implemented (19.6 recovery added in the §19 pass) |
+| A.1.2 | Reconnect to a live online battle from the Main Menu | ✅ added in this pass: a reload or closed connection left no way back to the server match from the menu. The tab now remembers its live match, and the Main Menu offers Reconnect (or the final result if it has ended) while the server holds the seat; a match the server no longer runs is forgotten and the player is returned |
+| A.2–A.5, A.7 | Play, Decks, Shop, Codex and Profile child routes (Tournaments, Practice, Manage Collection, Redeem Code, Unopened Packs, purchase history, Cards/Progress/Unlockables, Overview/Customize/Statistics/History/Awards) | ✅ found implemented (audited with §2–§9) |
+| A.6 | Radio routes | ➖ Radio excluded from this work at the owner's request (existing Radio kept) |
+| A.8 | Inbox detail: source, contents, quantity, dates, status, Claim | ✅ status line (read, claimed or unclaimed, archived) added in this pass; the rest found implemented |
+| A.8 | Quests: Daily, Weekly, Seasonal; progress, reward preview, reset/expiry, pin, Begin Activity, one quest service | ✅ found implemented |
+| A.8 | Quest activity routes: Play, Bingo board, Expedition route, Tactical Trials, Investigation, Reconstruction, Community Campaign board | ✅ found implemented |
+| A.8 | Announcements | ✅ found implemented |
+| A.8 | Community Opportunities: newsletter, social media, community events; eligibility, consent, verification status, reward terms, claim receipt; no promise of unsupported verification | ✅ added in this pass: the route was missing. Newsletter consent is recorded and can be withdrawn; newsletter and social follows state plainly that they cannot be verified and offer no reward; Community Campaigns and promotional codes link to their verified flows |
+| A.8 | Mail management: unread, unclaimed, claimed and archived filters; Claim Selected and Claim All; unclaimed rewards never archived | ✅ found implemented |
+| A.8.1 | Stable ids, atomic and idempotent claim receipts; Claim All batches independent claims; partially failed claims stay recoverable; nothing claimed twice | ✅ fixed in this pass: a claim granted reward by reward with no receipt, so a failure part way left a half-granted message. Each claim now runs whole or not at all under a receipt named after the message (kept on the message and in the account's receipt list), a repeated claim grants nothing, and Claim All keeps the successful claims and reports the failed ones, which stay claimable |
+| A.8.1 | Concurrent claims from two devices | ➖ accounts are kept on one device in this build (real accounts are a placeholder); the receipt list is the record a shared account would check |
+| A.9 / A.9.1 | Friends and Settings routes; one Settings page with categories, search, reset category, Restore Defaults; overlays never interrupt match decisions | ✅ found implemented (audited with §4–§5) |
+| A.10 | Battle routes, in-match menu (Resume, Settings, Report a problem, Surrender confirmation), results with Rewards link to Mailbox, Match Report, Play Again / Modify Deck / Main Menu, reconnect and final-result recovery | ✅ found implemented; the server resends the final result on reconnect |
+| A.10.1 | Notification priority, authoritative simulation, hidden information | ✅ see §17–§18 (hidden-information leaks fixed in the §18 and §20 passes) |
+| A.11 / A.11.1 | Cross-menu edges with restored draft, filters, scroll and selection; Back to the exact originating route | ✅ found implemented (audited with §3) |
+| A.12 | Back, Home, Close, Cancel, Save, Apply, Retry, Resume, Leave Lobby vs Leave Party, Surrender confirmation, persistent state | ✅ found implemented |
+| A.12 | Analytics: route entry and exit, navigation errors, retries, queue interruptions, reward delivery and claims, onboarding; consent-aware with stable event ids; internal dashboards apart from player menus | ✅ added in this pass: nothing was tracked. Consent toggle in Settings → General (off by default, with a view of what this device recorded); events carry a random install id and a sequence number, never names, codes, decks, cards or messages; the server counts each id once by day and type, and the counts are read only at `/internal/analytics` with `ANALYTICS_TOKEN` |
+| A.12 | QA coverage of routes, interruptions and input modes | ✅ automated tests plus browser walks per section |
+| A.12.2 | Final wireframes, labels, optional candidates | ➖ open design decisions in the GDD |

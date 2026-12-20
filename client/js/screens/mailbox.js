@@ -27,11 +27,13 @@ export default {
     ctx.cleanup(net.onStatus(() => refresh()));
     const A = store.acct();
     state.tab = state.tab || params.tab || 'mail';
+    if (params.qtab && !state.qtab) state.qtab = params.qtab;
+    if (params.sview && !state.sview) state.sview = params.sview;
     const root = el('div');
     const unclaimed = A.mailbox.filter((m) => !m.claimed && m.rewards.length).length;
-    const t = tabs([{ id: 'mail', label: 'Mail', icon: '📬', badge: unclaimed || null }, { id: 'quests', label: 'Quests', icon: '📜' }, { id: 'news', label: 'Announcements', icon: '📣' }], state.tab, (id) => { state.tab = id; refresh(); });
+    const t = tabs([{ id: 'mail', label: 'Mail', icon: '📬', badge: unclaimed || null }, { id: 'quests', label: 'Quests', icon: '📜' }, { id: 'news', label: 'Announcements', icon: '📣' }, { id: 'community', label: 'Community', icon: '🤝' }], state.tab, (id) => { state.tab = id; refresh(); });
     root.append(el('div.screen-head', el('h1', 'Mailbox'), el('span.crumb', 'Rewards, quests and notices')), t.node);
-    root.appendChild(state.tab === 'mail' ? mailTab(A, state, refresh, go) : state.tab === 'news' ? newsTab(go) : questsTab(ctx));
+    root.appendChild(state.tab === 'mail' ? mailTab(A, state, refresh, go) : state.tab === 'news' ? newsTab(go) : state.tab === 'community' ? communityTab(A, state, refresh, go) : questsTab(ctx));
     return root;
   },
 };
@@ -71,11 +73,13 @@ function mailTab(A, state, refresh, go) {
     const starter = m.rewards.some((r) => r.kind === 'starter');
     // Native append() would print a null as text, so absent parts are dropped first.
     view.append(...[
-      el('div.row', el('span.emoji', { style: { fontSize: '30px' } }, FROM_ICON[m.from] || '✉️'), el('div', el('h2', m.subject), el('div.small.muted', `From ${m.from} · ${fmtDateTime(m.at)}`))),
+      el('div.row', el('span.emoji', { style: { fontSize: '30px' } }, FROM_ICON[m.from] || '✉️'), el('div', el('h2', m.subject), el('div.small.muted', `From ${m.from} · ${fmtDateTime(m.at)}`), el('div.tiny.muted', { 'data-mail-status': '' }, mailStatus(m)))),
       // A gift's body quotes the sender's own note, which stays as they wrote it.
       el('p', { style: { lineHeight: 1.6 } }, m.gift && m.gift.note ? raw(m.body) : m.body),
       m.rewards.length ? el('div', el('div.small.muted', 'Rewards'), el('div.reward-list', m.rewards.flatMap(rewardChips))) : null,
       m.gift ? giftNote(m) : null,
+      m.receipt ? el('p.tiny.muted', { 'data-receipt': m.receipt.id }, `Claimed ${fmtDateTime(m.receipt.at)} · receipt ${m.receipt.id}`) : null,
+      m.claimError && !m.claimed ? el('p.tiny.warn', 'The last claim did not finish, so nothing was added. The rewards are still here: claim again.') : null,
       el('div.row',
         m.gift && !m.claimed ? [
           el('button.btn.gold', { 'data-act': 'gift-open', disabled: !net.connected(), 'data-tip': net.connected() ? null : 'Gifts open while you are connected to the game server', onclick: () => openGift(m) }, '🎁 Open gift'),
@@ -98,9 +102,54 @@ function mailTab(A, state, refresh, go) {
       el('button.btn.small', { 'data-act': 'claim-selected', disabled: !picked.some(claimable), onclick: () => { const ids = picked.filter(claimable).map((x) => x.id); const lines = store.mutate((a) => ids.flatMap((id) => PG.claimMail(a, id) || [])); state.picked.clear(); sfx('reward'); showLines('Rewards claimed', lines); } }, `Claim selected (${picked.filter(claimable).length})`),
       el('button.btn.small.ghost', { 'data-act': 'archive-selected', disabled: !picked.some((x) => !x.archived && !pending(x)), 'data-tip': 'Messages with unclaimed rewards stay in the inbox', onclick: () => { const n = picked.filter((x) => !x.archived && !pending(x)); store.mutate(() => { for (const x of n) x.archived = true; }); state.picked.clear(); toast(`Archived ${n.length}.`); } }, 'Archive selected'),
       el('button.btn.small.ghost', { onclick: () => { for (const x of sorted) state.picked.add(x.id); refresh(); } }, 'Select all')] : []),
-    el('button.btn.small', { disabled: !A.mailbox.some((x) => !x.claimed && !x.gift && x.rewards.length && !x.rewards.some((r) => r.kind === 'starter')), 'data-tip': A.mailbox.some((x) => x.gift && !x.claimed) ? 'Gifts are opened one at a time' : null, onclick: () => { const lines = store.mutate((a) => PG.claimAll(a)); sfx('reward'); showLines('Rewards claimed', lines); } }, 'Claim all'),
+    el('button.btn.small', { disabled: !A.mailbox.some((x) => !x.claimed && !x.gift && x.rewards.length && !x.rewards.some((r) => r.kind === 'starter')), 'data-tip': A.mailbox.some((x) => x.gift && !x.claimed) ? 'Gifts are opened one at a time' : null, onclick: () => { const lines = store.mutate((a) => PG.claimAll(a)); sfx('reward'); showLines('Rewards claimed', lines); if (lines.failed) toast(`${lines.failed} message${lines.failed === 1 ? '' : 's'} could not be claimed and kept their rewards. Try them again.`, 'warn', 5); } }, 'Claim all'),
     el('button.btn.small.ghost', { onclick: async () => { if (await confirmBox('Delete every read message whose rewards are claimed?', { yes: 'Delete' })) store.mutate((a) => { a.mailbox = a.mailbox.filter((x) => !(x.read && (x.claimed || !x.rewards.length))); }); } }, 'Delete read'));
   return el('div', tools, el('div.mail-layout', list, view));
+}
+
+// Status line for a message (GDD A.8): read state, claim state, archive.
+function mailStatus(m) {
+  const parts = [m.read ? 'Read' : 'Unread'];
+  if (m.gift) parts.push(m.claimed ? 'Opened' : 'Not opened');
+  else if (m.rewards.length) parts.push(m.claimed ? 'Claimed' : 'Unclaimed');
+  if (m.archived) parts.push('Archived');
+  return parts.join(' · ');
+}
+
+// Community Opportunities (GDD A.8): eligibility, consent, verification and reward terms are
+// shown plainly. This build cannot verify newsletter sign-ups or social follows, so nothing is
+// offered for them; community events and promotional codes are verified and pay to Mail.
+function communityTab(A, state, refresh, go) {
+  const C = A.community || {};
+  const consent = !!(C.newsletter && C.newsletter.consent);
+  const row = (k, v) => el('div.row.small', el('span.muted', { style: { minWidth: '150px' } }, k), el('span', v));
+  const card = (key, icon, title, body, rows, actions) => el('div.panel', { 'data-community': key },
+    el('div.panel-title', emoji(icon), ' ', title), el('p.small', body), el('div.col', { style: { gap: '2px' } }, rows), actions ? el('div.row', { style: { gap: '6px', marginTop: '8px', flexWrap: 'wrap' } }, actions) : null);
+  const receipts = (A.packCodes && A.packCodes.receipts) || [];
+  return el('div.col', { style: { gap: '12px' } },
+    el('p.small.muted', 'Ways to take part in the community. Every reward here is delivered to Mail once it is verified, and claimed like any other.'),
+    card('newsletter', '📰', 'Developer newsletter', 'News about updates, events and the world of the game.', [
+      row('Eligibility', 'Every player'),
+      row('Consent', consent ? `Given on ${fmtDate(C.newsletter.at)}. You can withdraw it at any time.` : 'Not given. Nothing is sent without it.'),
+      row('Verification', 'Not available in this build: sign-ups cannot be confirmed yet.'),
+      row('Reward terms', 'None. No reward is offered for signing up until a sign-up can be verified.'),
+    ], [el('button.btn.small' + (consent ? '.ghost' : ''), { 'data-act': 'newsletter-consent', onclick: () => { store.mutate((a) => { a.community = a.community || {}; a.community.newsletter = consent ? { consent: false, at: Date.now() } : { consent: true, at: Date.now() }; }); toast(consent ? 'Consent withdrawn.' : 'Consent recorded on this device.'); refresh(); } }, consent ? 'Withdraw consent' : 'I agree to receive the newsletter')]),
+    card('social', '💬', 'Social media', 'Follow the developers for news, previews and community highlights.', [
+      row('Eligibility', 'Every player'),
+      row('Verification', 'Not supported: following or subscribing cannot be verified.'),
+      row('Reward terms', 'None. Following is never rewarded or required.'),
+    ]),
+    card('events', '🌍', 'Community events', 'Seasonal Community Campaigns combine every player’s contributions toward shared goals. Taking part is optional.', [
+      row('Eligibility', 'Every player, through eligible matches during the season'),
+      row('Verification', 'Counted automatically by the game server from your matches'),
+      row('Reward terms', 'Shown on each campaign stage. Rewards arrive in Mail when a stage completes.'),
+    ], [el('button.btn.small', { 'data-act': 'open-campaign', onclick: () => { state.tab = 'quests'; state.qtab = 'seasonal'; state.sview = 'campaign'; refresh(); } }, '🌍 Open the campaign board')]),
+    card('codes', '🎟️', 'Promotional codes', 'Codes from events, partners and physical products.', [
+      row('Eligibility', 'As stated with each code'),
+      row('Verification', 'Checked by the game server when you redeem'),
+      row('Reward terms', 'Exactly what the code lists. Each code is redeemed once.'),
+      row('Claim receipts', receipts.length ? `${receipts.length} kept: see Shop → Purchases` : 'None yet'),
+    ], [el('button.btn.small', { 'data-act': 'open-redeem', onclick: () => go('shop', { tab: 'redeem' }) }, '🎟️ Redeem a code')]));
 }
 
 // Announcements (GDD A.8): notices from the game server, what is on now and coming up (from

@@ -40,6 +40,7 @@ import report from './screens/report.js';
 import rules from './screens/rules.js';
 import lab from './screens/lab.js';
 import cardEditor from './screens/cardEditor.js';
+import * as analytics from './analytics.js';
 import { tournaments, tournament } from './screens/tournaments.js';
 import { onlineDeck } from './screens/onlineDecks.js';
 import * as help from './help.js';
@@ -110,6 +111,7 @@ async function boot() {
   onlineDecks.init();
   gifts.init();
   redeem.init();
+  analytics.init({ router });
   social.onSocial(() => renderTopbar());
   party.onParty(() => renderTopbar());
   router.onRoute(() => {
