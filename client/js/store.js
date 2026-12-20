@@ -162,7 +162,16 @@ export function careerTotals(a = A) {
 }
 export function on(fn) { subs.add(fn); return () => subs.delete(fn); }
 function emit(what) { for (const f of [...subs]) try { f(what); } catch (e) { console.error(e); } }
+// When each onboarding stage was first reached, kept on this account only (nothing is sent
+// anywhere): completion time and where an introduction stopped can be read from it (GDD 19.7 / 19.8).
+function stampStage() {
+  const o = A && A.onboarding;
+  if (!o) return;
+  const t = o.times || (o.times = {});
+  if (!t[o.stage]) t[o.stage] = Date.now();
+}
 export function save(what = 'account') {
+  stampStage();
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 120);
   emit(what);
@@ -301,6 +310,23 @@ export function recordEncounters(ids) {
   }
   if (changed) save();
   return fresh;
+}
+
+// ---------------------------------------------------------------------------
+// Introduction results (GDD 19.6): kept on the account until the results screen has shown
+// them, so closing the game at the end of the introduction does not lose the discovery summary.
+// ---------------------------------------------------------------------------
+export function keepIntroResults(out) {
+  const keep = JSON.parse(JSON.stringify({ ...out, archiveId: null, newMail: [] }));
+  mutate((a) => { a.onboarding.results = { ...keep, seen: false }; }, 'onboarding');
+}
+export function pendingIntroResults() {
+  const r = A.onboarding && A.onboarding.results;
+  return r && !r.seen ? r : null;
+}
+export function introResultsSeen() {
+  const r = A.onboarding && A.onboarding.results;
+  if (r && !r.seen) { r.seen = true; save('onboarding'); }
 }
 
 // ---------------------------------------------------------------------------

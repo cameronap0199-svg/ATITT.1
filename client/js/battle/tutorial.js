@@ -403,6 +403,7 @@ export class Tutor {
       duration: Math.round((Date.now() - (b.setup.startedAt || Date.now())) / 1000),
       lines: conclusion === 'skipped' ? ['The introduction was skipped. Every menu is open to you.'] : ['🎓 Introduction complete: learning objective reached.', 'Every menu is now open to you.'],
     };
+    store.keepIntroResults(out); // recoverable after a disconnect (GDD 19.6)
     router.go('results', out, { replace: true, force: true });
   }
 }

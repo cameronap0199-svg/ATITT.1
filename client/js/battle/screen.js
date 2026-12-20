@@ -1952,6 +1952,8 @@ class Battle {
     // Rewards this match sent to the Mailbox (A.10): listed on the results, never forced.
     out.newMail = store.acct().mailbox.filter((m) => !this.mailSeen.has(m.id) && !m.claimed && m.rewards.length).map((m) => m.id);
     sfx(out.won ? 'victory' : out.spectate ? 'confirm' : 'loss');
+    // The introduction's results are kept until seen, so a closed tab can recover them (GDD 19.6).
+    if (st.tutorial && !this.spectator) store.keepIntroResults(out);
     router.go('results', out, { replace: true, force: true });
   }
 }

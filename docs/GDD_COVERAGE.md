@@ -196,3 +196,20 @@ Status: ✅ done · 🟡 partial (what remains is named) · ⬜ open · ➖ out 
 | 18.1–18.16, 18.19, 18.21–18.26, 18.29 | Authoritative pipeline, versioned definitions, initialization, topology, validation and reason codes, territory, housing order, pathfinding, activation, combat, effect construction, stack and loop guard, timing, shared rules across modes, Card Editor, geometry, stat precedence, formats limited to 1v1, 2v2 and four-player FFA | ✅ found implemented and checked against the worked examples |
 | 18.18 | Progression integration | ✅ match facts feed quests, Awards and mastery after the match |
 | 18.29 | Playtest reviews of seat fairness, response pacing and survival grace | ➖ needs real playtesting |
+
+## 19 Tutorial and onboarding
+
+| Section | Requirement | Status |
+|---|---|---|
+| 19.1 / A.1 | Guided first launch: Mailbox (claim) → Saved Decks (inspect) → Play → 1v1 introduction → results → unrestricted menus; Skip Introduction after the claim | ✅ found implemented, following Appendix A's consolidated route (19.1 names the Shop first; Appendix A, the later approved map, puts the starter in the Mailbox) |
+| 19.1 / 19.6 | Results notify new discoveries with an optional View Codex or Main Menu | ✅ added in this pass: 📖 View Codex beside the discoveries (it was Main Menu only) |
+| 19.6 | Results recovered after a disconnect; conclusion marked idempotently | ✅ added in this pass: the introduction's results are kept on the account until shown, and the next Main Menu visit opens them once |
+| 19.3 | Randomized 60-card starter (18/8/10/6/5/8/5), mixed factions, housing, copy limits, comparable strength across seeds, verified fallback | ✅ implemented; now tested over 40 account seeds (each randomized, no fallback needed, strength spread bounded) in `tests/onboarding19.test.js` |
+| 19.5 | Curated legal seven-card opening from the player's own deck | ✅ tested for every seed: a Zone, a Structure with Housing and at least two Identities, only cards the deck holds |
+| 19.5 | Milestones: hand, Zone/Build/Summon, Equipment, Movement, Combat, Retaliation, Responses, Event, Territory, End Phase, Independent play; hints, repeat explanations, reduced assistance; pauses suspend penalties only here; checkpoints resume without duplicating | ✅ found implemented (the coach in `client/js/battle/tutorial.js`; timers off; checkpoint each turn start) |
+| 19.6 | Discovery witness for every starter seed; the guide actually reveals undiscovered cards; nothing fabricated when all are known | ✅ tested in this pass: every seed has a witness in the guide's opening, a headless introduction shows the guide revealing one within three rounds, and an account that knows every card gets none |
+| 19.2 | Plays once per account; skip or completion is permanent; unfinished introductions resume | ✅ found implemented |
+| 19.4 | Starter deck examination with the seven card types introduced; non-destructive recovery if the deck was edited | ✅ found implemented |
+| 19.7 / 19.8 | Time to unrestricted play; per-step measurement | 🟡 each onboarding stage's first time is now recorded on the account (never sent anywhere) and the results show the time since first launch; consent-aware analytics collection belongs with real accounts (placeholder) |
+| 19.8 | Optional lessons under Custom Game → Practice, first-visit explanations, beginner matchmaking preference | ✅ found implemented |
+| 19.2 | Email verification, secure authentication, recovery, terms consent | ➖ real accounts are placeholders |

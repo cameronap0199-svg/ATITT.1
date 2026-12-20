@@ -22,6 +22,9 @@ const BLURB = {
 export default {
   render({ go }) {
     const A = store.acct();
+    // Results of an introduction that ended while the game was closing are shown once (GDD 19.6).
+    const missed = store.pendingIntroResults();
+    if (missed) setTimeout(() => go('results', missed, { replace: true }), 0);
     const L = playerLevel(A.xp);
     const tut = A.tutorial && !A.onboarding.tutorialDone;
     const owned = Object.values(A.collection).filter((e) => e.n > 0).length;

@@ -3762,6 +3762,10 @@ const exact = {
   // GDD audit 17
   "🔇 Sound muted": "🔇 Sonido silenciado",
   "🔊 Sound on": "🔊 Sonido activado",
+  "📖 View Codex": "📖 Ver el Códice",
+  "🎓 Introduction complete: learning objective reached.": "🎓 Introducción completada: objetivo de aprendizaje alcanzado.",
+  "🎓 Introduction complete: the match reached its end.": "🎓 Introducción completada: la partida llegó a su fin.",
+  "The introduction was skipped. Every menu is open to you.": "Se omitió la introducción. Todos los menús están abiertos para ti.",
   "The recycling quote has changed. Review it again.": "El presupuesto de reciclaje ha cambiado. Revísalo de nuevo.",
   "Tactical overlays": "Capas tácticas",
   "Tactical overlays: movement, range, housing links and territory": "Capas tácticas: movimiento, alcance, vínculos de Alojamiento y territorio",
@@ -4048,6 +4052,7 @@ const patterns = [
   ["{x} controller connected", "Mando {x} conectado"],
   ["{x} button names", "Nombres de botones de {x}"],
   ["Player Level {#n}", "Nivel de jugador {n}"],
+  ["From first launch to here: {#n} min", "Desde el primer inicio hasta aquí: {n} min"], // before 'From {~who}'
   // the Shop's availability, collections and bundles (8.8, 8.10): before the broader 'Earned {d}',
   // 'From {~who}' and 'Buy {x} for {~p}?' rules further down
   ["Limited time: on sale until {d}. {~k}", "Por tiempo limitado: a la venta hasta el {d}. {k}"],

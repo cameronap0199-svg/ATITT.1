@@ -91,7 +91,7 @@ export default {
       return el('div', el('div.empty', el('span.big', '📜'), 'There are no match results to show.', el('div', el('button.btn.gold', { onclick: () => go('home', {}, { replace: true }) }, 'Main Menu'))));
     }
     // Mandatory onboarding ends here (GDD 19.1): clear guide highlights, restore menus.
-    if (R.tutorial) { applyGuide(); renderTopbar(); }
+    if (R.tutorial) { applyGuide(); renderTopbar(); store.introResultsSeen(); }
     const A = store.acct();
     const o = outcome(R);
     const mode = { quick: 'Quick Play', competitive: 'Competitive', tournament: 'Tournament', custom: 'Custom Game', practice: 'Practice', quest: 'Quest battle', experimental: 'Experiment', spectate: 'Spectating', tutorial: 'Introduction' }[R.mode] || 'Match';
@@ -114,6 +114,10 @@ export default {
     const prog = el('div.panel', el('div.panel-title', '📈 Progression'));
     if (R.tutorial) {
       prog.append(el('p.small', 'The introduction grants no ordinary match XP, rating or quest progress. Your starter deck and the cards you discovered are yours to keep.'));
+      // GDD 19.7: the time from first launch to unrestricted play, from this account's own stage record.
+      const t = A.onboarding.times || {};
+      const end = t.done || t.skipped, start = A.created;
+      if (end && start && end > start) prog.append(el('p.tiny.muted', `From first launch to here: ${Math.max(1, Math.round((end - start) / 60000))} min`));
     } else if (R.spectate) {
       prog.append(el('p.small.muted', 'Spectating earns no progression.'));
     } else if (!R.eligible) {
@@ -174,7 +178,9 @@ export default {
     const disc = el('div.panel', el('div.panel-title', '📖 Codex discoveries', el('span.grow'), found.length ? el('span.pill.tear', `${found.length} new`) : null));
     if (found.length) {
       disc.append(el('p.small.muted', 'Their mechanics are now open in your Codex. Lore unlocks when you own a copy.'),
-        el('div.res-disc', found.map((id) => { const n = cardEl(id, { size: 'mini', onClick: () => inspectCard(id, { mode: 'codex', list: found }) }); n.classList.add('disc-new'); return n; })));
+        el('div.res-disc', found.map((id) => { const n = cardEl(id, { size: 'mini', onClick: () => inspectCard(id, { mode: 'codex', list: found }) }); n.classList.add('disc-new'); return n; })),
+        // Optional, never another onboarding step (GDD 19.1 / 19.6).
+        el('div.row', { style: { marginTop: '8px' } }, el('button.btn.small', { 'data-act': 'view-codex', onclick: () => go('codex', {}) }, '📖 View Codex')));
     } else {
       disc.append(el('p.small.muted', R.tutorial && R.witnesses && !R.witnesses.length ? 'Every card your guide could reveal was already in your Codex.' : 'No new cards were revealed this match.'));
     }
