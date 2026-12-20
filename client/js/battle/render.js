@@ -73,6 +73,10 @@ export class BoardView {
     this.afterDraw = null; // called after each redraw (the minimap follows the board)
     this.idleWaiters = [];
     this.cam = { x: 19.5, y: 19.5, s: 20 };
+    this.marks = [];      // off-screen event indicators at the screen edge (17.21.1)
+    this.letterbox = null; // cinematic bars: { t0, dur, out }
+    this.onManual = null; // manual camera input (the camera director stops)
+    this.onMark = null;   // an edge indicator was clicked
     this.dirty = true;
     this.speed = 1;
     // Bounds of the active region (1v1 has no west/east arms).
@@ -183,7 +187,44 @@ export class BoardView {
   camTarget() { return this.glide ? { ...this.glide.to } : { ...this.cam }; }
   // Any manual camera input: stop automatic motion, and remember when (to restore views only
   // when the player has not navigated since).
-  manual() { this.glide = null; this.manualAt = performance.now(); }
+  manual() { this.glide = null; this.manualAt = performance.now(); if (this.onManual) this.onManual(); }
+  // Cinematic framing (17.21.3): letterbox bars, a 2D effect only.
+  letterboxOn(ms) { if (this.o.reduced) return; this.letterbox = { t0: performance.now(), dur: ms, out: false }; this.dirty = true; }
+  letterboxOff() { if (this.letterbox && !this.letterbox.out) { this.letterbox = { t0: performance.now(), dur: 220, out: true }; this.dirty = true; } }
+  // Directional off-screen indicators (17.21.1): an arrow at the screen edge pointing at the
+  // event, for a few seconds; clicking one jumps there. Consequential kinds replace routine
+  // ones at the same place, and at most six are shown.
+  mark(pos, kind, icon, dur = 4500) {
+    const now = performance.now();
+    const RANK = { destroy: 3, capture: 3, eliminate: 3, defeat: 2, ping: 2, combat: 1, summon: 1 };
+    this.marks = this.marks.filter((m) => !(Math.abs(m.x - pos.x) <= 2 && Math.abs(m.y - pos.y) <= 2 && (RANK[m.kind] || 0) <= (RANK[kind] || 0)));
+    this.marks.push({ x: pos.x, y: pos.y, kind, icon, t0: now, dur, rank: RANK[kind] || 0 });
+    if (this.marks.length > 6) { this.marks.sort((a, b) => b.rank - a.rank || b.t0 - a.t0); this.marks.length = 6; }
+    this.dirty = true;
+  }
+  // Where an off-screen tile's indicator sits on the screen edge, or null when it is on screen.
+  // The battle screen tells the view where its panels are (hudArea), so indicators sit on the
+  // open battlefield, never under the hand, the top bar, the minimap or the camera buttons.
+  markSpot(m, pad = 34) {
+    const p = this.toScreen(m.x + 0.5, m.y + 0.5);
+    const H = this.hudArea ? this.hudArea() : null;
+    const top = Math.max(96, H ? H.top + 22 : 0), bottom = Math.min(this.ch - 210, H ? H.bottom - 22 : Infinity), left = pad, right = this.cw - pad;
+    if (p.x >= left && p.x <= right && p.y >= top && p.y <= bottom) return null;
+    const cx = this.cw / 2, cy = (top + bottom) / 2, dx = p.x - cx, dy = p.y - cy;
+    const k = Math.min(dx ? Math.abs((dx > 0 ? right - cx : cx - left) / dx) : Infinity, dy ? Math.abs((dy > 0 ? bottom - cy : cy - top) / dy) : Infinity);
+    const q = { x: cx + dx * k, y: cy + dy * k, a: Math.atan2(dy, dx) };
+    // Out from under a side panel: just above it, or beside it when there is no room above.
+    for (const r of (H && H.avoid) || []) {
+      if (q.x < r.left - 20 || q.x > r.right + 20 || q.y < r.top - 20 || q.y > r.bottom + 20) continue;
+      if (r.top - 22 >= top) q.y = r.top - 22;
+      else q.x = q.x < this.cw / 2 ? r.right + 22 : r.left - 22;
+    }
+    return q;
+  }
+  markAt(px, py) {
+    for (const m of this.marks) { const q = this.markSpot(m); if (q && Math.hypot(q.x - px, q.y - py) <= 20) return m; }
+    return null;
+  }
   fit(margin = { top: 70, bottom: 170, left: 10, right: 10 }, opts = {}) {
     const b = this.bounds;
     const s = Math.max(this.minScale(), this.boardScale(margin));
@@ -275,7 +316,11 @@ export class BoardView {
     const up = (e) => {
       pointers.delete(e.pointerId);
       if (drag && drag.hold) clearTimeout(drag.hold);
-      if (drag && !drag.moved && drag.button === 0) { const t = this.tileAt(e.clientX, e.clientY); if (t) this.onTile && this.onTile(t, e); }
+      if (drag && !drag.moved && drag.button === 0) {
+        const r = cv.getBoundingClientRect(), mk = this.markAt(e.clientX - r.left, e.clientY - r.top);
+        if (mk) { this.marks = this.marks.filter((x) => x !== mk); this.dirty = true; this.onMark && this.onMark(mk); }
+        else { const t = this.tileAt(e.clientX, e.clientY); if (t) this.onTile && this.onTile(t, e); }
+      }
       if (!pointers.size) drag = null;
     };
     const wheel = (e) => { e.preventDefault(); const r = cv.getBoundingClientRect(); const P = this.prefs(); const zin = (e.deltaY < 0) !== !!P.invertZoom; const f = 1 + 0.12 * (P.zoomSpeed || 1); this.zoomBy(zin ? f : 1 / f, e.clientX - r.left, e.clientY - r.top); };
@@ -510,8 +555,13 @@ export class BoardView {
     if (pinged !== this.pings.length) this.dirty = true;
     if (this.shake && now - this.shake.t0 > this.shake.dur) { this.shake = null; this.dirty = true; }
     if (this.recoil && now - this.recoil.t0 > this.recoil.dur) { this.recoil = null; this.dirty = true; }
+    const nMarks = this.marks.length;
+    this.marks = this.marks.filter((m) => now - m.t0 < m.dur);
+    if (nMarks !== this.marks.length) this.dirty = true;
+    if (this.letterbox && this.letterbox.out && now - this.letterbox.t0 > this.letterbox.dur) { this.letterbox = null; this.dirty = true; }
+    if (this.letterbox && !this.letterbox.out && now - this.letterbox.t0 > this.letterbox.dur) this.letterboxOff();
     const ambient = this.stepMotes(now);
-    const animating = this.anims.length || this.ghosts.length || this.flashes.length || this.queue.length || this.pings.length || this.shake || this.recoil || this.glide || ambient;
+    const animating = this.anims.length || this.ghosts.length || this.flashes.length || this.queue.length || this.pings.length || this.shake || this.recoil || this.glide || this.letterbox || this.marks.some((m) => this.markSpot(m)) || ambient;
     if (!animating && was === 0 && !this.dirty && !(this.hl && this.hl.pulse)) {
       if (this.idleWaiters.length) { const w = this.idleWaiters; this.idleWaiters = []; w.forEach((f) => f()); }
       return;
@@ -737,7 +787,43 @@ export class BoardView {
       if (!o.reduced) this.dirty = true; // keeps breathing while shown
     }
     if (sx || sy) g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.drawMarks(now);
+    this.drawLetterbox(now);
     if (this.afterDraw) this.afterDraw(now);
+  }
+  drawMarks(now) {
+    if (!this.marks.length) return;
+    const g = this.g, COL = { destroy: '#ff7a5c', capture: '#ffb347', eliminate: '#ff5c8a', defeat: '#ff9a7a', combat: '#f0d080', ping: '#7fd0ff', summon: '#b9e08a' };
+    for (const m of this.marks) {
+      const q = this.markSpot(m);
+      if (!q) continue;
+      const age = (now - m.t0) / m.dur, fade = age > 0.8 ? (1 - age) / 0.2 : 1;
+      const pulse = this.o.reduced ? 0 : Math.sin(now / 180) * 2;
+      g.save();
+      g.globalAlpha = Math.max(0, fade);
+      g.translate(q.x, q.y);
+      g.fillStyle = 'rgba(14,18,24,.86)'; g.strokeStyle = COL[m.kind] || '#f0d080'; g.lineWidth = 2;
+      g.beginPath(); g.arc(0, 0, 15 + pulse * 0.3, 0, 7); g.fill(); g.stroke();
+      g.rotate(q.a);
+      g.fillStyle = COL[m.kind] || '#f0d080';
+      g.beginPath(); g.moveTo(25 + pulse, 0); g.lineTo(16, -7); g.lineTo(16, 7); g.closePath(); g.fill();
+      g.rotate(-q.a);
+      g.font = `14px ${EMOJI_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(m.icon || '❗', 0, 1);
+      g.restore();
+    }
+  }
+  drawLetterbox(now) {
+    const L = this.letterbox;
+    if (!L) return;
+    const t = Math.min(1, (now - L.t0) / (L.out ? L.dur : 260));
+    const k = L.out ? 1 - t : 1 - (1 - t) ** 3;
+    const h = Math.round(Math.min(70, this.ch * 0.08) * k);
+    if (h <= 0) return;
+    const g = this.g;
+    g.fillStyle = 'rgba(0,0,0,.82)';
+    g.fillRect(0, 0, this.cw, h);
+    g.fillRect(0, this.ch - h, this.cw, h);
   }
   backEdge(l) {
     const r = l.rect, s = this.cam.s, th = Math.max(2, s * 0.18);

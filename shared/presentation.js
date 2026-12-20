@@ -69,7 +69,7 @@ export function feelSettings(name) {
   const P = FEEL_PRESETS[name];
   if (!P) return null;
   return {
-    graphics: { shake: P.shake, effects: P.particles < 0.3 ? 'low' : 'high', envFx: P.environment >= 0.5, particles: P.particles >= 0.5 },
+    graphics: { shake: P.shake, camera: P.camera, effects: P.particles < 0.3 ? 'low' : 'high', envFx: P.environment >= 0.5, particles: P.particles >= 0.5 },
     gameplay: { eventFollow: P.camera >= 0.6, skipCosmetic: P.detail < 0.3 },
     controls: { haptics: P.haptics },
   };

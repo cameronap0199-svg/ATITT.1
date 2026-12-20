@@ -41,7 +41,7 @@ export const DEFAULT_SETTINGS = {
   interface: { textScale: 1, uiScale: 1, previewSize: 'medium', previewDelay: 250, tooltipDelay: 250, abilityText: 'detailed', keywordHelp: true, identityStats: 'standard', resources: 'both', floatingNumbers: true, logDetail: 'expanded', uiAnimations: true, cosmeticFx: 'all', showCoords: false, compactHand: false, showLogTimes: false, cardTilt: true, minimap: true, eventChips: true, firstVisitTips: true,
     overlays: { movement: false, range: false, housing: false, territory: false }, // tactical overlays (17.13)
     utilityPins: null }, // utility tabs shown in the tab strip (17.18); null: all
-  graphics: { quality: 'high', renderScale: 1, fps: 60, shadows: true, effects: 'high', envFx: true, particles: true, shake: 0.25, ambientBg: true, perfOverlay: false, feel: 'balanced' },
+  graphics: { quality: 'high', renderScale: 1, fps: 60, shadows: true, effects: 'high', envFx: true, particles: true, shake: 0.25, camera: 0.4, ambientBg: true, perfOverlay: false, feel: 'balanced' },
   audio: { master: 0.8, music: 0.55, audiobooks: 0.9, podcast: 0.9, effects: 0.7, interface: 0.55, ambience: 0.4, announcer: 0.7, emotes: 0.6, muted: false, duck: true, pauseSpokenInMatch: false, radioInMatch: true, radioAutoplay: true, crossfade: false, outputDevice: 'default' },
   accessibility: { reducedMotion: false, flashReduction: false, highContrast: false, colorPatterns: true, colorVision: 'none', speechRate: 1, captions: true, captionSize: 'medium', captionBg: 'dim', soundCues: false, reduceCosmetic: false, extendedTooltips: false },
   // Voice chat (GDD 4.7). Devices stay on this device; players maps friend codes to { mute, vol }.

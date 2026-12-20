@@ -43,6 +43,7 @@ import { hidePreview } from '../preview.js';
 import { t as tx } from '../i18n.js';
 import { ruleLines } from '../../../shared/variants.js';
 import { padBattle } from './padBattle.js';
+import { CameraDirector } from './camera.js';
 import { updatePrompts } from '../gamepad.js';
 
 // Card types in a match-time deck list (ids), for the deck-construction competency.
@@ -177,6 +178,11 @@ class Battle {
     // a phone keeps the minimap small so it covers little of the battlefield (GDD 16.4)
     this.minimap = new Minimap(this.view, { size: matchMedia('(max-width: 560px)').matches ? 100 : 164, selected: () => { const sel = this.sel && this.sel.unit ? { u: this.sel.unit } : this.inspect || {}; return { u: sel.u, s: sel.s }; } });
     this.view.afterDraw = () => this.minimap.request();
+    // The camera director (17.21): keeps actions in view, push-ins and cinematic framing.
+    this.director = new CameraDirector(this);
+    this.view.onManual = () => this.director.interrupt();
+    this.view.onMark = (m) => this.jumpTo(m);
+    this.view.hudArea = () => this.hudArea();
     this.view.onFirstFit = () => this.initialView();
     this.drawerTitle = el('b.grow');
     this.drawerBody = el('div.b-util-body');
@@ -292,6 +298,7 @@ class Battle {
     if (this.pad) this.pad.off();
     if (this.drag) this.drag.end();
     removeEventListener('beforeunload', this.unload);
+    this.director.destroy();
     this.view.destroy();
     this.minimap.destroy();
     this.closePop();
@@ -332,13 +339,15 @@ class Battle {
     // Skipping ahead after going out: no animation, sound or toasts, and at most one redraw a frame.
     if (this.skipping) { if (!this.skipFrame) this.skipFrame = requestAnimationFrame(() => { this.skipFrame = null; if (!this.dead) this.render(); }); return; }
     if (evs.length) {
-      this.view.playEvents(evs, { onFloat: (p, text, cls) => { if (!this.S.interface.floatingNumbers) return; const c = this.view.clientPos(p.x, p.y); floatText(c.x, c.y - 10, text, 'float-num ' + cls); }, onEvent: (e) => { this.sound(e); this.noteEvent(e); } });
+      this.view.playEvents(evs, { onFloat: (p, text, cls) => { if (!this.S.interface.floatingNumbers) return; const c = this.view.clientPos(p.x, p.y); floatText(c.x, c.y - 10, text, 'float-num ' + cls); }, onEvent: (e) => { this.sound(e); const took = this.director.onEvent(e); this.noteEvent(e, took); } });
       this.noteDiscoveries(evs);
       if (evs.some((e) => e.t === 'turn' && e.p === this.me)) {
         this.discard.clear(); this.sel = null; sfx('turn');
         // Plans never act on their own: planning ends and they stay as reminders.
         if (this.planMode || this.planPick) { this.planMode = false; this.planPick = null; }
         if (this.plans.length) this.planNoteTurn = true;
+        // Your turn: if nothing of yours is in view, your army comes into view (17.22.1).
+        this.view.idle().then(() => { if (!this.dead && this.myTurn()) this.director.turnStart(); });
       }
     }
     // keep the selection only while it is still valid
@@ -1524,6 +1533,14 @@ class Battle {
   // Temporary emphasis (17.4 / 17.21.1): automatic focus on an off-screen event returns to
   // the earlier view after a moment, unless you navigated meanwhile. At most one every 1.5 s,
   // and never while you are selecting, targeting, placing, planning, pinging or responding.
+  modalOpen() { return hasModal(); }
+  // Where the HUD leaves the battlefield open, in canvas coordinates (edge indicators).
+  hudArea() {
+    const c = this.canvas.getBoundingClientRect();
+    const box = (n) => { if (!n || n.hidden) return null; const r = n.getBoundingClientRect(); return r.width && r.height ? { left: r.left - c.left, top: r.top - c.top, right: r.right - c.left, bottom: r.bottom - c.top } : null; };
+    const top = box(this.top), bottom = box(this.bottom);
+    return { top: top ? top.bottom : 0, bottom: bottom ? bottom.top : c.height, avoid: [box(this.mapbox), box(this.tools), box(this.drawer)].filter(Boolean) };
+  }
   canFollow() {
     if (!this.S.gameplay.eventFollow || this.sel || this.pingMode || this.planMode || this.drag || hasModal() || this.pop) return false;
     const d = this.host.myDecision && this.host.myDecision();
@@ -1636,7 +1653,7 @@ class Battle {
     if (r && r.ok && this.S.gameplay.nextIdentity && this.myTurn()) this.nextReady(1, { quiet: true });
   }
   // Significant events: minimap markers, optional camera follow, off-screen notices (17.21).
-  noteEvent(e) {
+  noteEvent(e, took = false) {
     const SIG = { strike: 'combat', destroy: 'destroy', defeat: 'defeat', capture: 'capture' };
     const kind = SIG[e.t];
     if (!kind || !this.V || this.skipping) return;
@@ -1646,7 +1663,8 @@ class Battle {
     else pos = this.view.refPos(e.target || (e.unit != null ? { u: e.unit } : null));
     if (!pos) return;
     this.minimap.mark(pos.x, pos.y, kind);
-    if (this.view.onScreen(pos.x, pos.y)) return;
+    if (took || this.view.onScreen(pos.x, pos.y)) return;
+    this.view.mark(pos, kind, { combat: '⚔️', destroy: '💥', defeat: '💀', capture: '🚩' }[kind]);
     if (this.canFollow()) { this.follow(pos); return; }
     const name = e.cardId ? getCard(e.cardId).name : null;
     const text = { destroy: name ? `Structure destroyed: ${name}` : 'A Structure destroyed', defeat: name ? `Identity defeated: ${name}` : 'An Identity defeated', capture: 'A Lane was captured', combat: 'Combat' }[kind];
@@ -1748,7 +1766,7 @@ class Battle {
     this.minimap.request();
     const P = this.V.s.players[m.from];
     this.sysLine(`${P ? P.name : 'Teammate'} pinged ${pg.icon} ${pg.label}: ${this.where(m.x, m.y)}.`);
-    if (m.from !== this.me) { sfx('alert', { cue: 'Teammate ping' }); if (!this.view.onScreen(m.x, m.y)) toast(`${pg.icon} ${P ? P.name : 'Teammate'}: ${pg.label} — ${this.where(m.x, m.y)}`, '', 3); }
+    if (m.from !== this.me) { sfx('alert', { cue: 'Teammate ping' }); if (!this.view.onScreen(m.x, m.y)) this.view.mark({ x: m.x, y: m.y }, 'ping', pg.icon); if (!this.view.onScreen(m.x, m.y)) toast(`${pg.icon} ${P ? P.name : 'Teammate'}: ${pg.label} — ${this.where(m.x, m.y)}`, '', 3); }
   }
   emoteMenu() {
     if (!this.canEmote()) { toast(this.setup.mode === 'competitive' ? 'Emotes are not used in Competitive matches.' : this.setup.mode === 'tournament' ? 'Emotes are not used in tournament matches.' : 'Emotes are not available here.', '', 2); return; }
