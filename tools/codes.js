@@ -25,7 +25,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openProduct } from '../shared/packs.js';
 import { practiceDeck } from '../shared/decks.js';
-import { VARIANTS } from '../shared/packs.js';
+import { rollVariant, isHolo, originalVid } from '../shared/cardVariants.js';
 import { makeCode, normalizeCode, codeProblem, formatCode, productInfo } from '../shared/redeem.js';
 import { digestOf, readCodes, CODES_FILE } from '../server/redeem.js';
 
@@ -47,14 +47,16 @@ const audit = (data, action, target, packs, note) => data.audit.push({ at: Date.
 const claimed = () => new Map((readJson(CLAIMS, { claims: [] }).claims || []).map((R) => [R.pack, R]));
 const rand = () => crypto.randomInt(0, 2 ** 32) / 2 ** 32;
 
-// The actual contents of one pack of a product: [{ id, variant, foil }], in reveal order.
+// The actual contents of one pack of a product: [{ id, variant, foil }], in reveal order. The
+// variant is the exact Variant ID (7.10.1) the digital counterpart grants: card, artwork and
+// palette match the physical card, with no reroll (8.11).
 export function manifestFor(key) {
   const info = productInfo(key);
   if (!info) throw new Error(`Unknown product: ${key}`);
   if (info.kind === 'booster') return openProduct(rand, key).map((c) => ({ id: c.id, variant: c.variant, foil: !!c.foil }));
-  if (info.kind === 'promo') return [{ id: info.card, variant: crypto.randomInt(0, VARIANTS), foil: true }];
+  if (info.kind === 'promo') return [{ id: info.card, variant: rollVariant(info.card, rand), foil: isHolo(info.card) }];
   const comp = practiceDeck(info.deck);
-  return Object.keys(comp).sort().flatMap((id) => Array.from({ length: comp[id] }, () => ({ id, variant: 0, foil: false })));
+  return Object.keys(comp).sort().flatMap((id) => Array.from({ length: comp[id] }, () => ({ id, variant: originalVid(id), foil: isHolo(id) })));
 }
 
 function make(args) {

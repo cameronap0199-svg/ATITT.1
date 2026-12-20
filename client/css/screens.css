@@ -238,7 +238,9 @@ body.minimal-motion .reveal.next .rv-back, body.reduced-motion .reveal.next .rv-
 .reveal:not(.open) { cursor: pointer; }
 .reveal .rv-labels { position: absolute; top: calc(100% + 4px); left: -4px; right: -4px; display: flex; flex-wrap: wrap; gap: 3px; justify-content: center; }
 .reveal .rv-labels .pill { font-size: 10px; padding: 1px 6px; }
-.pack-stage.collected .reveal-row { row-gap: 46px; margin-bottom: 30px; }
+.pack-stage.collected .reveal-row { row-gap: 64px; margin-bottom: 44px; }
+/* The variant name sits directly under the card; the collect labels go below it. */
+.reveal .rv-variant:not([hidden]) ~ .rv-labels { top: calc(100% + 20px); }
 .pack-stage .ps-body { align-items: center; gap: 14px; margin-top: 40px; }
 .pack-stage .ps-actions { justify-content: center; }
 .pack-stage .ps-note { margin: 0; }
@@ -961,3 +963,31 @@ body.dnd-pool .builder .b-right, body.dnd-deck .builder .b-pool { outline: 2px d
 .type-intro-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 4px 14px; margin-top: 6px; }
 .res-player.clickable { cursor: pointer; }
 .res-player.clickable:hover, .res-player.clickable:focus-visible { background: rgba(255,255,255,.09); }
+
+/* Variants and individual copies (GDD 7.10.1–7.10.7): variant-first tiles that open to their
+   exact copies. Category is told by text and symbol as well as colour. */
+.copies-panel { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+.variant-tile { border: 1px solid rgba(255,255,255,.08); border-radius: 10px; background: rgba(0,0,0,.18); padding: 6px 8px; }
+.variant-tile[open] { background: rgba(0,0,0,.28); }
+.variant-tile.unowned { opacity: .6; }
+.variant-tile.has-sel { border-color: rgba(246,217,139,.45); }
+.variant-tile > summary { cursor: pointer; list-style: none; gap: 8px; }
+.variant-tile > summary::-webkit-details-marker { display: none; }
+.v-thumb { width: 38px; height: 38px; border-radius: 7px; overflow: hidden; flex: none; display: block; box-shadow: 0 1px 3px rgba(0,0,0,.5); }
+.v-thumb svg { width: 100%; height: 100%; display: block; }
+.swatches { display: inline-flex; gap: 2px; vertical-align: middle; }
+.swatches i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; border: 1px solid rgba(0,0,0,.45); }
+.pill.var-original { background: rgba(255,255,255,.1); }
+.pill.var-standard { background: rgba(127,190,224,.16); color: #bfe3ff; }
+.pill.var-event { background: rgba(246,180,90,.18); color: #ffd79a; }
+.copy-row { display: flex; gap: 8px; align-items: flex-start; padding: 6px 4px; border-top: 1px solid rgba(255,255,255,.06); }
+.copy-row.selected { background: rgba(246,217,139,.08); border-radius: 6px; }
+.copy-row.locked { opacity: .75; }
+.copy-row > input[type=checkbox] { margin-top: 4px; }
+.copy-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.copy-id { background: rgba(0,0,0,.3); padding: 1px 5px; border-radius: 4px; letter-spacing: .03em; }
+.bar.lv-bar { height: 5px; }
+.stamp { font-size: 11px; }
+.mc-list .variant-tile > summary .v-thumb { width: 46px; height: 46px; }
+.reveal .rv-variant { position: absolute; bottom: -16px; left: 50%; transform: translateX(-50%); white-space: nowrap; max-width: 140%; overflow: hidden; text-overflow: ellipsis; padding: 1px 6px; border-radius: 6px; background: rgba(0,0,0,.6); color: var(--dim, #cfd6cf); z-index: 2; }
+.card.v-event { box-shadow: 0 0 0 1px rgba(246,214,140,.55), 0 0 12px rgba(246,180,90,.25); }

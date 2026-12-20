@@ -1,4 +1,5 @@
 // Award feats, the match timeline and replays (GDD 2.4 / 2.5).
+import * as CP from '../shared/copies.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMatch, Game, HIGHLIGHTS } from '../shared/engine.js';
@@ -380,6 +381,8 @@ test('collection Awards use lifetime acquisitions; recycling never takes them ba
   for (const c of ids) PG.addCard(a, c, 2);
   PG.checkAwards(a);
   assert.equal(award(a, 'CL01').tier, 1);
+  // Gold-or-higher copies arrive favourited (7.10.2): unfavourite them to recycle them.
+  for (const c of ids) CP.setFavoriteGroup(a, { cardId: c }, false);
   const res = PG.recycle(a, Object.fromEntries(ids.map((c) => [c, 2])));
   assert.equal(res.errors.length, 0);
   assert.equal(PG.collectionCounters(a).distinct, 25, 'recycled cards still count as acquired');

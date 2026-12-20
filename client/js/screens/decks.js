@@ -9,6 +9,10 @@ import { getCard, allCards, balanceChanges, cardText } from '../../../shared/car
 import { bannerCss } from '../art.js';
 import { deckSize, deckTypeCounts, deckHousing } from '../../../shared/decks.js';
 import { cardEl, inspectCard, miniLine } from '../cardView.js';
+import * as CP from '../../../shared/copies.js';
+import { variantInfo, publicCardId } from '../../../shared/cardVariants.js';
+import { cardArt } from '../art.js';
+import { copyRow, categoryPill } from '../copiesUi.js';
 import { readiness, coverSvg, factionIcons, deckTile, explain } from '../deckPicker.js';
 import { applyGuide } from '../shell.js';
 import { cosPreview } from '../catalogUi.js';
@@ -333,86 +337,121 @@ async function deckCosmeticsDialog(d) {
 // ---------------------------------------------------------------------------
 function manageCollection({ state, refresh, go }) {
   const A = store.acct();
-  state.sel = state.sel || {};          // { cardId: { variant: n } }
+  // Variant-first (7.10.1): each owned variant is its own tile; a tile opens to its exact
+  // copies. Selection is by exact copy (uid); favourites and locked copies cannot be selected.
+  state.sel = state.sel && !Array.isArray(state.sel) && typeof state.sel === 'object' && !Object.values(state.sel).some((x) => typeof x === 'object') ? state.sel : {};
   state.filter = state.filter || 'excess';
+  state.cat = state.cat || '';
+  state.lv = state.lv || '';
+  state.sort = state.sort || 'num';
   state.q = state.q || '';
+  for (const u of Object.keys(state.sel)) { const cp = CP.copy(A, u); if (!cp || cp.fav || cp.lock) delete state.sel[u]; }
   const usedBy = {};
   for (const d of A.decks) for (const [id, n] of Object.entries(d.cards)) usedBy[id] = Math.max(usedBy[id] || 0, n);
-  let ids = Object.keys(A.collection).filter((id) => A.collection[id].n > 0 && getCard(id));
-  const F = {
-    all: () => true, excess: (id) => A.collection[id].n > C.COPY_LIMIT, dup: (id) => A.collection[id].n > 1,
-    fav: (id) => A.collection[id].protect > 0, unfav: (id) => !A.collection[id].protect, unused: (id) => !usedBy[id], new: (id) => !!A.newCards[id],
-    mastered: (id) => PG.cardLevel(A.cardXp[id] || 0).level >= 100,
+  const LV = { '1-24': [1, 24], '25-49': [25, 49], '50-74': [50, 74], '75-99': [75, 99], '100': [100, 100] };
+  const cardF = {
+    all: () => true, excess: (id) => CP.owned(A, id) > C.COPY_LIMIT, dup: (id) => CP.owned(A, id) > 1,
+    unused: (id) => !usedBy[id], new: (id) => !!A.newCards[id],
   };
-  ids = ids.filter(F[state.filter]);
-  if (state.q) ids = ids.filter((id) => getCard(id).name.toLowerCase().includes(state.q.toLowerCase()));
-  ids.sort((a, b) => getCard(a).num - getCard(b).num);
-  const picks = {};
-  for (const [id, vs] of Object.entries(state.sel)) { const n = Object.values(vs).reduce((a, b) => a + b, 0); if (n) picks[id] = vs; }
-  const quote = PG.recycleQuote(A, picks);
-  const selCount = Object.values(picks).reduce((a, vs) => a + Object.values(vs).reduce((x, y) => x + y, 0), 0);
-  const rows = ids.map((id) => {
-    const c = getCard(id), e = A.collection[id];
-    const sel = state.sel[id] || {};
-    const selN = Object.values(sel).reduce((a, b) => a + b, 0);
-    const maxSel = Math.max(0, e.n - (e.protect || 0));
-    const variants = Object.entries(e.variants).filter(([, n]) => n > 0);
-    return el('tr',
-      el('td', el('span.emoji', c.emoji), ' ', el('b', c.name), el('div.tiny.muted', `${c.id} · ${c.rarity} ${c.type}`)),
-      el('td', `×${e.n}`, e.n > C.COPY_LIMIT ? el('span.pill.warn.small', { 'data-tip': 'More than three copies' }, `+${e.n - C.COPY_LIMIT}`) : null),
-      el('td', el('div.row.nowrap', el('button.btn.tiny.ghost', { disabled: !e.protect, onclick: () => { e.protect = Math.max(0, e.protect - 1); store.save(); }, 'aria-label': 'Unprotect one copy' }, '−'), el('span', { 'data-tip': 'Favorite-protected copies are never recycled' }, `🛡 ${e.protect || 0}`), el('button.btn.tiny.ghost', { disabled: e.protect >= e.n, onclick: () => { e.protect = Math.min(e.n, (e.protect || 0) + 1); clampSel(id); store.save(); }, 'aria-label': 'Protect one copy' }, '+'))),
-      el('td', variants.map(([v, n]) => el('div.row.nowrap.small', el('span.muted', variantName(+v)), el('span', `×${n}`),
-        el('button.btn.tiny.ghost', { disabled: !(sel[v] > 0), onclick: () => { sel[v]--; state.sel[id] = sel; refresh(); } }, '−'),
-        el('b', sel[v] || 0),
-        el('button.btn.tiny.ghost', { disabled: (sel[v] || 0) >= n || selN >= maxSel, onclick: () => { sel[v] = (sel[v] || 0) + 1; state.sel[id] = sel; refresh(); } }, '+')))),
-      el('td', usedBy[id] ? el('span.small', { 'data-tip': 'Highest count required by one saved deck' }, `deck needs ${usedBy[id]}`) : el('span.tiny.muted', 'unused')),
-      el('td', selN ? el('span.gold-text', `${fmt(PG.RECYCLE[c.rarity] * selN)} ${PG.CURRENCY.lesser.icon}`) : el('span.tiny.muted', `${PG.RECYCLE[c.rarity]} each`)));
+  const copyF = {
+    fav: (cp) => !!cp.fav, unfav: (cp) => !cp.fav, mastered: (cp) => CP.copyLevel(cp).level >= 100,
+  };
+  let pool = state.q.trim() ? CP.searchCopies(A, state.q.trim()) : CP.allCopies(A);
+  pool = pool.filter((cp) => getCard(cp.id) && (cardF[state.filter] ? cardF[state.filter](cp.id) : copyF[state.filter](cp)));
+  if (state.cat) pool = pool.filter((cp) => (variantInfo(cp.v) || {}).category === state.cat);
+  if (state.lv) { const [lo, hi] = LV[state.lv]; pool = pool.filter((cp) => { const L = CP.copyLevel(cp).level; return L >= lo && L <= hi; }); }
+  // Group by exact variant.
+  const groups = new Map();
+  for (const cp of pool) { const k = cp.v; (groups.get(k) || groups.set(k, []).get(k)).push(cp); }
+  const lvOf = (cp) => cp.xp || 0;
+  const list = [...groups.entries()].map(([vid, cps]) => ({ vid, id: cps[0].id, v: variantInfo(vid), cps: cps.sort((a, b) => lvOf(b) - lvOf(a)) }));
+  const SORTS = {
+    num: (a, b) => getCard(a.id).num - getCard(b.id).num || (a.vid < b.vid ? -1 : 1),
+    high: (a, b) => lvOf(b.cps[0]) - lvOf(a.cps[0]),
+    low: (a, b) => lvOf(a.cps[a.cps.length - 1]) - lvOf(b.cps[b.cps.length - 1]),
+    count: (a, b) => b.cps.length - a.cps.length,
+  };
+  list.sort(SORTS[state.sort] || SORTS.num);
+  const uids = Object.keys(state.sel);
+  const quote = PG.recycleQuote(A, uids);
+  const shown = list.slice(0, state.more || 120);
+  const toggle = (cp, on) => { if (on) state.sel[cp.uid] = true; else delete state.sel[cp.uid]; refresh(); };
+  const tiles = shown.map(({ vid, id, v, cps }) => {
+    const c = getCard(id);
+    const free = cps.filter((cp) => !cp.fav && !cp.lock);
+    const selN = cps.filter((cp) => state.sel[cp.uid]).length;
+    const all = CP.copiesOf(A, id).length;
+    // Selecting "extras" keeps the copies a saved deck needs, the highest levels first.
+    const keep = Math.max(usedBy[id] || 0, C.COPY_LIMIT);
+    return el('details.variant-tile.mc-tile' + (selN ? '.has-sel' : ''), { dataset: { vid, card: id }, open: !!state.open && state.open === vid, ontoggle: (e) => { if (e.target.open) state.open = vid; else if (state.open === vid) state.open = null; } },
+      el('summary.row.nowrap',
+        el('span.v-thumb', { html: cardArt(c, vid) }),
+        el('span.grow', el('div', el('span.emoji', c.emoji), ' ', el('b', c.name), ' · ', v ? v.name : vid, ' ', v ? categoryPill(v) : null),
+          el('div.tiny.muted', `${publicCardId(id)} · ${c.rarity} ${c.type} · ${cps.length} shown of ${all} owned · ${cps.filter((x) => x.fav).length} protected`, usedBy[id] ? ` · a deck needs ${usedBy[id]}` : ' · unused in decks')),
+        selN ? el('span.pill.gold.small', `${selN} selected`) : null,
+        el('span.small', { 'data-tip': 'Refund per copy, by mechanical rarity' }, `${PG.RECYCLE[c.rarity]} ${PG.CURRENCY.lesser.icon}`)),
+      el('div.row.small', { style: { gap: '6px', margin: '6px 0' } },
+        el('button.btn.tiny.ghost', { 'data-act': 'mc-select-free', disabled: !free.length, onclick: () => { for (const cp of free) state.sel[cp.uid] = true; refresh(); } }, `Select all unprotected (${free.length})`),
+        all > keep ? el('button.btn.tiny.ghost', { 'data-act': 'mc-select-extra', 'data-tip': `Keeps your ${keep} highest-level copies of this card`, onclick: () => {
+          const ranked = CP.copiesOf(A, id).sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0) || lvOf(b) - lvOf(a));
+          for (const cp of ranked.slice(keep)) if (cp.v === vid && !cp.fav && !cp.lock) state.sel[cp.uid] = true;
+          refresh();
+        } }, 'Select extras') : null,
+        selN ? el('button.btn.tiny.ghost', { onclick: () => { for (const cp of cps) delete state.sel[cp.uid]; refresh(); } }, 'Clear') : null,
+        el('button.btn.tiny.ghost', { onclick: () => { store.mutate((a) => CP.setFavoriteGroup(a, { vid }, true)); refresh(); } }, '★ Favourite this palette'),
+        el('button.btn.tiny.ghost', { onclick: () => inspectCard(id, { variant: vid }) }, 'Inspect')),
+      cps.map((cp) => copyRow(cp, { select: toggle, selected: !!state.sel[cp.uid], onChange: refresh })));
   });
-  function clampSel(id) { const e = A.collection[id]; const sel = state.sel[id]; if (!sel) return; let over = Object.values(sel).reduce((a, b) => a + b, 0) - (e.n - e.protect); for (const v of Object.keys(sel)) { while (over > 0 && sel[v] > 0) { sel[v]--; over--; } } }
-  const FL = { excess: 'Excess (>3)', dup: 'Duplicates', all: 'All owned', fav: 'Protected', unfav: 'Unprotected', unused: 'Unused in decks', new: 'New', mastered: 'Mastered' };
+  const FL = { excess: 'Excess (>3)', dup: 'Duplicates', all: 'All owned', fav: 'Favorites', unfav: 'Unfavorited', unused: 'Unused in decks', new: 'New', mastered: 'Mastered' };
+  const sel = (key, label, opts) => el('select.field', { 'aria-label': label, 'data-mc': key, onchange: (e) => { state[key] = e.target.value; state.more = 0; refresh(); } }, opts.map(([v, l]) => el('option', { value: v, selected: state[key] === v }, l)));
   return el('div',
-    el('div.screen-head', el('h1', 'Manage Collection'), el('span.crumb', 'Protection and recycling'), el('span.grow'), el('button.btn.small.ghost', { onclick: () => go('decks', {}) }, 'Saved Decks')),
-    el('p.small.muted', 'Nothing is ever recycled automatically. Select exact copies per palette, review, then confirm. Gold-or-higher copies arrive protected; protected copies cannot be selected. Recycling is an in-game exchange for Acorns, not a refund.'),
+    el('div.screen-head', el('h1', 'Manage Collection'), el('span.crumb', 'Variants, copies and recycling'), el('span.grow'), el('button.btn.small.ghost', { onclick: () => go('decks', {}) }, 'Saved Decks')),
+    el('p.small.muted', 'Each palette you own is its own tile; open it for its exact copies with their levels and IDs. Nothing is ever recycled automatically: select exact copies, review once, then confirm. Favourite copies (every Gold-or-higher copy arrives favourited) are protected from recycling and trading. The refund follows the mechanical rarity, never the palette or level.'),
     el('div.filters', { style: { marginBottom: '10px' } },
-      el('div.chipset', Object.entries(FL).map(([k, v]) => el('span.chip' + (state.filter === k ? '.on' : ''), { onclick: () => { state.filter = k; refresh(); } }, v))),
-      el('input.field', { placeholder: 'Search', value: state.q, oninput: (e) => { state.q = e.target.value; }, onchange: () => refresh() }),
+      el('div.chipset', Object.entries(FL).map(([k, v]) => el('span.chip' + (state.filter === k ? '.on' : ''), { 'data-mc-filter': k, onclick: () => { state.filter = k; state.more = 0; refresh(); } }, v))),
+      sel('cat', 'Palette', [['', 'Any palette'], ['Original', 'Original'], ['Standard', 'Standard palettes'], ['Event', 'Event palettes']]),
+      sel('lv', 'Level', [['', 'Any level'], ...Object.keys(LV).map((k) => [k, k === '100' ? 'Level 100' : `Level ${k.replace('-', '–')}`])]),
+      sel('sort', 'Sort', [['num', 'Card number'], ['high', 'Highest level'], ['low', 'Lowest level'], ['count', 'Most copies']]),
+      el('input.field', { placeholder: 'Name or ID (KIT000, KIT0001233…)', 'data-mc': 'q', value: state.q, oninput: (e) => { state.q = e.target.value; }, onchange: () => { state.more = 0; refresh(); } }),
       el('span.grow'),
-      el('span.pill' + (selCount ? '.gold' : ''), `${selCount} selected · ${fmt(quote.total)} ${PG.CURRENCY.lesser.icon}`),
-      el('button.btn.small.ghost', { disabled: !selCount, onclick: () => { state.sel = {}; refresh(); } }, 'Clear selection'),
-      el('button.btn.small.gold', { disabled: !selCount, onclick: () => review(picks, quote, usedBy, state, refresh) }, 'Review recycling…')),
-    ids.length ? el('div.panel.flat', { style: { overflow: 'auto' } }, el('table.list-table', el('tr', el('th', 'Card'), el('th', 'Owned'), el('th', 'Protected'), el('th', 'Select by palette'), el('th', 'Decks'), el('th', 'Refund')), rows))
-      : el('div.empty', el('span.big', '🧺'), state.filter === 'excess' ? 'No card has more than three copies.' : 'Nothing matches this filter.'));
+      el('span.pill' + (uids.length ? '.gold' : ''), { 'data-mc-total': quote.total }, `${uids.length} selected · ${fmt(quote.total)} ${PG.CURRENCY.lesser.icon}`),
+      el('button.btn.small.ghost', { disabled: !uids.length, onclick: () => { state.sel = {}; refresh(); } }, 'Clear selection'),
+      el('button.btn.small.gold', { 'data-act': 'mc-review', disabled: !uids.length, onclick: () => review(uids, quote, state, refresh) }, 'Review recycling…')),
+    list.length ? el('div.col.mc-list', { style: { gap: '6px' } }, tiles,
+      list.length > shown.length ? el('button.btn.ghost', { onclick: () => { state.more = (state.more || 120) + 120; refresh(); } }, `Show more (${list.length - shown.length} palettes)`) : null)
+      : el('div.empty', el('span.big', '🧺'), state.filter === 'excess' && !state.q ? 'No card has more than three copies.' : 'Nothing matches these filters.'));
 }
-function variantName(v) { return v === 0 ? 'Original' : `Palette ${v}`; }
-async function review(picks, quote, usedBy, state, refresh) {
+// One review for every warning (7.10.5): last copies, last palettes, Event palettes and saved
+// decks left short, with the refund and what remains.
+async function review(uids, quote, state, refresh) {
   const A = store.acct();
-  const warn = [];
-  for (const [id, vs] of Object.entries(picks)) {
-    const n = Object.values(vs).reduce((a, b) => a + b, 0);
-    const e = A.collection[id];
-    const left = e.n - n;
-    if (left === 0) warn.push(`${getCard(id).name}: this removes your final copy.`);
-    if (usedBy[id] && left < usedBy[id]) warn.push(`${getCard(id).name}: a saved deck needs ${usedBy[id]}; it will be flagged until repaired.`);
-  }
+  const warn = CP.recycleWarnings(A, uids, A.decks);
+  const byCard = {};
+  for (const u of uids) { const cp = CP.copy(A, u); if (cp) (byCard[cp.id] = byCard[cp.id] || []).push(cp); }
   const ok = await modal({ title: 'Review recycling', body: el('div',
-    el('div.val-list', Object.entries(picks).map(([id, vs]) => el('span', `${getCard(id).name}: ${Object.entries(vs).filter(([, n]) => n).map(([v, n]) => `${n} × ${variantName(+v)}`).join(', ')} → ${fmt(PG.RECYCLE[getCard(id).rarity] * Object.values(vs).reduce((a, b) => a + b, 0))} ${PG.CURRENCY.lesser.icon}`))),
-    warn.length ? el('div.val-list', { style: { marginTop: '10px' } }, warn.map((w) => el('span.w', '⚠ ' + w))) : null,
+    el('div.val-list', { 'data-recycle-review': '' }, Object.entries(byCard).map(([id, cps]) => {
+      const c = getCard(id);
+      const left = CP.owned(A, id) - cps.length;
+      return el('span', el('b', c.name), `: ${cps.map((cp) => `${(variantInfo(cp.v) || {}).name || cp.v} Lv ${CP.copyLevel(cp).level}`).join(', ')} → ${fmt(PG.RECYCLE[c.rarity] * cps.length)} ${PG.CURRENCY.lesser.icon}`, el('span.tiny.muted', ` · ${left} left`));
+    })),
+    warn.length ? el('div.val-list', { style: { marginTop: '10px' }, 'data-recycle-warn': warn.length }, warn.map((w) => el('span.w', (w.kind === 'event' ? '✦ ' : '⚠ ') + w.text))) : null,
+    el('p.small.muted', 'Recycled copies leave your account with their levels and history. Awards, discoveries and milestones you earned are kept.'),
     el('p', el('b', `Total: ${fmt(quote.total)} ${PG.CURRENCY.lesser.name}`))),
-    actions: [{ label: 'Cancel', value: false, cls: 'ghost' }, { label: 'Recycle', value: true, cls: 'red' }] });
+    actions: [{ label: 'Cancel', value: false, cls: 'ghost' }, { label: `Recycle ${uids.length}`, value: true, cls: 'red' }] });
   if (!ok) return;
   // One transaction id per confirmation, so a repeated commit returns the same receipt (GDD 18.30).
   state.recycleTx = state.recycleTx || `rc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  const res = store.mutate((a) => PG.recycle(a, picks, { tx: state.recycleTx, quote }));
+  const res = store.mutate((a) => PG.recycle(a, uids, { tx: state.recycleTx, quote }));
   if (res.errors && res.errors.length) { state.recycleTx = null; toast(res.errors[0], 'bad'); refresh(); return; }
   if (res.changed) {
     // Protection, ownership or rates changed since the quote: confirm the new total explicitly.
     state.recycleTx = null;
     toast('The recycling quote has changed. Review it again.', 'warn');
-    return review(picks, res, usedBy, state, refresh);
+    return review(uids, res, state, refresh);
   }
   state.recycleTx = null;
   sfx('coin');
-  toast(`Recycled for ${fmt(res.total)} ${PG.CURRENCY.lesser.name}.`, 'good');
+  toast(`Recycled ${res.copies.length} ${res.copies.length === 1 ? 'copy' : 'copies'} for ${fmt(res.total)} ${PG.CURRENCY.lesser.name}.`, 'good');
   state.sel = {};
   refresh();
 }

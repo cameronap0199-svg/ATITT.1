@@ -2,7 +2,10 @@
 // One component everywhere: Codex, Decks, Shop, pack opening and the battlefield.
 import * as C from '../../shared/constants.js';
 import { getCard, cardText, allCards } from '../../shared/cards/index.js';
-import { cardLevel, cardStamp, CARD_XP_TOTAL, bump } from '../../shared/progression.js';
+import { bump } from '../../shared/progression.js';
+import * as CP from '../../shared/copies.js';
+import { isHolo, variantInfo, publicCardId } from '../../shared/cardVariants.js';
+import { copiesPanel, categoryPill } from './copiesUi.js';
 import { el, emoji, modal, fmt, esc, toast, raw, fmtDate } from './ui.js';
 import { cardEntry, tokensMadeBy, tokenMakers, regionOf, REGION_INFO, collectionsFor, cardHistory } from '../../shared/lore.js';
 import * as router from './router.js';
@@ -101,10 +104,11 @@ export function cardEl(cardOrId, opts = {}) {
   const node = el(`div.card.sz-${size}.r-${c.rarity}.t-${c.type}`, { tabindex: opts.onClick ? 0 : null, role: opts.onClick ? 'button' : null, 'aria-label': `${c.name}, ${c.rarity} ${c.type}`, dataset: { id: c.id } });
   if (opts.selected) node.classList.add('selected');
   if (opts.dim) node.classList.add('dim');
-  if (opts.foil || opts.collector) node.classList.add('foil');
+  if (isHolo(c.id)) node.classList.add('foil'); // only Infinite cards are holographic (8.2.2)
   const face = el('div.c-face');
   face.appendChild(el('div.c-head', el('span.c-name', c.name), rarityGem(c.rarity)));
-  face.appendChild(el('div.c-art', { html: cardArt(c, opts.variant || 0, { foil: opts.foil, collector: opts.collector }) }));
+  face.appendChild(el('div.c-art', { html: cardArt(c, opts.variant ?? null) }));
+  if (opts.variant && variantInfo(opts.variant) && variantInfo(opts.variant).category === 'Event') node.classList.add('v-event');
   const typeLine = [c.type, c.cls, c.faction].filter(Boolean).join(' · ');
   face.appendChild(el('div.c-type', el('span.emoji', C.TYPE_ICONS[c.type]), ' ', typeLine));
   if (c.type === 'Identity') {
@@ -159,7 +163,7 @@ export function statRow(stats, cur = null, mods = null) {
 // Inspector. mode: 'codex' (discovery gated), 'battle' (full mechanics, lore gated),
 // 'owned' (full). list: optional array of ids for previous/next navigation.
 // ---------------------------------------------------------------------------
-export function inspectCard(id, { mode = 'codex', list = null, extra = null, actions = [], variant = 0, foil = false, deck = null } = {}) {
+export function inspectCard(id, { mode = 'codex', list = null, extra = null, actions = [], variant = null, foil = false, deck = null } = {}) {
   const A = store.acct();
   let idx = list ? list.indexOf(id) : -1;
   const body = el('div.inspector');
@@ -172,10 +176,13 @@ export function inspectCard(id, { mode = 'codex', list = null, extra = null, act
     const showLore = state === 'obtained';
     const own = A.collection[id];
     body.replaceChildren();
-    const left = el('div.insp-left', cardEl(c, { size: 'large', state: showMech ? 'full' : 'undiscovered', variant, foil, showState: false }));
+    // The large card shows the variant asked for, else the preferred or most common owned palette.
+    const shownV = variant || (own && own.n ? CP.displayVariant(A, id) : null);
+    const left = el('div.insp-left', cardEl(c, { size: 'large', state: showMech ? 'full' : 'undiscovered', variant: shownV, showState: false }));
+    if (shownV && variantInfo(shownV)) left.appendChild(el('div.small.center', el('span', variantInfo(shownV).name), ' ', categoryPill(variantInfo(shownV))));
     const right = el('div.insp-right');
     right.appendChild(el('div.row', el('h2', c.name), el('span.pill.r-' + c.rarity, c.rarity), el('span.pill', C.TYPE_ICONS[c.type] + ' ' + c.type), c.token ? el('span.pill', 'Token') : state !== 'obtained' && mode === 'codex' ? el('span.pill' + (state === 'encountered' ? '.tear' : ''), state === 'encountered' ? '👁 Encountered' : '🔒 Undiscovered') : null));
-    const meta = [['Set', `${C.SET.name} · ${c.id}`], ['Class', `${C.CLASS_ICONS[c.cls] || ''} ${c.cls}`]];
+    const meta = [['Set', `${C.SET.name} · ${c.token ? c.id : publicCardId(c.id)}`], ['Class', `${C.CLASS_ICONS[c.cls] || ''} ${c.cls}`]];
     if (c.faction) meta.push(['Faction', `${C.FACTION_INFO[c.faction].icon} ${c.faction}`]);
     if (c.archetype) meta.push(['Archetype', `${C.ARCHETYPE_ICONS[c.archetype] || ''} ${c.archetype}`]);
     meta.push(['Region', C.SET.region]);
@@ -209,14 +216,14 @@ export function inspectCard(id, { mode = 'codex', list = null, extra = null, act
       if (c.flavor) right.appendChild(el('p.flavor', '“' + c.flavor + '”'));
       right.appendChild(entryBox(c, mode, () => close()));
     } else if (mode !== 'owned') right.appendChild(el('div.locked-box.small', c.type === 'Identity' ? '📖 Bestiary entry unlocks when you obtain this card.' : '📖 Encyclopedia entry unlocks when you obtain this card.'));
-    if (own) {
-      const xp = A.cardXp[id] || 0;
-      const L = cardLevel(xp);
-      const stamp = cardStamp(L.level);
+    // Mastery belongs to each copy (13.2): the variant tiles open to every owned copy with its
+    // level, XP, stamp, protection and record. Milestones this account earned itself are shown
+    // apart from the mastery it owns (7.10.7).
+    if (own && mode !== 'battle' && !c.token) {
       const u = (A.stats.cards[id] || {});
-      right.appendChild(el('div.mastery', el('div.row', el('b', `Mastery · Level ${L.level}`), stamp ? el('span.pill.gold', `🏵 Stamp ${stamp}`) : null, el('span.grow'), el('span.small.muted', `${fmt(xp)} / ${fmt(CARD_XP_TOTAL)} XP`)),
-        el('div.bar', el('i', { style: { width: (L.max ? 100 : (L.into / L.need) * 100) + '%' } })),
-        el('div.small.muted', `Owned ×${own.n}${own.foil ? ` (${own.foil} foil)` : ''}${own.protect ? ` · ${own.protect} protected` : ''} · used in ${u.matches || 0} matches${u.wins ? `, ${u.wins} wins` : ''}`)));
+      const trained = CP.trainedMilestone(A, id);
+      right.appendChild(el('div.mastery', copiesPanel(id, { onChange: render, pick: (v) => { variant = v; render(); } }),
+        el('div.small.muted', `Your play with this card: used in ${u.matches || 0} matches${u.wins ? `, ${u.wins} wins` : ''}${trained ? ` · milestones you earned: Level ${trained}` : ''}`)));
     }
     if (!c.token && state !== 'undiscovered' && mode !== 'battle') right.appendChild(historyBox(id, () => close()));
     if (!c.token) { const rel = relatedRow(c, state, mode, () => close()); if (rel) right.appendChild(rel); }

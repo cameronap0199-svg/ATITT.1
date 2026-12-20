@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { createMatch, Game, viewFor, redactEvents } from '../shared/engine.js';
 import { planTimer } from '../shared/timers.js';
-import { validateDeck, listToDeck, deckToList, buildDeck, PERSONALITIES } from '../shared/decks.js';
+import { validateDeck, listToDeck, deckToList, entryId, buildDeck, PERSONALITIES } from '../shared/decks.js';
 import { aiCommand, STRENGTH_NAMES } from '../shared/ai.js';
 import { makeProfile, quickGap, competitiveGap, aiFillTimes, QUICK_FILL_AT } from '../shared/opponents.js';
 import { makeRng, randomSeed } from '../shared/rng.js';
@@ -801,10 +801,25 @@ function relay(M, from, msg, teamOnly) {
 // Decks: legality is checked here (60-120 cards, at most three copies). Ownership lives on
 // each player's device, so the client checks it before readying or queueing.
 // ---------------------------------------------------------------------------
+// An entry is a card id, or { id, copy, v }: the exact copy the player's device chose (its uid,
+// opaque here) and its Variant ID, so that card XP lands on that copy and the artwork shows.
+// Only the owner's own view carries the copy uid (engine viewFor).
+const COPY_RE = /^[A-Za-z0-9-]{8,64}$/, VID_RE = /^KIT\d{3}[1-3]{4}$/;
+function deckEntry(x) {
+  if (typeof x === 'string') return x;
+  if (!x || typeof x !== 'object' || typeof x.id !== 'string') return null;
+  const e = { id: x.id };
+  if (typeof x.copy === 'string' && COPY_RE.test(x.copy)) e.copy = x.copy;
+  if (typeof x.v === 'string' && VID_RE.test(x.v)) e.v = x.v;
+  return e.copy || e.v ? e : x.id;
+}
 function deckFrom(list, restrict = null) {
-  if (!Array.isArray(list) || list.length > C.DECK_MAX || list.some((x) => typeof x !== 'string')) return { ok: false, msg: 'That deck could not be read.' };
-  const v = validateDeck(listToDeck(list), null, restrict);
-  return v.ok ? { ok: true, list: [...list] } : { ok: false, msg: v.errors[0] || 'That deck is not legal.' };
+  const entries = Array.isArray(list) ? list.map(deckEntry) : null;
+  if (!entries || entries.length > C.DECK_MAX || entries.some((x) => x == null)) return { ok: false, msg: 'That deck could not be read.' };
+  const copies = entries.filter((x) => typeof x === 'object').map((x) => x.copy).filter(Boolean);
+  if (new Set(copies).size !== copies.length) return { ok: false, msg: 'That deck names the same copy twice.' };
+  const v = validateDeck(listToDeck(entries), null, restrict);
+  return v.ok ? { ok: true, list: entries } : { ok: false, msg: v.errors[0] || 'That deck is not legal.' };
 }
 
 // ---------------------------------------------------------------------------
@@ -1241,7 +1256,7 @@ function runAi(M) {
 function summaryFor(M, seat) {
   const S = M.seats[seat];
   const meta = {
-    id: M.id, mode: M.mode, eligible: M.eligible, deckName: S.deckName, deckList: S.deck, deckSize: S.deck.length, replay: 'server',
+    id: M.id, mode: M.mode, eligible: M.eligible, deckName: S.deckName, deckList: S.deck.map(entryId), deckSize: S.deck.length, replay: 'server',
     duration: Math.round(((M.finishedAt || Date.now()) - M.startedAt) / 1000),
     opponents: M.seats.filter((_, j) => j !== seat).map((o) => ({ name: o.name, ai: o.kind === 'ai' })),
   };

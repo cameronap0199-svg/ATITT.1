@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { WebSocket } from 'ws';
 import { startServer, CFG } from '../server/server.js';
 import { installGifts, SEND_MAX, PENDING_MAX, EXPIRE_DAYS, HISTORY_DAYS } from '../server/gifts.js';
-import { giftProduct, giftProducts, rewardFor, priceFor, isWishKey, isCardKey, themedFor, ownsProduct, ownedKeys, giftLabel, MAX_PACKS } from '../shared/gifts.js';
+import { giftProduct, giftProducts, rewardFor, priceFor, isWishKey, isCardKey, themedFor, giftable, ownsProduct, ownedKeys, giftLabel, MAX_PACKS } from '../shared/gifts.js';
 import { newAccount, grant } from '../shared/progression.js';
 import * as C from '../shared/constants.js';
 
@@ -18,7 +18,11 @@ const DAY = 24 * 3600 * 1000;
 test('the gift catalog: packs, cosmetics and audio sold in the Shop, with prices and rewards', () => {
   const all = giftProducts();
   const packs = all.filter((p) => p.kind === 'pack');
-  assert.equal(packs.length, 2 + C.FACTIONS.length, 'standard, collector and a themed booster per Faction');
+  // The named-set booster, an Event Booster Pack per event, and the retired boosters (kept for
+  // gift histories, never giftable).
+  assert.equal(packs.length, 1 + 4 + 1 + C.FACTIONS.length);
+  assert.ok(packs.filter((p) => p.retired).every((p) => p.pack === 'collector' || p.pack.startsWith('themed:')));
+  assert.ok(packs.filter((p) => p.retired).every((p) => !giftable(p.key)), 'retired boosters cannot be given');
   assert.ok(all.some((p) => p.kind === 'cosmetic') && all.some((p) => p.kind === 'audio'));
   for (const p of all) {
     assert.equal(giftProduct(p.key), p);
@@ -26,9 +30,8 @@ test('the gift catalog: packs, cosmetics and audio sold in the Shop, with prices
     assert.equal(p.permanent, p.kind !== 'pack');
   }
   const f = C.FACTIONS[0];
-  assert.equal(themedFor(f), `pack:themed:${f}`);
-  assert.equal(themedFor('Nobody'), 'pack:standard');
-  assert.deepEqual(rewardFor(`pack:themed:${f}`, 3), { packs: { [`themed:${f}`]: 3 } });
+  assert.equal(themedFor(f), 'pack:standard', 'a wished card is given as the named-set booster');
+  assert.deepEqual(rewardFor('pack:event:launch', 3), { packs: { 'event:launch': 3 } });
   assert.deepEqual(rewardFor('pack:standard', 99), { packs: { standard: MAX_PACKS } });
   const cos = all.find((p) => p.kind === 'cosmetic');
   const audio = all.find((p) => p.kind === 'audio');
@@ -187,7 +190,7 @@ test('a gift is sent once, reaches its recipient now or later, and is opened or 
   assert.match(h(A, { t: 'gifts.check', to: B.code, product: cos.key }).msg, /already owns/);
   // Declined and owned-already gifts go back to the sender.
   const p1 = gid(), p2 = gid();
-  h(A, { t: 'gifts.send', id: p1, to: B.code, product: 'pack:collector', qty: 2 });
+  h(A, { t: 'gifts.send', id: p1, to: B.code, product: 'pack:standard', qty: 2 });
   h(A, { t: 'gifts.send', id: p2, to: B.code, product: AUDIO().key });
   assert.equal(h(B, { t: 'gifts.return', id: p1 }).why, 'declined');
   assert.equal(h(B, { t: 'gifts.return', id: p2, why: 'owned' }).why, 'owned');
@@ -354,7 +357,7 @@ test('over a real server: a gift from one friend to another, also while the reci
   assert.equal((await A.wait('gifts.state')).gift.state, 'claimed');
   // Away: the gift waits, and is listed when Rowan connects again.
   await B.close();
-  A.send({ t: 'gifts.send', id: 'gtestgift0002', to: B.code, product: 'pack:collector' });
+  A.send({ t: 'gifts.send', id: 'gtestgift0002', to: B.code, product: 'pack:standard' });
   assert.equal((await A.wait('gifts.sent')).id, 'gtestgift0002');
   B = await player('Rowan', 'KW-741002');
   const back = await B.wait((m) => m.t === 'gifts.inbox' && m.all);

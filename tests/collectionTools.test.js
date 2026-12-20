@@ -1,6 +1,7 @@
 // Collection and deck tools from the second GDD audit: acquisition labels and bulk opening
 // (8.2.2, 8.8), per-deck cosmetics and folders (2.2, 7.2), saved filter presets (7.3.1, 9.9),
 // side-by-side comparison without leaks (9.3), the public profile rule (2.6) and their Spanish.
+import * as CP from '../shared/copies.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -24,16 +25,18 @@ const base = allCards().find((c) => c.rarity === 'Base' && c.type === 'Identity'
 const gold = allCards().find((c) => c.rarity === 'Gold');
 
 test('acquisition labels follow reveal order: new, duplicate, new palette, reacquired, protected', () => {
-  store.mutate((a) => { delete a.collection[base.id]; delete a.collection[gold.id]; });
+  const wipe = (a, id) => { for (const cp of CP.copiesOf(a, id)) CP.release(a, cp.uid, { why: 'test' }); delete a.collection[id]; };
+  store.mutate((a) => { wipe(a, base.id); wipe(a, gold.id); });
   const tags = store.acquisitionTags([{ id: base.id, variant: 0 }, { id: base.id, variant: 0 }, { id: base.id, variant: 2 }, { id: gold.id, variant: 0 }]);
-  assert.deepEqual(tags[0], { isNew: true, newPalette: false, duplicate: false, reacquired: false, protected: false });
+  assert.deepEqual(tags[0], { isNew: true, newPalette: false, duplicate: false, reacquired: false, protected: false, eventPalette: false, wish: false });
   assert.equal(tags[1].isNew, false, 'only the first copy is the new card');
   assert.equal(tags[1].duplicate, true);
   assert.equal(tags[2].newPalette, true, 'a palette never held before');
   assert.equal(tags[2].duplicate, true);
   assert.equal(tags[3].protected, true, 'Gold or higher arrives protected');
   // A card owned before and recycled down to nothing comes back as Reacquired, not New.
-  store.mutate((a) => { PG.addCard(a, base.id, 1, 0); a.collection[base.id].n = 0; a.collection[base.id].variants = { 0: 0 }; });
+  store.mutate((a) => { PG.addCard(a, base.id, 1, 0); for (const cp of CP.copiesOf(a, base.id)) CP.release(a, cp.uid, { why: 'recycled' }); });
+  assert.equal(A().collection[base.id].n, 0, 'the entry stays, with no copies');
   const again = store.acquisitionTags([{ id: base.id, variant: 0 }]);
   assert.equal(again[0].isNew, false);
   assert.equal(again[0].reacquired, true);
@@ -41,7 +44,7 @@ test('acquisition labels follow reveal order: new, duplicate, new palette, reacq
 });
 
 test('Open all opens every common pack once, with consolidated pulls, and nothing is recycled', () => {
-  store.mutate((a) => { a.inventory.packs = { standard: 2, 'themed:Scaled': 1 }; });
+  store.mutate((a) => { a.inventory.packs = { standard: 2, 'themed:Scaled': 1 }; }); // a retired Themed Booster still opens
   const before = Object.values(A().collection).reduce((n, e) => n + e.n, 0);
   const { pulls, opened } = store.openAllPacks();
   assert.equal(opened, 3);

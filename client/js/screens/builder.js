@@ -17,6 +17,9 @@ import { presetControls } from '../filterPresets.js';
 import { setCompare, COMPARE_MAX, openCompare } from '../compare.js';
 import { readiness } from '../deckPicker.js';
 import { sfx } from '../sfx.js';
+import * as CP from '../../../shared/copies.js';
+import { variantInfo } from '../../../shared/cardVariants.js';
+import { copyRow } from '../copiesUi.js';
 import { t as tx } from '../i18n.js';
 
 const DRAFT_KEY = 'atitt.draft.v1';
@@ -36,7 +39,7 @@ const SORTS = {
   sp: (a, b) => ((b.stats && b.stats.sp) || 0) - ((a.stats && a.stats.sp) || 0),
   ap: (a, b) => ((b.stats && b.stats.ap) || 0) - ((a.stats && a.stats.ap) || 0),
   rp: (a, b) => ((b.stats && b.stats.rp) || 0) - ((a.stats && a.stats.rp) || 0),
-  level: (a, b) => { const x = store.acct().cardXp; return (x[b.id] || 0) - (x[a.id] || 0) || a.num - b.num; },
+  level: (a, b) => { const A = store.acct(); return CP.bestLevel(A, b.id) - CP.bestLevel(A, a.id) || a.num - b.num; },
 };
 
 export default {
@@ -47,10 +50,10 @@ export default {
     if (!state.w) {
       const draft = readDraft();
       const src = params.deckId ? store.getDeck(params.deckId) : null;
-      if (src) state.w = { id: src.id, name: src.name, cards: { ...src.cards } };
+      if (src) state.w = { id: src.id, name: src.name, cards: { ...src.cards }, pick: src.pick || 'highest', copies: JSON.parse(JSON.stringify(src.copies || {})) };
       else if (params.cards) state.w = { id: null, name: params.name || 'Imported Deck', cards: { ...params.cards } };
       else state.w = { id: null, name: 'New Deck', cards: {} };
-      state.saved = JSON.stringify(state.w.cards) + state.w.name;
+      state.saved = JSON.stringify(state.w.cards) + state.w.name + JSON.stringify([state.w.pick || 'highest', state.w.copies || {}]);
       state.undo = []; state.redo = [];
       state.f = defaultFilters();
       state.view = 'grid'; state.sel = [];
@@ -67,7 +70,7 @@ export default {
     }
     const w = state.w;
     const f = state.f;
-    const dirty = () => JSON.stringify(w.cards) + w.name !== state.saved;
+    const dirty = () => JSON.stringify(w.cards) + w.name + JSON.stringify([w.pick || 'highest', w.copies || {}]) !== state.saved;
     guard(async () => {
       if (!dirty()) { clearDraft(); return true; }
       const v = await modal({ title: 'Unsaved changes', body: el('p', `Save “${w.name}” before leaving?`), actions: [{ label: 'Cancel', value: 'cancel', cls: 'ghost' }, { label: 'Discard', value: 'discard', cls: 'red' }, { label: 'Save', value: 'save', cls: 'gold' }] });
@@ -127,10 +130,14 @@ export default {
       const existing = w.id && !asCopy ? store.getDeck(w.id) : null;
       const from = asCopy && w.id ? store.getDeck(w.id) : null;
       const rec = existing ? { ...existing, name: w.name, cards: { ...w.cards } } : store.newDeckRecord(asCopy ? w.name + ' (copy)' : w.name, w.cards, from && from.source ? { source: { ...from.source }, author: from.author, imported: true } : {});
+      // Exact copies (7.10.7): the preference, and chosen copies of cards still in the deck.
+      rec.pick = w.pick || 'highest';
+      rec.copies = Object.fromEntries(Object.entries(w.copies || {}).filter(([id, u]) => w.cards[id] && u.length).map(([id, u]) => [id, u.slice(0, w.cards[id])]));
+      if (!Object.keys(rec.copies).length) delete rec.copies;
       if (existing && !Object.keys(w.cards).includes(existing.cover)) rec.cover = null;
       const d = store.saveDeck(rec);
-      w.id = d.id; w.name = d.name;
-      state.saved = JSON.stringify(w.cards) + w.name;
+      w.id = d.id; w.name = d.name; w.pick = d.pick || 'highest'; w.copies = JSON.parse(JSON.stringify(d.copies || {}));
+      state.saved = JSON.stringify(w.cards) + w.name + JSON.stringify([w.pick || 'highest', w.copies || {}]);
       clearDraft();
       sfx('confirm');
       toast(validateDeck(w.cards).ok ? `Saved “${d.name}”.` : `Saved “${d.name}” as a draft. It needs attention before ordinary play.`, 'good');
@@ -164,10 +171,9 @@ export default {
       if (f.own === 'indeck' && !w.cards[c.id]) return false;
       if (f.region && regionOf(c) !== f.region) return false;
       if (f.archetype && c.archetype !== f.archetype) return false;
-      if (f.lvl && PG.cardLevel(A.cardXp[c.id] || 0).level < Number(f.lvl)) return false;
-      // Owned cosmetic variants (7.3.1): another palette than the original, or a foil copy.
-      if (f.variant === 'alt' && !(e && Object.entries(e.variants || {}).some(([v, n]) => v !== '0' && n > 0))) return false;
-      if (f.variant === 'foil' && !(e && e.foil > 0)) return false;
+      if (f.lvl && CP.bestLevel(A, c.id) < Number(f.lvl)) return false;
+      // Owned variants (7.10.1): a Standard palette, an Event palette, or the Original.
+      if (f.variant && !(e && Object.entries(e.variants || {}).some(([v, n]) => n > 0 && (variantInfo(v) || {}).category === f.variant))) return false;
       // Mechanical filters reveal nothing about undiscovered cards: they simply do not match.
       const known = disc !== 'undiscovered';
       if ((f.kw || f.kind || f.role || Object.keys(f.ranges || {}).length) && !known) return false;
@@ -369,7 +375,7 @@ export default {
           sel('kw', 'Keyword', KEYWORDS.map((k) => [k.label, k.label])),
           sel('kind', 'Ability', ABILITY_KINDS),
           sel('role', 'Role', ROLES.map((r) => [r, r[0].toUpperCase() + r.slice(1)])),
-          sel('variant', 'Owned variants', [['alt', 'Another palette owned'], ['foil', 'Foil copy owned']]),
+          sel('variant', 'Owned variants', [['Original', 'Original owned'], ['Standard', 'A Standard palette owned'], ['Event', 'An Event palette owned']]),
           sel('lvl', 'Card level', PG.MASTERY_STEPS.map((n) => [String(n), n === 100 ? 'Level 100' : `Level ${n}+`]))),
         el('div.row', { style: { gap: '10px', flexWrap: 'wrap', marginTop: '6px' } }, STAT_KEYS.map(range)),
         el('div.row', { style: { gap: '8px', marginTop: '6px' } },
@@ -406,13 +412,51 @@ export default {
           dragCard(line, id, 'deck');
           line.appendChild(el('button.btn.tiny.ghost', { onclick: (e) => { e.stopPropagation(); add(id); }, 'aria-label': 'Add one' }, '+'));
           line.appendChild(el('button.btn.tiny.ghost', { onclick: (e) => { e.stopPropagation(); inspectCard(id, { mode: 'owned', list: ids, deck }); }, 'aria-label': 'Inspect' }, '🔍'));
+          if (PG.owned(A, id)) line.appendChild(el('button.btn.tiny.ghost' + ((w.copies || {})[id] ? '.on' : ''), { 'data-choose-copies': id, onclick: (e) => { e.stopPropagation(); chooseCopies(id); }, 'aria-label': 'Choose exact copies', 'data-tip': 'Choose the exact copies this deck plays' }, '🂠'));
           return line;
         })])) : el('p.small.muted', 'Click cards on the left to add them. A deck needs 60–120 cards with at most three copies of each card. Any mix of types, factions and rarities is allowed.'));
       const val = el('div.panel', el('div.panel-title', 'Validation'), el('div.val-list',
         r.legal.errors.length ? r.legal.errors.map((e) => el('span.e', '⛔ ' + e)) : el('span.ok', '✓ Construction rules satisfied'),
         r.missing.length ? [el('span.w', `🧩 ${r.missing.length} card${r.missing.length > 1 ? 's' : ''} missing from your collection (ordinary play needs owned copies):`), ...r.missing.slice(0, 8).map((m) => el('span.small', `· ${getCard(m.id).name} — own ${m.have} of ${m.need} `, el('button.btn.tiny.ghost', { 'data-acquire-card': m.id, onclick: () => import('../acquireUi.js').then((x) => x.acquireDialog(m.id, { need: m.need })) }, 'How to acquire'))), r.missing.length > 8 ? el('span.small.muted', `…and ${r.missing.length - 8} more`) : null, el('span', el('button.btn.tiny', { onclick: () => go('shop', { tab: 'packs' }) }, 'Find in Shop'))] : size ? el('span.ok', '✓ You own every copy') : null,
         r.warnings.map((x) => el('span.w', { 'data-tip': 'Strategic observation — never blocks an eligible deck' }, '💡 ' + x))));
-      right.replaceChildren(head, val, assistantPanel(w.cards, { state, refresh: drawDeck }) || '', analysisPanel(w.cards, { state, deck, openLab: (tab) => openLab(tab) }), list);
+      right.replaceChildren(head, val, copiesPanelFor(), assistantPanel(w.cards, { state, refresh: drawDeck }) || '', analysisPanel(w.cards, { state, deck, openLab: (tab) => openLab(tab) }), list);
+    }
+    // Which exact copies the deck takes into a match (7.10.7, 18.28): a preference, plus copies
+    // chosen by hand. A chosen copy that is gone is reported, never silently replaced.
+    function copiesPanelFor() {
+      w.pick = w.pick || 'highest'; w.copies = w.copies || {};
+      const r = CP.resolveDeck(A, { cards: w.cards, copies: w.copies, pick: w.pick });
+      const lv = r.slots.map((x) => CP.copyLevel(CP.copy(A, x.uid)).level);
+      const avg = lv.length ? Math.round(lv.reduce((a, b) => a + b, 0) / lv.length) : 0;
+      const chosen = Object.values(w.copies).reduce((a, u) => a + u.length, 0);
+      return el('div.panel', { 'data-deck-copies': '' }, el('div.panel-title', 'Copies in matches', el('span.grow'), el('span.small.muted', lv.length ? `${lv.length} copies · average Level ${avg}` : '')),
+        el('div.row', { style: { gap: '8px', flexWrap: 'wrap' } },
+          el('label.small', 'Take ', el('select.field', { 'data-deck-pick': '', onchange: (e) => { w.pick = e.target.value; persistDraft(); drawDeck(); } }, CP.PICKS.map((k) => el('option', { value: k, selected: w.pick === k }, CP.PICK_LABEL[k])))),
+          el('span.small.muted', chosen ? `${chosen} chosen by hand` : 'Use 🂠 on a deck line to choose exact copies'),
+          chosen ? el('button.btn.tiny.ghost', { onclick: () => { w.copies = {}; persistDraft(); drawDeck(); } }, 'Clear choices') : null),
+        r.replaced.length ? el('p.small.warn-text', { 'data-copies-replaced': r.replaced.length }, `⚠ ${r.replaced.length} chosen ${r.replaced.length === 1 ? 'copy is' : 'copies are'} no longer available (traded, recycled or locked). ${w.pick === 'manual' ? 'Their slots stay empty until you choose again.' : 'The preference fills those slots.'}`) : null,
+        w.pick === 'manual' && r.missing.length ? el('p.small.muted', `Manual: ${r.missing.reduce((a, m) => a + m.need - m.have, 0)} slots have no chosen copy yet.`) : null);
+    }
+    async function chooseCopies(id) {
+      const c = getCard(id), need = w.cards[id] || 0;
+      const picked = new Set((w.copies[id] || []).filter((u) => CP.copy(A, u)));
+      const body = el('div.col', { style: { gap: '6px' } });
+      const draw = () => body.replaceChildren(
+        el('p.small', `Choose up to ${need} ${need === 1 ? 'copy' : 'copies'} of ${c.name} for this deck. Copies you do not choose are filled by the preference${w.pick === 'manual' ? ' (Manual: none)' : ''}.`),
+        el('div.tiny.muted', `${picked.size} / ${need} chosen`),
+        ...CP.copiesOf(A, id).sort((a, b) => (b.xp || 0) - (a.xp || 0)).map((cp) => {
+          const row = copyRow(cp, { readOnly: true, selected: picked.has(cp.uid), select: (x, on) => { if (on && picked.size < need) picked.add(x.uid); else picked.delete(x.uid); draw(); } });
+          const box = row.querySelector('input[type=checkbox]');
+          if (box) box.disabled = !!cp.lock || (!picked.has(cp.uid) && picked.size >= need); // favourites may be played
+          const v = variantInfo(cp.v);
+          row.querySelector('.copy-main').prepend(el('div.tiny', v ? v.name : cp.v));
+          return row;
+        }));
+      draw();
+      const ok = await modal({ title: `🂠 Copies of ${c.name}`, body, cls: 'wide', actions: [{ label: 'Cancel', value: false, cls: 'ghost' }, { label: 'Use these copies', value: true, cls: 'gold' }] });
+      if (!ok) return;
+      if (picked.size) w.copies[id] = [...picked]; else delete w.copies[id];
+      persistDraft(); drawDeck();
     }
 
     async function codeMenu() {

@@ -1,4 +1,5 @@
 // Progression and economy (GDD 13).
+import * as CP from '../shared/copies.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as P from '../shared/progression.js';
@@ -56,14 +57,17 @@ test('quest rotation is deterministic per day and completing one mails its rewar
 
 test('recycling refunds by rarity and never touches protected copies', () => {
   const a = P.newAccount({ name: 'T' });
-  P.addCard(a, 'KF-001', 5);
-  a.collection['KF-001'].protect = 3;
+  const made = P.addCard(a, 'KF-001', 5);
+  for (const cp of made.slice(0, 3)) CP.setFavorite(a, cp.uid, true);
   const bad = P.recycleQuote(a, { 'KF-001': 3 });
   assert.ok(bad.errors.length);
+  // Naming a favourite copy exactly is refused too.
+  assert.ok(P.recycleQuote(a, [made[0].uid]).errors.some((e) => /favourite/.test(e)));
   const before = a.currency.lesser;
   const ok = P.recycle(a, { 'KF-001': 2 });
   assert.equal(ok.errors.length, 0);
   assert.equal(a.collection['KF-001'].n, 3);
+  assert.deepEqual(CP.copiesOf(a, 'KF-001').map((cp) => cp.uid).sort(), made.slice(0, 3).map((cp) => cp.uid).sort(), 'the favourites stay');
   assert.equal(a.currency.lesser - before, 2 * P.RECYCLE[getCard('KF-001').rarity]);
 });
 

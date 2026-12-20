@@ -8,6 +8,8 @@ import * as net from '../net.js';
 import * as store from '../store.js';
 import * as C from '../../../shared/constants.js';
 import * as PG from '../../../shared/progression.js';
+import * as CP from '../../../shared/copies.js';
+import { variantInfo } from '../../../shared/cardVariants.js';
 import { getCard } from '../../../shared/cards/index.js';
 import { cardEl, inspectCard } from '../cardView.js';
 import { portraitIcon } from '../art.js';
@@ -148,9 +150,10 @@ export default {
       cards = el('div.panel', el('div.panel-title', '🃏 Card mastery', el('span.grow'), el('span.small.muted', `${lines.length} cards gained XP`)),
         el('div.res-cardxp', lines.slice(0, 24).map((l) => {
           const c = getCard(l.id);
-          const lvl = PG.cardLevel(A.cardXp[l.id] || 0);
-          return el('div.res-cx', { onclick: () => inspectCard(l.id, { mode: 'codex' }), role: 'button', tabindex: 0, 'data-tip': `${c.name}: +${l.gain} XP${l.after > l.before ? ` · level ${l.before} → ${l.after}` : ''}` },
-            emoji(c.emoji), el('span.grow.small', c.name), el('span.tiny' + (l.after > l.before ? '.gold-text' : '.muted'), l.after > l.before ? `Lv ${l.after} ▲` : `Lv ${lvl.level}`), el('span.tiny.good', `+${l.gain}`));
+          // Card XP belongs to the exact copy that played (13.2).
+          const vn = l.v && variantInfo(l.v) ? variantInfo(l.v).name : '';
+          return el('div.res-cx', { onclick: () => inspectCard(l.id, { mode: 'codex', variant: l.v || null }), role: 'button', tabindex: 0, 'data-copy': l.uid || '', 'data-tip': `${c.name}${vn ? ` (${vn})` : ''}: +${l.gain} XP${l.after > l.before ? ` · level ${l.before} → ${l.after}` : ''}` },
+            emoji(c.emoji), el('span.grow.small', c.name, vn ? el('span.tiny.muted', ` · ${vn}`) : null), el('span.tiny' + (l.after > l.before ? '.gold-text' : '.muted'), l.after > l.before ? `Lv ${l.after} ▲` : `Lv ${l.after}`), el('span.tiny.good', `+${l.gain}`));
         })),
         lines.length > 24 ? el('div.tiny.muted', `…and ${lines.length - 24} more.`) : null);
     }

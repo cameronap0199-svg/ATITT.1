@@ -15,7 +15,7 @@ import { installRedeem, digestOf, readCodes, MISS_MAX, MISS_ADDR_MAX, MISS_WINDO
 import { manifestFor } from '../tools/codes.js';
 import { getCard, allCards, TOKENS } from '../shared/cards/index.js';
 import { PRACTICE_DECKS, practiceDeck } from '../shared/decks.js';
-import { VARIANTS } from '../shared/packs.js';
+import { variantInfo, isHolo } from '../shared/cardVariants.js';
 import { startServer, CFG } from '../server/server.js';
 import * as C from '../shared/constants.js';
 
@@ -103,8 +103,11 @@ test('the codes tool: each manifest is the pack\'s actual contents, with the Gol
     assert.equal(m.length, 12);
     for (const x of m) {
       assert.ok(getCard(x.id) && !getCard(x.id).token, x.id);
-      assert.ok(Number.isInteger(x.variant) && x.variant >= 0 && x.variant < VARIANTS);
-      assert.equal(typeof x.foil, 'boolean');
+      // The exact approved Variant of the physical card (7.10.1), never an Event palette in an
+      // ordinary booster; holographic exactly when the card is Infinite.
+      const v = variantInfo(x.variant);
+      assert.ok(v && v.cardId === x.id && v.category !== 'Event', `${x.id}: ${x.variant}`);
+      assert.equal(x.foil, isHolo(x.id));
     }
     assert.ok(GOLD_UP.includes(getCard(m[11].id).rarity), 'the last card is the Wildcard');
   }
@@ -116,11 +119,11 @@ test('the codes tool: each manifest is the pack\'s actual contents, with the Gol
       assert.ok(x.faction === f || !other, `${f}: ${x.id} is a ${x.faction} Identity`);
     }
   }
-  assert.ok(manifestFor('collector').every((x) => x.foil));
+  assert.ok(manifestFor('collector').every((x) => x.foil === isHolo(x.id)), 'a retired Collector product opens as a standard booster');
   const card = allCards()[5];
   const promo = manifestFor(`promo:${card.id}`);
   assert.equal(promo.length, 1);
-  assert.deepEqual([promo[0].id, promo[0].foil], [card.id, true]);
+  assert.deepEqual([promo[0].id, promo[0].foil, variantInfo(promo[0].variant).cardId], [card.id, isHolo(card.id), card.id]);
   // A starter deck is its fixed composition, in a fixed order.
   const d = PRACTICE_DECKS[1];
   const m = manifestFor(`deck:${d.id}`);

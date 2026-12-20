@@ -9,6 +9,24 @@ real accounts and payments, balance tuning and new lore text).
 
 Status: ✅ done · 🟡 partial (what remains is named) · ⬜ open · ➖ out of scope
 
+## v0.65 additions
+
+The owner supplied GDD v0.65 later. These rows track what it adds to the v0.30 sections below.
+
+| Section | Requirement | Status |
+|---|---|---|
+| 7.10 / 8.2.2 / K.1–K.4 | Variant IDs (`KIT` + catalog + appearance); Original, 3–5 Standard palettes and one Event palette per card; Original or Standard 50/50 per pull; Event palette only from its event's sources | ✅ `shared/cardVariants.js` and a generated palette table. Pulls, gifts, codes and quest rewards all carry exact Variant IDs; legacy palette indices are migrated |
+| 8.2.2 (v0.34) | Foil and holographic finish only on Infinite cards | ✅ the 8% foil roll at every rarity was removed; Infinite cards are holographic everywhere |
+| 8.1 | Knots In Thoughts Booster Pack and Event Booster Packs sold only during their event; Themed and Collector boosters retired | ✅ the Shop sells only what is on sale, gifts follow the same rule, and unopened retired packs still open |
+| 7.10 / J / K.5–K.14 | Individual copies with permanent IDs, origin (D, P, TWW), serials (physical serials never reused), per-copy mastery, history and owners | ✅ `shared/copies.js` and `shared/registry.js`. The inspector lists every copy, and the old per-card XP migrates to one copy, keeping its level |
+| 7.10.7 / 13 | Mastery curve to level 100 by rarity; milestones once per card; Gold+ and level-100 copies favourited; favourites never recycled | ✅ |
+| 7.10.1 | Manage Collection by variant and copy: filters, search by ID, select extras, one review with warnings | ✅ |
+| 7.10.7 | Decks choose which copies play: highest, lowest, favourites or by hand; a missing chosen copy is never silently replaced | ✅ the deck carries its copy choice into every match mode and the server checks the copy IDs |
+| 13 | Five currencies, Ethereal Essence recycling, starter deck price 2000, Archive | ⬜ next phase |
+| 8.12 / I | Trading Hub, Auction Ring, reservation locks, collector matching | ⬜ planned |
+| G | Wishing Well and TWW origin acquisition | ⬜ planned (the TWW origin already exists in IDs) |
+| J / K / L | Provenance views, population tracker, single-use codes for all game codes, private Shop History | ⬜ planned |
+
 ## 01 Main menu architecture
 
 ✅ Five destinations and four utility tabs, specialized tools inside their destination.

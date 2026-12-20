@@ -18,9 +18,11 @@ export function deckToList(deck) {
   for (const [id, n] of Object.entries(deck || {})) for (let i = 0; i < n; i++) list.push(id);
   return list;
 }
+// A deck list holds card ids, or engine entries { id, copy, v } naming the exact copy (7.10.7).
+export const entryId = (x) => (typeof x === 'string' ? x : x && x.id);
 export function listToDeck(list) {
   const deck = {};
-  for (const id of list || []) deck[id] = (deck[id] || 0) + 1;
+  for (const x of list || []) { const id = entryId(x); deck[id] = (deck[id] || 0) + 1; }
   return deck;
 }
 export function deckFactions(deck) {

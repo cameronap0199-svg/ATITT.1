@@ -1,7 +1,7 @@
 // Procedural placeholder art (GDD 12 / 17.19): every card illustration, card back and
 // banner is generated from card data so the whole set is presentable before final art.
 // Final art: list a card in shared/cards/art.js and its image replaces the generated one.
-import { variantParts } from '../../shared/packs.js';
+import { variantInfo, legacyVariant, isHolo } from '../../shared/cardVariants.js';
 import { unlockable } from '../../shared/progression.js';
 
 const cache = new Map();
@@ -23,7 +23,6 @@ const TYPE_BG = {
   Zone: ['#2f6b46', '#13301f'], Structure: ['#6b5137', '#2a1f14'], Equipment: ['#5b6a86', '#1c2333'],
   Consumable: ['#7a4f8a', '#26172d'], Action: ['#a0473f', '#2d1310'], Event: ['#3d5ea8', '#0f1a33'],
 };
-const HUES = [0, 38, -42];
 
 function motif(kind, r, color) {
   let s = '';
@@ -44,25 +43,42 @@ function motif(kind, r, color) {
   return `<g opacity=".18">${s}</g>`;
 }
 
-// SVG markup for a card's illustration window (200x140).
-export function cardArt(card, variant = 0, { foil = false, collector = false } = {}) {
-  const key = card.id + ':' + variant + ':' + (foil ? 1 : 0) + (collector ? 'c' : '');
+// Event palettes add their event's motif over the design detail.
+const THEME_MOTIF = { launch: 'ray', midwinter: 'hex', harvest: 'paw', anniversary: 'swirl' };
+const DESIGN_MOTIF = ['swirl', 'hex', 'ray', 'scale', 'feather', 'wisp'];
+// The hue of a colour, for shifting final artwork towards a variant's primary colour.
+function hueOf(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(String(hex).slice(i, i + 2), 16) / 255);
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  if (!d) return 0;
+  const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return Math.round(h * 60);
+}
+// SVG markup for a card's illustration window (200x140). `variant` is the Variant ID of the
+// appearance to draw (or a palette index from older data); the Original draws the card's own
+// palette. Only Infinite cards get the holographic finish, whatever is asked (8.2.2).
+export function cardArt(card, variant = null, { foil = false, collector = false } = {}) {
+  const vid = variant == null || variant === 0 ? null : String(variant).startsWith('KIT') ? variant : legacyVariant(card.id, variant);
+  const V = vid ? variantInfo(vid) : null;
+  const holo = isHolo(card.id);
+  const key = card.id + ':' + (V ? V.app : '1111') + (holo ? ':h' : '');
   if (cache.has(key)) return cache.get(key);
   const r = rng(hash(card.id));
   const a = card.art || {};
   const pal = a.palette || TYPE_BG[card.type] || ['#3c5a48', '#a0b090', '#1a2a20'];
-  const vp = variantParts(variant || 0);
-  const hue = HUES[vp.primary];
+  const alt = V && V.category !== 'Original';
   const em = card.emoji || a.emoji || '❔';
   const id = 'g' + hash(key).toString(36);
   let body = '';
-  if (a.src) return finishArt(key, card, final(a.src, id, hue, foil || collector));
-  const bg0 = card.type === 'Identity' ? pal[0] : (TYPE_BG[card.type] || pal)[0];
-  const bg1 = card.type === 'Identity' ? pal[2] || '#1a1a1a' : (TYPE_BG[card.type] || pal)[1];
+  if (a.src) return finishArt(key, card, final(a.src, id, alt ? hueOf(V.colors.primary) - hueOf(pal[0]) : 0, holo));
+  let bg0 = card.type === 'Identity' ? pal[0] : (TYPE_BG[card.type] || pal)[0];
+  let bg1 = card.type === 'Identity' ? pal[2] || '#1a1a1a' : (TYPE_BG[card.type] || pal)[1];
+  let glow = pal[1];
+  if (alt) { bg0 = V.colors.primary; bg1 = shade(V.colors.accent, card.type === 'Identity' ? 0.55 : 0.4); glow = V.colors.secondary; }
   body += `<defs><linearGradient id="${id}a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${bg0}"/><stop offset="1" stop-color="${bg1}"/></linearGradient>`;
-  body += `<radialGradient id="${id}b" cx=".5" cy=".45" r=".6"><stop offset="0" stop-color="${pal[1]}" stop-opacity=".75"/><stop offset="1" stop-color="${pal[1]}" stop-opacity="0"/></radialGradient>`;
-  if (foil || collector) body += `<linearGradient id="${id}f" x1="0" y1="0" x2="1" y2="1">${FOIL_STOPS}</linearGradient>`;
-  body += `</defs><g style="filter:hue-rotate(${hue}deg)"><rect width="200" height="140" fill="url(#${id}a)"/>`;
+  body += `<radialGradient id="${id}b" cx=".5" cy=".45" r=".6"><stop offset="0" stop-color="${glow}" stop-opacity=".75"/><stop offset="1" stop-color="${glow}" stop-opacity="0"/></radialGradient>`;
+  if (holo) body += `<linearGradient id="${id}f" x1="0" y1="0" x2="1" y2="1">${FOIL_STOPS}</linearGradient>`;
+  body += `</defs><g><rect width="200" height="140" fill="url(#${id}a)"/>`;
   if (card.type === 'Identity') {
     const fs = FACTION_STYLE[card.faction] || FACTION_STYLE.Character;
     body += motif(fs.motif, r, fs.tint);
@@ -89,8 +105,14 @@ export function cardArt(card, variant = 0, { foil = false, collector = false } =
   const size = card.type === 'Zone' ? 56 : card.type === 'Identity' ? 74 : 66;
   const y = card.type === 'Zone' ? 74 : card.type === 'Identity' ? 98 : 92;
   body += `<text x="100" y="${y}" font-size="${size}" text-anchor="middle" font-family="${EMOJI_FONT}" style="filter:drop-shadow(0 4px 3px rgba(0,0,0,.45))">${em}</text>`;
-  if (vp.pattern && card.type === 'Identity') body += `<g opacity=".12">${motif(['ray', 'swirl', 'hex'][vp.pattern], rng(hash(card.id) + vp.pattern), '#fff')}</g>`;
-  if (foil || collector) body += `<rect width="200" height="140" fill="url(#${id}f)" class="foil-sheen"/>`;
+  // The design position draws its authored detail as a pattern layer; Event palettes add
+  // their event's motif and a soft frame in the accent colour.
+  if (V && V.design === 1) body += `<g opacity=".9">${motif(DESIGN_MOTIF[hash(card.id) % DESIGN_MOTIF.length], rng(hash(card.id) + 7), V.colors.secondary)}</g>`;
+  if (V && V.category === 'Event') {
+    body += `<g>${motif(THEME_MOTIF[V.theme] || 'ray', rng(hash(card.id) + 11), V.colors.accent)}</g>`;
+    body += `<rect x="2" y="2" width="196" height="136" rx="6" fill="none" stroke="${V.colors.primary}" stroke-opacity=".55" stroke-width="3"/>`;
+  }
+  if (holo) body += `<rect width="200" height="140" fill="url(#${id}f)" class="foil-sheen"/>`;
   return finishArt(key, card, body);
 }
 const FOIL_STOPS = '<stop offset="0" stop-color="#ff8fd8" stop-opacity=".0"/><stop offset=".35" stop-color="#8ff7ff" stop-opacity=".35"/><stop offset=".55" stop-color="#fff6a8" stop-opacity=".3"/><stop offset=".75" stop-color="#c49bff" stop-opacity=".35"/><stop offset="1" stop-color="#ff8fd8" stop-opacity="0"/>';
@@ -107,6 +129,10 @@ function finishArt(key, card, body) {
   cache.set(key, svg);
   if (cache.size > 900) cache.delete(cache.keys().next().value);
   return svg;
+}
+function shade(hex, k) {
+  const c = [1, 3, 5].map((i) => Math.round(parseInt(String(hex).slice(i, i + 2), 16) * k));
+  return '#' + c.map((x) => Math.max(0, Math.min(255, x)).toString(16).padStart(2, '0')).join('');
 }
 function escAttr(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 

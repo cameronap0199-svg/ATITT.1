@@ -1,6 +1,9 @@
 // GDD audit, sections 11–16: How to Acquire (8.2 / 9.3), the card context menu (11.6), card
 // mastery portraits and counts (13.4 / 13.7), quest operations (13.5.7), motion levels (14.14),
 // the asset manifest and performance statistics (15.3 / 15.4).
+import * as CP from '../shared/copies.js';
+import { variantsOf } from '../shared/cardVariants.js';
+import { activePackEvents } from '../shared/liveops.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -27,8 +30,17 @@ test('How to Acquire lists packs with estimated chances and the starter decks th
   const ident = allCards().find((c) => c.type === 'Identity' && c.faction && !c.token);
   const src = acquisitionSources(ident.id);
   const keys = src.map((s) => s.key);
-  assert.ok(keys.includes('standard') && keys.includes('collector'));
-  assert.ok(keys.includes(`themed:${ident.faction}`), 'an Identity is also offered in its faction’s themed pack');
+  assert.ok(keys.includes('standard'));
+  assert.ok(!keys.some((k) => k === 'collector' || k.startsWith('themed:')), 'retired boosters are not offered (8.1, v0.65)');
+  // A card with the palette of a running event is also offered in that Event Booster Pack.
+  const live = activePackEvents();
+  const evCard = allCards().find((c) => !c.token && variantsOf(c.id).some((v) => v.category === 'Event' && live.includes(v.theme)));
+  if (evCard) {
+    const th = variantsOf(evCard.id).find((v) => v.category === 'Event').theme;
+    assert.ok(acquisitionSources(evCard.id).some((s) => s.key === `event:${th}`), 'the running Event Booster Pack is listed');
+    const other = allCards().find((c) => !c.token && !variantsOf(c.id).some((v) => v.category === 'Event' && v.theme === th));
+    assert.ok(!acquisitionSources(other.id).some((s) => s.key === `event:${th}`));
+  }
   for (const s of src.filter((x) => x.kind === 'pack')) assert.ok(s.chance > 0 && s.chance <= 1, `${s.key}: an estimated share of packs`);
   assert.equal(packChances('standard'), packChances('standard'), 'the simulation runs once per product');
   // A card in a starter deck is listed with the guaranteed number of copies.
@@ -36,9 +48,6 @@ test('How to Acquire lists packs with estimated chances and the starter decks th
   const [id, n] = Object.entries(practiceDeck(d.id))[0];
   const st = acquisitionSources(id).find((s) => s.key === 'starter:' + d.id);
   assert.ok(st && st.guaranteed === n);
-  // Non-Identities have no themed pack line.
-  const eq = allCards().find((c) => c.type === 'Equipment');
-  assert.ok(!acquisitionSources(eq.id).some((s) => s.key.startsWith('themed:')));
   assert.deepEqual(acquisitionSources('nope'), []);
 });
 
@@ -62,7 +71,13 @@ test('Level 100 earns the card’s own mastery portrait, shown only once earned 
   assert.equal(PG.UNLOCKABLES.filter((u) => u.mastery).length, CARD_IDS.length);
   assert.ok(!PG.shownUnlockables(a).some((u) => u.id === pid), 'hidden until earned');
   assert.deepEqual(PG.cardMasteryCount(a), { have: 0, total: CARD_IDS.length });
-  a.cardXp[id] = PG.CARD_XP_TOTAL;
+  // A Level 100 copy acquired from someone else does not earn it: the milestone must be the
+  // player's own (13.3, 7.10.7), as match play enters it in the ledger.
+  const cp = CP.mint(a, id, { src: 'trade', xp: CP.xpToMax(getCard(id).rarity) });
+  assert.equal(CP.copyLevel(cp).level, 100);
+  PG.checkAwards(a);
+  assert.ok(!a.unlocks.includes(pid), 'owning a mastered copy is not mastering it');
+  a.msLedger[id] = { 100: Date.now() };
   PG.checkAwards(a);
   assert.ok(a.unlocks.includes(pid));
   assert.ok(PG.shownUnlockables(a).some((u) => u.id === pid));
@@ -72,8 +87,9 @@ test('Level 100 earns the card’s own mastery portrait, shown only once earned 
 test('mastery tallies count cards at Level 25+, 50+, 75+ and 100 (13.7)', () => {
   const a = PG.newAccount('Tester');
   const [x, y, z] = CARD_IDS;
-  const xpFor = (lv) => { let lo = 0, hi = PG.CARD_XP_TOTAL; while (lo < hi) { const m = (lo + hi) >> 1; if (PG.cardLevel(m).level >= lv) hi = m; else lo = m + 1; } return lo; };
-  a.cardXp[x] = xpFor(30); a.cardXp[y] = xpFor(80); a.cardXp[z] = PG.CARD_XP_TOTAL;
+  // Each card counts its highest-level copy (13.2).
+  const at = (id, lv) => CP.mint(a, id, { xp: CP.xpForLevel(lv, getCard(id).rarity) });
+  at(x, 30); at(x, 3); at(y, 80); at(z, 100);
   assert.deepEqual(PG.masteryTally(a, [x, y, z].map(getCard)), [3, 2, 2, 1]);
   assert.deepEqual(PG.masteryTally(a, [getCard(x)]), [1, 0, 0, 0]);
   assert.deepEqual(PG.MASTERY_STEPS, [25, 50, 75, 100]);

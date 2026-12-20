@@ -1,0 +1,100 @@
+// Variants and individual copies in the interface (GDD 7.10.1–7.10.7, 17.27, J.4, K.10).
+// Variant-first: each owned variant is its own tile; a tile expands to the exact copies in it,
+// each with its level, XP, stamp, favourite protection, public ID and history.
+import * as C from '../../shared/constants.js';
+import { getCard } from '../../shared/cards/index.js';
+import * as CP from '../../shared/copies.js';
+import { variantsOf, variantInfo, copyPublicId, publicCardId, ORIGINS } from '../../shared/cardVariants.js';
+import { el, fmt, fmtDate, toast } from './ui.js';
+import { cardArt } from './art.js';
+import * as store from './store.js';
+
+export const SRC_LABEL = {
+  pack: 'Booster pack', starter: 'Starter deck', intro: 'Introductory deck', reward: 'Reward', quest: 'Quest reward', gift: 'Gift',
+  redeem: 'Physical pack code', well: 'The Wishing Well', market: 'Trading Hub purchase', auction: 'Auction Ring', trade: 'Trade', migrated: 'Collection before individual copies',
+  system: 'System Collector',
+};
+export function categoryPill(v) {
+  // The Original's name already says what it is; a second “Original” beside it adds nothing.
+  if (!v || v.category === 'Original') return null;
+  return el('span.pill.tiny.var-' + v.category.toLowerCase(), { 'data-tip': v.category === 'Event' ? `An Event palette of ${v.eventName}: obtainable only from that event's sources.` : v.category === 'Original' ? 'The card’s original appearance.' : 'An alternative authored palette. No palette is rarer than another.' }, v.category === 'Event' ? `✦ ${v.eventName}` : v.category);
+}
+export function swatches(v) {
+  return el('span.swatches', { 'aria-hidden': 'true' }, ['primary', 'secondary', 'accent'].map((k) => el('i', { style: { background: v.colors[k] }, title: v.names[k] })));
+}
+export function levelBar(cp) {
+  const L = CP.copyLevel(cp);
+  return el('div.bar.lv-bar', { 'data-tip': L.max ? 'Level 100: mastered' : `${fmt(L.into)} of ${fmt(L.need)} XP to Level ${L.level + 1}` }, el('i', { style: { width: (L.max ? 100 : (L.into / Math.max(1, L.need)) * 100) + '%' } }));
+}
+export function stampBadge(level) {
+  const s = CP.stampOf(level);
+  return s ? el('span.pill.tiny.gold.stamp', { 'data-tip': `Mastery stamp ${s}` }, `🏵 ${s}`) : null;
+}
+function copyText(text) {
+  try { navigator.clipboard.writeText(text); toast(`Copied ${text}`); } catch { toast(text); }
+}
+// One exact copy: public ID, level and XP, stamp, origin, protection and its own record.
+export function copyRow(cp, { onChange = () => {}, select = null, selected = false, readOnly = false } = {}) {
+  const A = store.acct();
+  const c = getCard(cp.id);
+  const L = CP.copyLevel(cp);
+  const pid = copyPublicId(cp);
+  const life = cp.life || {};
+  const row = el('div.copy-row' + (selected ? '.selected' : '') + (cp.lock ? '.locked' : ''), { dataset: { uid: cp.uid, copy: pid } },
+    select ? el('input', { type: 'checkbox', checked: selected, disabled: cp.fav || !!cp.lock, 'aria-label': `Select ${c.name} ${pid}`, onchange: (e) => select(cp, e.target.checked) }) : null,
+    el('div.copy-main',
+      el('div.row.nowrap', el('b', `Lv ${L.level}`), stampBadge(L.level), el('code.tiny.copy-id', { 'data-tip': 'Public copy ID: set, card, appearance, origin and serial (K.1)' }, pid),
+        el('button.btn.tiny.ghost', { 'aria-label': 'Copy the ID', onclick: () => copyText(pid) }, '⧉'), el('span.grow'),
+        cp.lock ? el('span.pill.tiny', { 'data-tip': CP.lockText(cp.lock) }, '🔒 ' + CP.lockText(cp.lock)) : null,
+        readOnly ? (cp.fav ? el('span.pill.tiny', '★ Protected') : null)
+          : el('button.btn.tiny' + (cp.fav ? '.gold' : '.ghost'), { 'data-act': 'copy-fav', 'aria-pressed': String(!!cp.fav), 'data-tip': cp.fav ? 'Favourite: protected from trading and recycling. Click to remove protection.' : 'Favourite this copy to protect it from trading and recycling', onclick: () => { store.mutate((a) => CP.setFavorite(a, cp.uid, !cp.fav)); onChange(); } }, cp.fav ? '★ Favourite' : '☆ Favourite')),
+      levelBar(cp),
+      el('div.tiny.muted', [
+        `${fmt(cp.xp || 0)} XP`,
+        ORIGINS[cp.o] || ORIGINS.D,
+        `${SRC_LABEL[cp.src] || cp.src}, ${fmtDate(cp.at)}`,
+        cp.owners > 1 ? `${cp.owners} owners` : 'first owner',
+        life.matches ? `${fmt(life.matches)} matches · ${fmt(life.used || 0)} used · ${fmt(life.wins || 0)} wins` : 'no matches yet',
+      ].join(' · ')),
+      cp.sim ? el('div.tiny.muted', `Simulated history (System Collector): ${fmt(cp.sim.battles || 0)} battles before you`) : null));
+  return row;
+}
+// Variant tiles for one card, each expandable to its copies. `pick` receives a variant when
+// the player chooses it for the large artwork.
+export function copiesPanel(cardId, { onChange = () => {}, pick = null, open = null } = {}) {
+  const A = store.acct();
+  const box = el('div.copies-panel', { dataset: { card: cardId } });
+  const render = () => {
+    box.replaceChildren();
+    const list = CP.copiesOf(A, cardId);
+    const owned = new Map();
+    for (const cp of list) (owned.get(cp.v) || owned.set(cp.v, []).get(cp.v)).push(cp);
+    const prot = list.filter((cp) => cp.fav).length;
+    const best = CP.bestLevel(A, cardId);
+    box.appendChild(el('div.row', el('b', `Your copies · ${list.length}`), el('span.small.muted', `${prot} protected · best Level ${best || '—'}`), el('span.grow'),
+      el('code.tiny', { 'data-tip': 'Mechanical card ID' }, publicCardId(cardId)),
+      list.length ? el('button.btn.tiny.ghost', { 'data-act': 'fav-all', onclick: () => { store.mutate((a) => CP.setFavoriteGroup(a, { cardId }, prot < list.length)); render(); onChange(); } }, prot < list.length ? '★ Favourite all' : '☆ Unfavourite all') : null));
+    const pref = A.prefArt[cardId];
+    for (const v of variantsOf(cardId)) {
+      const mine = (owned.get(v.vid) || []).sort((a, b) => (b.xp || 0) - (a.xp || 0));
+      const lifetime = !!(A.collection[cardId] && A.collection[cardId].vseen && A.collection[cardId].vseen[v.vid]);
+      if (!mine.length && !lifetime && v.category === 'Event') continue; // unseen Event palettes stay a surprise
+      const tile = el('details.variant-tile' + (mine.length ? '' : '.unowned'), { dataset: { vid: v.vid }, open: open === v.vid },
+        el('summary.row.nowrap',
+          el('span.v-thumb', { html: cardArt(getCard(cardId), v.vid) }),
+          el('span.grow', el('div', el('b', v.name), ' ', categoryPill(v)), el('div.tiny.muted', swatches(v), ' ', el('code', v.vid), mine.length ? ` · ×${mine.length}${mine.filter((c) => c.fav).length ? ` (${mine.filter((c) => c.fav).length} protected)` : ''}` : lifetime ? ' · owned before' : ' · not owned')),
+          pref === v.vid ? el('span.pill.tiny', { 'data-tip': 'Your preferred artwork for this card' }, '🖼 Preferred') : null,
+          pick ? el('button.btn.tiny.ghost', { onclick: (e) => { e.preventDefault(); pick(v.vid); } }, 'View') : null));
+      if (mine.length) {
+        tile.appendChild(el('div.row.small', el('button.btn.tiny.ghost', { 'data-act': 'pref-art', disabled: pref === v.vid, onclick: () => { store.mutate((a) => CP.setPreferredArt(a, cardId, v.vid)); render(); onChange(); } }, '🖼 Use as preferred artwork'),
+          el('button.btn.tiny.ghost', { onclick: () => { store.mutate((a) => CP.setFavoriteGroup(a, { vid: v.vid }, true)); render(); onChange(); } }, '★ Favourite this palette')));
+        for (const cp of mine) tile.appendChild(copyRow(cp, { onChange: () => { render(); onChange(); } }));
+      }
+      box.appendChild(tile);
+    }
+    const stale = CP.stalePreferences(A).find((s) => s.id === cardId);
+    if (stale) box.appendChild(el('p.small.warn-text', `You no longer own your preferred artwork (${variantInfo(stale.vid) ? variantInfo(stale.vid).name : stale.vid}). Choose another, or `, el('button.btn.tiny.ghost', { onclick: () => { store.mutate((a) => CP.setPreferredArt(a, cardId, null)); render(); onChange(); } }, 'clear the preference')));
+  };
+  render();
+  return box;
+}

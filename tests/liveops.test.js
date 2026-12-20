@@ -100,9 +100,14 @@ test('only what is on sale can be bought or given; owners keep what retires', ()
   assert.equal(state('cos:frame-firstlight', '2027-03-01T00:00:00Z'), 'retired');
   assert.ok(A.unlocks.includes('frame-firstlight'), 'retiring takes nothing away');
   assert.equal(K.buyable(A, 'cos:frame-firstlight'), false);
-  // Gifts: boosters always, other products only while on sale.
+  // Gifts: only while on sale. The named-set booster always; an Event Booster Pack while its
+  // event runs; retired boosters never (8.1, v0.65).
   assert.equal(giftable('pack:standard', jan), true);
-  assert.equal(giftable('pack:themed:Ghoul', jan), true);
+  assert.equal(giftable('pack:themed:Ghoul', jan), false);
+  assert.equal(giftable('pack:collector', jan), false);
+  assert.equal(giftable('pack:event:launch', at('2026-12-20T00:00:00Z')), true);
+  assert.equal(giftable('pack:event:launch', jan), false, 'the Launch Celebration has ended');
+  assert.equal(giftable('pack:event:midwinter', at('2027-12-20T00:00:00Z')), true, 'Midwinter returns every year');
   assert.equal(giftable('cos:portrait-snowfolk', at('2026-12-20T00:00:00Z')), true);
   assert.equal(giftable('cos:portrait-snowfolk', jan), false);
   assert.equal(giftable('cos:nothing', jan), false);

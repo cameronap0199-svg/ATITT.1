@@ -10,6 +10,8 @@ import * as C from './constants.js';
 import * as Q from './quests.js';
 import * as QS from './questSeason.js';
 import { onSale } from './liveops.js';
+import * as CP from './copies.js';
+import { legacyVariant, variantInfo, variantsOf } from './cardVariants.js';
 
 // ---------------------------------------------------------------------------
 // Currencies (GDD 13.6). Final names are open; these are placeholders.
@@ -19,7 +21,7 @@ export const CURRENCY = {
   primary: { id: 'primary', name: 'Tearstones', one: 'Tearstone', icon: '💠', desc: 'The scarce currency: weekly quests, 25-level milestones and Awards.' },
 };
 export const PRICES = {
-  standardPack: { lesser: 500 }, themedPack: { lesser: 750 }, collectorPack: { primary: 100 }, starterDeck: { lesser: 2500 },
+  standardPack: { lesser: 500 }, eventPack: { lesser: 500 }, themedPack: { lesser: 750 }, collectorPack: { primary: 100 }, starterDeck: { lesser: 2500 },
   portrait: { lesser: 300 }, banner: { lesser: 750 }, cardBack: { lesser: 1000 }, frame: { lesser: 900 }, title: { lesser: 400 },
   animated: { primary: 200 }, board: { primary: 300 }, menuBg: { primary: 250 }, audiobook: { primary: 150 }, album: { primary: 100 },
   emote: { lesser: 200 }, finale: { primary: 150 }, announcer: { primary: 120 }, decor: { lesser: 600 },
@@ -58,25 +60,23 @@ export const CARD_XP = {
   Action: { base: 95, bonus: [10], win: 10, cap: 115 },
   Event: { base: 120, bonus: [10], win: 10, cap: 140 },
 };
-export const CARD_MAX_LEVEL = 100;
+// Each copy levels 1–100 on the rarity-scaled curve of 13.3 (shared/copies.js): higher
+// mechanical rarity needs more XP; Base keeps the fast curve.
+export const CARD_MAX_LEVEL = CP.CARD_MAX_LEVEL;
 export const cardXpToNext = (L) => 4 + Math.floor((L - 1) / 5);
-const CARD_CUM = (() => { const a = [0, 0]; for (let L = 1; L < CARD_MAX_LEVEL; L++) a[L + 1] = a[L] + cardXpToNext(L); return a; })();
-export const CARD_XP_TOTAL = CARD_CUM[CARD_MAX_LEVEL]; // 1,327
-export function cardLevel(xp = 0) {
-  let L = 1;
-  while (L < CARD_MAX_LEVEL && xp >= CARD_CUM[L + 1]) L++;
-  if (L >= CARD_MAX_LEVEL) return { level: CARD_MAX_LEVEL, into: 0, need: 0, max: true };
-  return { level: L, into: xp - CARD_CUM[L], need: cardXpToNext(L), max: false };
-}
-export function cardStamp(level) { return level >= 100 ? 100 : level >= 75 ? 75 : level >= 50 ? 50 : level >= 25 ? 25 : 0; }
-// Early card levels come quickly (a first match takes a card past several five-level
-// marks), so ordinary milestones are small celebrations; stamps carry the real rewards.
-// GDD 13.6 warns about over-issuing currency from 5,600 milestone events: retune here.
+export const CARD_XP_TOTAL = CP.xpToMax('Base'); // 1,327 at Base
+export function cardLevel(xp = 0, rarity = 'Base') { return CP.levelOf(xp, rarity); }
+export const cardStamp = CP.stampOf;
+// Card milestones (13.3 / 13.6.9): 3 of the common currency at every fifth level, 10 instead
+// at Levels 25, 50, 75 and 100 (which also upgrade the stamp), and the card's exclusive
+// cosmetic at 100. Paid once per account, mechanical card and milestone, and only for XP the
+// account earned itself: 16 × 3 + 4 × 10 = 88 at most per mechanical card.
 export function cardMilestoneReward(level) {
-  if (level % 25 === 0) return { primary: { 25: 3, 50: 5, 75: 8, 100: 15 }[level], stamp: level, cosmetic: level === 100 };
-  if (level % 5 === 0) return { lesser: 5 };
+  if (level % 25 === 0) return { lesser: 10, stamp: level, cosmetic: level === 100 };
+  if (level % 5 === 0) return { lesser: 3 };
   return null;
 }
+export const MILESTONE_CAP = 88;
 export function cardXpForMatch(type, { used, contrib = 0, won }) {
   const t = CARD_XP[type];
   if (!t || !used) return 0;
@@ -268,7 +268,7 @@ export const MASTERY_STEPS = [25, 50, 75, 100];
 export function masteryTally(acct, cards) {
   const out = MASTERY_STEPS.map(() => 0);
   for (const c of cards) {
-    const L = cardLevel((acct.cardXp || {})[c.id || c] || 0).level;
+    const L = CP.bestLevel(acct, c.id || c);
     MASTERY_STEPS.forEach((s, i) => { if (L >= s) out[i]++; });
   }
   return out;
@@ -469,7 +469,8 @@ export const SEASON_REWARD = {
   stage: { xp: 200 }, final: { xp: 400 }, hunt: { xp: 400 }, restore: { xp: 300 },
   personal: [{ xp: 150 }, { xp: 250 }, { xp: 400 }], encounter: [{ xp: 150 }, { xp: 250 }],
 };
-const EVENT_VARIANT = C.VARIANTS.indexOf('Event');
+// The hunted creature's own Event palette (the first authored one), or its Original.
+const eventVid = (id) => { const v = variantsOf(id).find((x) => x.category === 'Event') || variantsOf(id)[0]; return v ? v.vid : null; };
 function seasonReward(acct) {
   return (id, rand, info = {}) => {
     const fresh = QUEST_COSMETICS.filter((u) => !(acct.unlocks || []).includes(u));
@@ -479,7 +480,7 @@ function seasonReward(acct) {
       case 'stage': return { ...SEASON_REWARD.stage };
       case 'final': return { ...SEASON_REWARD.final, ...cosmetic };
       case 'restore': return { ...SEASON_REWARD.restore, ...cosmetic };
-      case 'hunt': return { ...SEASON_REWARD.hunt, ...(info.card ? { cards: [{ id: info.card, n: 1, variant: Math.max(0, EVENT_VARIANT) }] } : {}) };
+      case 'hunt': return { ...SEASON_REWARD.hunt, ...(info.card ? { cards: [{ id: info.card, n: 1, variant: eventVid(info.card), src: 'quest' }] } : {}) };
       case 'personal0': case 'personal1': case 'personal2': return { ...SEASON_REWARD.personal[+id.slice(-1)] };
       case 'encounter0': case 'encounter1': return { ...SEASON_REWARD.encounter[+id.slice(-1)] };
       case 'media': return QUEST_MEDIA.length ? { audio: [QUEST_MEDIA[hashString('season-media:' + info.key) % QUEST_MEDIA.length]] } : { xp: 200 };
@@ -546,8 +547,12 @@ export function newAccount({ name = 'Wanderer', id = null, now = Date.now() } = 
     name, created: now,
     xp: 0,
     currency: { ...START_CURRENCY },
-    collection: {},       // cardId -> { n, variants: { v: n }, foil: n, fav: false, protect: 0, acquired: t }
-    cardXp: {},           // cardId -> xp
+    collection: {},       // cardId -> count index kept from the copies: { n, variants: { vid: n }, vseen, protect, acquired }
+    copies: {},           // copy uid -> one permanent card copy (shared/copies.js)
+    copiesV: 1,
+    msLedger: {},         // cardId -> { milestone level: when } personally earned card milestones
+    prefArt: {},          // cardId -> preferred Variant ID
+    registry: {},         // this profile's serial registry (shared/registry.js)
     decks: [],            // saved decks
     activeDeck: null,
     unlocks: UNLOCKABLES.filter((u) => u.source.type === 'default').map((u) => u.id),
@@ -594,7 +599,7 @@ export function grant(acct, r, lines = []) {
   if (r.primary) { acct.currency.primary += r.primary; lines.push(`${CURRENCY.primary.icon} +${r.primary} ${CURRENCY.primary.name}`); }
   if (r.xp) addPlayerXp(acct, r.xp, lines);
   for (const u of [r.unlock, r.unlock2, ...(r.unlocks || [])]) if (u) unlock(acct, u, lines);
-  if (r.cards) for (const c of r.cards) addCard(acct, c.id, c.n || 1, c.variant || 0, !!c.foil, lines);
+  if (r.cards) for (const c of r.cards) addCard(acct, c.id, c.n || 1, c.variant ?? null, false, lines, { src: c.src || r.src || 'reward' });
   if (r.audio) for (const a of r.audio) grantMedia(acct, a, lines);
   if (r.packs) for (const [key, n] of Object.entries(r.packs)) addPacks(acct, key, n, lines);
   return lines;
@@ -643,16 +648,18 @@ export function addPlayerXp(acct, n, lines = []) {
   }
   return after - before;
 }
-export function addCard(acct, id, n = 1, variant = 0, foil = false, lines = null) {
+// Issue n new copies of a card (Level 1, no history) in the given variant: a Variant ID, or a
+// palette index from older data. The foil flag is ignored: only Infinite cards are foil, and
+// that follows from the card (8.2.2). Returns the new copies.
+export function addCard(acct, id, n = 1, variant = null, foil = false, lines = null, { src = 'reward', origin = 'D', now = Date.now(), sn = null } = {}) {
   const c = getCard(id);
-  if (!c) return;
-  const e = acct.collection[id] || (acct.collection[id] = { n: 0, variants: {}, foil: 0, fav: false, protect: 0, acquired: Date.now() });
-  e.n += n;
-  e.variants[variant] = (e.variants[variant] || 0) + n;
-  (e.vseen || (e.vseen = {}))[variant] = 1; // lifetime palettes, for Collection Awards
-  if (foil) e.foil += n;
-  if (!acct.discoveries[id]) acct.discoveries[id] = true; // acquisition unlocks mechanics and lore (09.13); a first-encounter date stays
-  if (lines) lines.push(`🃏 ${c.name}${n > 1 ? ' ×' + n : ''}`);
+  if (!c || c.token) return [];
+  CP.ensure(acct);
+  const vid = variant == null ? null : String(variant).startsWith('KIT') ? variant : legacyVariant(id, variant);
+  const out = [];
+  for (let i = 0; i < n; i++) out.push(CP.mint(acct, id, { v: vid, origin, src, now, sn: n === 1 ? sn : null }));
+  if (lines) lines.push(`🃏 ${c.name}${n > 1 ? ' ×' + n : ''}${vid && variantInfo(vid) && variantInfo(vid).category !== 'Original' ? ` (${variantInfo(vid).name})` : ''}`);
+  return out.filter(Boolean);
 }
 export function owned(acct, id) { return acct.collection[id] ? acct.collection[id].n : 0; }
 
@@ -734,7 +741,7 @@ export function checkAwards(acct, now = Date.now(), ctx = {}) {
     acct.awards[a.id] = st;
   }
   // Card mastery portraits (13.4) for any card already at Level 100.
-  for (const [id, xp] of Object.entries(acct.cardXp || {})) if (xp >= CARD_XP_TOTAL && getCard(id)) unlock(acct, `portrait-mastery-${id}`);
+  for (const [id, L] of Object.entries(acct.msLedger || {})) if (L && L[100] && getCard(id)) unlock(acct, `portrait-mastery-${id}`);
   // Collection milestones (GDD 9.8): from lifetime acquisitions, so recycling never resets or
   // repeats them; each is recorded once and its reward goes to the Mailbox to claim.
   acct.milestones = acct.milestones || {};
@@ -856,13 +863,22 @@ export function summarizeMatch(G, seat, meta = {}) {
   const used = {};
   for (const [id, n] of Object.entries(st.cardsUsed)) used[id] = { used: n, contrib: st.contrib[id] || 0 };
   for (const [id, n] of Object.entries(st.contrib)) if (!used[id]) used[id] = { used: 0, contrib: n };
+  // The exact copies this seat brought (18.2): each one's usage and contribution, for card XP
+  // and the copy's lifetime record (13.2, J.4). Internal copy ids stay with the owner.
+  const copyUse = {};
+  for (const I of Object.values(s.inst)) {
+    if (I.owner !== seat || !I.copy) continue;
+    copyUse[I.copy] = { id: I.cardId, used: (st.instUse || {})[I.iid] || 0, contrib: (st.instContrib || {})[I.iid] || 0 };
+  }
   const played = Object.keys(st.cardsUsed).filter((id) => st.cardsUsed[id] > 0).map(getCard).filter(Boolean);
   const types = new Set(played.map((c) => c.type));
   const idents = played.filter((c) => c.type === 'Identity');
   const factions = new Set(idents.map((c) => c.faction));
   const classes = new Set(idents.map((c) => c.cls));
   // The starting deck: the match-time list, or every card instance this seat began with.
-  const deck = meta.deckList || Object.values(s.inst).filter((I) => I.owner === seat && !I.token).map((I) => I.cardId);
+  // Engine entries ({ id, copy, v }) count as their card id; copies are reported in copyUse.
+  const metaList = meta.deckList ? meta.deckList.map((x) => (typeof x === 'string' ? x : x && x.id)).filter(Boolean) : null;
+  const deck = metaList || Object.values(s.inst).filter((I) => I.owner === seat && !I.token).map((I) => I.cardId);
   const deckIds = deck.map(getCard).filter((c) => c && c.type === 'Identity');
   let maxLanes = 0;
   for (const l of Object.values(s.lanes)) if (l.zone && l.zone.owner === seat) maxLanes++;
@@ -890,12 +906,12 @@ export function summarizeMatch(G, seat, meta = {}) {
     mode: meta.mode || 'practice', format: s.format, eligible: !!meta.eligible,
     won, draw, noContest: !!res.noContest, placement, team, seat, surrendered: !!P.surrendered,
     rounds: s.round, turns: s.turn, duration: meta.duration || 0, rules: s.rulesVersion || C.RULES_VERSION,
-    deckName: meta.deckName || 'Deck', deckList: meta.deckList || null, deckSize: meta.deckSize || null,
+    deckName: meta.deckName || 'Deck', deckList: metaList, deckSize: meta.deckSize || null,
     opponents: meta.opponents || [], band: meta.band || null, aiSkill: meta.aiSkill,
-    stats: { ...st, cardsUsed: undefined, contrib: undefined, abil: undefined, f: undefined, drawnC: undefined, discC: undefined, maxLanes: Math.max(st.maxLanes || 0, maxLanes) },
+    stats: { ...st, cardsUsed: undefined, contrib: undefined, abil: undefined, f: undefined, drawnC: undefined, discC: undefined, instUse: undefined, instContrib: undefined, maxLanes: Math.max(st.maxLanes || 0, maxLanes) },
     flow: { drawn: { ...(st.drawnC || {}) }, discarded: { ...(st.discC || {}) } }, deckId: meta.deckId || null,
     abil: { ...(st.abil || {}) }, quest: meta.quest || null, loan: !!meta.loan, experiment: meta.experiment || null,
-    used, sevenTypes: types.size === 7, factions: factions.size, classes: classes.size, maxLanes: Math.max(st.maxLanes || 0, maxLanes), feats,
+    used, copyUse, sevenTypes: types.size === 7, factions: factions.size, classes: classes.size, maxLanes: Math.max(st.maxLanes || 0, maxLanes), feats,
     replay: meta.replay || null,
   };
 }
@@ -1011,8 +1027,43 @@ export function deckPerformance(list) {
   P.avg = P.matches ? P.time / P.matches : 0;
   return P;
 }
+// The copies a match's card XP goes to: the exact copies the summary names, or (for summaries
+// without them: older records, decks played before copies existed) the highest-level copy of
+// each used card. Each copy's record of the match is kept here too.
+export function copyGains(acct, sum) {
+  CP.ensure(acct);
+  const out = [];
+  const use = sum.copyUse && Object.keys(sum.copyUse).length ? sum.copyUse : null;
+  const entries = use ? Object.entries(use) : Object.entries(sum.used || {}).map(([id, u]) => { const b = CP.bestCopy(acct, id); return b ? [b.uid, { id, ...u }] : null; }).filter(Boolean);
+  for (const [uid, u] of entries) {
+    const cp = CP.copy(acct, uid);
+    const c = cp && getCard(cp.id);
+    if (!c) continue;
+    const gain = cardXpForMatch(c.type, { used: u.used > 0, contrib: u.contrib, won: sum.won });
+    if (!gain) continue;
+    out.push({ cp, c, gain });
+  }
+  return out;
+}
+// Each copy's own lifetime record (J.4): matches included and used, results, contribution.
+function noteCopies(acct, sum) {
+  if (!sum.copyUse) return;
+  for (const [uid, u] of Object.entries(sum.copyUse)) {
+    const cp = CP.copy(acct, uid);
+    if (!cp) continue;
+    const L = cp.life || (cp.life = CP.blankLife());
+    L.matches++;
+    if (u.used > 0) L.used++;
+    L.contrib += u.contrib || 0;
+    if (sum.won) L.wins++; else if (sum.draw) L.draws++; else L.losses++;
+    if (sum.won && !L.firstWin) L.firstWin = sum.at || Date.now();
+  }
+}
 export function applyMatch(acct, sum, now = Date.now()) {
   const lines = [];
+  CP.ensure(acct);
+  // The match is settled: the copies it locked are free again (7.10.7).
+  CP.unlockCopies(acct, (l) => l.kind === 'match' || l.kind === 'queue');
   const cardLines = [];
   const rev = sum.deckList && sum.deckList.length ? revisionKey(sum.deckList) : null;
   acct.history.unshift({
@@ -1031,6 +1082,7 @@ export function applyMatch(acct, sum, now = Date.now()) {
   if (sum.noContest) bm.noContest = (bm.noContest || 0) + 1;
   else if (sum.won) { bm.wins++; bm.streak++; bm.best = Math.max(bm.best, bm.streak); } else if (sum.draw) { bm.draws++; } else { bm.losses++; bm.streak = 0; }
   noteRecords(acct, sum);
+  if (!sum.noContest) noteCopies(acct, sum);
   // Card statistics (2.3): usage (played, drawn, discarded) apart from inclusion (in the deck).
   const flow = sum.flow || { drawn: {}, discarded: {} };
   const incl = new Set(sum.deckList || []);
@@ -1055,24 +1107,30 @@ export function applyMatch(acct, sum, now = Date.now()) {
   // Player XP
   const xp = PLAYER_XP.match + (sum.won ? PLAYER_XP.win : 0);
   addPlayerXp(acct, xp, lines);
-  // Card XP (once per mechanical card per match, capped by type)
-  for (const [id, u] of Object.entries(sum.used)) {
-    const c = getCard(id);
-    if (!c) continue;
-    const gain = cardXpForMatch(c.type, { used: u.used > 0, contrib: u.contrib, won: sum.won });
-    if (!gain) continue;
-    const before = cardLevel(acct.cardXp[id] || 0).level;
-    acct.cardXp[id] = Math.min(CARD_XP_TOTAL, (acct.cardXp[id] || 0) + gain);
-    const after = cardLevel(acct.cardXp[id]).level;
-    cardLines.push({ id, name: c.name, gain, before, after });
+  // Card XP goes to each exact participating copy, once per match (13.2): every copy that was
+  // used earns its type's base XP, bounded contribution bonuses and the victory bonus. Copies
+  // that were included but never used earn nothing. Milestone rewards come from the account's
+  // ledger: once per mechanical card and milestone, for XP this account earned itself.
+  for (const g of copyGains(acct, sum)) {
+    const { cp, c, gain } = g;
+    const before = CP.copyLevel(cp).level;
+    cp.xp = Math.min(CP.xpToMax(c.rarity), (cp.xp || 0) + gain);
+    cp.life = cp.life || CP.blankLife();
+    cp.life.xp += gain;
+    const after = CP.copyLevel(cp).level;
+    cardLines.push({ id: c.id, uid: cp.uid, v: cp.v, name: c.name, gain, before, after, rarity: c.rarity, xp: cp.xp });
+    const ledger = acct.msLedger[c.id] || (acct.msLedger[c.id] = {});
     for (let L = before + 1; L <= after; L++) {
       const r = cardMilestoneReward(L);
       if (!r) continue;
+      if (r.stamp) { lines.push(`🏵 ${c.name} reached Level ${L}`); (cp.hist = cp.hist || []).push({ t: now, ev: 'milestone', level: L }); }
+      if (L === CP.CARD_MAX_LEVEL && !cp.unfav) cp.fav = true; // Level 100 copies are favourited (7.10.2)
+      if (ledger[L]) continue; // this account already claimed this milestone for the card
+      ledger[L] = now;
       if (r.lesser) acct.currency.lesser += r.lesser;
-      if (r.primary) acct.currency.primary += r.primary;
-      if (r.stamp) lines.push(`🏵 ${c.name} reached Level ${L}`);
-      if (r.cosmetic) unlock(acct, `portrait-mastery-${id}`, lines);
+      if (r.cosmetic) unlock(acct, `portrait-mastery-${c.id}`, lines);
     }
+    if (after >= CP.CARD_MAX_LEVEL) CP.sync(acct, c.id);
   }
   // Counters (also progress quests)
   const st = sum.stats;
@@ -1320,30 +1378,42 @@ export function buyUnlockable(acct, id, now = Date.now()) {
   unlock(acct, id);
   return true;
 }
-// Recycle selected copies (7.10): never below protected minimums, partial lesser refund.
-// picks: { cardId: n } or { cardId: { variantId: n } } (exact per-palette selection).
-const pickCount = (p) => (typeof p === 'number' ? p : Object.values(p || {}).reduce((a, b) => a + b, 0));
-export function recycleQuote(acct, picks) {
-  let total = 0;
-  const errors = [];
-  for (const [id, pick] of Object.entries(picks)) {
-    const e = acct.collection[id];
+// Recycle exact copies (7.10.3–7.10.6): favourites and locked copies cannot be chosen; the
+// refund follows the mechanical rarity only. picks: an array of copy uids. Older callers pass
+// { cardId: n } (or { cardId: { Variant ID: n } }); those choose unprotected copies the way the
+// player would see them listed, lowest level first, and are kept for tools and tests.
+export function resolvePicks(acct, picks) {
+  if (Array.isArray(picks)) return { uids: picks, errors: [] };
+  const uids = [], errors = [];
+  for (const [id, pick] of Object.entries(picks || {})) {
     const c = getCard(id);
-    const n = pickCount(pick);
-    if (!e || !c || !n) continue;
-    if (n > e.n) errors.push(`${c.name}: you own ${e.n}`);
-    const keep = Math.max(e.protect || 0, e.fav ? 1 : 0);
-    if (e.n - n < keep) errors.push(`${c.name}: protected copies`);
-    if (typeof pick === 'object') for (const [v, k] of Object.entries(pick)) if (k > (e.variants[v] || 0)) errors.push(`${c.name}: not enough copies of that palette`);
-    total += RECYCLE[c.rarity] * n;
+    if (!c) continue;
+    const pool = CP.copiesOf(acct, id).filter((cp) => !cp.fav && !cp.lock).sort((a, b) => (a.xp || 0) - (b.xp || 0) || (a.uid < b.uid ? -1 : 1));
+    const want = typeof pick === 'number' ? { '*': pick } : pick || {};
+    for (const [v, k] of Object.entries(want)) {
+      const vid = v === '*' ? null : String(v).startsWith('KIT') ? v : legacyVariant(id, v);
+      const avail = pool.filter((cp) => !uids.includes(cp.uid) && (!vid || cp.v === vid));
+      if (avail.length < k) {
+        const have = CP.copiesOf(acct, id).length;
+        errors.push(k > have ? `${c.name}: you own ${have}` : `${c.name}: protected copies`);
+      }
+      for (const cp of avail.slice(0, k)) uids.push(cp.uid);
+    }
   }
-  return { total, errors, rates: RECYCLE_RATES_VERSION };
+  return { uids, errors };
+}
+export function recycleQuote(acct, picks) {
+  const { uids, errors } = resolvePicks(acct, picks);
+  const q = CP.recycleCheck(acct, uids, RECYCLE);
+  return { total: q.total, errors: [...errors, ...q.errors], rates: RECYCLE_RATES_VERSION, uids, cards: q.cards };
 }
 // One recycling transaction (GDD 18.30). With a transaction id, repeating the command returns the
 // original receipt and changes nothing. With the quote the player confirmed, a changed total or
 // refund-rate version is not committed: it comes back marked `changed` for renewed confirmation.
 // Validation happens before anything changes, so a rejected transaction touches neither side.
-export function recycle(acct, picks, { tx = null, quote = null, now = Date.now() } = {}) {
+// The recycled copies leave the account with their levels, XP, stamps and provenance and go to
+// the global recycling pool (8.12.5); `pool` receives them when a caller keeps one.
+export function recycle(acct, picks, { tx = null, quote = null, now = Date.now(), pool = null } = {}) {
   acct.recycleTx = acct.recycleTx || [];
   if (tx) {
     const prior = acct.recycleTx.find((r) => r.tx === tx);
@@ -1352,29 +1422,15 @@ export function recycle(acct, picks, { tx = null, quote = null, now = Date.now()
   const q = recycleQuote(acct, picks);
   if (q.errors.length) return q;
   if (quote && (quote.total !== q.total || (quote.rates ?? RECYCLE_RATES_VERSION) !== q.rates)) return { ...q, changed: true };
-  for (const [id, pick] of Object.entries(picks)) {
-    const e = acct.collection[id];
-    const n = pickCount(pick);
-    if (!e || !n) continue;
-    e.n -= n;
-    if (typeof pick === 'object') {
-      for (const [v, k] of Object.entries(pick)) e.variants[v] -= k;
-    } else {
-      // a bare count removes from the largest palette stacks first
-      let left = n;
-      for (const v of Object.keys(e.variants).sort((a, b) => e.variants[b] - e.variants[a])) {
-        const take = Math.min(left, e.variants[v]);
-        e.variants[v] -= take; left -= take;
-        if (!left) break;
-      }
-    }
-    for (const v of Object.keys(e.variants)) if (e.variants[v] <= 0) delete e.variants[v];
-    if (e.foil > e.n) e.foil = e.n;
+  const gone = [];
+  for (const u of q.uids) {
+    const cp = CP.release(acct, u, { why: 'recycled', now });
+    if (cp) gone.push(cp);
   }
+  if (pool) for (const cp of gone) pool(cp);
   acct.currency.lesser += q.total;
-  // Inventory only: lifetime acquisition, discoveries, mastery and Awards are untouched.
-  const cards = Object.fromEntries(Object.entries(picks).map(([id, pick]) => [id, pickCount(pick)]).filter(([, n]) => n));
-  const result = { total: q.total, errors: [], rates: q.rates, tx, cards, at: now };
+  // Inventory only: lifetime acquisition, discoveries, earned milestones and Awards are untouched.
+  const result = { total: q.total, errors: [], rates: q.rates, tx, cards: q.cards, copies: gone.map((cp) => ({ uid: cp.uid, id: cp.id, v: cp.v, level: CP.copyLevel(cp).level })), at: now };
   if (tx) {
     acct.recycleTx.unshift({ tx, result });
     if (acct.recycleTx.length > 50) acct.recycleTx.length = 50;

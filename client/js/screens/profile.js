@@ -8,6 +8,8 @@ import * as net from '../net.js';
 import * as store from '../store.js';
 import * as C from '../../../shared/constants.js';
 import * as PG from '../../../shared/progression.js';
+import * as CP from '../../../shared/copies.js';
+import { variantInfo } from '../../../shared/cardVariants.js';
 import { allCards, getCard } from '../../../shared/cards/index.js';
 import { cardEl, inspectCard } from '../cardView.js';
 import { bannerCss, frameColor, portraitIcon, titleName } from '../art.js';
@@ -229,7 +231,7 @@ function requirement(u, A) {
   }
   if (s.type === 'award') { const a = PG.awardById(s.award); if (!a) return 'Award reward'; if (a.hidden && !(A.awards[a.id] && A.awards[a.id].tier)) return 'Earn a Secret Award'; const tn = PG.awardTierName(a, s.tier || 1); return `Award: ${a.name}${tn ? ' ' + tn : ''} — ${PG.awardDesc(a, (s.tier || 1) - 1)}`; }
   if (s.type === 'quest') return 'A quest reward, delivered by Mailbox';
-  if (s.type === 'cardLevel') { const L = PG.cardLevel(A.cardXp[s.card] || 0).level; return `Reach Level ${s.level} with ${(getCard(s.card) || {}).name} (now Level ${L})`; }
+  if (s.type === 'cardLevel') { const L = CP.bestLevel(A, s.card); return `Reach Level ${s.level} with ${(getCard(s.card) || {}).name} (now Level ${L})`; }
   if (s.type === 'collection') { const g = PG.collectionGoal(A, s); return `${g.text} (${Math.min(g.have, g.need)} of ${g.need})`; }
   return s.type;
 }

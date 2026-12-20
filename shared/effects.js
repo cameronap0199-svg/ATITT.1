@@ -273,7 +273,7 @@ function each(E, op, ctx, fn) {
     }
   }
 }
-const info = (ctx, extra = {}) => ({ p: ctx.p, source: ctx.self && isUnit(ctx.self) ? ctx.self.iid : null, card: ctx.cardId, kind: ctx.kind || 'effect', ...extra });
+const info = (ctx, extra = {}) => ({ p: ctx.p, source: ctx.self && isUnit(ctx.self) ? ctx.self.iid : null, card: ctx.cardId, iid: ctx.iid != null ? ctx.iid : null, kind: ctx.kind || 'effect', ...extra });
 
 export const OPS = {
   damage(E, op, ctx) {

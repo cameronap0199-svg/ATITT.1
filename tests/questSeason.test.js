@@ -4,6 +4,7 @@
 // Reconstruction by hand or automatically; a Community Campaign with capped contributions,
 // frozen targets scaled to participation and personal rewards that never depend on the
 // community. Every grant is made once.
+import { variantsOf } from '../shared/cardVariants.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as Q from '../shared/quests.js';
@@ -149,7 +150,9 @@ test('Creature Hunt: public clues, free guesses and hints, then a curated encoun
   assert.ok(granted(a, `inv:${S.key}`));
   const m = mails(a, /^Creature Hunt/);
   assert.equal(m.length, 1);
-  assert.deepEqual(m[0].rewards[0].cards, [{ id: T.id, n: 1, variant: C.VARIANTS.indexOf('Event') }]);
+  // The creature's own Event palette (7.10.1): an exact Variant ID.
+  const evPal = variantsOf(T.id).find((v) => v.category === 'Event');
+  assert.deepEqual(m[0].rewards[0].cards, [{ id: T.id, n: 1, variant: evPal.vid, src: 'quest' }]);
   assert.ok(a.quests.archive.some((x) => x.kind === 'creature' && x.card === T.id));
   // The Hidden Discovery adds one more clue.
   finish(a, QS.partOf(S, 'evi').find((q) => q.hidden));

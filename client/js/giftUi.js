@@ -10,6 +10,7 @@ import * as C from '../../shared/constants.js';
 import * as G from '../../shared/gifts.js';
 import * as gifts from './gifts.js';
 import { getCard } from '../../shared/cards/index.js';
+import { parseId, variantInfo } from '../../shared/cardVariants.js';
 import { inspectCard } from './cardView.js';
 import { portraitIcon, frameColor } from './art.js';
 import { sfx } from './sfx.js';
@@ -96,9 +97,8 @@ const STEPS = {
     for (const p of G.giftProducts()) if (G.giftable(p.key)) (groups[groupName(p)] = groups[groupName(p)] || []).push(p);
     const catalog = el('div.col', { style: { gap: '4px' } }, Object.entries(groups).map(([g, ps]) => [
       el('div.tiny.muted', { style: { marginTop: '6px' } }, g),
-      // One Themed Booster entry: its Faction is chosen in the next step.
-      el('div.gift-products', ps.filter((p) => !(p.pack && p.pack.startsWith('themed:')) || p.pack === 'themed:' + C.FACTIONS[0]).map((p) =>
-        el('button.gift-product', { 'data-gift-product': p.key, onclick: () => choose(p.key) }, emoji(p.pack && p.pack.startsWith('themed:') ? G.PACK_INFO.themed.icon : p.icon), el('span.grow', p.pack && p.pack.startsWith('themed:') ? G.PACK_INFO.themed.name : p.name), priceEl(p.price)))),
+      el('div.gift-products', ps.map((p) =>
+        el('button.gift-product', { 'data-gift-product': p.key, onclick: () => choose(p.key) }, emoji(p.icon), el('span.grow', p.name), priceEl(p.price)))),
     ]));
     return el('div.col',
       el('div.row.small', el('span.muted', 'To:'), el('b', raw(st.toName)), el('span.tiny.muted', raw(st.to)), el('span.grow'), back('Change', () => { st.step = 'who'; render(); })),
@@ -113,7 +113,6 @@ const STEPS = {
     const afford = PG.canAfford(A(), cost);
     const note = el('textarea.field', { maxlength: G.NOTE_MAX, rows: 2, placeholder: 'A short note (optional)', 'aria-label': 'Note', value: st.note, oninput: (e) => { st.note = e.target.value; } });
     note.value = st.note;
-    const themed = p.kind === 'pack' && p.pack.startsWith('themed:');
     const off = !G.giftable(st.product);
     const go = async () => {
       st.busy = true; st.err = null; render();
@@ -125,8 +124,7 @@ const STEPS = {
       el('div.panel.flat',
         el('div.row', el('span', { style: { fontSize: '34px', fontFamily: 'var(--emoji)' } }, p.icon), el('div.grow', el('h3', { style: { margin: 0 } }, p.name), el('div.small.muted', p.kind === 'pack' ? '12 cards in each pack' : groupName(p))),
           back('Change', () => { st.step = 'what'; st.checked = null; render(); })),
-        card ? el('p.small', '💜 ', el('b', card.name), ' · ', 'On their wishlist. Cards are never sold singly: a Themed Booster of its Faction favours its Identities.') : null,
-        themed ? el('div.chipset', C.FACTIONS.map((fa) => el('button.chip' + (p.pack === 'themed:' + fa ? '.on' : ''), { onclick: () => { st.product = `pack:themed:${fa}`; render(); } }, C.FACTION_INFO[fa].icon, ' ', fa))) : null,
+        card ? el('p.small', '💜 ', el('b', card.name), ' · ', 'On their wishlist. Cards are never sold singly: a booster can hold it.') : null,
         p.permanent ? el('p.small.muted', 'A permanent product: given once, never to someone who owns it already.')
           : el('div.row', el('b.small', 'Quantity'), [1, 3, 5, 10].map((n) => el('button.chip' + (st.qty === n ? '.on' : ''), { 'data-gift-qty': n, onclick: () => { st.qty = n; render(); } }, `×${n}`)))),
       note,
@@ -187,15 +185,17 @@ async function loadWishlist(st, box, choose) {
     box.appendChild(el('div.gift-products', r.items.map((k) => wishItem(k, r.giftable ? choose : null))));
   } catch (e) { clear(box).appendChild(el('p.small.muted', e.message)); }
 }
-// One wished-for item: a product to give, or a card (given as a Themed Booster of its Faction).
+// One wished-for item: a product to give, or a card or one exact palette of it (given as a booster).
 function wishItem(key, choose) {
   if (G.isCardKey(key)) {
-    const c = getCard(key);
+    const id = parseId(key) ? parseId(key).cardId : key;
+    const c = id && getCard(id);
     if (!c) return null;
+    const v = key !== id ? variantInfo(key) : null;
     const pack = G.giftProduct(G.themedFor(c.faction));
     return el('div.gift-product.card-wish', { 'data-wish-item': key },
-      emoji(c.emoji), el('span.grow', { style: { cursor: 'pointer' }, onclick: () => inspectCard(key, { mode: 'codex' }) }, el('b', c.name), el('div.tiny.muted', c.rarity, ' ', c.type)),
-      choose ? el('button.btn.tiny', { 'data-tip': 'Cards are not sold singly: give a booster of its Faction', onclick: () => choose(pack.key, key) }, '🎁 ', pack.pack.startsWith('themed:') ? 'Themed Booster' : 'Booster') : null);
+      emoji(c.emoji), el('span.grow', { style: { cursor: 'pointer' }, onclick: () => inspectCard(id, { mode: 'codex', variant: v ? key : null }) }, el('b', c.name), el('div.tiny.muted', c.rarity, ' ', c.type, v ? ` · ${v.name}` : '')),
+      choose ? el('button.btn.tiny', { 'data-tip': 'Cards are not sold singly: give a booster instead', onclick: () => choose(pack.key, id) }, '🎁 ', 'Booster') : null);
   }
   const p = G.giftProduct(key);
   if (!p) return null;

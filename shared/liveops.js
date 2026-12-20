@@ -1,6 +1,7 @@
 // Live operations (GDD 8.10): when each Shop product is on sale, and the coordinated
 // collections (8.3) it belongs to. Products are named by the keys gifts and wishlists use:
-//   pack:standard · pack:themed · pack:collector   boosters
+//   pack:standard · pack:event:<theme>             boosters (Event Booster Packs while their event runs)
+//   pack:themed · pack:collector                   retired boosters (v0.65 8.1); unopened ones still open
 //   starter:<practice deck id>                     fixed starter decks
 //   cos:<unlockable id>                            cosmetics
 //   audio:<media id>                               albums, audiobooks and singles
@@ -80,6 +81,18 @@ export const SCHEDULE = {};
 for (const c of COLLECTIONS) for (const key of c.items) if (!LAUNCH_ITEMS.has(key)) SCHEDULE[key] = { ...c.sched };
 // Sold for the preview weekend before launch only.
 SCHEDULE['cos:banner-preview'] = { released: '2026-11-20', until: '2026-11-23', returns: 'never' };
+// Boosters (GDD 8.1, v0.65): the named-set booster is permanent; each Event Booster Pack is sold
+// only while its event runs. Themed and Collector Boosters are no longer product categories:
+// retired, never returning, and every unopened one bought before stays openable.
+SCHEDULE['pack:event:launch'] = { released: '2026-12-01', until: '2027-01-31', returns: 'never' };
+SCHEDULE['pack:event:midwinter'] = { released: '2026-12-10', season: 'midwinter' };
+SCHEDULE['pack:event:harvest'] = { released: '2027-09-22', season: 'harvest' };
+SCHEDULE['pack:event:anniversary'] = { released: '2027-12-01', until: '2027-12-14', returns: 'event' };
+SCHEDULE['pack:themed'] = { released: LAUNCH, until: '2026-12-19', returns: 'never' };
+SCHEDULE['pack:collector'] = { released: LAUNCH, until: '2026-12-19', returns: 'never' };
+export const EVENT_PACK_THEMES = ['launch', 'midwinter', 'harvest', 'anniversary'];
+// The events whose Event Booster Pack is on sale at `now` (their palettes can be pulled).
+export const activePackEvents = (now = Date.now()) => EVENT_PACK_THEMES.filter((t) => onSale(`pack:event:${t}`, now));
 export const schedule = (key) => SCHEDULE[key] || null;
 
 // The window of a season that is open at `now`, or else the next one: { from, to } (to exclusive).

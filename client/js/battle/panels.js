@@ -460,7 +460,7 @@ function liveFacts(B) {
   if (!V || B.spectator || B.me == null || !V.s || !V.s.stats) return null;
   try {
     const st = B.setup;
-    const deckList = st.players && st.players[B.me] ? st.players[B.me].deck : null;
+    const deckList = st.players && st.players[B.me] ? st.players[B.me].deck.map((x) => (typeof x === 'string' ? x : x.id)) : null;
     return Q.matchFacts(PG.summarizeMatch(V, B.me, { mode: st.mode, eligible: !!st.eligible, quest: st.quest || null, loan: !!st.loan, experiment: st.experiment || null, deckList }));
   } catch { return null; }
 }

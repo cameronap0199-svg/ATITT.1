@@ -4,6 +4,7 @@
 
 import { allCards, getCard } from './cards/index.js';
 import * as C from './constants.js';
+import { rollVariant, isHolo, EVENT_THEMES } from './cardVariants.js';
 
 export const FLEX_WEIGHTS = {
   Identity: 21.43, Zone: 16.67, Structure: 16.67, Equipment: 16.67, Consumable: 2.38, Action: 23.81, Event: 2.38,
@@ -14,8 +15,9 @@ export const PREMIUM = { Silver: 40, Gold: 35, Crystal: 20, Void: 5 };
 export const WILDCARD = { Gold: 50, Crystal: 30, Void: 17, Infinite: 3 };
 export const CLASS_MULT = 1.3;
 export const FACTION_MULT = 1.35;
-export const FOIL_CHANCE = 0.08;
-export const VARIANTS = 81; // 3 primary x 3 secondary x 3 accent x 3 pattern
+// Each pull's appearance is one of the card's approved variants (shared/cardVariants.js):
+// the Original half the time, otherwise one of its Standard palettes; Event palettes come only
+// from an Event Booster Pack of that event. Only Infinite cards are foil (8.2.2).
 
 let POOLS = null;
 function pools() {
@@ -77,6 +79,7 @@ function rollRarity(rand, table, type) {
 }
 
 export function openBooster(rand, opts = {}) {
+  const events = opts.events || [];
   const profile = opts.profile || affinityProfile(rand);
   if (opts.focusClass !== undefined && !profile.classes.includes(opts.focusClass)) profile.classes[0] = opts.focusClass;
   const slots = ['Identity', 'Identity', 'Identity', 'Zone', 'Structure', 'Equipment', 'Consumable', 'Action', 'Event'];
@@ -92,7 +95,7 @@ export function openBooster(rand, opts = {}) {
     const rarity = rollRarity(rand, table, type);
     const card = selectCard(rand, pool(type, rarity), profile, counts);
     counts[card.id] = (counts[card.id] || 0) + 1;
-    out.push(makePull(rand, card, i < 6 ? 'Foundation' : i < 9 ? 'Enhanced' : 'Premium'));
+    out.push(makePull(rand, card, i < 6 ? 'Foundation' : i < 9 ? 'Enhanced' : 'Premium', events));
   });
   // Wildcard
   const wr = weighted(rand, WILDCARD);
@@ -104,17 +107,21 @@ export function openBooster(rand, opts = {}) {
     wtype = weighted(rand, w);
   }
   const wc = selectCard(rand, pool(wtype, wr), profile, counts);
-  out.push(makePull(rand, wc, 'Wildcard'));
+  out.push(makePull(rand, wc, 'Wildcard', events));
   return { cards: out, profile };
 }
 
-// One booster of a pack product (standard, collector, themed:<Faction>): the twelve cards in
-// reveal order. Themed: the Identity slots favour the Faction, and an Identity of another Faction
-// is drawn again from that Faction at the same rarity when one exists. Collector: every card is
-// foil. Used for packs opened in the game and for the manifests of physical packs.
+// One booster of a pack product: the twelve cards in reveal order, for packs opened in the game
+// and for the manifests of physical packs. Products on sale (8.1): 'standard' (the Knots In
+// Thoughts Booster Pack) and 'event:<theme>' (an Event Booster Pack: the same odds, with the
+// event's own palettes). Packs of retired kinds bought earlier stay openable: 'themed:<Faction>'
+// favours one Faction's Identities; 'collector' opens as a standard booster now that foil is
+// reserved for Infinite cards.
+export const EVENT_PACK = (theme) => `event:${theme}`;
 export function openProduct(rand, key) {
   const [kind, faction] = String(key).split(':');
   const opts = {};
+  if (kind === 'event' && EVENT_THEMES[faction]) opts.events = [faction];
   if (kind === 'themed') opts.profile = { classes: [0, 1, 2, 3, 4].sort(() => rand() - 0.5).slice(0, 3), factions: [faction, faction, faction] };
   let { cards } = openBooster(rand, opts);
   if (kind === 'themed') {
@@ -123,17 +130,12 @@ export function openProduct(rand, key) {
       const pool = allCards().filter((x) => x.type === 'Identity' && x.faction === faction && x.rarity === c.rarity);
       if (!pool.length) return c;
       const pick = pool[Math.floor(rand() * pool.length)];
-      return { ...c, id: pick.id };
+      return { ...c, id: pick.id, variant: rollVariant(pick.id, rand), foil: isHolo(pick.id) };
     });
   }
-  if (kind === 'collector') cards = cards.map((c) => ({ ...c, foil: true, collector: true }));
   return cards;
 }
 
-function makePull(rand, card, slot) {
-  return { id: card.id, rarity: card.rarity, type: card.type, slot, variant: Math.floor(rand() * VARIANTS), foil: rand() < FOIL_CHANCE };
-}
-
-export function variantParts(v) {
-  return { primary: v % 3, secondary: Math.floor(v / 3) % 3, accent: Math.floor(v / 9) % 3, pattern: Math.floor(v / 27) % 3 };
+function makePull(rand, card, slot, events = []) {
+  return { id: card.id, rarity: card.rarity, type: card.type, slot, variant: rollVariant(card.id, rand, { events }), foil: isHolo(card.id) };
 }

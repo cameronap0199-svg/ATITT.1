@@ -75,7 +75,7 @@ export function queueState() { return Q ? { ...Q, elapsed: (Date.now() - Q.start
 function queueMsg(mode, formats, deck, humanOnly, widen = false) {
   const A = store.acct();
   const ratings = Object.fromEntries(formats.map((f) => [f, (A.rating && A.rating[f] && A.rating[f].r) || 1000]));
-  return { t: 'queue', mode, formats, deck: deckToList(deck.cards), deckName: deck.name, aiFill: !humanOnly, ratings, adaptive: humanOnly ? undefined : adaptiveTargets(A, mode, formats), newcomer: mode === 'quick' && isNewcomer(), profile: Q && Q.net ? Q.net.profile() : undefined, ...(widen ? { widen: true } : {}) };
+  return { t: 'queue', mode, formats, deck: deck.id ? store.deckEntries(deck) : deckToList(deck.cards), deckName: deck.name, aiFill: !humanOnly, ratings, adaptive: humanOnly ? undefined : adaptiveTargets(A, mode, formats), newcomer: mode === 'quick' && isNewcomer(), profile: Q && Q.net ? Q.net.profile() : undefined, ...(widen ? { widen: true } : {}) };
 }
 // The opponents' competence for this account's current cycle position, per format, used by the
 // game server only if computer fill completes a match with no other human (GDD 20.7 / 20.8).
@@ -224,7 +224,7 @@ export function buildAiSetup({ mode, format, deckId, practice = null, cards = nu
   const A = store.acct();
   const deck = cards ? { id: deckId || null, name: deckName || 'Test deck', cards } : store.getDeck(deckId) || store.activeDeck();
   const seed = randomSeed();
-  const me = { name: A.name, deck: deckToList(deck.cards), avatar: A.equipped.portrait, title: A.equipped.title, banner: A.equipped.banner, frame: A.equipped.frame, accountId: A.id, local: true, card: store.publicCard() };
+  const me = { name: A.name, deck: deck.id ? store.deckEntries(deck) : deckToList(deck.cards), avatar: A.equipped.portrait, title: A.equipped.title, banner: A.equipped.banner, frame: A.equipped.frame, accountId: A.id, local: true, card: store.publicCard() };
   let pick;
   if (practice) {
     const skill = PRACTICE_DIFFICULTY[practice.difficulty] ?? 0.5;

@@ -141,7 +141,7 @@ export const list = () => ask({ t: 'tourney.list' }, 'tourneys');
 export const get = (id, watch = false) => ask({ t: 'tourney.get', id, watch }, 'tourney', id);
 export const unwatch = () => net.send({ t: 'tourney.unwatch' });
 export const create = (o) => ask({ t: 'tourney.create', ...o }, 'tourney.created');
-export const register = (id, deck, partner = null) => ask({ t: 'tourney.register', id, deck: deckToList(deck.cards), deckName: deck.name, partner: partner ? partner.code : undefined, partnerName: partner ? partner.name : undefined }, 'tourney.registered', id);
+export const register = (id, deck, partner = null) => ask({ t: 'tourney.register', id, deck: deck.id ? store.deckEntries(deck) : deckToList(deck.cards), deckName: deck.name, partner: partner ? partner.code : undefined, partnerName: partner ? partner.name : undefined }, 'tourney.registered', id);
 export const withdraw = (id) => ask({ t: 'tourney.withdraw', id }, 'tourney.withdrawn', id);
 export const checkin = (id) => ask({ t: 'tourney.checkin', id }, 'tourney.checked', id);
 export const cancel = (id) => ask({ t: 'tourney.cancel', id }, 'tourney.cancelled', id);

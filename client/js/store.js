@@ -6,9 +6,12 @@ import * as QS from '../../shared/quests.js';
 import * as C from '../../shared/constants.js';
 import { starterDeck, deckSize, deckTypeCounts, practiceDeck, PRACTICE_DECKS, validateDeck } from '../../shared/decks.js';
 import { openProduct } from '../../shared/packs.js';
+import * as CP from '../../shared/copies.js';
+import { originalVid, legacyVariant, variantInfo, isHolo } from '../../shared/cardVariants.js';
 import { productInfo } from '../../shared/redeem.js';
 import * as K from '../../shared/catalog.js';
-import { onSale, collection } from '../../shared/liveops.js';
+import { onSale, collection, activePackEvents } from '../../shared/liveops.js';
+import { EVENT_THEMES } from '../../shared/cards/variantTable.js';
 import { getCard, allCards } from '../../shared/cards/index.js';
 import { makeRng, hashString } from '../../shared/rng.js';
 import { setVolumes, setMuted, setAudioPrefs } from './sfx.js';
@@ -92,6 +95,9 @@ function mergeDeep(base, over) {
   return base;
 }
 function migrate(a) {
+  // Individual copies (v0.65): older saves counted copies per card; each becomes its own copy.
+  CP.migrateLegacy(a);
+  CP.ensure(a);
   a.inventory = a.inventory || { packs: {} };
   a.inventory.packs = a.inventory.packs || {};
   // Packs redeemed from physical codes (GDD 8.11): each its own exact product, by claim.
@@ -267,29 +273,38 @@ export function acquisitionTags(cards, a = A) {
     let s = seen[c.id];
     if (!s) {
       const e = a.collection[c.id];
-      s = seen[c.id] = { n: e ? e.n : 0, ever: !!e, v: new Set([...Object.keys((e && e.vseen) || {}), ...Object.keys((e && e.variants) || {})].map(Number)) };
+      s = seen[c.id] = { n: e ? e.n : 0, ever: !!e, v: new Set([...Object.keys((e && e.vseen) || {}), ...Object.keys((e && e.variants) || {})]) };
     }
     const d = getCard(c.id);
-    const v = c.variant | 0;
-    const t = { isNew: !s.ever, newPalette: s.ever && !s.v.has(v), duplicate: s.n > 0, reacquired: s.ever && s.n === 0, protected: !!d && C.RARITY_RANK[d.rarity] >= C.RARITY_RANK[C.PROTECTED_RARITY] };
+    const v = c.variant == null ? originalVid(c.id) : String(c.variant).startsWith('KIT') ? c.variant : legacyVariant(c.id, c.variant);
+    const info = variantInfo(v);
+    const t = { isNew: !s.ever, newPalette: s.ever && !s.v.has(v), duplicate: s.n > 0, reacquired: s.ever && s.n === 0, protected: !!d && C.RARITY_RANK[d.rarity] >= C.RARITY_RANK[C.PROTECTED_RARITY], eventPalette: !!info && info.category === 'Event', wish: wishMatch(c.id, v, a) };
     s.ever = true; s.n++; s.v.add(v);
     return t;
   });
 }
 
-// Collection additions keep Gold+ copies protected on acquisition (GDD 13.6.1).
-export function grantCards(list, lines = []) {
+// Does a pulled card answer a wishlist entry: the card in any palette, or that exact palette?
+export function wishMatch(id, vid, a = A) {
+  // A wishlist names a card (any palette) by its card id, or one exact palette by its Variant ID.
+  return (a.wishlist || []).some((w) => w === id || w === vid);
+}
+// New copies for the account: each one an individual copy, Level 1, in its exact variant.
+// Gold-or-higher copies arrive favourited (7.10.2); that is done as each copy is issued.
+// src names the acquisition (pack, starter, reward, redeem…); origin 'P' marks cards from a
+// physical product.
+export function grantCards(list, lines = [], { src = 'pack', origin = 'D' } = {}) {
+  const made = [];
   for (const c of list) {
     const before = PG.owned(A, c.id);
     const everOwned = !!A.collection[c.id];
-    PG.addCard(A, c.id, c.n || 1, c.variant || 0, !!c.foil, null);
-    const e = A.collection[c.id];
+    made.push(...PG.addCard(A, c.id, c.n || 1, c.variant ?? null, false, null, { src: c.src || src, origin: c.origin || origin, sn: c.sn ?? null }));
     const card = getCard(c.id);
-    if (C.RARITY_RANK[card.rarity] >= C.RARITY_RANK[C.PROTECTED_RARITY]) e.protect = Math.min(e.n, C.COPY_LIMIT);
     if (!everOwned) A.newCards[c.id] = Date.now();
     if (before === 0) lines.push(card.name);
   }
   PG.checkAwards(A);
+  lines.copies = made;
   return lines;
 }
 export function markSeen(id) { if (A.newCards[id]) { delete A.newCards[id]; save(); } }
@@ -343,7 +358,7 @@ export function claimStarter(mailId) {
   const seed = hashString(A.id + ':starter');
   const cards = starterDeck(seed);
   const lines = [];
-  grantCards(Object.entries(cards).map(([id, n]) => ({ id, n })), lines);
+  grantCards(Object.entries(cards).map(([id, n]) => ({ id, n })), lines, { src: 'intro' });
   const deck = newDeckRecord('Starter Deck', cards, { cover: coverFor(cards), starter: true });
   A.decks.unshift(deck);
   A.activeDeck = deck.id;
@@ -382,6 +397,15 @@ export function deckCosmetics(deck, a = A) {
 // The folders the player has filed decks into, in name order.
 export const deckFolders = (a = A) => [...new Set(a.decks.map((d) => d.folder).filter(Boolean))].sort((x, y) => x.localeCompare(y));
 export const deckById = getDeck;
+// A saved deck as the engine takes it (7.10.7, 18.28): each slot names the exact copy the deck
+// resolves to and its variant. Cards the player does not own enough copies of stay plain ids
+// (ordinary play checks ownership before this point).
+export function deckEntries(deck) {
+  const r = CP.resolveDeck(A, deck);
+  const out = r.slots.map((s) => ({ id: s.id, copy: s.uid, v: s.v }));
+  for (const m of r.missing) for (let i = m.have; i < m.need; i++) out.push(m.id);
+  return out;
+}
 export function saveDeck(deck) {
   const i = A.decks.findIndex((d) => d.id === deck.id);
   deck.updated = Date.now();
@@ -467,12 +491,25 @@ export function decodeDeckLoose(code) {
 // Shop (GDD 8). Every purchase is a single transaction applied once.
 // ---------------------------------------------------------------------------
 export const PACKS = {
-  standard: { id: 'standard', name: 'Knotwood Forest Booster', icon: '🌳', price: PG.PRICES.standardPack, desc: 'Twelve cards: three Identities, one of each other card type, two Flex slots and a final Gold-or-higher Wildcard.', css: 'linear-gradient(160deg,#1e4a30,#0f2418 60%,#d8b25a)' },
-  themed: { id: 'themed', name: 'Themed Booster', icon: '🪶', price: PG.PRICES.themedPack, desc: 'A standard booster whose Identity slots favour one Faction. Faction products never restrict deck construction.', css: 'linear-gradient(160deg,#3b2a5e,#1a1433 60%,#b48cff)', themed: true },
-  collector: { id: 'collector', name: 'Collector Booster', icon: '💎', price: PG.PRICES.collectorPack, desc: 'Every card arrives in a foil treatment with a collector palette. Mechanics and odds are those of a standard booster.', css: 'linear-gradient(160deg,#0f2d3d,#06131a 55%,#6fe3ff)' },
+  standard: { id: 'standard', name: 'Knots In Thoughts Booster Pack', icon: '🌳', price: PG.PRICES.standardPack, desc: 'Twelve cards: three Identities, one of each other card type, two Flex slots and a final Gold-or-higher Wildcard.', css: 'linear-gradient(160deg,#1e4a30,#0f2418 60%,#d8b25a)' },
+  event: { id: 'event', name: 'Event Booster Pack', icon: '🏮', price: PG.PRICES.eventPack, desc: 'Twelve cards with the same slots and odds as the named-set booster. Half of its cards that have one arrive in this event\'s own palette, which no other booster carries.', css: 'linear-gradient(160deg,#4a2a10,#1d1207 60%,#f6d68c)', event: true },
+  // Retired (v0.65 8.1: no themed or collector booster categories). Not sold; unopened ones open.
+  themed: { id: 'themed', name: 'Themed Booster', icon: '🪶', price: PG.PRICES.themedPack, desc: 'A retired booster whose Identity slots favour one Faction.', css: 'linear-gradient(160deg,#3b2a5e,#1a1433 60%,#b48cff)', themed: true, retired: true },
+  collector: { id: 'collector', name: 'Collector Booster', icon: '💎', price: PG.PRICES.collectorPack, desc: 'A retired booster. It now opens as a standard booster: foil belongs to Infinite cards alone.', css: 'linear-gradient(160deg,#0f2d3d,#06131a 55%,#6fe3ff)', retired: true },
 };
-export function packKey(kind, faction) { return kind === 'themed' ? 'themed:' + (faction || C.FACTIONS[0]) : kind; }
-export function packLabel(key) { const [kind, f] = key.split(':'); return f ? `${PACKS[kind].name} · ${f}` : PACKS[kind].name; }
+// Inventory keys: standard, event:<theme>, and the retired themed:<Faction> and collector.
+export function packKey(kind, sub) { return kind === 'themed' ? 'themed:' + (sub || C.FACTIONS[0]) : kind === 'event' ? 'event:' + sub : kind; }
+export function packLabel(key) {
+  const [kind, f] = key.split(':');
+  const P = PACKS[kind];
+  if (!P) return key;
+  return f ? `${P.name} · ${kind === 'event' && EVENT_THEMES[f] ? EVENT_THEMES[f].name : f}` : P.name;
+}
+// The boosters on sale now: the named-set booster, and the Event Booster Pack of each running event.
+export function saleBoosters(now = Date.now()) {
+  return [{ P: PACKS.standard, key: 'standard' }, ...activePackEvents(now).map((t) => ({ P: PACKS.event, key: 'event:' + t, theme: t }))];
+}
+export const packTheme = (key) => (String(key).startsWith('event:') ? String(key).slice(6) : null);
 // Spending controls (GDD 8.6): see PG.setSpending.
 export const spendingState = () => ({ ...PG.spending(A), spent: PG.spentRecently(A) });
 export function setSpending(change) { const r = PG.setSpending(A, change); save(); return r; }
@@ -485,12 +522,13 @@ export function spendProblem(price) {
   }
   return PG.canAfford(A, price) ? '' : 'Not enough currency.';
 }
-export function buyPack(kind, faction, n = 1) {
+export function buyPack(kind, sub, n = 1) {
   const p = PACKS[kind];
-  if (!p || !onSale(`pack:${kind}`)) return false;
+  const key = packKey(kind, sub);
+  if (!p || p.retired || !onSale(`pack:${key}`)) return false;
+  if (kind === 'event' && !EVENT_THEMES[sub]) return false;
   const price = { lesser: (p.price.lesser || 0) * n, primary: (p.price.primary || 0) * n };
   if (!PG.pay(A, price)) return false;
-  const key = packKey(kind, faction);
   A.inventory.packs[key] = (A.inventory.packs[key] || 0) + n;
   A.purchases.unshift({ at: Date.now(), what: `${n} × ${packLabel(key)}`, price });
   save();
@@ -550,8 +588,8 @@ export function openPack(key) {
   if (!A.inventory.packs[key]) delete A.inventory.packs[key];
   const tags = acquisitionTags(cards);
   const before = collectionMarks();
-  grantCards(cards.map((c) => ({ id: c.id, n: 1, variant: c.variant, foil: c.foil })));
-  const pulls = cards.map((c, i) => ({ ...c, ...tags[i] }));
+  const got = grantCards(cards.map((c) => ({ id: c.id, n: 1, variant: c.variant })), [], { src: 'pack' }).copies;
+  const pulls = cards.map((c, i) => ({ ...c, ...tags[i], uid: got[i] ? got[i].uid : null, sn: got[i] ? got[i].sn : null }));
   pulls.completed = completionsBetween(before, collectionMarks());
   PG.bump(A, 'packsOpened', 1);
   PG.checkAwards(A);
@@ -569,13 +607,13 @@ export function grantExact(claim, product, cards) {
   const drop = () => { A.inventory.exact = A.inventory.exact.filter((x) => x.claim !== claim); };
   if (book.granted[claim]) { drop(); save(); return null; }
   const info = productInfo(product);
-  const list = (Array.isArray(cards) ? cards : []).filter((c) => c && getCard(c.id) && !getCard(c.id).token).map((c) => ({ id: c.id, variant: c.variant | 0, foil: !!c.foil }));
+  const list = (Array.isArray(cards) ? cards : []).filter((c) => c && getCard(c.id) && !getCard(c.id).token).map((c) => ({ id: c.id, variant: c.variant == null ? null : String(c.variant).startsWith('KIT') ? c.variant : legacyVariant(c.id, c.variant), sn: Number.isInteger(c.sn) ? c.sn : null, foil: isHolo(c.id) }));
   const tags = acquisitionTags(list);
   const before = collectionMarks();
-  grantCards(list.map((c) => ({ id: c.id, n: 1, variant: c.variant, foil: c.foil })));
+  const got = grantCards(list.map((c) => ({ id: c.id, n: 1, variant: c.variant, sn: c.sn })), [], { src: 'redeem', origin: 'P' }).copies;
   const booster = !!info && info.kind === 'booster';
   const completed = completionsBetween(before, collectionMarks());
-  const pulls = list.map((c, i) => { const d = getCard(c.id); return { ...c, rarity: d.rarity, type: d.type, slot: booster && i === list.length - 1 ? 'Wildcard' : null, ...tags[i] }; });
+  const pulls = list.map((c, i) => { const d = getCard(c.id); return { ...c, rarity: d.rarity, type: d.type, slot: booster && i === list.length - 1 ? 'Wildcard' : null, ...tags[i], uid: got[i] ? got[i].uid : null, sn: got[i] ? got[i].sn : c.sn }; });
   pulls.completed = completed;
   if (booster) PG.bump(A, 'packsOpened', 1);
   if (info && info.kind === 'deck' && list.length) {
@@ -597,7 +635,7 @@ export function buyStarterProduct(id) {
   if (!d || A.purchases.some((p) => p.product === 'starter:' + id) || !onSale('starter:' + id)) return null;
   if (!PG.pay(A, PG.PRICES.starterDeck)) return null;
   const cards = practiceDeck(id);
-  grantCards(Object.entries(cards).map(([cid, n]) => ({ id: cid, n })));
+  grantCards(Object.entries(cards).map(([cid, n]) => ({ id: cid, n })), [], { src: 'starter' });
   const deck = newDeckRecord(d.name, cards, { cover: coverFor(cards) });
   A.decks.unshift(deck);
   A.purchases.unshift({ at: Date.now(), what: `Starter deck: ${d.name}`, price: PG.PRICES.starterDeck, product: 'starter:' + id });

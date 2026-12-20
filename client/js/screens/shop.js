@@ -14,7 +14,10 @@ import * as C from '../../../shared/constants.js';
 import * as PG from '../../../shared/progression.js';
 import * as K from '../../../shared/catalog.js';
 import * as L from '../../../shared/liveops.js';
-import { FOUNDATION, ENHANCED, PREMIUM, WILDCARD, FLEX_WEIGHTS, FOIL_CHANCE, VARIANTS } from '../../../shared/packs.js';
+import { FOUNDATION, ENHANCED, PREMIUM, WILDCARD, FLEX_WEIGHTS } from '../../../shared/packs.js';
+import { ORIGINAL_SHARE, EVENT_PACK_SHARE, variantInfo, isEventVariant } from '../../../shared/cardVariants.js';
+import { EVENT_THEMES } from '../../../shared/cards/variantTable.js';
+import { availability } from '../../../shared/liveops.js';
 import { PRACTICE_DECKS, practiceDeck, deckTypeCounts } from '../../../shared/decks.js';
 import { trackDuration } from '../../../shared/radio.js';
 import { getCard, allCards } from '../../../shared/cards/index.js';
@@ -97,7 +100,7 @@ function productGrid(keys, ctx) {
   return el('div.col',
     by.cosmetic.length ? el('div.cos-grid', by.cosmetic.map((p) => cosTile(p.u, ctx))) : null,
     by.pack.length || by.starter.length || by.audio.length ? el('div.shop-grid',
-      by.pack.map((p) => boosterTile(store.PACKS[p.id], ctx)),
+      by.pack.map((p) => boosterTile(p.id, ctx)),
       by.starter.map((p) => starterTile(PRACTICE_DECKS.find((d) => d.id === p.id), ctx)),
       by.audio.map((p) => audioTile(p.m, ctx))) : null);
 }
@@ -166,34 +169,43 @@ function exactArt(info, size = 1) {
     el('div', { style: { fontSize: '56px', fontFamily: 'var(--emoji)', display: 'grid', placeItems: 'center', height: '72%' } }, info.icon),
     el('div.pa-label', info.kind === 'promo' ? 'Promotional card' : 'Starter deck'));
 }
-function packArt(kind, faction, size = 1) {
-  const P = store.PACKS[kind];
-  const icon = faction ? C.FACTION_INFO[faction].icon : P.icon;
-  return el('div.pack-art', { style: { background: P.css, transform: size !== 1 ? `scale(${size})` : null } },
+// sub: the Faction of a retired Themed Booster, or the event theme of an Event Booster Pack.
+function packArt(kind, sub, size = 1) {
+  const P = store.PACKS[kind] || store.PACKS.standard;
+  const th = kind === 'event' ? EVENT_THEMES[sub] : null;
+  const icon = kind === 'themed' && sub ? C.FACTION_INFO[sub].icon : P.icon;
+  const bg = th ? `linear-gradient(160deg,${Object.values(th.colors)[1] || '#4a2a10'},#120b05 60%,${Object.values(th.colors)[0]})` : P.css;
+  return el('div.pack-art', { style: { background: bg, transform: size !== 1 ? `scale(${size})` : null } },
     el('div', { style: { fontSize: '56px', fontFamily: 'var(--emoji)', display: 'grid', placeItems: 'center', height: '72%' } }, icon),
-    el('div.pa-label', faction ? `${faction}` : P.name.replace(' Booster', '')));
+    el('div.pa-label', th ? th.name : sub || P.name.replace(' Booster Pack', '').replace(' Booster', '')));
 }
-function boosterTile(P, ctx) {
+// One booster on sale: 'standard' or 'event:<theme>' (an Event Booster Pack while its event runs).
+function boosterTile(key, ctx) {
   const { state, refresh } = ctx;
   const A = store.acct();
-  state.faction = state.faction || C.FACTIONS[0];
+  const [kind, theme] = String(key).split(':');
+  const P = store.PACKS[kind];
+  if (!P || P.retired) return null;
+  const th = kind === 'event' ? EVENT_THEMES[theme] : null;
+  if (kind === 'event' && !th) return null;
+  const name = store.packLabel(key);
   state.qty = state.qty || 1;
-  const faction = P.themed ? state.faction : null;
   const price = { lesser: (P.price.lesser || 0) * state.qty, primary: (P.price.primary || 0) * state.qty };
   const afford = PG.canAfford(A, price);
-  return el('div.product', { 'data-product': `pack:${P.id}` },
-    el('div.p-art', { style: { height: '214px', background: 'radial-gradient(circle at 50% 30%, rgba(255,255,255,.08), transparent 60%)' } }, packArt(P.id, faction)),
+  const av = availability('pack:' + key);
+  return el('div.product', { 'data-product': `pack:${key}` },
+    el('div.p-art', { style: { height: '214px', background: 'radial-gradient(circle at 50% 30%, rgba(255,255,255,.08), transparent 60%)' } }, packArt(kind, theme)),
     el('div.p-body',
-      el('h3', P.name), el('p.small.dim', P.desc),
-      P.themed ? el('div.chipset', C.FACTIONS.map((f) => el('button.chip' + (f === state.faction ? '.on' : ''), { onclick: () => { state.faction = f; refresh(); }, 'data-tip': C.FACTION_INFO[f].blurb }, C.FACTION_INFO[f].icon, ' ', f))) : null,
+      el('h3', name), el('p.small.dim', P.desc),
+      th ? el('p.small', el('span.pill.small.var-event', '🏮 Event palettes'), ' ', av.until ? `On sale until ${fmtDateTime(av.until - 1)}.` : '') : null,
       el('span.grow'),
       el('div.row', priceEl(price), el('span.grow'),
-        el('button.btn.small.ghost', { 'data-act': 'pack-pool', 'data-tip': 'Every card this pack can contain, and how much of it you own', onclick: () => poolDialog(P, faction) }, '📜 Cards'),
-        giftButton(P.themed ? `pack:themed:${faction}` : `pack:${P.id}`),
-        el('button.btn.gold' + (afford ? '' : '.disabled'), { disabled: !afford, 'data-buy': P.id, 'data-tip': afford ? null : 'Not enough currency', onclick: async () => {
+        el('button.btn.small.ghost', { 'data-act': 'pack-pool', 'data-tip': 'Every card this pack can contain, and how much of it you own', onclick: () => poolDialog(P, theme) }, '📜 Cards'),
+        av.onSale ? giftButton(`pack:${key}`) : null,
+        el('button.btn.gold' + (afford && av.onSale ? '' : '.disabled'), { disabled: !afford || !av.onSale, 'data-buy': key, 'data-tip': !av.onSale ? 'Not on sale right now' : afford ? null : 'Not enough currency', onclick: async () => {
           if (!(await spendGate(price))) return;
-          if (!(await confirmBox(`Buy ${state.qty} × ${P.name}${faction ? ' (' + faction + ')' : ''} for ${priceText(price)}?`, { yes: 'Buy', title: 'Confirm purchase' }))) return;
-          if (store.buyPack(P.id, faction, state.qty)) { sfx('coin'); toast(`${state.qty} × ${P.name} added to your packs.`, 'good'); const key = store.packKey(P.id, faction); if (state.qty === 1 && await confirmBox('Open it now?', { yes: 'Open', no: 'Later', title: 'Pack purchased' })) openFlow(key, refresh); else refresh(); }
+          if (!(await confirmBox(`Buy ${state.qty} × ${name} for ${priceText(price)}?`, { yes: 'Buy', title: 'Confirm purchase' }))) return;
+          if (store.buyPack(kind, theme, state.qty)) { sfx('coin'); toast(`${state.qty} × ${name} added to your packs.`, 'good'); const k = store.packKey(kind, theme); if (state.qty === 1 && await confirmBox('Open it now?', { yes: 'Open', no: 'Later', title: 'Pack purchased' })) openFlow(k, refresh); else refresh(); }
           else toast(store.spendProblem(price) || 'Not enough currency.', 'bad');
         } }, 'Buy'))));
 }
@@ -223,14 +235,15 @@ function packs(ctx) {
     invPanel,
     el('div.row', el('b', 'Quantity'), [1, 3, 5, 10].map((n) => el('button.chip' + (state.qty === n ? '.on' : ''), { onclick: () => { state.qty = n; refresh(); } }, `×${n}`)), el('span.grow'),
       el('button.btn.small.ghost', { onclick: showOdds }, '📊 Odds & contents')),
-    el('div.shop-grid', Object.values(store.PACKS).map((P) => boosterTile(P, ctx))),
+    el('div.shop-grid', store.saleBoosters().map((b) => boosterTile(b.key, ctx))),
     starterSection(ctx));
 }
 
 // A pack's full potential card pool (8.2): owned copies, unowned cards and completion, with
 // filters; any card can be inspected and unowned ones wished for. Undiscovered cards show only
 // their public name and classification, as everywhere else.
-function poolDialog(P, faction) {
+function poolDialog(P, sub) {
+  const th = P.event ? EVENT_THEMES[sub] : null;
   const A = store.acct();
   const cards = allCards().filter((c) => !c.token).sort((a, b) => a.num - b.num);
   const f = { type: '', rarity: '', own: '' };
@@ -246,7 +259,7 @@ function poolDialog(P, faction) {
     if (f.own === 'wish') list = list.filter((c) => A.wishlist.includes(c.id));
     const sel = (key, label, opts) => el('select.field', { 'aria-label': label, onchange: (e) => { f[key] = e.target.value; draw(); } }, el('option', { value: '' }, label), opts.map(([v, l]) => el('option', { value: v, selected: f[key] === v }, l)));
     body.replaceChildren(
-      el('p.small', P.themed && faction ? `Any released Knotwood Forest card can appear. Identity slots favour the ${faction} faction; other factions still appear.` : 'Any released Knotwood Forest card can appear, with the rarity odds shown under Odds & contents. Infinite rarity is always an Identity.'),
+      el('p.small', th ? `Any released Knots In Thoughts card can appear, with the named-set booster's odds. Cards with a ${th.name} palette arrive in it half the time.` : 'Any released Knots In Thoughts card can appear, with the rarity odds shown under Odds & contents. Infinite rarity is always an Identity.'),
       el('div.row', { 'data-pool-progress': `${have}/${cards.length}` }, el('b', `${have} / ${cards.length} cards owned`), el('div.bar.grow', el('i', { style: { width: (have / cards.length * 100).toFixed(1) + '%' } })), el('span.small.muted', `${cards.length - have} missing`)),
       el('div.row', { style: { gap: '6px', flexWrap: 'wrap' } },
         sel('type', 'Any type', C.CARD_TYPES.map((t) => [t, `${C.TYPE_ICONS[t]} ${t}`])),
@@ -265,14 +278,14 @@ function poolDialog(P, faction) {
       }) : el('div.empty', 'No cards match these filters.')));
   };
   draw();
-  modal({ title: `📜 ${P.name}${P.themed && faction ? ` (${faction})` : ''}: card pool`, body, cls: 'wide', actions: [{ label: 'Close', value: null, cls: 'gold' }] });
+  modal({ title: `📜 ${P.name}${th ? ` · ${th.name}` : ''}: card pool`, body, cls: 'wide', actions: [{ label: 'Close', value: null, cls: 'gold' }] });
 }
 
 function showOdds() {
   const pct = (table) => { const tot = Object.values(table).reduce((a, b) => a + b, 0); return Object.entries(table).map(([r, w]) => `${r} ${(w / tot * 100).toFixed(w / tot < 0.1 ? 1 : 0)}%`).join(' · '); };
   const flexTot = Object.values(FLEX_WEIGHTS).reduce((a, b) => a + b, 0);
   modal({ title: '📊 Booster odds and contents', cls: 'wide', body: el('div',
-    el('p.small', 'Every Knotwood Forest booster holds 12 cards. Odds are published per slot and are the same for every player.'),
+    el('p.small', 'Every Knots In Thoughts booster and Event Booster Pack holds 12 cards. Odds are published per slot and are the same for every player.'),
     el('table.odds-table',
       el('tr', el('th', 'Slots'), el('th', 'Contents'), el('th', 'Rarity odds')),
       el('tr', el('td', '6 Foundation'), el('td', 'Part of 3 Identities + one Zone, Structure, Equipment, Consumable, Action, Event + 2 Flex (slots shuffled)'), el('td', pct(FOUNDATION))),
@@ -280,7 +293,7 @@ function showOdds() {
       el('tr', el('td', '2 Premium'), el('td', 'As above'), el('td', pct(PREMIUM))),
       el('tr', el('td', '1 Wildcard'), el('td', 'Any card type; Infinite rarity is always an Identity'), el('td', pct(WILDCARD)))),
     el('p.small', `Flex slots draw a card type with weights: ${Object.entries(FLEX_WEIGHTS).map(([t, w]) => `${t} ${(w / flexTot * 100).toFixed(0)}%`).join(' · ')}.`),
-    el('p.small', `Each card independently has a ${(FOIL_CHANCE * 100).toFixed(0)}% chance to be foil and rolls one of ${VARIANTS} cosmetic variants. Collector Boosters make every card foil. Themed Boosters re-draw Identity slots from the chosen Faction when a card of that rarity exists. Variants and foils never change mechanics.`),
+    el('p.small', `Variants (7.10.1): each card first picks its mechanical card by the odds above, then its artwork separately. ${Math.round(ORIGINAL_SHARE * 100)}% of copies are the Original; the rest are one of that card's approved Standard palettes, equally likely. In an Event Booster Pack, a card with that event's palette arrives in it ${Math.round(EVENT_PACK_SHARE * 100)}% of the time; Event palettes never appear in other boosters. Every Infinite card is holographic, and no other card is. Artwork never changes mechanics.`),
     el('p.small.muted', 'Duplicates beyond three copies can be recycled for Acorns in Decks → Manage Collection.')) });
 }
 
@@ -319,9 +332,9 @@ function openFlow(key, refresh) {
   const pulls = store.openPack(key);
   if (!pulls) { holdForReveal(false); toast('That pack is no longer in your inventory.', 'bad'); return; }
   const [kind, faction] = key.split(':');
-  const P = store.PACKS[kind];
+  const P = store.PACKS[kind] || store.PACKS.standard;
   showOpening({
-    pulls, label: store.packLabel(key), css: P.css, icon: faction ? C.FACTION_INFO[faction].icon : P.icon, refresh, odds: true,
+    pulls, label: store.packLabel(key), css: P.css, icon: kind === 'themed' && faction ? C.FACTION_INFO[faction].icon : P.icon, refresh, odds: true,
     next: () => { const left = store.acct().inventory.packs[key] || 0; return left ? { text: `Open another (${left} left)`, go: () => openFlow(key, refresh) } : null; },
   });
 }
@@ -437,13 +450,15 @@ function showOpening({ pulls, label, css, icon, refresh, next, list = false, not
       const t = el('div.reveal.rr-' + c.rarity + (c.slot === 'Wildcard' ? '.wild' : ''), { tabindex: -1, role: 'button', 'data-i': i, 'aria-label': `Card ${i + 1} of ${pulls.length}, face down` },
         el('div.rv-in', el('div.rv-back', el('div.cardback', { html: back })), el('div.rv-front', front)),
         revealTag(c),
+        // The exact Variant acquired (8.2.2: reveal each exact Variant ID and artwork).
+        variantInfo(c.variant) ? el('span.rv-variant.tiny', { hidden: true, 'data-variant': c.variant }, variantInfo(c.variant).name) : null,
         A.wishlist.includes(c.id) ? el('span.rv-wish', { hidden: true, 'aria-label': 'On your wishlist' }, '💜') : null); // a small wishlist mark (GDD 8.5)
       const flip = (quiet = false) => {
         if (shown.has(i)) return;
         shown.add(i);
         t.classList.add('open');
-        t.setAttribute('aria-label', [d.name, tx(d.type), tx(c.rarity), c.isNew ? tx('New') : ''].filter(Boolean).join(', '));
-        for (const tag of t.querySelectorAll('.rv-tag, .rv-wish')) tag.hidden = false;
+        t.setAttribute('aria-label', [d.name, variantInfo(c.variant) ? variantInfo(c.variant).name : '', tx(d.type), tx(c.rarity), c.isNew ? tx('New') : ''].filter(Boolean).join(', '));
+        for (const tag of t.querySelectorAll('.rv-tag, .rv-wish, .rv-variant')) tag.hidden = false;
         if (!quiet) {
           sfx(RARITY_CUE[c.rarity] || 'flip');
           if (BURST[c.rarity]) setTimeout(() => burst(t, 'b-' + c.rarity, BURST[c.rarity], c.rarity === 'Void' || c.rarity === 'Infinite' ? 1.6 : 1), 260);
@@ -529,7 +544,7 @@ function showOpening({ pulls, label, css, icon, refresh, next, list = false, not
       [...groups.values()].sort((a, b) => order[b.c.rarity] - order[a.c.rarity]).map(({ c, n }) => {
         const d = getCard(c.id);
         return el('div.row.nowrap', { style: { padding: '5px 9px', borderRadius: '9px', background: 'rgba(0,0,0,.25)', cursor: 'pointer' }, onclick: () => inspectCard(c.id, { variant: c.variant, foil: c.foil }) },
-          n > 1 ? el('b.small', `${n} ×`) : null, emoji(d.emoji), el('b.grow', d.name), el('span.small.muted', `${c.rarity} ${d.type}`), c.foil ? el('span.pill.tear.small', 'Foil') : null, A.wishlist.includes(c.id) ? el('span.pill.small', { 'data-tip': 'On your wishlist' }, '💜') : null, pullPills(c), el('span.pill.small', { 'data-tip': 'Copies you own now' }, `own ${PG.owned(store.acct(), c.id)}`));
+          n > 1 ? el('b.small', `${n} ×`) : null, emoji(d.emoji), el('b.grow', d.name, variantInfo(c.variant) ? el('span.small.muted', { 'data-pull-variant': c.variant }, ` · ${variantInfo(c.variant).name}`) : null), el('span.small.muted', `${c.rarity} ${d.type}`), c.foil ? el('span.pill.tear.small', { 'data-tip': 'Infinite cards are holographic' }, 'Holo') : null, A.wishlist.includes(c.id) ? el('span.pill.small', { 'data-tip': 'On your wishlist' }, '💜') : null, pullPills(c), el('span.pill.small', { 'data-tip': 'Copies you own now' }, `own ${PG.owned(store.acct(), c.id)}`));
       }));
     clear(stage).append(top, el('div.col', { style: { alignItems: 'center', gap: '12px', marginTop: '46px' } },
       el('h2.gold-text', 'Pack opened'),
@@ -563,6 +578,7 @@ function completionBanner(list, close) {
 const PULL_TAGS = [
   ['isNew', '✨ New card', 'gold', 'Your first copy of this card ever'],
   ['newPalette', '🎨 New palette', 'gold', 'The first copy you have held in this palette'],
+  ['eventPalette', '🏮 Event palette', 'gold', 'A limited palette of an event, carried only by its Event Booster Pack'],
   ['reacquired', '↩ Reacquired', '', 'You owned this card before and had recycled every copy'],
   ['duplicate', '⧉ Duplicate', '', 'You already owned a copy of this card'],
   ['protected', '🛡 Protected', '', 'Gold-or-higher copies are protected from recycling on arrival'],
@@ -570,7 +586,7 @@ const PULL_TAGS = [
 function revealTag(c) {
   const t = PULL_TAGS.find(([k]) => c[k] && k !== 'duplicate' && k !== 'protected');
   if (t) return el('span.pill.small.rv-tag' + (t[2] ? '.' + t[2] : ''), { hidden: true }, t[1]);
-  return c.foil ? el('span.pill.tear.small.rv-tag', { hidden: true }, 'FOIL') : null;
+  return c.foil ? el('span.pill.tear.small.rv-tag', { hidden: true }, 'HOLO') : null;
 }
 const pullPills = (c) => PULL_TAGS.filter(([k]) => c[k]).map(([, label, cls, tip]) => el('span.pill.small' + (cls ? '.' + cls : ''), { 'data-tip': tip, 'data-pull-tag': '' }, label));
 

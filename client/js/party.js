@@ -82,7 +82,7 @@ export async function queueTogether({ mode, format, deckId }) {
   if (!d) throw new Error('Select a deck first.');
   const aiFill = store.settings().social.aiFill !== false && !store.settings().social.humanOnly;
   lastDeck = d.id;
-  await net.request({ t: 'party.queue', mode, format, deck: deckToList(d.cards), deckName: d.name, aiFill, ratings: { [format]: (A.rating[format] && A.rating[format].r) || 1000 } }, 'party');
+  await net.request({ t: 'party.queue', mode, format, deck: d.id ? store.deckEntries(d) : deckToList(d.cards), deckName: d.name, aiFill, ratings: { [format]: (A.rating[format] && A.rating[format].r) || 1000 } }, 'party');
 }
 export function cancelSearch() { net.send({ t: 'party.unqueue' }); }
 // Invite the other members to the leader's Custom Game lobby.
@@ -123,7 +123,7 @@ function readyCheck(m) {
     const d = ok ? store.getDeck(chosen) : null;
     if (ok && !d) { net.send({ t: 'party.ready', id: m.id, yes: false }); return; }
     if (d) lastDeck = d.id;
-    net.send(ok ? { t: 'party.ready', id: m.id, yes: true, deck: deckToList(d.cards), deckName: d.name, ratings: { [m.format]: (A.rating[m.format] && A.rating[m.format].r) || 1000 } } : { t: 'party.ready', id: m.id, yes: false });
+    net.send(ok ? { t: 'party.ready', id: m.id, yes: true, deck: d.id ? store.deckEntries(d) : deckToList(d.cards), deckName: d.name, ratings: { [m.format]: (A.rating[m.format] && A.rating[m.format].r) || 1000 } } : { t: 'party.ready', id: m.id, yes: false });
   });
 }
 function closeCheck() { if (checkDlg && checkDlg.dlg.api) { const d = checkDlg.dlg; checkDlg = null; d.api.close(null); } }

@@ -1,4 +1,5 @@
 // GDD 18.30: recycling is one idempotent, validated transaction.
+import * as CP from '../shared/copies.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as PG from '../shared/progression.js';
@@ -38,14 +39,16 @@ test('18.30 a quote that changed (protection or rates) is not committed; it need
   assert.equal(r.changed, true);
   assert.equal(a.collection[id].n, 5, 'nothing removed');
   // A favorite toggled during review: the protected copies make the commit fail, changing neither side.
-  a.collection[id].protect = 4;
+  const favs = CP.copiesOf(a, id).slice(0, 4);
+  for (const cp of favs) CP.setFavorite(a, cp.uid, true);
+  assert.equal(a.collection[id].protect, 4, 'the count index follows the favourites');
   const lesser = a.currency.lesser;
   const r2 = PG.recycle(a, picks, { tx: 'tx-3', quote });
   assert.ok(r2.errors.some((e) => /protected/.test(e)));
   assert.equal(a.collection[id].n, 5);
   assert.equal(a.currency.lesser, lesser);
   // A failed transaction left no receipt, so the same id can be confirmed again later.
-  a.collection[id].protect = 0;
+  for (const cp of favs) CP.setFavorite(a, cp.uid, false);
   assert.equal(PG.recycle(a, picks, { tx: 'tx-3', quote }).errors.length, 0);
   assert.equal(a.collection[id].n, 3);
 });

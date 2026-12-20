@@ -3,6 +3,8 @@
 // with mode, filters, deck or scenario preselected; Quest Deck inspection; the quest battle and
 // weekly experiment entry panels (Play owns entry confirmation); the trackers on the Main Menu
 // and Play; and the quest summary on the results screen.
+import { variantInfo, legacyVariant } from '../../shared/cardVariants.js';
+const vName = (id, v) => { const x = variantInfo(typeof v === 'string' ? v : legacyVariant(id, v)); return x ? x.name : 'variant'; };
 import { el, emoji, fmt, modal, toast, untilText, confirmBox } from './ui.js';
 import * as store from './store.js';
 import * as C from '../../shared/constants.js';
@@ -28,7 +30,7 @@ export function rewardChips(r) {
   for (const u of [r.unlock, r.unlock2, ...(r.unlocks || [])].filter(Boolean)) { const x = PG.unlockable(u); out.push(el('span.reward', emoji('✨'), ...(x ? [PG.UNLOCK_KINDS[x.kind] ? PG.UNLOCK_KINDS[x.kind].replace(/s$/, '') : 'Cosmetic', ': ', x.name] : [u]))); }
   for (const a of r.audio || []) { const m = mediaById(a); out.push(el('span.reward', emoji('📻'), m ? m.title : a)); }
   for (const [k, n] of Object.entries(r.packs || {})) out.push(el('span.reward', emoji('🎴'), `${n} × ${packName(k)}`));
-  for (const c of r.cards || []) { const k = getCard(c.id); out.push(el('span.reward', emoji('🃏'), ...(k ? (c.variant ? [k.name, ' (', C.VARIANTS[c.variant] || 'variant', ')'] : [k.name]) : [c.id]))); }
+  for (const c of r.cards || []) { const k = getCard(c.id); out.push(el('span.reward', emoji('🃏'), ...(k ? (c.variant ? [k.name, ' (', vName(c.id, c.variant), ')'] : [k.name]) : [c.id]))); }
   return out;
 }
 const small = (chips) => chips.map((c) => { c.classList.add('small'); return c; });
@@ -308,7 +310,7 @@ export function questBattleView(ctx, q) {
   const start = () => {
     const d = useLoan ? loan : own;
     if (!d || !ready) return;
-    const setup = Q.battleSetup(q, meCard(A), { seed: randomSeed(), deckList: deckToList(d.cards), deckName: d.name, deckId: useLoan ? null : d.id, loan: useLoan });
+    const setup = Q.battleSetup(q, meCard(A), { seed: randomSeed(), deckList: !useLoan && d.id ? store.deckEntries(d) : deckToList(d.cards), deckName: d.name, deckId: useLoan ? null : d.id, loan: useLoan });
     if (!useLoan) store.mutate((a) => { a.activeDeck = d.id; });
     sfx('match');
     go('battle', { setup });
@@ -369,7 +371,7 @@ export function experimentView(ctx) {
   const start = () => {
     const d = useLoan ? provided : own;
     if (!d || !ready) return;
-    const setup = Q.experimentSetup(exp, meCard(A), { seed: randomSeed(), format: state.xformat, deckList: deckToList(d.cards), deckName: d.name, deckId: useLoan ? null : d.id, loan: useLoan });
+    const setup = Q.experimentSetup(exp, meCard(A), { seed: randomSeed(), format: state.xformat, deckList: !useLoan && d.id ? store.deckEntries(d) : deckToList(d.cards), deckName: d.name, deckId: useLoan ? null : d.id, loan: useLoan });
     sfx('match');
     go('battle', { setup });
   };

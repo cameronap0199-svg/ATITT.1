@@ -1059,8 +1059,9 @@ class Battle {
         if (how === 'drag' && !discarding && !this.planMode) { this.inspectCardId(d.id); return; }
         this.selectCard(iid);
       };
-      const own = store.acct().collection[d.id];
-      const node = cardEl(d, { size: compact ? 'mini' : 'small', tilt: false, foil: !!(own && own.foil && this.cosmetic(this.me)), onClick: click, onContext: () => this.inspectCardId(d.id) });
+      // The exact variant this copy carries (7.10.1); cosmetics off shows the Original.
+      const variant = inst.v && this.cosmetic(this.me) ? inst.v : null;
+      const node = cardEl(d, { size: compact ? 'mini' : 'small', tilt: false, variant, onClick: click, onContext: () => this.inspectCardId(d.id) });
       node.classList.add('hand-card');
       if (how !== 'click' && !discarding && dec && !why) this.dragSource(node, iid);
       if (this.drag && this.drag.iid === iid) node.classList.add('dragging');
@@ -1834,7 +1835,7 @@ class Battle {
       players: s.players.map((P) => ({ idx: P.idx, name: P.name, ai: !!P.ai, team: P.team, side: P.side, avatar: P.avatar || null, alive: P.alive, place: at(P).place || P.place || null, playing: !!at(P).playing, stats: pub(s.stats[P.idx]), code: at(P).code || null, title: at(P).title || null, card: at(P).card || null, surrendered: !!at(P).surrendered })),
       custom: s.rules && (s.rules.custom || s.rules.restrict) ? { rules: s.rules.custom || {}, restrict: s.rules.restrict || {} } : null,
       deckName: (H.local ? st.deckName : remoteSummary && remoteSummary.deckName) || 'Deck',
-      deckList: (H.local ? st.players && st.players[this.me] && st.players[this.me].deck : remoteSummary && remoteSummary.deckList) || null,
+      deckList: ((H.local ? st.players && st.players[this.me] && st.players[this.me].deck : remoteSummary && remoteSummary.deckList) || null)?.map((x) => (typeof x === 'string' ? x : x.id)) || null,
       log: H.chron || [],
     };
     const meta = { id: out.archiveId, at: Date.now(), mode: st.mode, format: s.format, seat: this.me, saved: false, remote: H.local ? null : { matchId: H.matchId } };

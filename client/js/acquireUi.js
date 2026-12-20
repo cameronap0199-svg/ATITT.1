@@ -12,6 +12,7 @@ import { openProduct } from '../../shared/packs.js';
 import { makeRng } from '../../shared/rng.js';
 import { practiceDeck, PRACTICE_DECKS } from '../../shared/decks.js';
 import { onSale } from '../../shared/liveops.js';
+import { variantsOf } from '../../shared/cardVariants.js';
 import { priceEl } from './catalogUi.js';
 
 const SIMS = 3000;
@@ -35,11 +36,13 @@ export function acquisitionSources(id) {
   const out = [];
   const pack = (key, name, note) => {
     const kind = key.split(':')[0];
-    out.push({ kind: 'pack', key, name, note, chance: packChances(key)[id] || 0, price: store.PACKS[kind].price, onSale: onSale(`pack:${kind}`), route: ['shop', { tab: 'packs' }] });
+    out.push({ kind: 'pack', key, name, note, chance: packChances(key)[id] || 0, price: store.PACKS[kind].price, onSale: onSale(`pack:${key}`), route: ['shop', { tab: 'packs' }] });
   };
-  pack('standard', store.PACKS.standard.name, 'Any Knotwood card can appear.');
-  if (c.type === 'Identity' && c.faction) pack(`themed:${c.faction}`, `${store.PACKS.themed.name} · ${c.faction}`, `Its Identity slots favour ${c.faction}.`);
-  pack('collector', store.PACKS.collector.name, 'The same odds, every card foil.');
+  pack('standard', store.PACKS.standard.name, 'Any Knots In Thoughts card can appear.');
+  // An Event Booster Pack has the same mechanical odds; it is listed while its event runs, for
+  // a card with that event's palette.
+  const ev = variantsOf(id).find((v) => v.category === 'Event');
+  for (const b of store.saleBoosters()) if (b.theme && ev && ev.theme === b.theme) pack(b.key, store.packLabel(b.key), `The same odds; this card arrives in its ${ev.eventName} palette half the time.`);
   const A = store.acct();
   for (const d of PRACTICE_DECKS) {
     const n = practiceDeck(d.id)[id] || 0;

@@ -177,7 +177,7 @@ export function gauntletStageSetup(gid, stage, { deckId = null, loan = null } = 
   const A = store.acct(), g = gauntletById(gid), S = g.stages[stage];
   const deck = loan ? null : store.getDeck(deckId);
   if (!loan && !deck) throw new Error('The deck for this gauntlet is no longer saved.');
-  const me = { name: A.name, deck: loan ? deckToList(practiceDeck(loan)) : deckToList(deck.cards), avatar: A.equipped.portrait, title: A.equipped.title, banner: A.equipped.banner, frame: A.equipped.frame, accountId: A.id, card: store.publicCard() };
+  const me = { name: A.name, deck: loan ? deckToList(practiceDeck(loan)) : deck.id ? store.deckEntries(deck) : deckToList(deck.cards), avatar: A.equipped.portrait, title: A.equipped.title, banner: A.equipped.banner, frame: A.equipped.frame, accountId: A.id, card: store.publicCard() };
   const deckName = loan ? `Loan: ${PRACTICE_DECKS.find((p) => p.id === loan).name}` : deck.name;
   return gauntletSetup(g, stage, me, { seed: randomSeed(), deckId, deckName, loan, oppDeck: deckToList(practiceDeck(S.deck)) });
 }

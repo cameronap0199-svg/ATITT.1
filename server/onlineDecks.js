@@ -56,7 +56,7 @@ export function cleanCards(v) {
   return r.ok ? { ok: true, cards } : { ok: false, msg: r.errors[0] || 'That deck is not legal.' };
 }
 export const compositionKey = (cards) => crypto.createHash('sha256').update(Object.keys(cards).sort().map((id) => `${id}x${cards[id]}`).join('.')).digest('base64url').slice(0, 16);
-const keyOfList = (list) => { const d = {}; for (const id of list) d[id] = (d[id] || 0) + 1; return compositionKey(d); };
+const keyOfList = (list) => { const d = {}; for (const x of list) { const id = typeof x === 'string' ? x : x && x.id; d[id] = (d[id] || 0) + 1; } return compositionKey(d); };
 // What changed between two compositions: [{ id, from, to }].
 export function changes(a, b) {
   const out = [];

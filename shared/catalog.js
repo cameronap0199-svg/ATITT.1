@@ -7,11 +7,15 @@ import { ALBUMS, AUDIOBOOKS, TRACKS, mediaById } from './radio.js';
 import { PRACTICE_DECKS } from './decks.js';
 import { makeRng, hashString } from './rng.js';
 import * as L from './liveops.js';
+import { EVENT_THEMES } from './cards/variantTable.js';
 
+// Boosters (GDD 8.1, v0.65): the named-set Knots In Thoughts booster and one Event Booster Pack
+// per event, sold while the event runs (liveops). Themed and Collector Boosters are retired.
 export const PACK_PRODUCTS = {
-  standard: { name: 'Knotwood Forest Booster', icon: '🌳', price: PRICES.standardPack },
-  themed: { name: 'Themed Booster', icon: '🪶', price: PRICES.themedPack },
-  collector: { name: 'Collector Booster', icon: '💎', price: PRICES.collectorPack },
+  standard: { name: 'Knots In Thoughts Booster Pack', icon: '🌳', price: PRICES.standardPack },
+  ...Object.fromEntries(L.EVENT_PACK_THEMES.map((t) => [`event:${t}`, { name: `Event Booster Pack · ${EVENT_THEMES[t].name}`, icon: '🏮', price: PRICES.eventPack, theme: t }])),
+  themed: { name: 'Themed Booster', icon: '🪶', price: PRICES.themedPack, retired: true },
+  collector: { name: 'Collector Booster', icon: '💎', price: PRICES.collectorPack, retired: true },
 };
 const SHOP_MEDIA = () => [...ALBUMS, ...AUDIOBOOKS, ...TRACKS.filter((t) => t.single)].filter((m) => m.source && m.source.type === 'shop');
 export const mediaPrice = (m) => (m.source && m.source.price) || (m.chapters ? PRICES.audiobook : PRICES.album);
@@ -23,7 +27,7 @@ export function product(key) {
   if (typeof key !== 'string') return null;
   const i = key.indexOf(':');
   const kind = key.slice(0, i), id = key.slice(i + 1);
-  if (kind === 'pack') { const P = PACK_PRODUCTS[id]; return P ? { key, kind: 'pack', id, name: P.name, icon: P.icon, price: P.price, sold: true } : null; }
+  if (kind === 'pack') { const P = PACK_PRODUCTS[id]; return P ? { key, kind: 'pack', id, name: P.name, icon: P.icon, price: P.price, sold: !P.retired, theme: P.theme || null } : null; }
   if (kind === 'starter') { const d = PRACTICE_DECKS.find((x) => x.id === id); return d ? { key, kind: 'starter', id, name: d.name, icon: d.cover || '🗃️', price: PRICES.starterDeck, sold: true } : null; }
   if (kind === 'cos') { const u = unlockable(id); return u ? { key, kind: 'cosmetic', id, name: u.name, icon: u.icon || '✨', price: u.source.price || null, sold: u.source.type === 'shop', sub: u.kind, u } : null; }
   if (kind === 'audio') { const m = mediaById(id); return m ? { key, kind: 'audio', id, name: m.title, icon: (m.cover && m.cover.icon) || '🎵', price: mediaPrice(m), sold: !!(m.source && m.source.type === 'shop'), m } : null; }
@@ -34,7 +38,7 @@ export const earnedMedia = () => [...ALBUMS, ...AUDIOBOOKS].filter((m) => m.sour
 // Everything the Shop sells, in catalog order: packs, starter decks, cosmetics, audio.
 export function shopKeys() {
   return [
-    ...Object.keys(PACK_PRODUCTS).map((k) => `pack:${k}`),
+    ...Object.keys(PACK_PRODUCTS).filter((k) => !PACK_PRODUCTS[k].retired).map((k) => `pack:${k}`),
     ...PRACTICE_DECKS.map((d) => `starter:${d.id}`),
     ...UNLOCKABLES.filter((u) => u.source.type === 'shop').map((u) => `cos:${u.id}`),
     ...SHOP_MEDIA().map((m) => `audio:${m.id}`),

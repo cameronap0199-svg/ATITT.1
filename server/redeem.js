@@ -179,7 +179,7 @@ export function installRedeem(X) {
     if (!P) return error(c, 'redeem.open', MESSAGES.missing, 'missing');
     const again = !!R.opened;
     if (!again) { R.opened = clock(); try { persist(); } catch { /* the opening is answered again on a retry */ } }
-    send(c, { t: 'redeem.opened', receipt: receipt(R, again), cards: P.manifest.map((x) => ({ id: x.id, variant: x.variant | 0, foil: !!x.foil })) });
+    send(c, { t: 'redeem.opened', receipt: receipt(R, again), cards: P.manifest.map((x) => ({ id: x.id, variant: typeof x.variant === 'string' ? x.variant : x.variant | 0, foil: !!x.foil, ...(x.sn ? { sn: x.sn } : {}) })) });
   };
 
   HANDLERS['redeem.mine'] = (c) => { if (c.accountId) send(c, { t: 'redeem.mine', list: mine(c.accountId) }); };

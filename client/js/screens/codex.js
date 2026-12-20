@@ -8,6 +8,8 @@ import * as store from '../store.js';
 import * as router from '../router.js';
 import * as C from '../../../shared/constants.js';
 import * as PG from '../../../shared/progression.js';
+import * as CP from '../../../shared/copies.js';
+import { variantInfo } from '../../../shared/cardVariants.js';
 import { allCards, getCard, plainText } from '../../../shared/cards/index.js';
 import { ALBUMS, AUDIOBOOKS } from '../../../shared/radio.js';
 import { cardEl, inspectCard } from '../cardView.js';
@@ -79,7 +81,7 @@ function catalog(ctx) {
   if (f.fresh) list = list.filter((c) => A.newCards[c.id]);
   if (f.missing) list = list.filter((c) => !(A.collection[c.id] && A.collection[c.id].n > 0));
   if (f.recent) list = list.filter((c) => A.codexRecent.includes(c.id));
-  const lvOf = (c) => PG.cardLevel(A.cardXp[c.id] || 0).level;
+  const lvOf = (c) => CP.bestLevel(A, c.id);
   if (f.lvl) list = list.filter((c) => lvOf(c) >= f.lvl);
   if (q) {
     // names, IDs and classification for everything; rules text only once discovered
@@ -132,10 +134,10 @@ function catalog(ctx) {
   if (!list.length) view = el('div.empty', el('span.big', '🔍'), 'No cards match these filters.', el('div', el('button.btn.small', { onclick: () => { state.f = null; refresh(); } }, 'Clear filters')));
   else if (f.view === 'list') {
     view = el('table.list-table', el('tr', el('th', '#'), el('th', 'Name'), el('th', 'Type'), el('th', 'Rarity'), el('th', 'Faction'), el('th', 'Status'), el('th', 'Level'), el('th', 'Owned')),
-      shown.map((c) => { const st = store.discoveryState(c.id); return el('tr', { onclick: () => open(c.id) }, el('td.tiny.muted', c.id), el('td', emoji(c.emoji), ' ', c.name, A.newCards[c.id] ? el('span.pill.gold.small', { style: { marginLeft: '6px' } }, 'NEW') : null), el('td.small', c.type), el('td.small', c.rarity), el('td.small', c.faction || '—'), el('td.small', STATE_LABEL[st]), el('td.small', A.cardXp[c.id] ? lvOf(c) : '—'), el('td.small', PG.owned(A, c.id) || '—')); }));
+      shown.map((c) => { const st = store.discoveryState(c.id); return el('tr', { onclick: () => open(c.id) }, el('td.tiny.muted', c.id), el('td', emoji(c.emoji), ' ', c.name, A.newCards[c.id] ? el('span.pill.gold.small', { style: { marginLeft: '6px' } }, 'NEW') : null), el('td.small', c.type), el('td.small', c.rarity), el('td.small', c.faction || '—'), el('td.small', STATE_LABEL[st]), el('td.small', lvOf(c) || '—'), el('td.small', PG.owned(A, c.id) || '—')); }));
   } else {
     view = el('div.tile-grid', { style: { gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', justifyItems: 'center' } },
-      shown.map((c) => { const st = store.discoveryState(c.id); const own = A.collection[c.id]; return cardEl(c, { size: 'small', state: st === 'undiscovered' ? 'undiscovered' : st, count: own ? own.n : null, newBadge: !!A.newCards[c.id], level: own ? PG.cardLevel(A.cardXp[c.id] || 0).level : null, dim: st === 'undiscovered', onClick: () => open(c.id) }); }));
+      shown.map((c) => { const st = store.discoveryState(c.id); const own = A.collection[c.id]; return cardEl(c, { size: 'small', state: st === 'undiscovered' ? 'undiscovered' : st, count: own ? own.n : null, newBadge: !!A.newCards[c.id], level: own && own.n ? CP.bestLevel(A, c.id) : null, variant: own && own.n ? CP.displayVariant(A, c.id) : null, dim: st === 'undiscovered', onClick: () => open(c.id) }); }));
   }
   const disc = allCards().filter((c) => !c.token && store.discoveryState(c.id) !== 'undiscovered').length;
   return el('div',
@@ -158,7 +160,9 @@ function progress(ctx) {
   const discovered = (c) => store.discoveryState(c.id) !== 'undiscovered';
   const totals = { cat: all.length, disc: all.filter(discovered).length, ever: all.filter(everObtained).length, now: all.filter(ownedNow).length };
   const copies = Object.values(A.collection).reduce((n, e) => n + e.n, 0);
-  const variants = Object.values(A.collection).reduce((n, e) => n + Object.entries(e.variants || {}).filter(([v, k]) => v !== '0' && k > 0).length, 0);
+  // Variants (7.10.1): distinct Standard and Event palettes owned, and Infinite (holographic) copies.
+  const vcount = (cat) => Object.values(A.collection).reduce((n, e) => n + Object.entries(e.variants || {}).filter(([v, k]) => k > 0 && (variantInfo(v) || {}).category === cat).length, 0);
+  const variants = vcount('Standard'), eventPal = vcount('Event');
   const foils = Object.values(A.collection).reduce((n, e) => n + (e.foil || 0), 0);
   // Drill-downs open as pages of their own, so Back returns here (9.10): a group with cards
   // still missing opens on those (9.5), a complete one on all of its cards.
@@ -170,7 +174,7 @@ function progress(ctx) {
   // Faction pages track the faction's members, its Identities (9.5).
   const byFaction = C.FACTIONS.map((f) => { const l = factionMembers(f); return tile(`${C.FACTION_INFO[f].icon} ${f}`, C.FACTION_INFO[f].blurb, l.filter(ownedNow).length, l.length, () => router.go('codex', { page: 'faction', id: f }), { 'data-faction': f }); });
   const byRarity = C.RARITIES.map((r) => { const l = all.filter((c) => c.rarity === r); return tile(r, null, l.filter(ownedNow).length, l.length, group(l, { rarity: r })); });
-  const leveled = Object.keys(A.cardXp).map((id) => ({ c: getCard(id), L: PG.cardLevel(A.cardXp[id]) })).filter((x) => x.c).sort((a, b) => b.L.level - a.L.level).slice(0, 12);
+  const leveled = CP.allCopies(A).filter((cp) => cp.xp > 0).map((cp) => ({ c: getCard(cp.id), cp, L: CP.copyLevel(cp) })).filter((x) => x.c).sort((a, b) => b.L.level - a.L.level || b.cp.xp - a.cp.xp).slice(0, 12);
   const recent = Object.entries(A.collection).sort((a, b) => b[1].acquired - a[1].acquired).slice(0, 10);
   return el('div.col',
     el('div.stat-grid',
@@ -179,7 +183,7 @@ function progress(ctx) {
       el('div.stat-tile', el('b', `${totals.ever}`), el('span', 'Ever obtained (lifetime)', ' · ', pct(totals.ever / totals.cat))),
       el('div.stat-tile', el('b', `${totals.now}`), el('span', 'Unique cards owned now')),
       el('div.stat-tile', el('b', fmt(copies)), el('span', 'Total copies')),
-      el('div.stat-tile', el('b', fmt(variants)), el('span', `Alternate palettes owned · ${fmt(foils)} foil copies`))),
+      el('div.stat-tile', el('b', fmt(variants)), el('span', `Standard palettes owned · ${fmt(eventPal)} Event palettes · ${fmt(foils)} holographic Infinite copies`))),
     el('div.panel', el('div.panel-title', '🌳 Knotwood Forest', el('span.grow'), el('button.btn.tiny.ghost', { 'data-region-page': '', onclick: () => router.go('codex', { page: 'region', id: C.SET.region }) }, '🗺️ Region page'), el('button.btn.tiny.ghost', { onclick: () => jump({ disc: 'undiscovered' }) }, 'Show undiscovered')),
       el('div.small.muted', 'Discovery counts every card you have encountered in eligible matches or obtained. Collection counts cards you own; duplicates and variants never inflate it.'),
       el('div.row.small', { style: { marginTop: '8px' } }, el('span', 'Discovery'), el('span.grow'), `${totals.disc}/${totals.cat}`), bar(totals.disc, totals.cat, '.tear'),
@@ -189,7 +193,7 @@ function progress(ctx) {
     el('h3', 'By rarity'), el('div.progress-grid', byRarity),
     masteryPanel(A, all, jump),
     el('div.three-col',
-      el('div.panel', el('div.panel-title', '🏵 Highest card levels'), leveled.length ? leveled.map((x) => el('div.row.nowrap.small', { style: { cursor: 'pointer', padding: '3px 0' }, onclick: () => inspectCard(x.c.id, { mode: 'codex' }) }, emoji(x.c.emoji), el('span.grow', x.c.name), el('b', `Lv ${x.L.level}`))) : el('p.small.muted', 'Card XP comes from eligible Quick Play, Competitive and tournament matches.')),
+      el('div.panel', el('div.panel-title', '🏵 Highest card levels'), leveled.length ? leveled.map((x) => el('div.row.nowrap.small', { style: { cursor: 'pointer', padding: '3px 0' }, onclick: () => inspectCard(x.c.id, { mode: 'codex', variant: x.cp.v }) }, emoji(x.c.emoji), el('span.grow', x.c.name, el('span.tiny.muted', ` · ${(variantInfo(x.cp.v) || {}).name || ''}`)), el('b', `Lv ${x.L.level}`))) : el('p.small.muted', 'Card XP comes from eligible Quick Play, Competitive and tournament matches.')),
       el('div.panel', el('div.panel-title', '🆕 Recent acquisitions'), recent.length ? recent.map(([id, e]) => el('div.row.nowrap.small', { style: { cursor: 'pointer', padding: '3px 0' }, onclick: () => inspectCard(id, { mode: 'codex' }) }, emoji(getCard(id).emoji), el('span.grow', getCard(id).name), el('span.tiny.muted', timeAgo(e.acquired)))) : el('p.small.muted', 'Nothing yet.')),
       el('div.panel', el('div.panel-title', '💜 Wishlist', el('span.grow'), el('button.btn.tiny.ghost', { 'data-act': 'wishlist-shop', onclick: () => router.go('shop', { tab: 'wishlist' }) }, 'Wishlist & gifts')), wishCards.length ? wishCards.map((id) => el('div.row.nowrap.small', { style: { cursor: 'pointer', padding: '3px 0' }, onclick: () => inspectCard(id, { mode: 'codex' }) }, emoji(getCard(id).emoji), el('span.grow', getCard(id).name), PG.owned(A, id) ? el('span.pill.good.small', 'Owned') : el('span.tiny.muted', getCard(id).rarity))) : el('p.small.muted', 'Add unowned cards to your wishlist from their Codex entry.'))));
 }
@@ -231,7 +235,7 @@ function requirement(u, A) {
   if (s.type === 'award') { const aw = PG.awardById(s.award); if (!aw) return { text: 'Award reward', prog: null }; const tier = s.tier || 1; const need = aw.tiers[tier - 1]; const have = Math.min(need, PG.awardMeter(A)(aw)); const secret = aw.hidden && !(A.awards[aw.id] && A.awards[aw.id].tier); const tn = PG.awardTierName(aw, tier); return { text: secret ? 'Secret Award' : `Award: ${aw.name}${tn ? ` (${tn})` : ''}`, prog: secret ? null : [have, need], link: 'profile' }; }
   if (s.type === 'quest') return { text: 'Quest reward (Mailbox)', prog: null, link: 'mailbox' };
   // collection milestones count lifetime acquisitions (9.8): recycling never takes progress away
-  if (s.type === 'cardLevel') { const L = PG.cardLevel(A.cardXp[s.card] || 0).level; return { text: `Reach Level ${s.level} with ${(getCard(s.card) || {}).name}`, prog: [L, s.level] }; }
+  if (s.type === 'cardLevel') { const L = CP.bestLevel(A, s.card); return { text: `Reach Level ${s.level} with ${(getCard(s.card) || {}).name}`, prog: [L, s.level] }; }
   if (s.type === 'collection') { const g = PG.collectionGoal(A, s); return { text: g.text, prog: [Math.min(g.have, g.need), g.need] }; }
   return { text: s.text || s.type, prog: null };
 }

@@ -57,9 +57,14 @@ export function createMatch({ seed = 1, format = '1v1', players, rules = {} }) {
   // Lock decks, allocate instances, shuffle independently, deal seven.
   s.players.forEach((P) => {
     const src = players[P.slot];
-    for (const cardId of src.deck) {
+    // A deck entry is a card id, or { id, copy, v }: the exact permanent copy and its
+    // variant, carried on the card instance through the match (18.2, 18.28).
+    for (const entry of src.deck) {
+      const cardId = typeof entry === 'string' ? entry : entry && entry.id;
       if (!getCard(cardId)) throw new Error('Unknown card ' + cardId);
-      P.deck.push(g.newInst(cardId, P.idx, 'deck'));
+      const iid = g.newInst(cardId, P.idx, 'deck');
+      if (entry && typeof entry === 'object') { if (entry.copy) s.inst[iid].copy = entry.copy; if (entry.v) s.inst[iid].v = entry.v; }
+      P.deck.push(iid);
     }
     if (!rules.noShuffle) P.deck = g.shuffled(P.deck);
     if (rules.opening && rules.opening[P.slot]) {
@@ -84,7 +89,7 @@ function newStats() {
   return {
     summons: 0, zones: 0, captures: 0, builds: 0, structKills: 0, kills: 0, losses: 0, dmgDealt: 0, dmgTaken: 0,
     healed: 0, attacks: 0, retaliations: 0, abilities: 0, actions: 0, events: 0, consumables: 0, equips: 0, tiles: 0,
-    responses: 0, cardsUsed: {}, contrib: {}, abil: {},
+    responses: 0, cardsUsed: {}, contrib: {}, abil: {}, instUse: {}, instContrib: {},
     // Award feats (GDD 2.5), counted where they happen. Matches saved before these existed
     // lack them, so they are always bumped through feat()/flag(), never with ++.
     retalKills: 0, manyKills: 0, reclaims: 0, maxLanes: 0, rehoused: 0, rebuilds: 0, structLost: 0, reshuffles: 0,
@@ -700,8 +705,8 @@ export class Game {
     this.dirty();
     if (info.p != null) this.s.stats[info.p].dmgDealt += dealt;
     this.s.stats[t.owner].dmgTaken += dealt;
-    if (info.p != null && info.card) this.contrib(info.p, info.card);
-    if (srcUnit) this.contrib(srcUnit.owner, srcUnit.cardId);
+    if (info.p != null && info.card) this.contrib(info.p, info.card, info.iid);
+    if (srcUnit) this.contrib(srcUnit.owner, srcUnit.cardId, srcUnit.iid);
     this.emit({ t: 'damage', target: refOf(t), amount: dealt, raw: amount, kind: info.kind, source: info.source || null, p: info.p, bp: this.curBp(t), lethal: this.curBp(t) <= 0 });
     const data = { unit: t.kind === 'unit' ? t.iid : null, struct: t.kind === 'struct' ? t.iid : null, target: t.iid, source: info.source || null, sourceUnit: !!srcUnit, sourceP: info.p, amount: dealt, kind: info.kind, ranged: !!info.ranged };
     if (t.kind === 'unit') this.fire('damage', data);
@@ -736,7 +741,7 @@ export class Game {
         this.log(`${cd.name} saves ${this.cname(u)}!`, 'combat');
         this.emit({ t: 'consumeFx', unit: u.iid, cardId: cd.id, auto: true });
         this.s.stats[u.owner].consumables++;
-        this.useCard(u.owner, cd.id);
+        this.useCard(u.owner, cd.id, cid);
         return Math.max(0, this.curBp(u) - keep);
       }
     }
@@ -754,7 +759,7 @@ export class Game {
     u.dmg -= amt;
     this.dirty();
     if (u.low && this.curBp(u) >= this.maxBp(u)) { u.low = 0; u.notToday = 1; } // GP27: brought back to full
-    if (info.p != null) { this.s.stats[info.p].healed += amt; if (info.card) this.contrib(info.p, info.card); }
+    if (info.p != null) { this.s.stats[info.p].healed += amt; if (info.card) this.contrib(info.p, info.card, info.iid); }
     this.emit({ t: 'heal', target: refOf(u), amount: amt, bp: this.curBp(u) });
     this.fire('heal', { unit: u.iid, amount: amt, kind: info.kind });
     return amt;
@@ -957,8 +962,16 @@ export class Game {
     if (got) this.dirty();
     return got;
   }
-  useCard(p, cardId) { const st = this.s.stats[p]; st.cardsUsed[cardId] = (st.cardsUsed[cardId] || 0) + 1; }
-  contrib(p, cardId) { const st = this.s.stats[p]; st.contrib[cardId] = (st.contrib[cardId] || 0) + 1; }
+  // Usage and contribution, per mechanical card and per card instance (the instance carries
+  // the exact copy that earns card XP, 13.2). States saved before instance tracking lack the maps.
+  useCard(p, cardId, iid = null) {
+    const st = this.s.stats[p]; st.cardsUsed[cardId] = (st.cardsUsed[cardId] || 0) + 1;
+    if (iid != null) { const m = st.instUse || (st.instUse = {}); m[iid] = (m[iid] || 0) + 1; }
+  }
+  contrib(p, cardId, iid = null) {
+    const st = this.s.stats[p]; st.contrib[cardId] = (st.contrib[cardId] || 0) + 1;
+    if (iid != null && this.s.inst[iid] && this.s.inst[iid].owner === p) { const m = st.instContrib || (st.instContrib = {}); m[iid] = (m[iid] || 0) + 1; }
+  }
 
   // ---- units & structures ---------------------------------------------------------------------
   makeUnit(iid, p, x, y, extra = {}) {
@@ -1053,7 +1066,7 @@ export class Game {
     this.log(`${this.cname(u)} is defeated.`, 'combat', { d: { src: refOf(u), card: u.cardId, at: { x: u.x, y: u.y }, by: u.lastHitBy || null } });
     this.emit({ t: 'defeat', unit: u.iid, cardId: u.cardId, x: u.x, y: u.y, p: u.owner, token: !!u.token });
     this.s.stats[u.owner].losses++;
-    if (killer && this.foes(killer.owner, u.owner)) { this.s.stats[killer.owner].kills++; this.contrib(killer.owner, killer.cardId); }
+    if (killer && this.foes(killer.owner, u.owner)) { this.s.stats[killer.owner].kills++; this.contrib(killer.owner, killer.cardId, killer.iid); }
     else if (u.lastHitP != null && this.foes(u.lastHitP, u.owner)) this.s.stats[u.lastHitP].kills++;
     const by = killer && this.foes(killer.owner, u.owner) ? killer.owner : u.lastHitP != null && this.foes(u.lastHitP, u.owner) ? u.lastHitP : null;
     if (by != null) {
@@ -1356,7 +1369,7 @@ export class Game {
     if (retal) {
       const back = this.damage(att, R, { p: def.owner, source: def.iid, kind: 'retaliation', ranged });
       this.s.stats[def.owner].retaliations++;
-      this.contrib(def.owner, def.cardId);
+      this.contrib(def.owner, def.cardId, def.iid);
       this.log(`${this.cname(att)} deals ${dealt}; ${this.cname(def)} retaliates for ${back}.`, 'combat', { d: { ...sd, back, backBp: Math.max(0, this.curBp(att)) } });
     } else {
       this.log(`${this.cname(att)} deals ${dealt} to ${this.cname(def)}.`, 'combat', { d: sd });
@@ -1373,13 +1386,13 @@ export class Game {
     if (!ab) { it.failed = true; return; }
     const targets = this.liveTargets(it.targets, ab.targets, { p: it.p, self: u });
     if ((ab.targets || []).length && targets.every((t) => t == null)) { it.failed = true; this.log(`${ab.name} fails: no legal targets remain.`); return; }
-    const ctx = { p: it.p, self: u, targets, kind: 'ability', name: ab.name, cardId: u.cardId };
+    const ctx = { p: it.p, self: u, targets, kind: 'ability', name: ab.name, cardId: u.cardId, iid: u.iid };
     this.emit({ t: 'abilityFx', unit: u.iid, name: ab.name, targets: it.targets, recipe: ab.recipe || null });
     FX.runOps(this, ab.ops || [], ctx);
     this.s.stats[it.p].abilities++;
     const byCard = this.s.stats[it.p].abil || (this.s.stats[it.p].abil = {}); // per card, for quests (older states lack it)
     byCard[u.cardId] = (byCard[u.cardId] || 0) + 1;
-    this.contrib(it.p, u.cardId);
+    this.contrib(it.p, u.cardId, u.iid);
     this.fire('ability', { unit: u.iid, targets: it.targets, cost: it.cost, kind: 'ability' });
   }
   liveTargets(targets, specs, ctx) {
@@ -1405,7 +1418,7 @@ export class Game {
     const play = d.play || {};
     const targets = this.liveTargets(it.targets, play.targets, { p: it.p });
     if ((play.targets || []).length && targets.every((t) => t == null)) { it.failed = true; this.toDiscard(it.card); this.log(`${d.name} fails: no legal targets remain.`); return; }
-    const ctx = { p: it.p, self: null, targets, kind: d.type === 'Event' ? 'event' : 'action', name: d.name, cardId: d.id, lane: targets[0] && targets[0].lane };
+    const ctx = { p: it.p, self: null, targets, kind: d.type === 'Event' ? 'event' : 'action', name: d.name, cardId: d.id, iid: it.card, lane: targets[0] && targets[0].lane };
     this.emit({ t: 'cardFx', p: it.p, cardId: d.id, targets: it.targets, type: d.type });
     FX.runOps(this, play.ops || [], ctx);
     if (d.type === 'Event' && play.duration) {
@@ -1417,7 +1430,7 @@ export class Game {
       this.toDiscard(it.card);
     }
     this.s.stats[it.p][d.type === 'Event' ? 'events' : 'actions']++;
-    this.useCard(it.p, d.id);
+    this.useCard(it.p, d.id, it.card);
     this.dirty();
     this.fire('play', { p: it.p, cardId: d.id, type: d.type });
   }
@@ -1427,12 +1440,12 @@ export class Game {
     if (it.negated) { this.toDiscard(it.card); this.log(`${d.name} is cancelled.`, 'response'); return; }
     if (!u || this.doomed(u)) { it.failed = true; this.toDiscard(it.card); this.log(`${d.name} fizzles.`); return; }
     const use = d.use || {};
-    const ctx = { p: it.p, self: u, bearer: u, targets: this.liveTargets(it.targets, use.targets, { p: it.p, self: u }), kind: 'consumable', name: d.name, cardId: d.id };
+    const ctx = { p: it.p, self: u, bearer: u, targets: this.liveTargets(it.targets, use.targets, { p: it.p, self: u }), kind: 'consumable', name: d.name, cardId: d.id, iid: it.card };
     this.emit({ t: 'consumeFx', unit: u.iid, cardId: d.id, targets: it.targets });
     FX.runOps(this, use.ops || [], ctx);
     this.toDiscard(it.card);
     this.s.stats[it.p].consumables++;
-    this.useCard(it.p, d.id);
+    this.useCard(it.p, d.id, it.card);
     this.fire('consume', { unit: u.iid, cardId: d.id, kind: 'consumable' });
   }
 
@@ -1817,7 +1830,7 @@ export class Game {
       lane.zone = { iid, cardId: d.id, owner: p, placedTurn: s.turn, buildOpp: false, capturedTurn: s.turn, replaced: true };
       this.setZone(iid, 'field');
       s.stats[p].zones++;
-      this.useCard(p, d.id);
+      this.useCard(p, d.id, iid);
       this.dirty();
       this.log(`${this.pname(p)} replaces ${this.def(old.cardId).name} with ${d.name} in the ${this.laneName(laneId)}.`, 'territory', { hl: 'claim', p, d: { card: d.id, lane: laneId } });
       this.emit({ t: 'zone', lane: laneId, p, cardId: d.id, replace: true });
@@ -1834,7 +1847,7 @@ export class Game {
     lane.razed = null;
     this.setZone(iid, 'field');
     s.stats[p].zones++;
-    this.useCard(p, d.id);
+    this.useCard(p, d.id, iid);
     this.dirty();
     if (from != null) {
       this.log(`${this.pname(p)} captures the ${this.laneName(laneId)} from ${this.pname(from)} with ${d.name}!`, 'territory', { hl: 'capture', p, d: { card: d.id, lane: laneId } });
@@ -1895,7 +1908,7 @@ export class Game {
     if (this.flagged(p, 'homeless')) this.flag(p, 'rebuilt'); // GP18
     this.s.players[p].established = true;
     this.s.stats[p].builds++;
-    this.useCard(p, d.id);
+    this.useCard(p, d.id, iid);
     this.dirty();
     this.log(onRuins ? `${this.pname(p)} rebuilds on the Ruins in the ${this.laneName(chk.lane)}: ${d.name}${chk.late ? ' (End Phase)' : ''}.` : `${this.pname(p)} builds ${d.name} in the ${this.laneName(chk.lane)}.`, 'territory', { hl: 'build', p, d: { src: { s: iid }, card: d.id, at: { x: tile.x, y: tile.y }, lane: chk.lane } });
     this.emit({ t: 'build', struct: iid, cardId: d.id, p, x: tile.x, y: tile.y, lane: chk.lane, rebuild: onRuins });
@@ -1930,7 +1943,7 @@ export class Game {
     u.assignedAt = ++this.s.seq;
     this.s.stats[p].summons++;
     this.peak(p, 'peakUnits', this.unitsOf(p).length);
-    this.useCard(p, d.id);
+    this.useCard(p, d.id, iid);
     this.log(`${this.pname(p)} summons ${d.name}.`, 'summon', { d: { src: { u: iid }, card: d.id, at: { x: tile.x, y: tile.y }, tgt: structIid != null ? { s: structIid } : null } });
     this.emit({ t: 'summon', unit: iid, cardId: d.id, p, x: tile.x, y: tile.y, struct: structIid });
     this.fire('summon', { unit: iid, p, struct: structIid });
@@ -1962,7 +1975,7 @@ export class Game {
     const u = this.unit(uid);
     u[chk.slot] = iid;
     this.setZone(iid, 'attached');
-    if (d.type === 'Equipment') { this.s.stats[p].equips++; this.useCard(p, d.id); }
+    if (d.type === 'Equipment') { this.s.stats[p].equips++; this.useCard(p, d.id, iid); }
     this.dirty();
     this.log(`${this.pname(p)} attaches ${d.name} to ${this.cname(u)}.`, 'card', { d: { card: d.id, tgt: refOf(u) } });
     this.emit({ t: 'attach', unit: uid, cardId: d.id, p, slot: chk.slot });
@@ -2438,6 +2451,9 @@ export function viewFor(state, p, spectator = false) {
     if (P.ai) P.ai = { computer: true };
   });
   for (const iid of hidden) delete v.inst[iid];
+  // Permanent copy ids are internal (2.4, 18.2): only their owner sees them. The variant is
+  // visible, since it is how the card looks on the battlefield.
+  for (const I of Object.values(v.inst)) if (I && I.copy && (spectator || I.owner !== p)) delete I.copy;
   v.ev = redactEvents(state.ev, p, spectator);
   v.cmdSeen = [];
   // The seed and the generator's position would let a client recompute every shuffle, and with

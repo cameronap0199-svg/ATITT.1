@@ -3,6 +3,8 @@
 // instructions, a check before anything is sent, a preview of what the code is for, a
 // confirmation, a pending state and a receipt. Errors say what to do next. Receipts and history
 // show the last four characters of a code only.
+import { variantInfo, legacyVariant, isHolo } from '../../shared/cardVariants.js';
+const vidOf = (c) => (typeof c.variant === 'string' ? c.variant : legacyVariant(c.id, c.variant | 0));
 import { el, emoji, raw, toast, modal, clear, fmtDateTime, timeAgo } from './ui.js';
 import * as store from './store.js';
 import * as net from './net.js';
@@ -222,7 +224,7 @@ export function receiptsPanel() {
 function showCards(name, cards) {
   modal({ title: name, body: el('div.col', { style: { gap: '4px', maxHeight: '60vh', overflow: 'auto' } }, cards.map((c) => {
     const d = getCard(c.id);
-    return d ? el('div.row.nowrap', { style: { padding: '4px 8px', borderRadius: '8px', background: 'rgba(0,0,0,.22)', cursor: 'pointer' }, onclick: () => inspectCard(c.id, { variant: c.variant, foil: c.foil }) },
-      emoji(d.emoji), el('b.grow', d.name), el('span.small.muted', `${d.rarity} ${d.type}`), c.foil ? el('span.pill.tear.small', 'Foil') : null) : null;
+    return d ? el('div.row.nowrap', { style: { padding: '4px 8px', borderRadius: '8px', background: 'rgba(0,0,0,.22)', cursor: 'pointer' }, onclick: () => inspectCard(c.id, { variant: vidOf(c) }) },
+      emoji(d.emoji), el('b.grow', d.name, variantInfo(vidOf(c)) ? el('span.small.muted', ` · ${variantInfo(vidOf(c)).name}`) : null), el('span.small.muted', `${d.rarity} ${d.type}`), isHolo(c.id) ? el('span.pill.tear.small', 'Holo') : null) : null;
   })) });
 }

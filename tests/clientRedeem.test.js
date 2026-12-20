@@ -2,6 +2,8 @@
 // stand-in game server: what is sent, receipts that add a pack once, claims listed on connecting,
 // an opening that adds the exact cards once however often the answer comes, an opening finished
 // after a lost connection, a starter deck saved as a deck, and event words (GDD 8.11, 18.31).
+import * as CP from '../shared/copies.js';
+import { legacyVariant, isHolo } from '../shared/cardVariants.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -113,7 +115,10 @@ test('opening adds the exact cards once, protects Gold-or-higher copies, and sur
   assert.equal(A().inventory.exact.find((x) => x.claim === 'c1').state, 'opening', 'marked before the answer');
   deliver({ t: 'redeem.opened', receipt: { ...receipt('c1', 'standard', 'AAAAAAAAAAAAAAAA'), opened: Date.now() }, cards: MANIFEST });
   const { pulls } = await p;
-  assert.deepEqual(pulls.map((x) => [x.id, x.variant, x.foil]), MANIFEST.map((x) => [x.id, x.variant, x.foil]), 'the exact cards, in order');
+  // The exact Variant of each physical card (an older manifest's palette index maps to its
+  // approved variant); only Infinite cards are holographic; each is a P-origin copy (K.1).
+  assert.deepEqual(pulls.map((x) => [x.id, x.variant, x.foil]), MANIFEST.map((x) => [x.id, legacyVariant(x.id, x.variant), isHolo(x.id)]), 'the exact cards, in order');
+  assert.ok(pulls.every((x) => x.uid && CP.copy(A(), x.uid).o === 'P'), 'physical-origin copies');
   assert.equal(pulls.at(-1).slot, 'Wildcard');
   assert.equal(total() - n0, 12);
   const crystal = A().collection[MANIFEST[11].id];
@@ -176,7 +181,7 @@ test('a starter deck from a code: its exact cards, and a saved deck', async () =
   const p2 = redeem.open('c5');
   await tick();
   deliver({ t: 'redeem.opened', receipt: receipt('c5', 'promo:KF-001', 'AAAAAAAAAAAAAAAA', { opened: Date.now() }), cards: [{ id: 'KF-001', variant: 5, foil: true }, { id: 'ZZ-404', variant: 0 }] });
-  assert.deepEqual((await p2).pulls.map((x) => [x.id, x.variant, x.foil]), [['KF-001', 5, true]]);
+  assert.deepEqual((await p2).pulls.map((x) => [x.id, x.variant, x.foil]), [['KF-001', legacyVariant('KF-001', 5), isHolo('KF-001')]]);
   assert.equal(total() - n0, 1);
   assert.ok(getCard('KF-001'));
 });
