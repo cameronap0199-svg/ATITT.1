@@ -33,7 +33,12 @@ The owner supplied GDD v0.65 later. These rows track what it adds to the v0.30 s
 | 9.23 | Bestiary entries bought with Condensed Context (20), apart from card ownership; faction and region bundles 15% off; completion; retry-safe | ✅ `shared/knowledge.js`; entries readable before were kept. Comic chapters and Records await authored content |
 | G.4 | All of Creation tokens for 300 Godhead | ✅ bought in the Wallet; the Wishing Well that uses them is planned |
 | 21.6.2 | Competitive season rewards in Godhead and All of Creation | ⬜ planned with the Wishing Well |
-| 8.12 / I | Trading Hub, Auction Ring, reservation locks, collector matching | ⬜ planned |
+| 8.12–8.12.4 / E.14–E.15 / E.61–E.65 | Trading Hub: System Collector (100 AI listings, five trader temperaments, simulated histories), Buy Now, Trade Now, card-alternative listings, 20-copy listing cap with reservations, 48-hour per-copy AI buy check, offers and counteroffers, Friend Trading, Trade History and receipts | ✅ `shared/market.js`, `server/trading.js`, Shop → Trading Hub. Prices and odds follow the GDD tables; the AI buy curve is provisional |
+| 8.12.5–8.12.6 / E.16 / E.66–E.68 | Auction Ring: recycled pool first, 3 standard and 2 rare lots, refund + 1 opening, 5% increments, proxy maximums, no extensions, holds, day-end disposal | ✅ `shared/auction.js`; global on a server, per profile offline |
+| B.8 | Offer reservation and bidding state contracts | ✅ copy locks and Essence holds by reference; settlements applied once by transaction |
+| I.1 | Card wishlist (palettes, levels, quantity, acquisition) and matches | ✅ Trading Hub → Wishlist & Matches; the flat gift wishlist mirrors it |
+| I.7–I.9 | Shop Replenishment during recycling | ✅ methods, presets, all-or-none settlement. Wishlist Demand counts friends' visible wishlists until collector targets arrive |
+| I.2–I.6 | Hourly AI collector exchanges and contribution systems | ⬜ planned with the Wishing Well |
 | G | Wishing Well and TWW origin acquisition | ⬜ planned (the TWW origin already exists in IDs) |
 | J / K / L | Provenance views, population tracker, single-use codes for all game codes, private Shop History | ⬜ planned |
 

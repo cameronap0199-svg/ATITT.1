@@ -9,6 +9,7 @@ import { copiesPanel, categoryPill } from './copiesUi.js';
 import { el, emoji, modal, fmt, esc, toast, raw, fmtDate } from './ui.js';
 import { cardEntry, tokensMadeBy, tokenMakers, regionOf, REGION_INFO, collectionsFor, cardHistory } from '../../shared/lore.js';
 import * as router from './router.js';
+import * as MK from '../../shared/market.js';
 import { cardArt } from './art.js';
 import * as store from './store.js';
 import { sfx } from './sfx.js';
@@ -237,7 +238,10 @@ export function inspectCard(id, { mode = 'codex', list = null, extra = null, act
     if (extra) right.appendChild(extra(c));
     const row = el('div.row.insp-actions');
     if (!c.token && (own || state !== 'undiscovered')) row.appendChild(el('button.btn.small.ghost', { onclick: () => { toggleFav(id); render(); } }, A.favorites.includes(id) ? '★ Favorite' : '☆ Favorite'));
-    if (!c.token && (!own || own.n === 0)) row.appendChild(el('button.btn.small.ghost', { onclick: () => { toggleWish(id); render(); } }, A.wishlist.includes(id) ? '💜 On wishlist' : '🤍 Wishlist'));
+    // Card wishes (I.1) may name any palette and are allowed for owned cards too; the full editor
+    // (palettes, levels, quantity, acquisition) is in Trading Hub → Wishlist & Matches.
+    if (!c.token && mode !== 'battle') row.appendChild(el('button.btn.small.ghost', { 'data-act': 'wish', onclick: () => { toggleWish(id); render(); } }, A.wishlist.includes(id) ? '💜 On wishlist' : '🤍 Wishlist'));
+    if (!c.token && mode !== 'battle' && state !== 'undiscovered') row.appendChild(el('button.btn.small.ghost', { 'data-act': 'find-trade', 'data-tip': 'Listings of this card on the Trading Hub', onclick: () => { close(); router.go('trading', { tab: 'market', card: id }); } }, '⚖️ Trading Hub'));
     // How to Acquire (8.2): acquisition is public metadata, shown for every released card
     if (!c.token && mode !== 'battle') row.appendChild(el('button.btn.small.ghost', { 'data-act': 'acquire', onclick: () => import('./acquireUi.js').then((m) => m.acquireDialog(id, { need: deck && deck.cards ? deck.cards[id] || 0 : 0 })) }, '🛒 How to acquire'));
     // The compatibility explorer (7.3.5); from the Deck Builder it can add cards directly.
@@ -314,7 +318,7 @@ function relatedRow(c, state, mode, close) {
   return el('div.related', el('span.small.muted', 'Related'), el('div.chipset', chips));
 }
 function toggleFav(id) { store.mutate((a) => { const i = a.favorites.indexOf(id); if (i >= 0) a.favorites.splice(i, 1); else a.favorites.push(id); }); }
-function toggleWish(id) { store.mutate((a) => { const i = a.wishlist.indexOf(id); if (i >= 0) a.wishlist.splice(i, 1); else { a.wishlist.push(id); toast('Added to your wishlist.'); } }); }
+function toggleWish(id) { const r = store.mutate((a) => MK.toggleCardWish(a, id)); if (r.error) toast(r.error, 'bad'); else if (r.on) toast('Added to your wishlist (any palette). Edit it in Trading Hub → Wishlist & Matches.'); }
 // Reading a card's Codex entry counts toward Codex quests (once per card).
 const readToday = new Set();
 // Every view also moves the card to the front of the Codex's Recently viewed list (9.9).

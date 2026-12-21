@@ -19,7 +19,8 @@ import { availBadge, availText, dayText } from './avail.js';
 import { playFinale } from './finale.js';
 
 export const MAX_EMOTES = 6;
-export { priceEl, priceText } from './walletUi.js';
+import { priceEl, priceText } from './walletUi.js';
+export { priceEl, priceText };
 
 // ---- equipping -------------------------------------------------------------------------------
 export const isEquipped = (A, u) => (u.kind === 'emote' ? (A.equipped.emotes || []).includes(u.id) : A.equipped[u.kind] === u.id);

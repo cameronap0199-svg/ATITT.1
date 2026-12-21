@@ -13,6 +13,7 @@ import * as net from './net.js';
 import * as PG from '../../shared/progression.js';
 import * as W from '../../shared/wallet.js';
 import * as G from '../../shared/gifts.js';
+import * as MK from '../../shared/market.js';
 import { notify } from './notify.js';
 
 const A = () => store.acct();
@@ -31,6 +32,12 @@ const price = (p) => W.priceParts(W.fromLegacy(p)).map(([k, n]) => `${n} ${PG.CU
 export const wished = (key) => A().wishlist.includes(key);
 export function toggleWish(key, on = !wished(key)) {
   if (!G.isWishKey(key)) return false;
+  // Card wishes live in the Trading Hub wishlist (I.1); the flat key list mirrors them.
+  if (G.isCardKey(key)) {
+    const r = store.mutate((a) => MK.toggleCardWish(a, key, on));
+    if (r.error) throw new Error(r.error);
+    return on;
+  }
   store.mutate((a) => {
     const i = a.wishlist.indexOf(key);
     if (on && i < 0) { if (a.wishlist.length >= G.WISH_MAX) throw new Error(`Your wishlist holds up to ${G.WISH_MAX} items.`); a.wishlist.push(key); } else if (!on && i >= 0) a.wishlist.splice(i, 1);

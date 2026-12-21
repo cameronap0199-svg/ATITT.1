@@ -1007,3 +1007,36 @@ body.dnd-pool .builder .b-right, body.dnd-deck .builder .b-pool { outline: 2px d
 /* Codex knowledge (9.23): the locked Bestiary entry and faction or region bundles. */
 .bestiary-lock { display: flex; flex-direction: column; align-items: flex-start; }
 .bestiary-bundle { align-items: center; padding: 6px 10px; border-radius: 10px; background: rgba(120,190,255,.06); border: 1px solid rgba(120,190,255,.18); margin-bottom: 8px; }
+
+/* ---- Trading Hub (GDD 8.12) ------------------------------------------------------------------ */
+.trade-filters { gap: 6px; margin-bottom: 6px; }
+.trade-filters input[type=search] { flex: 1 1 220px; }
+.market-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; margin: 8px 0 12px; }
+.market-tile { display: flex; flex-direction: column; text-align: left; padding: 0; border: 1px solid var(--edge); border-radius: 12px; background: var(--paper-2); color: var(--ink); overflow: hidden; cursor: pointer; transition: transform .12s, border-color .12s; }
+.market-tile:hover, .market-tile:focus-visible { transform: translateY(-2px); border-color: var(--edge-strong); }
+.market-tile[data-system="true"] { background: linear-gradient(180deg, var(--paper-2), rgba(111,227,255,.05)); }
+.mt-art { height: 110px; overflow: hidden; }
+.mt-art svg { width: 100%; height: 100%; display: block; object-fit: cover; }
+.mt-body { padding: 7px 9px 9px; display: flex; flex-direction: column; gap: 3px; }
+.pill.ai { background: rgba(111,227,255,.14); color: var(--tear-2); border-color: rgba(111,227,255,.35); }
+.trade-detail .td-art { width: 150px; height: 200px; border-radius: 10px; overflow: hidden; flex: none; box-shadow: var(--shadow); }
+.trade-detail .td-art svg, .lot-art svg { width: 100%; height: 100%; display: block; }
+.trade-detail h3 { margin: 0 0 4px; }
+.pick-list { max-height: 46vh; overflow: auto; display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.auction-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 10px; margin: 10px 0; }
+.lot-card { display: flex; flex-direction: column; gap: 6px; }
+.lot-card.leading { border-color: var(--good); box-shadow: 0 0 0 1px rgba(127,224,160,.35) inset; }
+.lot-card[data-kind="rare"] { background: linear-gradient(180deg, rgba(246,217,139,.07), transparent 60%), var(--paper-2); }
+.lot-art { width: 72px; height: 96px; border-radius: 8px; overflow: hidden; flex: none; }
+.lot-left { font-variant-numeric: tabular-nums; font-size: 1.1em; color: var(--gold); }
+.listing-row, .offer-row, .wish-row { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; }
+.offer-row[data-state="countered"] { border-color: var(--warn); }
+.trade-table { width: 100%; border-collapse: collapse; font-size: .92em; }
+.trade-table th, .trade-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,.07); vertical-align: top; }
+.trade-table th { color: var(--ink-mute); font-weight: 600; }
+.match-row { width: 100%; background: none; border: 0; color: var(--ink); padding: 4px; border-radius: 8px; cursor: pointer; text-align: left; }
+.match-row:hover, .match-row:focus-visible { background: rgba(255,255,255,.06); }
+.terms { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.replenish { margin-bottom: 10px; }
+.replenish h4 { margin: 10px 0 4px; }
+@media (max-width: 640px) { .market-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } .trade-detail .row { flex-direction: column; } }

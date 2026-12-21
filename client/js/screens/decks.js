@@ -10,7 +10,7 @@ import { bannerCss } from '../art.js';
 import { deckSize, deckTypeCounts, deckHousing } from '../../../shared/decks.js';
 import { cardEl, inspectCard, miniLine } from '../cardView.js';
 import * as CP from '../../../shared/copies.js';
-import { variantInfo, publicCardId } from '../../../shared/cardVariants.js';
+import { variantInfo, publicCardId, copyPublicId } from '../../../shared/cardVariants.js';
 import { cardArt } from '../art.js';
 import { copyRow, categoryPill } from '../copiesUi.js';
 import { readiness, coverSvg, factionIcons, deckTile, explain } from '../deckPicker.js';
@@ -19,6 +19,10 @@ import { cosPreview } from '../catalogUi.js';
 import { sfx } from '../sfx.js';
 import * as router from '../router.js';
 import * as OD from '../onlineDecks.js';
+import * as MK from '../../../shared/market.js';
+import * as trading from '../trading.js';
+import * as gifts from '../gifts.js';
+import * as net from '../net.js';
 import { onlineTab, deckOnlinePanel, publishOrUpdate } from './onlineDecks.js';
 
 const TYPE_COLOR = { Identity: '#c98d5a', Zone: '#5fb38a', Structure: '#a08060', Equipment: '#7f8fa6', Consumable: '#b06fd1', Action: '#e07a5f', Event: '#4ea8de' };
@@ -422,36 +426,87 @@ function manageCollection({ state, refresh, go }) {
       : el('div.empty', el('span.big', '🧺'), state.filter === 'excess' && !state.q ? 'No card has more than three copies.' : 'Nothing matches these filters.'));
 }
 // One review for every warning (7.10.5): last copies, last palettes, Event palettes and saved
-// decks left short, with the refund and what remains.
+// decks left short, with the refund and what remains. Optionally (I.7–I.8) some of the selected
+// copies fill free Trading Hub listing slots instead: they keep their level and history and give
+// no refund now. Both groups are confirmed together and settle all-or-none.
+async function friendDemand() {
+  const A = store.acct();
+  if (!net.connected() || !(A.friends || []).length) return null;
+  const lists = await Promise.all(A.friends.slice(0, 40).map((f) => Promise.race([gifts.wishlistOf(f.code).catch(() => null), new Promise((r) => setTimeout(() => r(null), 2500))])));
+  const sets = lists.filter((r) => r && r.visible).map((r) => new Set(r.items || []));
+  if (!sets.length) return null;
+  return (cp) => sets.filter((k) => k.has(cp.id) || k.has(cp.v)).length;
+}
 async function review(uids, quote, state, refresh) {
   const A = store.acct();
-  const warn = CP.recycleWarnings(A, uids, A.decks);
-  const byCard = {};
-  for (const u of uids) { const cp = CP.copy(A, u); if (cp) (byCard[cp.id] = byCard[cp.id] || []).push(cp); }
-  const ok = await modal({ title: 'Review recycling', body: el('div',
-    el('div.val-list', { 'data-recycle-review': '' }, Object.entries(byCard).map(([id, cps]) => {
+  const m = MK.ensureMarket(A);
+  const prefs = m.replenish || null; // only when the player chose to remember them
+  const rp = state.rp || (state.rp = { on: false, method: prefs ? prefs.method : 'demand', preset: prefs ? prefs.preset : 'reference', custom: 0, manual: [], remember: !!prefs, seed: (Date.now() % 1e9) | 1 });
+  if (rp.method === 'demand' && state.demand === undefined) state.demand = await friendDemand().catch(() => null);
+  const box = el('div');
+  let plan = null;
+  const termsOf = () => (rp.preset === 'custom' ? { essence: rp.custom } : { factor: (MK.PRESETS.find((x) => x[0] === rp.preset) || MK.PRESETS[1])[2] });
+  const group = (list, listed) => {
+    const byCard = {};
+    for (const u of list) { const cp = CP.copy(A, u); if (cp) (byCard[cp.id] = byCard[cp.id] || []).push(cp); }
+    return el('div.val-list', { [listed ? 'data-replenish-list' : 'data-recycle-review']: list.length }, Object.entries(byCard).map(([id, cps]) => {
       const c = getCard(id);
+      if (listed) return cps.map((cp) => { const ask = MK.replenishAsk(cp, termsOf()); return el('span', el('b', c.name), ` · ${(variantInfo(cp.v) || {}).name || cp.v} Lv ${CP.copyLevel(cp).level} · `, el('code', copyPublicId(cp)), ' → ', ask ? MK.askText(ask) : 'set a price', ask ? el('span.tiny.muted', ` · AI chance ${(MK.listingChance(cp, ask) * 100).toFixed(1)}% per 48 h`) : null); });
       const left = CP.owned(A, id) - cps.length;
       return el('span', el('b', c.name), `: ${cps.map((cp) => `${(variantInfo(cp.v) || {}).name || cp.v} Lv ${CP.copyLevel(cp).level}`).join(', ')} → ${fmt(PG.RECYCLE[c.rarity] * cps.length)} ${PG.CURRENCY[PG.RECYCLE_CURRENCY].icon}`, el('span.tiny.muted', ` · ${left} left`));
-    })),
-    warn.length ? el('div.val-list', { style: { marginTop: '10px' }, 'data-recycle-warn': warn.length }, warn.map((w) => el('span.w', (w.kind === 'event' ? '✦ ' : '⚠ ') + w.text))) : null,
-    el('p.small.muted', 'Recycled copies leave your account with their levels and history. Awards, discoveries and milestones you earned are kept.'),
-    el('p', el('b', `Total: ${fmt(quote.total)} ${PG.CURRENCY[PG.RECYCLE_CURRENCY].name}`))),
-    actions: [{ label: 'Cancel', value: false, cls: 'ghost' }, { label: `Recycle ${uids.length}`, value: true, cls: 'red' }] });
+    }));
+  };
+  const draw = () => {
+    plan = rp.on ? MK.replenishPlan(A, uids, { method: rp.method, manual: rp.manual, demand: state.demand || null, seed: rp.seed }) : { list: [], recycle: uids, occupied: MK.activeListings(A).length, free: MK.LISTING_CAP - MK.activeListings(A).length, final: MK.activeListings(A).length, eligible: 0 };
+    const q = PG.recycleQuote(A, plan.recycle);
+    const sel = (key, opts, attr) => el('select.field.small', { [attr]: '', onchange: async (e) => { rp[key] = e.target.value; if (key === 'method' && rp.method === 'demand' && state.demand === undefined) state.demand = await friendDemand().catch(() => null); draw(); } }, opts.map(([v, l]) => el('option', { value: v, selected: rp[key] === v }, l)));
+    box.replaceChildren(...el('div',
+      el('div.panel.replenish', { 'data-replenish': rp.on ? 'on' : 'off' },
+        el('label.row.nowrap', el('input', { type: 'checkbox', 'data-act': 'replenish', checked: rp.on, disabled: plan.free <= 0 && !rp.on, onchange: (e) => { rp.on = e.target.checked; draw(); } }), el('b', ' Fill available shop slots'), el('span.grow'), el('span.small.muted', `Trading Hub: ${plan.occupied} / ${MK.LISTING_CAP} listed · ${Math.max(0, plan.free)} free`)),
+        !rp.on ? el('p.tiny.muted', plan.free > 0 ? 'Optional: list some of these copies on the Trading Hub instead of recycling them. Listed copies keep their level and history, give no refund now and do not go to the Auction Ring. Existing listings are never replaced.' : 'Your 20 listing slots are full. Existing listings are never replaced.') : el('div',
+          el('div.row.wrap',
+            el('label.small', 'Selection ', sel('method', MK.REPLENISH_METHODS.map((k) => [k, MK.REPLENISH_LABEL[k] + (k === 'demand' ? ' (recommended)' : '')]), 'data-replenish-method')),
+            el('label.small', 'Price ', sel('preset', [...MK.PRESETS.map(([id, l, f]) => [id, `${l} (${Math.round(f * 100)}%)`]), ['custom', 'Custom']], 'data-replenish-preset')),
+            rp.preset === 'custom' ? el('label.small', 'Essence each ', el('input.field', { type: 'number', min: 1, value: rp.custom || '', style: { width: '90px' }, onchange: (e) => { rp.custom = Math.max(1, Math.floor(+e.target.value || 1)); draw(); } })) : null,
+            el('label.small', el('input', { type: 'checkbox', checked: rp.remember, onchange: (e) => { rp.remember = e.target.checked; } }), ' Remember these choices')),
+          rp.method === 'demand' ? el('p.tiny.muted', state.demand ? 'Copies that more friends wish for are listed first (counts only; nobody is named); ties are random.' : 'No visible wishlist demand right now, so copies are chosen at random.') : null,
+          rp.method === 'manual' ? el('div.chipset', { 'data-replenish-manual': '' }, uids.map((u) => { const cp = CP.copy(A, u); if (!cp || cp.fav || cp.lock) return null; const on = rp.manual.includes(u); return el('label.chip' + (on ? '.on' : ''), el('input', { type: 'checkbox', checked: on, onchange: (e) => { rp.manual = e.target.checked ? [...rp.manual, u] : rp.manual.filter((x) => x !== u); draw(); } }), ` ${getCard(cp.id).name} Lv ${CP.copyLevel(cp).level}`); })) : null,
+          el('h4', `New listings · ${plan.list.length} exact cop${plan.list.length === 1 ? 'y' : 'ies'}`),
+          plan.list.length ? group(plan.list, true) : el('p.tiny.muted', 'No copy is listed.'),
+          el('p.tiny.muted', `Listing occupancy after confirming: ${plan.final} / ${MK.LISTING_CAP}. Prices are never a guarantee; the System Collector's AI buyers check each listed copy every 48 hours.`),
+          el('h4', `Recycle · ${plan.recycle.length} exact cop${plan.recycle.length === 1 ? 'y' : 'ies'}`))),
+      plan.recycle.length ? group(plan.recycle, false) : el('p.small.muted', 'Nothing is recycled.'),
+      (() => { const warn = CP.recycleWarnings(A, uids, A.decks); return warn.length ? el('div.val-list', { style: { marginTop: '10px' }, 'data-recycle-warn': warn.length }, warn.map((w) => el('span.w', (w.kind === 'event' ? '✦ ' : '⚠ ') + w.text))) : null; })(),
+      el('p.small.muted', 'Recycled copies leave your account with their levels and history and go to the Auction Ring’s recycling pool. The refund is final; an auction is not guaranteed. Awards, discoveries and milestones you earned are kept.'),
+      el('p', el('b', { 'data-refund': q.total }, `Refund: ${fmt(q.total)} ${PG.CURRENCY[PG.RECYCLE_CURRENCY].name}`), plan.list.length ? ` · ${plan.list.length} listed, no refund for those` : '')).childNodes);
+    box.dataset.quote = q.total;
+  };
+  draw();
+  const ok = await modal({ title: 'Review recycling', body: box,
+    actions: [{ label: 'Cancel', value: false, cls: 'ghost' }, { label: 'Confirm', value: true, cls: 'red' }] });
   if (!ok) return;
+  if (rp.on) store.mutate((a) => { MK.ensureMarket(a).replenish = rp.remember ? { method: rp.method, preset: rp.preset } : null; });
   // One transaction id per confirmation, so a repeated commit returns the same receipt (GDD 18.30).
   state.recycleTx = state.recycleTx || `rc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  const res = store.mutate((a) => PG.recycle(a, uids, { tx: state.recycleTx, quote }));
-  if (res.errors && res.errors.length) { state.recycleTx = null; toast(res.errors[0], 'bad'); refresh(); return; }
+  const gone = [];
+  const q = PG.recycleQuote(A, plan.recycle);
+  const res = plan.list.length
+    ? store.mutate((a) => MK.replenish(a, { list: plan.list, terms: termsOf(), recycle: plan.recycle, tx: state.recycleTx, quote: q, pool: (cp) => gone.push(cp) }))
+    : store.mutate((a) => PG.recycle(a, uids, { tx: state.recycleTx, quote, pool: (cp) => gone.push(cp) }));
   if (res.changed) {
-    // Protection, ownership or rates changed since the quote: confirm the new total explicitly.
+    // Protection, ownership, free slots or rates changed since the quote: confirm again.
     state.recycleTx = null;
-    toast('The recycling quote has changed. Review it again.', 'warn');
-    return review(uids, res, state, refresh);
+    toast((res.errors && res.errors[0]) || 'The recycling quote has changed. Review it again.', 'warn');
+    return review(uids, PG.recycleQuote(A, uids), state, refresh);
   }
+  if (res.errors && res.errors.length) { state.recycleTx = null; toast(res.errors[0], 'bad', 4); refresh(); return; }
   state.recycleTx = null;
+  if (gone.length) trading.poolCopies(gone);
+  if (res.lids && res.lids.length && net.connected()) for (const lid of res.lids) trading.publish(lid);
   sfx('coin');
-  toast(`Recycled ${res.copies.length} ${res.copies.length === 1 ? 'copy' : 'copies'} for ${fmt(res.total)} ${PG.CURRENCY[PG.RECYCLE_CURRENCY].name}.`, 'good');
+  const n = res.copies.length;
+  toast(`${res.lids && res.lids.length ? `Listed ${res.lids.length} on the Trading Hub · ` : ''}Recycled ${n} ${n === 1 ? 'copy' : 'copies'} for ${fmt(res.total)} ${PG.CURRENCY[PG.RECYCLE_CURRENCY].name}.`, 'good', 4);
   state.sel = {};
+  state.rp = null;
   refresh();
 }

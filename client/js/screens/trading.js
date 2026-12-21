@@ -1,0 +1,576 @@
+// Shop → Trading Hub (GDD 8.12–8.12.6, I.1, E.14–E.16, E.61–E.68): Marketplace, Auction Ring,
+// My Listings, Offers, Friend Trading, Trade History and Wishlist & Matches.
+//
+// Every copy is shown exactly: card, palette, public copy ID, level and stamp, with its record.
+// System Collector listings are always labelled as AI; prices are Ethereal Essence. Buying,
+// listing, offering and bidding each go through a review that states the exact terms, the
+// warnings and the Essence available and held, and nothing is ever settled without the player.
+import { el, fmt, toast, modal, confirmBox, tabs, timeAgo, fmtDateTime } from '../ui.js';
+import * as store from '../store.js';
+import * as router from '../router.js';
+import * as net from '../net.js';
+import * as T from '../trading.js';
+import * as M from '../../../shared/market.js';
+import * as AUC from '../../../shared/auction.js';
+import * as W from '../../../shared/wallet.js';
+import * as CP from '../../../shared/copies.js';
+import * as C from '../../../shared/constants.js';
+import { getCard, allCards } from '../../../shared/cards/index.js';
+import { variantInfo, variantsOf, copyPublicId, ORIGINS, parseId } from '../../../shared/cardVariants.js';
+import { cardArt } from '../art.js';
+import { inspectCard } from '../cardView.js';
+import { categoryPill, stampBadge, copyRow } from '../copiesUi.js';
+import { money, balances } from '../walletUi.js';
+
+const TABS = ['market', 'auction', 'listings', 'offers', 'friends', 'history', 'wishlist'];
+const A = () => store.acct();
+const ess = (n) => money('essence', n);
+const cardName = (id) => (getCard(id) || {}).name || id;
+const H = 3600e3;
+
+export default {
+  autoRefresh: () => { const a = document.activeElement; return !(a && a.matches && a.matches('input, select, textarea')); },
+  landingTab: (entry) => entry.params.tab || 'market',
+  render(ctx) {
+    const { state, params, refresh } = ctx;
+    if (!state.tab) state.tab = TABS.includes(params.tab) ? params.tab : 'market';
+    if (params.card && !state.cardApplied) { state.cardApplied = true; state.q = getCard(params.card) ? getCard(params.card).name : ''; }
+    T.tick();
+    const off = T.onTrading(() => { if (state.tab === 'auction') return; /* the ring redraws itself each second */ if (!document.activeElement || !document.activeElement.matches('input, select, textarea')) refresh(); });
+    ctx.cleanup(off);
+    const offNet = net.onStatus(() => refresh());
+    ctx.cleanup(offNet);
+    const m = M.ensureMarket(A());
+    const openOffers = m.offers.filter((o) => o.state === 'countered').length + T.live.offers.filter((o) => o.state === 'pending' && o.to === A().friendCode).length;
+    const t = tabs([
+      { id: 'market', label: 'Marketplace', icon: '⚖️' },
+      { id: 'auction', label: 'Auction Ring', icon: '🔨' },
+      { id: 'listings', label: 'My Listings', icon: '🏷️', badge: M.activeListings(A()).length || null, sep: true },
+      { id: 'offers', label: 'Offers', icon: '🤝', badge: openOffers || null },
+      { id: 'friends', label: 'Friend Trading', icon: '👥' },
+      { id: 'history', label: 'Trade History', icon: '🧾', sep: true },
+      { id: 'wishlist', label: 'Wishlist & Matches', icon: '💜' },
+    ], state.tab, (id) => { state.tab = id; refresh(); });
+    const VIEWS = { market, auction, listings, offers, friends, history, wishlist };
+    const held = W.reserved(A(), 'essence');
+    return el('div',
+      el('div.screen-head', el('h1', 'Trading Hub'), el('span.crumb', 'Shop · trade, buy and bid with Ethereal Essence'), el('span.grow'),
+        el('span.pill.small' + (T.online() ? '.good' : ''), { 'data-trade-online': String(T.online()), 'data-tip': T.online() ? 'Connected: other players’ listings, offers, Friend Trading and the global Auction Ring are available.' : 'Offline: the System Collector, its AI buyers and your own Auction Ring work here. Connect in Settings → Account & Social to trade with other players.' }, T.online() ? `🌐 ${net.serverName()}` : '📴 Offline'),
+        balances(['essence']), held ? el('span.small.muted', { 'data-held': held }, `${fmt(held)} held`) : null,
+        el('button.btn.small.ghost', { onclick: () => router.go('shop') }, '← Shop')),
+      t.node, el('div', { style: { marginTop: '14px' } }, VIEWS[state.tab](ctx)));
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Shared pieces
+// ---------------------------------------------------------------------------
+function thumb(id, v) { return el('span.v-thumb', { html: cardArt(getCard(id), v) }); }
+function copyLine(c) {
+  const v = variantInfo(c.v);
+  const L = c.level || CP.levelOf(c.xp || 0, (getCard(c.id) || {}).rarity).level;
+  return el('div.row.nowrap.small', thumb(c.id, c.v), el('span.grow', el('b', cardName(c.id)), ' ', categoryPill(v), el('div.tiny.muted', `${v ? v.name : c.v} · Level ${L}`, c.sn != null ? ' · ' : '', c.sn != null ? el('code', copyPublicId(c)) : null)), stampBadge(L));
+}
+function askEl(ask) {
+  if (!ask) return null;
+  if (ask.essence) return ess(ask.essence);
+  return el('span.small', { 'data-ask-cards': ask.cards.length }, '🔁 ', ask.cards.length > 1 ? 'One of: ' : 'Wants ', ask.cards.map((a, i) => [i ? '; ' : '', el('b', cardName(a.id)), a.v ? ` (${(variantInfo(a.v) || {}).name || a.v} only)` : ' (any palette)']));
+}
+const sellerEl = (row, compact = false) => (row.system
+  ? el('span.pill.tiny.ai', { 'data-tip': `${M.SYSTEM_NAME}: an AI vendor, not a player. ${M.PROFILES[row.profile] ? M.PROFILES[row.profile].name + ' — ' + M.PROFILES[row.profile].text : ''}` }, '🤖 ', M.SYSTEM_NAME, !compact && row.profile && M.PROFILES[row.profile] ? ' · ' + M.PROFILES[row.profile].name : '')
+  : el('span.pill.tiny', '👤 ', row.seller));
+const left = (t) => { const ms = t - Date.now(); if (ms <= 0) return 'ending'; const h = Math.floor(ms / H); return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h left` : h ? `${h}h ${Math.floor((ms % H) / 60000)}m left` : `${Math.ceil(ms / 60000)}m left`; };
+function simText(sim) {
+  if (!sim) return null;
+  const k = M.HISTORY_CLASSES.find((x) => x.id === sim.cls);
+  return el('div.tiny.muted', { 'data-sim': sim.cls }, `Simulated history (System Collector): ${k ? k.name : sim.cls} · ${fmt(sim.battles)} battles · ${fmt(sim.owners)} prior owners`);
+}
+// Free, unprotected copies, optionally of chosen cards; pick one or several.
+function pickCopies({ title, filter = () => true, multi = false, note = null, allowListed = null }) {
+  const a = A();
+  const list = CP.allCopies(a).filter((cp) => !cp.fav && (!cp.lock || (allowListed && cp.lock.ref === allowListed)) && filter(cp)).sort((x, y) => cardName(x.id).localeCompare(cardName(y.id)) || (y.xp || 0) - (x.xp || 0));
+  const chosen = new Set();
+  let q = '';
+  const box = el('div.pick-list', { 'data-pick-copies': '' });
+  const draw = () => {
+    box.replaceChildren();
+    const s = q.trim().toLowerCase();
+    const shown = list.filter((cp) => !s || cardName(cp.id).toLowerCase().includes(s) || copyPublicId(cp).toLowerCase().includes(s)).slice(0, 80);
+    if (!shown.length) box.appendChild(el('p.small.muted', list.length ? 'No copy matches.' : 'You have no free, unprotected copy that fits. Favourite copies must be unfavourited first.'));
+    const pick = (c, on) => { if (!multi) chosen.clear(); if (on) chosen.add(c.uid); else chosen.delete(c.uid); draw(); };
+    for (const cp of shown) {
+      const row = copyRow(cp, { readOnly: true, selected: chosen.has(cp.uid), select: pick });
+      // The whole row picks the copy, not only its checkbox.
+      row.addEventListener('click', (e) => { if (!e.target.closest('input, button, a, summary')) pick(cp, !chosen.has(cp.uid)); });
+      row.style.cursor = 'pointer';
+      box.appendChild(row);
+    }
+  };
+  draw();
+  const search = el('input.field', { type: 'search', placeholder: 'Search your copies by name or ID', oninput: (e) => { q = e.target.value; draw(); } });
+  return modal({ title, body: el('div', note ? el('p.small.muted', note) : null, search, box), actions: [{ label: 'Cancel', value: null, cls: 'ghost' }, { label: multi ? 'Use selected' : 'Choose', value: 'ok', cls: 'gold' }] })
+    .then((v) => (v === 'ok' ? [...chosen] : null));
+}
+const warnList = (warnings) => (warnings && warnings.length ? el('div.val-list', { 'data-trade-warn': warnings.length }, warnings.map((w) => el('span.w', (w.kind === 'event' ? '✦ ' : '⚠ ') + w.text))) : null);
+const balanceNote = (spend = 0) => el('p.small.muted', 'Ethereal Essence available: ', ess(W.available(A(), 'essence')), spend ? [' · after: ', ess(Math.max(0, W.available(A(), 'essence') - spend))] : null, W.reserved(A(), 'essence') ? ` · ${fmt(W.reserved(A(), 'essence'))} held for open offers and bids` : '');
+// replaceChildren takes nodes only; el() also flattens arrays and drops nulls.
+const fill = (node, ...kids) => node.replaceChildren(...el('div', ...kids).childNodes);
+const tid = () => `tx${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+
+// ---------------------------------------------------------------------------
+// Marketplace (8.12, 8.12.1, E.14, E.61)
+// ---------------------------------------------------------------------------
+function rows(state) {
+  const sys = M.systemRows(A());
+  const players = T.live.market.filter((L) => !L.mine).map((L) => ({ lid: L.lid, id: L.copy.id, v: L.copy.v, level: L.copy.level, xp: L.copy.xp, ask: L.ask, seller: L.seller, system: false, copy: L.copy, at: L.at, ends: L.ends, rev: L.rev, sim: L.copy.sim }));
+  return [...players, ...sys];
+}
+function market(ctx) {
+  const { state, refresh } = ctx;
+  const f = state.f || (state.f = { q: state.q || '', rarity: '', type: '', seller: 'all', kind: 'all', sort: 'new', wish: false, variant: '' });
+  if (T.online() && Date.now() - T.live.marketAt > 30000 && !state.loading) { state.loading = true; T.refreshMarket().catch(() => {}).finally(() => { state.loading = false; }); }
+  let list = rows(state);
+  const q = f.q.trim().toLowerCase();
+  const pq = parseId(f.q.trim());
+  const wishes = M.ensureMarket(A()).wish.filter((w) => w.active && !M.wishProgress(A(), w).done);
+  list = list.filter((r) => {
+    const c = getCard(r.id);
+    if (!c) return false;
+    if (q && !(c.name.toLowerCase().includes(q) || (pq && pq.cardId === r.id))) return false;
+    if (f.rarity && c.rarity !== f.rarity) return false;
+    if (f.type && c.type !== f.type) return false;
+    if (f.variant && (variantInfo(r.v) || {}).category !== f.variant) return false;
+    if (f.seller === 'system' && !r.system) return false;
+    if (f.seller === 'players' && r.system) return false;
+    if (f.kind === 'essence' && !r.ask.essence) return false;
+    if (f.kind === 'cards' && !r.ask.cards) return false;
+    if (f.wish && !wishes.some((w) => M.wishMatches(w, r))) return false;
+    return true;
+  });
+  const price = (r) => (r.ask.essence || M.askValue(r.ask));
+  const sorts = { new: (a, b) => b.at - a.at, low: (a, b) => price(a) - price(b), high: (a, b) => price(b) - price(a), level: (a, b) => b.level - a.level, ending: (a, b) => a.ends - b.ends };
+  list.sort(sorts[f.sort] || sorts.new);
+  const shown = list.slice(0, state.more || 48);
+  const sel = (key, opts) => el('select.field.small', { 'aria-label': key, onchange: (e) => { f[key] = e.target.value; state.more = 0; refresh(); } }, opts.map(([v, l]) => el('option', { value: v, selected: f[key] === v }, l)));
+  let timer = 0;
+  return el('div',
+    el('div.row.wrap.trade-filters',
+      el('input.field', { type: 'search', 'data-market-search': '', placeholder: 'Card name or ID (KIT…)', value: f.q, oninput: (e) => { f.q = e.target.value; clearTimeout(timer); timer = setTimeout(() => refresh(), 250); } }),
+      sel('rarity', [['', 'Any rarity'], ...C.RARITIES.map((r) => [r, r])]),
+      sel('type', [['', 'Any type'], ...C.CARD_TYPES.map((x) => [x, x])]),
+      sel('variant', [['', 'Any palette'], ['Original', 'Original'], ['Standard', 'Standard'], ['Event', 'Event']]),
+      sel('seller', [['all', 'All sellers'], ['system', 'System Collector'], ['players', 'Players']]),
+      sel('kind', [['all', 'Sale or exchange'], ['essence', 'For Essence'], ['cards', 'For cards']]),
+      sel('sort', [['new', 'Newest'], ['low', 'Lowest price'], ['high', 'Highest price'], ['level', 'Highest level'], ['ending', 'Ending soon']]),
+      el('label.small', el('input', { type: 'checkbox', checked: f.wish, onchange: (e) => { f.wish = e.target.checked; refresh(); } }), ' Wishlist matches')),
+    el('p.small.muted', `${fmt(list.length)} listings`, T.online() ? ` · ${fmt(T.live.market.length)} from players on ${net.serverName()}` : ' · connect to a game server to see other players’ listings', ' · System Collector listings are AI and last 12–72 hours.'),
+    el('div.market-grid', { 'data-market': list.length }, shown.map((r) => tile(r, ctx))),
+    list.length > shown.length ? el('button.btn.small', { onclick: () => { state.more = (state.more || 48) + 48; refresh(); } }, `Show more (${fmt(list.length - shown.length)})`) : null,
+    !list.length ? el('div.panel.empty', 'No listing matches these filters.') : null);
+}
+function tile(r, ctx) {
+  const c = getCard(r.id);
+  const v = variantInfo(r.v);
+  const wish = M.ensureMarket(A()).wish.some((w) => w.active && M.wishMatches(w, r));
+  return el('button.market-tile', { 'data-listing': r.lid, 'data-system': String(!!r.system), onclick: () => detail(r, ctx) },
+    el('div.mt-art', { html: cardArt(c, r.v) }),
+    el('div.mt-body',
+      el('div.row.nowrap', el('b.grow', c.name), stampBadge(r.level)),
+      el('div.tiny.muted', `${c.rarity} ${c.type} · Level ${r.level}`, ' · ', v ? v.name : ''),
+      el('div.row.nowrap', askEl(r.ask), el('span.grow'), wish ? el('span.pill.tiny', { 'data-tip': 'Matches your wishlist' }, '💜') : null),
+      el('div.row.wrap.tiny', { style: { gap: '4px' } }, sellerEl(r, true), el('span.grow'), el('span.muted.nowrap', left(r.ends).replace(' left', '')))));
+}
+// Listing detail (E.61): the exact copy and its record, then Buy Now, Trade Now and Make Offer.
+function detail(r, ctx) {
+  const c = getCard(r.id);
+  const v = variantInfo(r.v);
+  const value = M.copyValue(c, r.level);
+  const isSys = !!r.system;
+  const eligible = r.ask.cards ? M.eligibleFor(A(), r.ask) : [];
+  const life = r.copy && r.copy.life;
+  const body = el('div.trade-detail', { 'data-detail': r.lid },
+    el('div.row', el('div.td-art', { html: cardArt(c, r.v) }),
+      el('div.grow',
+        el('h3', c.name), el('div.small', `${c.rarity} ${c.type}`, ' · ', v ? v.name : r.v, ' ', categoryPill(v)),
+        el('div.small', el('b', `Level ${r.level}`), ' ', stampBadge(r.level), r.copy && r.copy.sn != null ? [' · ', el('code', copyPublicId(r.copy))] : ' · a new copy is issued on purchase (Digital Origin)'),
+        el('div.small', 'Seller: ', sellerEl(r), ' · listed ', timeAgo(r.at), ' · ', left(r.ends)),
+        el('div.small', 'Asking: ', askEl(r.ask)),
+        el('div.small.muted', 'Reference value at this level: ', ess(value), isSys ? '' : ' (players price freely)'),
+        r.copy ? el('div.tiny.muted', `${ORIGINS[r.copy.o] || ORIGINS.D} · ${r.copy.owners || 1} owner${(r.copy.owners || 1) === 1 ? '' : 's'}`, life && life.matches ? ` · ${fmt(life.matches)} matches · ${fmt(life.wins || 0)} wins` : ' · no recorded matches') : null,
+        simText(r.sim),
+        el('button.btn.tiny.ghost', { onclick: () => inspectCard(r.id, { mode: 'codex', variant: r.v }) }, '🔍 Inspect card'))),
+    balanceNote(r.ask.essence || 0));
+  const actions = [{ label: 'Close', value: null, cls: 'ghost' }];
+  if (r.ask.essence) actions.push({ label: 'Buy Now', value: 'buy', cls: 'gold', disabled: W.available(A(), 'essence') < r.ask.essence });
+  if (r.ask.cards) actions.push({ label: `Trade Now${eligible.length ? '' : ' (no matching copy)'}`, value: 'trade', cls: 'gold', disabled: !eligible.length });
+  actions.push({ label: 'Make Offer', value: 'offer' });
+  modal({ title: isSys ? 'System Collector listing' : 'Player listing', body, actions }).then(async (act) => {
+    try {
+      if (act === 'buy') await buyNow(r);
+      else if (act === 'trade') await tradeNow(r);
+      else if (act === 'offer') await offerDialog(r);
+    } catch (e) { toast(e.message, 'bad', 4); }
+    ctx.refresh();
+  });
+}
+async function buyNow(r) {
+  const price = r.ask.essence;
+  const ok = await confirmBox(el('div', el('p', 'Buy ', el('b', cardName(r.id)), ` (Level ${r.level}, ${(variantInfo(r.v) || {}).name || r.v}) for `, ess(price), '?'), balanceNote(price), el('p.small.muted', 'The exact copy keeps its level, palette and history. Gold-or-higher and Level 100 copies arrive favourited.')), { title: 'Buy Now', yes: `Buy for ${fmt(price)}` });
+  if (!ok) return;
+  if (r.system) {
+    const quote = M.sysQuote(A(), r.lid);
+    if (quote.error) throw new Error(quote.error);
+    const res = store.mutate((a) => M.buySystem(a, r.lid, { tx: tid(), quote }));
+    if (res.changed) throw new Error('The price changed. Review it again.');
+    if (res.error) throw new Error(res.error);
+    toast(`Bought ${cardName(r.id)}. The receipt is in your Mailbox.`, 'good');
+  } else {
+    await T.buyPlayer(r);
+    toast(`Bought ${cardName(r.id)}. It arrives as soon as the server settles it.`, 'good');
+  }
+}
+async function tradeNow(r) {
+  const pick = await pickCopies({ title: `Trade for ${cardName(r.id)}`, filter: (cp) => r.ask.cards.some((a) => M.fulfils(cp, a)), note: 'Choose the exact copy to give. Any one of the accepted cards completes the trade.' });
+  if (!pick || !pick.length) return;
+  const warn = CP.recycleWarnings(A(), pick, A().decks || []);
+  const ok = await confirmBox(el('div', el('p', 'Give this copy for ', el('b', cardName(r.id)), ` (Level ${r.level})?`), copyLine(CP.copy(A(), pick[0])), warnList(warn)), { title: 'Trade Now', yes: 'Trade' });
+  if (!ok) return;
+  if (r.system) {
+    const res = store.mutate((a) => M.tradeSystem(a, r.lid, pick[0], { tx: tid() }));
+    if (res.error) throw new Error(res.error);
+    toast(`Traded for ${cardName(r.id)}. The receipt is in your Mailbox.`, 'good');
+  } else {
+    await T.buyPlayer(r, { uid: pick[0] });
+    toast('Trade sent. It completes as soon as the server settles it.', 'good');
+  }
+}
+// Make Offer (8.12.4): Essence, exact copies or both. The System Collector's trader answers after
+// a short delay; a player answers when they choose.
+async function offerDialog(r, { prev = null } = {}) {
+  const state = { essence: r.ask.essence ? Math.floor(r.ask.essence * 0.9) : 0, uids: [] };
+  const P = r.system ? M.PROFILES[r.profile] : null;
+  const box = el('div');
+  const draw = () => {
+    fill(box,
+      el('p.small', 'Asking: ', askEl(r.ask), P ? [' · trader: ', el('b', P.name), ` — ${P.text}`] : ''),
+      el('label.small', 'Essence you offer ', el('input.field', { type: 'number', min: 0, step: 1, value: state.essence, 'data-offer-essence': '', style: { width: '120px' }, oninput: (e) => { state.essence = Math.max(0, Math.floor(+e.target.value || 0)); } })),
+      el('div.small', { style: { marginTop: '8px' } }, el('b', 'Copies you add'), ' ', el('button.btn.tiny', { onclick: async () => { const p = await pickCopies({ title: 'Add copies to your offer', multi: true }); if (p) { state.uids = p; draw(); } } }, '+ Choose copies')),
+      state.uids.length ? el('div', state.uids.map((u) => copyLine(CP.copy(A(), u)))) : el('p.tiny.muted', 'No copies added.'),
+      el('p.tiny.muted', 'What you offer is reserved until the offer is answered, withdrawn or expires (48 hours). ', r.system ? 'System Collector traders never accept less than the recycling refund and stop negotiating after three offers on one listing.' : 'Players may accept any offer they like.'),
+      balanceNote(state.essence));
+  };
+  draw();
+  const go = await modal({ title: `Offer for ${cardName(r.id)}`, body: box, actions: [{ label: 'Cancel', value: null, cls: 'ghost' }, { label: 'Send offer', value: 'send', cls: 'gold' }] });
+  if (go !== 'send') return;
+  if (r.system) {
+    const res = store.mutate((a) => M.offerSystem(a, r.lid, { essence: state.essence, uids: state.uids }));
+    if (res.error) throw new Error(res.error);
+    toast(res.offer.state === 'pending' ? `Offer sent. The ${P.name} answers in about ${P.delay} minute${P.delay === 1 ? '' : 's'}.` : `The ${P.name} ${res.offer.state === 'accepted' ? 'accepted' : res.offer.state === 'countered' ? 'made a counteroffer' : 'declined'}.`, res.offer.state === 'declined' ? 'warn' : 'good', 4);
+  } else {
+    await T.makeOffer({ lid: r.lid, prev, give: { uids: state.uids, essence: state.essence }, want: { essence: 0 } });
+    toast('Offer sent to the seller.', 'good');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Auction Ring (8.12.5–8.12.6, E.16, E.66–E.68)
+// ---------------------------------------------------------------------------
+function auction(ctx) {
+  const { state, refresh } = ctx;
+  if (T.online()) { T.watchRing(true); ctx.cleanup(() => T.watchRing(false)); }
+  const box = el('div');
+  const draw = () => {
+    if (!T.online()) T.localRing();
+    const v = T.ringView();
+    fill(box,
+      el('p.small.muted', v.global ? `The global ring on ${net.serverName()}: every player here can bid. ` : 'Offline: your own ring, where you are the only bidder. ', 'Three standard lots of 2 minutes (any rarity) and two rare lots of 5 minutes (Gold and higher). Recycled copies are auctioned first; the System Collector fills the rest but never bids. No extensions: a lot closes on time.'),
+      v.loading ? el('p.small.muted', 'Loading the ring…') : null,
+      el('div.auction-grid', { 'data-auction': v.lots.filter(Boolean).length }, v.lots.map((l) => (l ? lotCard(l, ctx) : null))),
+      v.recent && v.recent.length ? el('details.small', el('summary', 'Recent results'), v.recent.map((x) => el('div.row.nowrap.tiny', thumb(x.id, x.v), el('span.grow', `${cardName(x.id)} · Level ${x.level} · ${x.source === 'recycled' ? 'recycled copy' : 'System Collector stock'}`), x.price != null ? ess(x.price) : el('span.muted', 'no bids (disposed)')))) : null);
+  };
+  draw();
+  // Countdowns move every second; a closing lot settles on its fixed time.
+  const iv = setInterval(() => { if (document.activeElement && document.activeElement.matches('[data-bid-input]')) { for (const n of box.querySelectorAll('[data-left]')) n.textContent = secs(+n.dataset.closes); return; } draw(); }, 1000);
+  ctx.cleanup(() => clearInterval(iv));
+  return box;
+}
+const secs = (closes) => { const s = Math.max(0, Math.ceil((closes - Date.now()) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+function lotCard(l, ctx) {
+  const c = getCard(l.id);
+  const v = variantInfo(l.v);
+  const held = W.held(A(), AUC.holdRef(l.lot));
+  const amount = el('input.field', { type: 'number', min: l.next, step: 1, value: l.next, 'data-bid-input': l.lot, style: { width: '90px' }, 'aria-label': 'Bid' });
+  const max = el('input.field', { type: 'number', min: l.next, step: 1, placeholder: 'Max', title: 'Optional maximum: the ring bids for you up to this amount', 'data-bid-max': l.lot, style: { width: '90px' }, 'aria-label': 'Maximum bid' });
+  const closes = Date.now() + (l.left ?? (l.closes - Date.now()));
+  return el('div.lot-card.panel' + (l.leading ? '.leading' : ''), { 'data-lot': l.lot, 'data-kind': l.kind },
+    el('div.row.nowrap', el('span.pill.tiny' + (l.kind === 'rare' ? '.gold' : ''), l.kind === 'rare' ? '💎 Rare lot · 5 min' : 'Standard lot · 2 min'), el('span.grow'), el('b.lot-left', { 'data-left': '', 'data-closes': closes }, secs(closes))),
+    el('div.row.nowrap', el('div.lot-art', { html: cardArt(c, l.v) }),
+      el('div.grow',
+        el('b', c.name), el('div.tiny.muted', `${c.rarity} · ${v ? v.name : l.v} · Level ${l.level}`), stampBadge(l.level),
+        el('div.tiny.muted', l.source === 'recycled' ? `A recycled copy · ${ORIGINS[l.o] || ORIGINS.D}${l.sn != null ? ' · ' + copyPublicId({ id: l.id, v: l.v, o: l.o, sn: l.sn }) : ''}` : 'System Collector stock (a new Digital Origin copy)'),
+        simText(l.sim),
+        el('button.btn.tiny.ghost', { onclick: () => inspectCard(l.id, { mode: 'codex', variant: l.v }) }, '🔍 Inspect'))),
+    el('div.small', l.cur == null ? ['Opening bid ', ess(l.open)] : ['Current bid ', ess(l.cur)], ` · ${l.bids} bid${l.bids === 1 ? '' : 's'} · next minimum `, ess(l.next)),
+    el('div.small', { 'data-bid-status': l.leading ? 'leading' : l.mine ? 'outbid' : 'none' }, l.leading ? ['✅ You lead', l.mine && l.mine.max > (l.cur || 0) ? [' · your maximum ', ess(l.mine.max)] : '', held ? ` · ${fmt(held)} held` : ''] : l.mine ? '❌ You were outbid. Your held Essence is free again.' : ''),
+    el('div.row.wrap', amount, max, el('button.btn.small.gold', { 'data-act': 'bid', onclick: async () => {
+      const amt = Math.floor(+amount.value || 0);
+      const mx = max.value ? Math.floor(+max.value) : null;
+      if (l.leading) { if (!mx) return toast('You already lead. Enter a higher maximum to raise it.', 'warn'); }
+      const ceil = Math.max(amt, mx || 0);
+      const ok = await confirmBox(el('div', el('p', 'Bid ', ess(amt), mx ? [' with a maximum of ', ess(mx)] : '', ` on ${c.name}?`), el('p.small.muted', `${fmt(ceil)} Ethereal Essence is held until you are outbid or the lot closes. A winning bid is final; the copy arrives automatically, even if you are away.`), balanceNote(ceil)), { title: 'Place bid', yes: 'Bid' });
+      if (!ok) return;
+      try { const r = await T.bid(l.lot, amt, mx); toast(r.leading ? 'You lead this lot.' : 'Outbid at once by a higher maximum.', r.leading ? 'good' : 'warn'); } catch (e) { toast(e.message, 'bad', 4); }
+      ctx.refresh();
+    } }, 'Bid')));
+}
+
+// ---------------------------------------------------------------------------
+// My Listings (8.12, E.62)
+// ---------------------------------------------------------------------------
+function listings(ctx) {
+  const a = A();
+  const m = M.ensureMarket(a);
+  const act = M.activeListings(a);
+  const closed = m.listings.filter((L) => L.closed).slice(0, 20);
+  return el('div',
+    el('div.row', el('b', `${act.length} / ${M.LISTING_CAP} copies listed`), el('span.grow'), el('button.btn.gold.small', { 'data-act': 'new-listing', disabled: act.length >= M.LISTING_CAP, onclick: () => newListing(ctx) }, '+ List a copy')),
+    el('p.small.muted', 'Listings reserve the exact copy until it sells, you cancel it or it expires after 14 days (renew to keep it). The System Collector’s AI buyers check each listed copy once every 48 hours; editing or relisting never brings that check forward. No fee.', T.online() ? ' Published listings can also be bought by players on this server.' : ''),
+    act.length ? el('div.col', act.map((L) => listingRow(L, ctx))) : el('div.panel.empty', 'Nothing listed. List a copy for a fixed Essence price or for the cards you would accept.'),
+    closed.length ? el('details.small', { style: { marginTop: '12px' } }, el('summary', 'Recently closed'), closed.map((L) => el('div.row.nowrap.tiny', thumb(L.id, L.v), el('span.grow', `${cardName(L.id)} · Level ${L.level} · `, askEl(L.ask)), el('span.pill.tiny', L.status || 'closed'), el('span.muted', timeAgo(L.closed))))) : null);
+}
+function listingRow(L, ctx) {
+  const a = A();
+  const cp = CP.copy(a, L.uid);
+  const next = M.ensureMarket(a).clock[L.uid];
+  const chance = cp ? M.listingChance(cp, L.ask) : 0;
+  return el('div.panel.listing-row', { 'data-my-listing': L.lid },
+    el('div.row.nowrap', thumb(L.id, L.v),
+      el('div.grow', el('b', cardName(L.id)), ' ', categoryPill(variantInfo(L.v)), el('div.tiny.muted', `Level ${cp ? CP.copyLevel(cp).level : L.level} · `, cp ? el('code', copyPublicId(cp)) : '', ` · listed ${timeAgo(L.at)} · ${left(L.ends)}`),
+        el('div.small', 'Asking: ', askEl(L.ask)),
+        el('div.tiny.muted', `AI purchase chance per check: ${(chance * 100).toFixed(chance < 0.01 ? 3 : 1)}% (never promised) · `, L.pub ? 'next check by the server' : next ? `next check ${next > Date.now() ? 'in ' + left(next).replace(' left', '') : 'due'}` : '', L.pub ? ' · 🌐 published to players' : ' · System Collector buyers only')),
+      el('div.col', { style: { gap: '4px' } },
+        el('button.btn.tiny', { 'data-act': 'edit-listing', onclick: () => editTerms(L, ctx) }, 'Edit terms'),
+        el('button.btn.tiny.ghost', { onclick: () => { T.renew(L.lid); toast('Renewed for 14 days.'); ctx.refresh(); } }, 'Renew'),
+        !L.pub && T.online() ? el('button.btn.tiny.ghost', { 'data-act': 'publish', onclick: () => { T.publish(L.lid); toast('Published to players on this server.'); } }, 'Publish') : null,
+        el('button.btn.tiny.red', { 'data-act': 'cancel-listing', onclick: async () => { if (!(await confirmBox('Cancel this listing? The copy becomes free to use, trade or recycle.', { yes: 'Cancel listing' }))) return; const r = await T.cancel(L.lid); if (r.error) toast(r.error, 'bad', 4); else toast('Listing cancelled.'); ctx.refresh(); } }, 'Cancel'))));
+}
+// Terms: a preset or custom Essence price, or a list of acceptable cards (I.7 presets).
+function termsEditor(cp, init = null) {
+  const st = { mode: init && init.cards ? 'cards' : 'essence', essence: init && init.essence ? init.essence : M.presetPrice(cp, 1), cards: init && init.cards ? [...init.cards] : [] };
+  const box = el('div.terms', { 'data-terms': '' });
+  const draw = () => {
+    const ask = st.mode === 'cards' ? { cards: st.cards } : { essence: st.essence };
+    const chance = M.cleanAsk(ask) ? M.listingChance(cp, M.cleanAsk(ask)) : 0;
+    let q = '';
+    const results = el('div.chipset');
+    const search = el('input.field', { type: 'search', placeholder: 'Find a card to accept', oninput: (e) => { q = e.target.value.trim().toLowerCase(); results.replaceChildren(...(q.length < 2 ? [] : allCards().filter((c) => !c.token && c.name.toLowerCase().includes(q)).slice(0, 8).map((c) => el('button.chip', { onclick: () => { if (st.cards.length < M.MAX_ALTERNATIVES && !st.cards.some((x) => x.id === c.id && !x.v)) st.cards.push({ id: c.id, v: null }); draw(); } }, c.name)))); } });
+    fill(box,
+      el('div.row', el('label.small', el('input', { type: 'radio', name: 'tm', checked: st.mode === 'essence', onchange: () => { st.mode = 'essence'; draw(); } }), ' Fixed Essence price'), el('label.small', el('input', { type: 'radio', name: 'tm', checked: st.mode === 'cards', onchange: () => { st.mode = 'cards'; draw(); } }), ' Exchange for a card')),
+      st.mode === 'essence' ? el('div',
+        el('div.row.wrap', M.PRESETS.map(([id, label, f]) => el('button.btn.tiny' + (st.essence === M.presetPrice(cp, f) ? '.gold' : '.ghost'), { 'data-preset': id, onclick: () => { st.essence = M.presetPrice(cp, f); draw(); } }, `${label} · ${fmt(M.presetPrice(cp, f))}`)),
+          el('label.small', ' Custom ', el('input.field', { type: 'number', min: 1, step: 1, value: st.essence, 'data-list-price': '', style: { width: '110px' }, onchange: (e) => { st.essence = Math.max(1, Math.floor(+e.target.value || 1)); draw(); } })))) : el('div',
+        el('p.tiny.muted', `Up to ${M.MAX_ALTERNATIVES} alternatives; any one of them completes the trade.`),
+        st.cards.map((x, i) => el('div.row.nowrap.small', el('b.grow', cardName(x.id)),
+          el('select.field.small', { onchange: (e) => { x.v = e.target.value || null; draw(); } }, el('option', { value: '' }, 'Any palette'), variantsOf(x.id).filter((vv) => vv.category !== 'Event').map((vv) => el('option', { value: vv.vid, selected: x.v === vv.vid }, vv.name + ' only'))),
+          el('button.btn.tiny.ghost', { 'aria-label': 'Remove', onclick: () => { st.cards.splice(i, 1); draw(); } }, '✕'))),
+        search, results),
+      el('p.small.muted', 'Reference value of this copy: ', ess(M.valueOf(cp)), ` · System Collector purchase chance per 48-hour check: ${(chance * 100).toFixed(chance < 0.01 ? 3 : 1)}%`, M.buybackCap(cp) < Infinity ? ' (a copy bought from the System Collector sells back to it only up to what you paid plus mastery you earned)' : ''));
+  };
+  draw();
+  return { node: box, ask: () => M.cleanAsk(st.mode === 'cards' ? { cards: st.cards } : { essence: st.essence }) };
+}
+async function newListing(ctx, uid = null) {
+  if (!uid) {
+    const p = await pickCopies({ title: 'Choose a copy to list', note: 'Only free, unprotected copies can be listed. Unfavourite a copy first to list it.' });
+    if (!p || !p.length) return;
+    uid = p[0];
+  }
+  const cp = CP.copy(A(), uid);
+  const terms = termsEditor(cp);
+  const pub = el('input', { type: 'checkbox', checked: T.online(), disabled: !T.online(), 'data-publish': '' });
+  const chk = M.listingCheck(A(), uid, { essence: 1 });
+  const go = await modal({ title: `List ${cardName(cp.id)}`, body: el('div', copyLine(cp), terms.node, warnList(chk.warnings), el('label.small', pub, T.online() ? ` Also offer it to players on ${net.serverName()}` : ' Offer it to players (connect to a game server)')), actions: [{ label: 'Cancel', value: null, cls: 'ghost' }, { label: 'Review & list', value: 'ok', cls: 'gold' }] });
+  if (go !== 'ok') return;
+  const ask = terms.ask();
+  const r = store.mutate((a) => M.createListing(a, { uid, ask, tx: tid() }));
+  if (r.error) return toast(r.error, 'bad', 4);
+  if (pub.checked) T.publish(r.listing.lid);
+  toast(`Listed ${cardName(cp.id)} for ${M.askText(ask)}.`, 'good');
+  ctx.refresh();
+}
+async function editTerms(L, ctx) {
+  const cp = CP.copy(A(), L.uid);
+  if (!cp) return;
+  const terms = termsEditor(cp, L.ask);
+  const go = await modal({ title: `Edit terms: ${cardName(L.id)}`, body: el('div', copyLine(cp), terms.node, el('p.tiny.muted', 'New terms apply at once. The next AI check stays on its schedule.')), actions: [{ label: 'Cancel', value: null, cls: 'ghost' }, { label: 'Save terms', value: 'ok', cls: 'gold' }] });
+  if (go !== 'ok') return;
+  const r = T.edit(L.lid, terms.ask());
+  if (r.error) toast(r.error, 'bad', 4); else toast('Terms updated.');
+  ctx.refresh();
+}
+
+// ---------------------------------------------------------------------------
+// Offers (8.12.4, B.8, E.15, E.63–E.64)
+// ---------------------------------------------------------------------------
+function sideEl(side) {
+  return el('div.small', (side.copies || []).map((c) => copyLine(c)), side.essence ? el('div', ess(side.essence)) : null, !(side.copies || []).length && !side.essence ? el('span.muted', 'nothing') : null);
+}
+function offers(ctx) {
+  const a = A();
+  const m = M.ensureMarket(a);
+  const sysOpen = m.offers.filter((o) => M.OPEN_STATES.has(o.state));
+  const sysClosed = m.offers.filter((o) => !M.OPEN_STATES.has(o.state)).slice(0, 15);
+  const me = a.friendCode;
+  const pIn = T.live.offers.filter((o) => o.to === me && o.state === 'pending');
+  const pOut = T.live.offers.filter((o) => o.from === me && o.state === 'pending');
+  const pClosed = T.live.offers.filter((o) => o.state !== 'pending').slice(0, 15);
+  const sysRow = (o) => {
+    const L = M.systemListing(a, o.lid);
+    return el('div.panel.offer-row', { 'data-sys-offer': o.oid, 'data-state': o.state },
+      el('div.row.nowrap', L ? thumb(L.id, L.v) : null, el('div.grow', el('b', L ? cardName(L.id) : 'An ended listing'), el('div.tiny.muted', `${o.with} · sent ${timeAgo(o.at)}`)), el('span.pill.tiny', o.state)),
+      el('div.small', 'You offer: ', ess(o.give.essence || 0), o.give.uids.length ? ` + ${o.give.uids.length} cop${o.give.uids.length === 1 ? 'y' : 'ies'}` : ''),
+      o.state === 'pending' ? el('p.tiny.muted', `The trader answers ${o.decideAt > Date.now() ? 'in about ' + Math.max(1, Math.ceil((o.decideAt - Date.now()) / 60000)) + ' min' : 'shortly'}. What you offered is reserved.`) : null,
+      o.state === 'countered' ? el('div',
+        el('div.small', 'Counteroffer: ', ess(o.counter.essence), o.give.uids.length ? ' plus the copies you offered' : '', ` · expires ${left(o.counter.exp).replace(' left', '')}`),
+        el('div.row', el('button.btn.tiny.gold', { 'data-act': 'accept-counter', onclick: async () => { const ok = await confirmBox(el('div', el('p', 'Accept the counteroffer of ', ess(o.counter.essence), '?'), balanceNote(o.counter.essence - (o.give.essence || 0))), { yes: 'Accept' }); if (!ok) return; const r = store.mutate((x) => M.answerCounter(x, o.oid, true)); if (r.error) toast(r.error, 'bad', 4); else toast('Trade complete. The receipt is in your Mailbox.', 'good'); ctx.refresh(); } }, 'Accept'),
+          el('button.btn.tiny', { onclick: async () => { store.mutate((x) => M.answerCounter(x, o.oid, false)); const row = M.systemRows(a).find((x) => x.lid === o.lid); if (row) { try { await offerDialog(row); } catch (e) { toast(e.message, 'bad', 4); } } ctx.refresh(); } }, 'Counteroffer'),
+          el('button.btn.tiny.ghost', { onclick: () => { store.mutate((x) => M.answerCounter(x, o.oid, false)); ctx.refresh(); } }, 'Decline'))) : null,
+      o.state === 'pending' ? el('button.btn.tiny.ghost', { 'data-act': 'withdraw', onclick: () => { store.mutate((x) => M.withdrawOffer(x, o.oid)); toast('Offer withdrawn; what it reserved is free again.'); ctx.refresh(); } }, 'Withdraw') : null);
+  };
+  const pRow = (o, mine) => el('div.panel.offer-row', { 'data-offer': o.oid, 'data-state': o.state },
+    el('div.row.nowrap', el('b.grow', mine ? `To ${o.toName}` : `From ${o.fromName}`), el('span.pill.tiny', o.friend ? 'Friend trade' : 'On a listing'), el('span.pill.tiny', o.state), el('span.tiny.muted', o.state === 'pending' ? left(o.exp).replace('left', 'to answer') : timeAgo(o.closed || o.at))),
+    el('div.row.wrap', el('div.grow', el('div.tiny.muted', mine ? 'You give' : 'They give'), sideEl(o.give)), el('div.grow', el('div.tiny.muted', mine ? 'You receive' : 'They ask of you'), sideEl(o.want))),
+    o.state === 'pending' && !mine ? el('div.row',
+      el('button.btn.tiny.gold', { 'data-act': 'accept-offer', onclick: async () => { const ok = await confirmBox(el('div', el('p', 'Accept exactly these terms?'), el('p.small.muted', 'Both sides exchange at once. Copies keep their levels and history.'), balanceNote(o.want.essence || 0)), { yes: 'Accept' }); if (!ok) return; try { await T.accept(o); toast('Accepted. The trade settles now.', 'good'); } catch (e) { toast(e.message, 'bad', 4); } } }, 'Accept'),
+      el('button.btn.tiny', { onclick: () => counterDialog(o, ctx) }, 'Counteroffer'),
+      el('button.btn.tiny.ghost', { onclick: () => { T.decline(o); toast('Declined.'); } }, 'Decline')) : null,
+    o.state === 'pending' && mine ? el('button.btn.tiny.ghost', { 'data-act': 'withdraw-offer', onclick: async () => { try { await T.withdraw(o); toast('Offer withdrawn.'); } catch (e) { toast(e.message, 'bad', 4); } ctx.refresh(); } }, 'Withdraw') : null,
+    o.why ? el('p.tiny.muted', o.why) : null);
+  return el('div.col',
+    el('h3.sec-title', 'With the System Collector'),
+    sysOpen.length ? sysOpen.map(sysRow) : el('p.small.muted', 'No open offers. Use Make Offer on a System Collector listing.'),
+    el('h3.sec-title', 'With players'),
+    !T.online() ? el('p.small.muted', 'Connect to a game server to make and answer offers with other players.') : null,
+    pIn.length ? el('div', el('b.small', 'Received'), pIn.map((o) => pRow(o, false))) : null,
+    pOut.length ? el('div', el('b.small', 'Sent'), pOut.map((o) => pRow(o, true))) : null,
+    T.online() && !pIn.length && !pOut.length ? el('p.small.muted', 'No open offers with players.') : null,
+    sysClosed.length || pClosed.length ? el('details.small', el('summary', 'Closed offers'), sysClosed.map((o) => el('div.tiny', `${o.with} · ${o.state} · ${timeAgo(o.closed || o.at)}`)), pClosed.map((o) => el('div.tiny', `${o.fromName} → ${o.toName} · ${o.state} · ${timeAgo(o.closed || o.at)}`))) : null);
+}
+// A counteroffer replaces the earlier offer with new terms (E.64): what I give (copies and
+// Essence) and what I ask of them (from what they offered, and Essence).
+async function counterDialog(o, ctx) {
+  const st = { give: [], essence: 0, want: o.give.copies.map((c) => c.uid), wantEss: o.give.essence || 0 };
+  const L = o.lid ? M.listing(A(), o.lid) : null;
+  const box = el('div');
+  const draw = () => fill(box,
+    el('p.small.muted', 'New terms replace the earlier offer; they must accept again.'),
+    el('b.small', 'Ask of them'),
+    o.give.copies.map((c) => el('label.row.nowrap.small', el('input', { type: 'checkbox', checked: st.want.includes(c.uid), onchange: (e) => { st.want = e.target.checked ? [...st.want, c.uid] : st.want.filter((u) => u !== c.uid); } }), copyLine(c))),
+    el('label.small', 'Essence ', el('input.field', { type: 'number', min: 0, value: st.wantEss, style: { width: '110px' }, oninput: (e) => { st.wantEss = Math.max(0, Math.floor(+e.target.value || 0)); } })),
+    el('div', { style: { marginTop: '8px' } }, el('b.small', 'You give'), L ? el('p.tiny.muted', 'Your listed copy is included.') : null),
+    st.give.map((u) => copyLine(CP.copy(A(), u))),
+    el('button.btn.tiny', { onclick: async () => { const p = await pickCopies({ title: 'Copies you give', multi: true }); if (p) { st.give = p; draw(); } } }, '+ Choose copies'),
+    el('label.small', ' Essence ', el('input.field', { type: 'number', min: 0, value: st.essence, style: { width: '110px' }, oninput: (e) => { st.essence = Math.max(0, Math.floor(+e.target.value || 0)); } })));
+  draw();
+  const go = await modal({ title: 'Counteroffer', body: box, actions: [{ label: 'Cancel', value: null, cls: 'ghost' }, { label: 'Send counteroffer', value: 'ok', cls: 'gold' }] });
+  if (go !== 'ok') return;
+  try { await T.makeOffer({ prev: o.oid, give: { uids: st.give, essence: st.essence }, want: { uids: st.want, essence: st.wantEss } }); toast('Counteroffer sent.', 'good'); } catch (e) { toast(e.message, 'bad', 4); }
+  ctx.refresh();
+}
+
+// ---------------------------------------------------------------------------
+// Friend Trading (8.12.2)
+// ---------------------------------------------------------------------------
+function friends(ctx) {
+  const { state, refresh } = ctx;
+  const a = A();
+  const open = M.openCopies(a);
+  const mine = el('div.panel',
+    el('div.row', el('b', `Your copies open to offers · ${open.length}`), el('span.grow'), el('button.btn.tiny', { 'data-act': 'open-copies', onclick: async () => { const p = await pickCopies({ title: 'Open copies to offers', multi: true, note: 'Friends can ask for these in a trade offer. Nothing leaves without your acceptance.' }); if (p) { store.mutate((x) => { for (const u of p) M.setOpen(x, u, true); }); T.syncOpen(true); refresh(); } } }, '+ Add copies')),
+    open.length ? open.map((cp) => el('div.row.nowrap', copyLine(cp), el('button.btn.tiny.ghost', { 'aria-label': 'Close to offers', onclick: () => { store.mutate((x) => M.setOpen(x, cp.uid, false)); T.syncOpen(true); refresh(); } }, '✕'))) : el('p.small.muted', 'Open copies to offers so friends can ask for them. Favourite copies are never offered.'));
+  if (!T.online()) return el('div', el('div.panel.empty', 'Friend Trading goes through a game server, so offers reach friends who are away. Connect in Settings → Account & Social.'), mine);
+  const sel = state.friend ? a.friends.find((f) => f.code === state.friend) : null;
+  const list = el('div.panel', el('b', 'Friends'), a.friends.length ? a.friends.map((f) => el('button.btn.small' + (f.code === state.friend ? '.gold' : '.ghost'), { 'data-trade-friend': f.code, onclick: () => { state.friend = f.code; state.fview = null; refresh(); T.friendCopies(f.code).then((r) => { state.fview = r; refresh(); }).catch((e) => toast(e.message, 'bad')); } }, f.name)) : el('p.small.muted', 'Add friends in Friends to trade with them.'));
+  let panel = null;
+  if (sel) {
+    const r = state.fview;
+    const st = state.fo || (state.fo = { want: [], wantEss: 0, give: [], essence: 0 });
+    panel = el('div.panel', { 'data-friend-trade': sel.code },
+      el('h3', `Trade with ${sel.name}`),
+      !r ? el('p.small.muted', 'Loading…') : !r.ok ? el('p.small.muted', 'You can trade only with friends who have you as a friend too, and who have not blocked you.') : el('div',
+        el('b.small', 'Ask for their copies'),
+        r.copies.length ? r.copies.map((c) => el('label.row.nowrap.small', el('input', { type: 'checkbox', checked: st.want.includes(c.uid), onchange: (e) => { st.want = e.target.checked ? [...st.want, c.uid] : st.want.filter((u) => u !== c.uid); } }), copyLine(c))) : el('p.tiny.muted', `${sel.name} has no copies open to offers. You can still ask for Essence.`),
+        el('label.small', 'and Essence ', el('input.field', { type: 'number', min: 0, value: st.wantEss, style: { width: '100px' }, oninput: (e) => { st.wantEss = Math.max(0, Math.floor(+e.target.value || 0)); } })),
+        el('div', { style: { marginTop: '8px' } }, el('b.small', 'You give')),
+        st.give.map((u) => CP.copy(a, u) ? copyLine(CP.copy(a, u)) : null),
+        el('button.btn.tiny', { onclick: async () => { const p = await pickCopies({ title: 'Copies you give', multi: true }); if (p) { st.give = p; refresh(); } } }, '+ Choose copies'),
+        el('label.small', ' Essence ', el('input.field', { type: 'number', min: 0, value: st.essence, style: { width: '100px' }, oninput: (e) => { st.essence = Math.max(0, Math.floor(+e.target.value || 0)); } })),
+        el('p.tiny.muted', 'Friend trades do not use your 20 listing slots. What you give is reserved until they answer (48 hours).'),
+        el('button.btn.gold.small', { 'data-act': 'send-friend-offer', onclick: async () => {
+          try { await T.makeOffer({ to: sel.code, give: { uids: st.give, essence: st.essence }, want: { uids: st.want, essence: st.wantEss } }); toast(`Offer sent to ${sel.name}.`, 'good'); state.fo = null; } catch (e) { toast(e.message, 'bad', 4); }
+          refresh();
+        } }, 'Send offer')));
+  }
+  return el('div.row.wrap.top', el('div.col', { style: { flex: '1 1 260px' } }, list, mine), el('div', { style: { flex: '2 1 380px' } }, panel || el('div.panel.empty', 'Choose a friend to prepare a private offer.')));
+}
+
+// ---------------------------------------------------------------------------
+// Trade History (8.12.2, E.65)
+// ---------------------------------------------------------------------------
+function history() {
+  const rowsT = M.ensureMarket(A()).trades;
+  const KIND = { buy: 'Bought', sale: 'Sold', trade: 'Traded', auction: 'Auction won', friend: 'Friend trade', listing: 'Listing' };
+  const side = (s) => [...(s.copies || []).map((c) => `${cardName(c.id)} ${c.pid} (Lv ${c.level})`), s.essence ? `${fmt(s.essence)} Essence` : null].filter(Boolean).join(', ') || '—';
+  return el('div',
+    el('p.small.muted', 'Every completed trade, purchase, sale and auction, with the exact copies, the counterpart and the transaction ID.'),
+    rowsT.length ? el('table.trade-table', { 'data-trade-history': rowsT.length },
+      el('thead', el('tr', ['When', 'What', 'With', 'Gave', 'Received', 'Status', 'Transaction'].map((h) => el('th', h)))),
+      el('tbody', rowsT.slice(0, 200).map((e) => el('tr', el('td.tiny', fmtDateTime(e.at)), el('td', KIND[e.kind] || e.kind), el('td.small', e.with), el('td.small', side(e.gave)), el('td.small', side(e.got)), el('td', el('span.pill.tiny', e.status)), el('td', el('code.tiny', e.tx)))))) : el('div.panel.empty', 'No trades yet.'));
+}
+
+// ---------------------------------------------------------------------------
+// Wishlist & Matches (I.1)
+// ---------------------------------------------------------------------------
+function wishlist(ctx) {
+  const { state, refresh } = ctx;
+  const a = A();
+  const m = M.ensureMarket(a);
+  const all = rows(state);
+  const hits = M.matchesFor(a, all);
+  let q = '';
+  const results = el('div.chipset');
+  const search = el('input.field', { type: 'search', 'data-wish-search': '', placeholder: 'Add a card to your wishlist', oninput: (e) => { q = e.target.value.trim().toLowerCase(); results.replaceChildren(...(q.length < 2 ? [] : allCards().filter((c) => !c.token && c.name.toLowerCase().includes(q)).slice(0, 8).map((c) => el('button.chip', { onclick: () => { const r = store.mutate((x) => M.addWish(x, { id: c.id })); if (r.error) toast(r.error, 'bad'); else { toast(`${c.name} added to your wishlist.`); editWish(r.wish, ctx); } refresh(); } }, c.name)))); } });
+  return el('div.row.wrap.top',
+    el('div.col', { style: { flex: '1 1 360px' } },
+      el('div.panel', el('b', 'Your card wishlist'), el('p.tiny.muted', 'Wish for any palette or exact palettes, a level range and a quantity — even for cards you own. Friends who can see your wishlist can gift you cards; matches below are opportunities, never promises.'), search, results),
+      m.wish.length ? m.wish.map((w) => {
+        const p = M.wishProgress(a, w);
+        return el('div.panel.wish-row', { 'data-wish': w.wid },
+          el('div.row.nowrap', thumb(w.id, (w.vids && w.vids[0]) || null), el('div.grow', el('b', M.wishText(w)), el('div.tiny.muted', `${p.have} / ${p.qty} owned · ${w.acq === 'either' ? 'buy or exchange' : w.acq === 'purchase' ? 'buy only' : 'exchange only'}${w.active ? '' : ' · paused'}`)), p.done ? el('span.pill.good.tiny', 'Fulfilled') : null),
+          el('div.row', el('button.btn.tiny', { onclick: () => editWish(w, ctx) }, 'Edit'), el('button.btn.tiny.ghost', { onclick: () => { store.mutate((x) => M.updateWish(x, w.wid, { active: !w.active })); refresh(); } }, w.active ? 'Pause' : 'Resume'), el('button.btn.tiny.ghost', { onclick: () => { store.mutate((x) => M.removeWish(x, w.wid)); refresh(); } }, 'Remove')));
+      }) : el('p.small.muted', 'Your wishlist is empty.')),
+    el('div.col', { style: { flex: '1 1 360px' } },
+      el('h3.sec-title', 'Matches'),
+      hits.length ? hits.map((h) => el('div.panel', { 'data-wish-match': h.wish.wid }, el('b.small', M.wishText(h.wish)), h.listings.slice(0, 6).map((r) => el('button.row.nowrap.small.match-row', { onclick: () => detail(r, ctx) }, thumb(r.id, r.v), el('span.grow', `Level ${r.level} · `, askEl(r.ask)), sellerEl(r))))) : el('p.small.muted', 'No current listing matches an unfinished wish.' + (T.online() ? '' : ' Connect to also match other players’ listings.'))));
+}
+async function editWish(w, ctx) {
+  const st = { ...w, vids: [...(w.vids || [])] };
+  const box = el('div');
+  const draw = () => fill(box,
+    el('div.small', el('b', 'Palette')),
+    el('label.small', el('input', { type: 'radio', name: 'wv', checked: !st.vids.length && !st.cat, onchange: () => { st.vids = []; st.cat = null; draw(); } }), ' Any palette '),
+    ['Original', 'Standard', 'Event'].map((k) => el('label.small', el('input', { type: 'radio', name: 'wv', checked: !st.vids.length && st.cat === k, onchange: () => { st.vids = []; st.cat = k; draw(); } }), ` Any ${k} `)),
+    el('div.chipset', variantsOf(w.id).map((v) => el('label.chip', el('input', { type: 'checkbox', checked: st.vids.includes(v.vid), onchange: (e) => { st.cat = null; st.vids = e.target.checked ? [...st.vids, v.vid] : st.vids.filter((x) => x !== v.vid); draw(); } }), ' ', v.name))),
+    el('div.row.wrap',
+      el('label.small', 'Levels ', el('input.field', { type: 'number', min: 1, max: 100, value: st.lmin, style: { width: '70px' }, oninput: (e) => { st.lmin = +e.target.value; } }), ' to ', el('input.field', { type: 'number', min: 1, max: 100, value: st.lmax, style: { width: '70px' }, oninput: (e) => { st.lmax = +e.target.value; } })),
+      el('label.small', 'Quantity ', el('input.field', { type: 'number', min: 1, max: 99, value: st.qty, style: { width: '70px' }, oninput: (e) => { st.qty = +e.target.value; } })),
+      el('select.field.small', { onchange: (e) => { st.acq = e.target.value; } }, [['either', 'Buy or exchange'], ['purchase', 'Buy only'], ['exchange', 'Exchange only']].map(([k, l]) => el('option', { value: k, selected: st.acq === k }, l)))),
+    el('label.small', el('input', { type: 'checkbox', checked: st.alerts, onchange: (e) => { st.alerts = e.target.checked; } }), ' Alert me to matches'));
+  draw();
+  const go = await modal({ title: `Wish: ${cardName(w.id)}`, body: box, actions: [{ label: 'Cancel', value: null, cls: 'ghost' }, { label: 'Save', value: 'ok', cls: 'gold' }] });
+  if (go !== 'ok') return;
+  const r = store.mutate((x) => M.updateWish(x, w.wid, st));
+  if (r.error) toast(r.error, 'bad');
+  ctx.refresh();
+}
+export { newListing };

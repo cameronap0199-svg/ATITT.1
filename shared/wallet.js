@@ -89,6 +89,26 @@ export const balance = (acct, cur) => (acct.currency && acct.currency[cur]) || 0
 // Amounts held for open listings, offers and bids (B.7): never spendable until released.
 export const reserved = (acct, cur) => ((acct.walletHolds || []).filter((h) => h.cur === cur).reduce((n, h) => n + h.n, 0));
 export const available = (acct, cur) => Math.max(0, balance(acct, cur) - reserved(acct, cur));
+// Reserve currency for an open offer or bid under a reference (one hold per reference and
+// currency). A hold larger than what is available is refused; holding again replaces the amount.
+export function hold(acct, cur, n, ref) {
+  n = Math.floor(+n || 0);
+  if (!isCurrency(cur) || n < 0 || !ref) return false;
+  acct.walletHolds = acct.walletHolds || [];
+  const i = acct.walletHolds.findIndex((h) => h.ref === ref && h.cur === cur);
+  const had = i >= 0 ? acct.walletHolds[i].n : 0;
+  if (available(acct, cur) + had < n) return false;
+  if (i >= 0) acct.walletHolds.splice(i, 1);
+  if (n > 0) acct.walletHolds.push({ cur, n, ref });
+  return true;
+}
+export const held = (acct, ref, cur = null) => (acct.walletHolds || []).filter((h) => h.ref === ref && (!cur || h.cur === cur)).reduce((n, h) => n + h.n, 0);
+// Release every hold under a reference; returns the amounts released.
+export function release(acct, ref) {
+  const out = {};
+  acct.walletHolds = (acct.walletHolds || []).filter((h) => { if (h.ref !== ref) return true; out[h.cur] = (out[h.cur] || 0) + h.n; return false; });
+  return out;
+}
 // Currency waiting in the Mailbox: match earnings and rewards not yet claimed.
 export function unclaimed(acct) {
   const out = blankBalances();

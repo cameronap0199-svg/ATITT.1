@@ -218,16 +218,17 @@ The workspace is kept in the browser. **Load workspace** and **Export workspace*
   - 🧵 **Fabric of Reality:** Quick Play, player levels (15 each), card milestones, ordinary quests and the 100-point introduction reward. Buys current boosters and starter decks.
   - 📜 **Condensed Context:** the weekly experiment, Tactical Trials and their quests. Buys cosmetics, Codex knowledge and premium Audio.
   - 🔱 **Pieces of Godhead:** Competitive matches and competitive quests. Buys the Archive and All of Creation, or converts one way: every 100 become 75 Fabric, 50 Context or 50 Essence (rounded down, no fee, no cap, never back).
-  - 💧 **Ethereal Essence:** recycling and conversion. For individual cards, trades and auctions, which come next.
+  - 💧 **Ethereal Essence:** recycling, conversion and sales. Buys exact copies on the Trading Hub and in the Auction Ring.
   - 🌌 **All of Creation:** 300 Pieces of Godhead each, one Wishing Well wish per token.
   - **Match earnings:** Quick Play pays 75 + 50 × outcome + up to 50 for performance in Fabric; Competitive pays 60 + 40 × outcome + up to 40 in Godhead, plus 25% of the Quick Play amount in Fabric; the weekly experiment pays 70 + up to 60 in Context, the same Fabric spillover and 40 more for the first completion of each experiment (four a week). Outcome is 1 for a win, ½ for a draw, 0 for a loss; in Free-for-All 1, 0.6, 0.3 and 0. Performance comes from a private contribution score in eight capped categories, shown on the results. A surrender, a no-contest, practice, Custom Games and tournaments pay nothing. Earnings gather in one Mailbox message until claimed.
   - **Earlier accounts:** Acorns became Fabric one for one, and Tearstones Condensed Context two for one, with spending limits and unclaimed rewards.
-- **Recycling:** Decks → Manage Collection shows one tile per palette you own, with its exact copies. Filters cover excess copies (over three), duplicates, favourites, unfavourited, unused in decks, new and mastered copies, by palette category and level, and an ID search. Select copies one by one, all unprotected copies, or the extras (keeping the highest-level copies a deck needs, at least three). Then review once and confirm. The review warns about copies used in a deck, levelled copies and the last copy of a palette. Recycling returns Acorns by mechanical rarity, never by palette or level, and nothing is recycled automatically.
+- **Recycling:** Decks → Manage Collection shows one tile per palette you own, with its exact copies. Filters cover excess copies (over three), duplicates, favourites, unfavourited, unused in decks, new and mastered copies, by palette category and level, and an ID search. Select copies one by one, all unprotected copies, or the extras (keeping the highest-level copies a deck needs, at least three). Then review once and confirm. The review warns about copies used in a deck, levelled copies and the last copy of a palette. Recycling refunds Ethereal Essence by mechanical rarity, never by palette or level, and nothing is recycled automatically. Recycled copies go to the Auction Ring's pool; the refund is final and an auction is not guaranteed.
+  - **Fill available shop slots** (I.7–I.9): optionally, some of the selected copies are listed on the Trading Hub instead, up to your free listing slots (existing listings are never replaced). Choose them by Wishlist Demand (copies more friends wish for first, by count only), Random, Highest or Lowest Value, or by hand, and price them at Quick Sale 75%, Reference 100%, Premium 125% or a custom price. Listed copies give no refund; the review shows both groups, and they settle together or not at all.
 - **Public profile preview:** Profile → 👁 Preview public profile shows what any player, a friend and you see under your privacy settings. The game server applies the same rule (`shared/privacy.js`).
 
 ### The Shop
 
-- **Tabs:** Featured, New Releases, Packs (your unopened packs, the boosters with their published odds, and the starter decks), Cosmetics, The Archive, Audio, Wishlist, Redeem Code and Purchases (purchases, gifts sent, gifts received and spending controls). The search box looks through the whole Shop; Cosmetics and Audio can hide what you own and sort by catalog order, newest, price or name.
+- **Tabs:** Featured, New Releases, Packs (your unopened packs, the boosters with their published odds, and the starter decks), Cosmetics, The Archive, Trading Hub, Audio, Wishlist, Redeem Code and Purchases (purchases, gifts sent, gifts received and spending controls). The search box looks through the whole Shop; Cosmetics and Audio can hide what you own and sort by catalog order, newest, price or name.
 - **The Archive** (8.13): Event Booster Packs and starter decks that have left Packs, for Pieces of Godhead (boosters 600, one to five at a time; starter decks 2,400, once). An off-season product is here until its season returns. "Coming to the Archive" lists what leaves Packs next, and when.
 - **Spending controls:** Shop → Purchases → Spending controls can pause every purchase and gift, and limit how much of each currency is spent in any seven days. A stricter setting applies at once; a looser one waits a day. Every payment goes through them.
 - **Reveals:** each rarity turns over with its own sound and effect, from Base's paper snap and Bronze's metallic strike to Void's distortion; an Infinite card tears the stage open for about two and a half seconds (any click or key skips it). Frequent interface and battlefield sounds vary slightly each time, so they do not tire.
@@ -237,6 +238,18 @@ The workspace is kept in the browser. **Load workspace** and **Export workspace*
 - **Availability:** every product is permanent, limited (on sale until a date, and it says whether it may return in a later event), seasonal (on sale in the same window every year: Midwinter from December 10 to January 6, the Harvest Moon from September 22 to November 2), coming soon, or retired. Tiles show when a product ends or returns. Whoever owns an item keeps it after it leaves the Shop, and an item that is not on sale cannot be bought or given (the server checks gifts against its own clock). The windows are whole days in UTC, kept in `shared/liveops.js`.
 - **Collections:** coordinated sets, sold one by one or as a bundle: an Identity's set from portrait to Match conclusion effect (Four-Restless), a season (Midwinter, Harvest Moon), an event (the Launch Celebration), a Faction (Brassworks) and a region (Gloamfen Mire). A bundle's price covers only the items you still lack, with 20% off when two or more remain, and it is quoted again if anything changed before you pay. Items earned in play are never sold.
 - **Cosmetic details:** every cosmetic opens a dialog that shows it where it is used (on a battlefield, in a profile header, on a card back, or the effect playing), says when it is on sale and which collections it belongs to, and lets you buy, wish for, give or equip it. Buying never changes what you have equipped. Profile → Customize and the Codex open the same item in the Shop.
+
+### The Trading Hub and the Auction Ring
+
+Shop → Trading Hub (8.12) trades exact copies (card, palette, copy ID, level, stamp and record) for Ethereal Essence. Offline it works with the System Collector and your own Auction Ring; connected to a game server it adds other players.
+
+- **Marketplace:** the System Collector's 100 listings (each up to 72 hours, always marked as AI, with its trader's temperament and a simulated history) and other players' listings. Filter by name or ID, rarity, type, palette, seller, sale or exchange and wishlist matches; sort by date, price, level or end. A listing is sold for Essence or exchanged for one of up to five named cards (any palette or exact). **Buy Now** and **Trade Now** confirm the exact terms and your balance afterwards. **Make Offer** offers Essence and copies: a System Collector trader answers after a few minutes (accept, counteroffer or decline; never below the recycling refund, three offers per listing), a player whenever they choose.
+- **My Listings:** up to 20 copies, each reserved until it sells, you cancel it or it expires after 14 days (renew to keep it). Prices start from Quick Sale, Reference Value or Premium, or are your own. The System Collector's AI buyers check each listed copy once every 48 hours (10% at the reference price, more when cheaper, less when dearer); editing, cancelling and relisting never bring that check forward. Copies bought from the System Collector sell back to it only up to what you paid plus mastery earned. **Publish** offers a listing to players on the server too.
+- **Offers:** System Collector offers and counteroffers, and offers with players: received (Accept, Counteroffer, Decline) and sent (Withdraw). What an offer gives is reserved for its 48 hours; accepting one offer invalidates the others on that listing.
+- **Friend Trading:** private offers to mutual friends, asking for the copies they opened to offers and Essence. It uses no listing slot. Choose which of your copies are open to offers.
+- **Auction Ring** (8.12.5): three standard lots of 2 minutes (any rarity) and two rare lots of 5 minutes (Gold and higher), recycled copies first, the System Collector's stock otherwise. The opening bid is the recycling refund plus one; each bid adds at least 5%. A maximum bid lets the ring bid for you; the earlier bid wins a tie. No extensions; the System Collector never bids. Essence for the bid you lead with is held until you are outbid or the lot closes, and a won copy arrives even if you are away. Unsold lots and the day's unused pool are disposed of at the UTC day's end. Connected, everyone on the server shares one ring.
+- **Trade History** lists every completed purchase, sale, exchange and auction with the exact copies and transaction ID, and each one leaves a receipt in the Mailbox.
+- **Wishlist & Matches** (I.1): wish for a card in any palette, a palette category or exact palettes, with a level range, quantity and whether to buy, exchange or either, even for cards you own. Current listings that fit an unfinished wish are shown beside it. The card inspector's 💜 Wishlist and ⚖️ Trading Hub buttons lead here.
 
 ### Quests
 
@@ -587,6 +600,7 @@ client/
     art.js              generated placeholder art for cards, backs and banners
     sfx.js              audio mixer and synthesized sound effects
     net.js              connection to the game server
+    trading.js          the Trading Hub on this device: ticks, the local Auction Ring, reservations and server messages
     social.js           friends, presence, messages, invitations
     matchmaking.js      queues, Match Found, computer fill
     party.js voice.js   parties, and voice chat between browsers (WebRTC)
@@ -620,6 +634,8 @@ client/
 shared/                 used by both the browser and the server
   constants.js          rules numbers, formats, card framework
   wallet.js             the five currencies: balances, ledger, holds, conversion and migration
+  market.js             the Trading Hub: copy values, the System Collector and its traders, listings, AI buyers, offers, history, wishlist and Shop Replenishment
+  auction.js            the Auction Ring: pool, lots, proxy bidding and settlement
   earnings.js           match earnings by mode and the private contribution score
   knowledge.js          Codex knowledge: Bestiary entitlements, quotes and bundles
   engine.js             the authoritative rules engine
@@ -666,6 +682,7 @@ server/
   tournament.js         official and community tournaments
   onlineDecks.js        the Online Decks hub
   gifts.js              wishlists and gifts between friends
+  trading.js            players' listings, offers, Friend Trading, settlements and the global Auction Ring
   redeem.js             codes from physical packs: previews, claims and exact openings
   data.js               saving to DATA_DIR
 tools/codes.js          the codes tool for physical packs

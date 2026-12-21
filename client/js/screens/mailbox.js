@@ -16,7 +16,7 @@ import { serverNotices } from '../notify.js';
 import { priceEl } from '../walletUi.js';
 
 export { rewardChips };
-const FROM_ICON = { 'The Knotwood Post': '📮', Awards: '🏆', Quests: '📜', 'Redeem Code': '🎟️', Shop: '🛍️', Season: '🌀', Gifts: '🎁', 'Match earnings': '🪙' };
+const FROM_ICON = { 'The Knotwood Post': '📮', Awards: '🏆', Quests: '📜', 'Redeem Code': '🎟️', Shop: '🛍️', Season: '🌀', Gifts: '🎁', 'Match earnings': '🪙', 'Trading Hub': '⚖️', 'Auction Ring': '🔨' };
 // What became of a gift (GDD 8.7), shown in place of Claimed.
 const GIFT_STATE = { claimed: ['good', '✓ Opened'], returned: ['', '↩️ Sent back to the sender'], expired: ['', '⌛ Not opened in time: sent back'], unknown: ['bad', '⚠️ Not found on the game server'] };
 

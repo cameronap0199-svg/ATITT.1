@@ -41,6 +41,7 @@ import { installLadder, REGIONS } from './ladder.js';
 import { installTournaments } from './tournament.js';
 import { installOnlineDecks } from './onlineDecks.js';
 import { installGifts } from './gifts.js';
+import { installTrading } from './trading.js';
 import { installRedeem } from './redeem.js';
 import { makeDataStore } from './data.js';
 import { installAnalytics } from './analytics.js';
@@ -291,6 +292,7 @@ function hello(ws, m) {
   TOURNEY.hello(c);
   DECKS.touch(c);
   GIFTS.hello(c);
+  TRADING.hello(c);
   REDEEM.hello(c);
   log(`[server] ${c.profile.name} connected (${onlineCount()} online)`);
 }
@@ -422,6 +424,7 @@ const HANDLERS = {
     LADDER.touch(c);
     DECKS.touch(c);
     GIFTS.touch(c);
+    TRADING.touch(c);
     send(c, { t: 'presence.list', players: codes.map((code) => { const o = clientByCode(code); return o && mutual(c, o) ? presenceOf(o) : { code, online: false, status: 'offline', activity: null }; }) });
     announce(c);
   },
@@ -1484,11 +1487,13 @@ const TOURNEY = installTournaments(X);
 const DECKS = installOnlineDecks(X);
 // Wishlists and gifts between friends (gifts.js).
 const GIFTS = installGifts(X);
+// Trading between players and the global Auction Ring (trading.js).
+const TRADING = installTrading(X);
 // Physical pack codes (redeem.js): claims and exact contents.
 const REDEEM = installRedeem(X);
 // Consent-aware usage counts (analytics.js): by day and type only.
 const ANALYTICS = installAnalytics(X);
-export { ANALYTICS };
+export { ANALYTICS, TRADING };
 const savedCodes = () => ({ v: 1, owners: [...codeOwner].filter(([, v]) => !v.startsWith('p-')) });
 let loaded = false;
 function loadData() {
@@ -1501,6 +1506,7 @@ function loadData() {
   const d = DECKS.load(DATA.read('decks'));
   const g = GIFTS.load(DATA.read('gifts'));
   const r = REDEEM.load(DATA.read('redeem-claims'));
+  TRADING.load(DATA.read('trading'));
   ANALYTICS.load(DATA.read('analytics'));
   log(`[server] data in ${CFG.dataDir}: ${n} Competitive record${n === 1 ? '' : 's'}, ${t} tournament${t === 1 ? '' : 's'}, ${d} published deck${d === 1 ? '' : 's'}, ${g} gift${g === 1 ? '' : 's'}, ${r} redeemed pack${r === 1 ? '' : 's'}, ${codeOwner.size} friend code${codeOwner.size === 1 ? '' : 's'}`);
 }
@@ -1510,6 +1516,7 @@ function sweep() {
   const now = Date.now();
   PARTY.sweep(now);
   GIFTS.sweep(now);
+  TRADING.sweep(now);
   for (const R of [...replays.values()]) if (R.until < now) replays.delete(R.id);
   for (const c of clients.values()) if (c.replayCur && !replays.has(c.replayCur.id)) c.replayCur = null;
   for (const c of [...clients.values()]) {
@@ -1550,7 +1557,7 @@ export function startServer({ port = CFG.port, host = CFG.host } = {}) {
     ws.on('error', () => {});
   });
   const beat = setInterval(() => { for (const ws of wss.clients) { if (!ws.isAlive) { ws.terminate(); continue; } ws.isAlive = false; try { ws.ping(); } catch { /* closing */ } } }, 30000);
-  const mm = setInterval(matchmake, 1000);
+  const mm = setInterval(() => { matchmake(); TRADING.tick(); }, 1000);
   const sw = setInterval(sweep, 60000);
   TOURNEY.start();
   return new Promise((resolve) => {

@@ -4,6 +4,7 @@
 import * as PG from '../../shared/progression.js';
 import * as W from '../../shared/wallet.js';
 import * as KN from '../../shared/knowledge.js';
+import * as MK from '../../shared/market.js';
 import * as QS from '../../shared/quests.js';
 import * as C from '../../shared/constants.js';
 import { starterDeck, deckSize, deckTypeCounts, practiceDeck, PRACTICE_DECKS, validateDeck } from '../../shared/decks.js';
@@ -104,6 +105,8 @@ function migrate(a) {
   W.ensureWallet(a);
   // Codex knowledge (9.23): Bestiary entries readable before they were sold stay readable.
   KN.ensureKnowledge(a);
+  MK.ensureMarket(a);
+  MK.migrateWishlist(a);
   // The one-time introduction reward is owed to anyone who finished it before it existed.
   if (a.onboarding && a.onboarding.stage === 'done' && !a.onboarding.tutorialReward) PG.completeTutorial(a);
   a.inventory = a.inventory || { packs: {} };
