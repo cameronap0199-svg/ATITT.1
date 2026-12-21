@@ -13,6 +13,7 @@ import { PRICES, UNLOCKABLES, UNLOCK_KINDS } from './progression.js';
 import { ALBUMS, AUDIOBOOKS, TRACKS } from './radio.js';
 import { onSale, EVENT_PACK_THEMES } from './liveops.js';
 import { EVENT_THEMES } from './cards/variantTable.js';
+import * as W from './wallet.js';
 
 export const MAX_PACKS = 10;
 export const NOTE_MAX = 140;
@@ -74,7 +75,7 @@ export function priceFor(key, qty = 1) {
   const p = giftProduct(key);
   if (!p) return null;
   const n = p.permanent ? 1 : Math.max(1, Math.min(MAX_PACKS, qty | 0));
-  return { lesser: (p.price.lesser || 0) * n, primary: (p.price.primary || 0) * n };
+  return Object.fromEntries(W.priceParts(p.price).map(([k, v]) => [k, v * n]));
 }
 export function ownsProduct(acct, key) {
   const p = giftProduct(key);

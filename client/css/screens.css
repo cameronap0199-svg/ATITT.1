@@ -991,3 +991,19 @@ body.dnd-pool .builder .b-right, body.dnd-deck .builder .b-pool { outline: 2px d
 .mc-list .variant-tile > summary .v-thumb { width: 46px; height: 46px; }
 .reveal .rv-variant { position: absolute; bottom: -16px; left: 50%; transform: translateX(-50%); white-space: nowrap; max-width: 140%; overflow: hidden; text-overflow: ellipsis; padding: 1px 6px; border-radius: 6px; background: rgba(0,0,0,.6); color: var(--dim, #cfd6cf); z-index: 2; }
 .card.v-event { box-shadow: 0 0 0 1px rgba(246,214,140,.55), 0 0 12px rgba(246,180,90,.25); }
+
+/* Match earnings (13.6.3, I.4): results breakdown, private contribution and the Mailbox list. */
+.res-earn .earn-row { padding: 3px 0; border-bottom: 1px dashed rgba(255,255,255,.07); }
+.res-earn .panel-title .money { font-size: 15px; }
+.earn-detail { margin-top: 6px; }
+.earn-detail summary { cursor: pointer; color: var(--ink-dim); }
+.earn-cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px 12px; margin-top: 6px; }
+.earn-cat { display: grid; grid-template-columns: 1fr 70px 2.5em; align-items: center; gap: 6px; }
+.earn-cat .tiny { text-align: right; }
+.bar.thin { height: 5px; }
+.earn-list { display: flex; flex-direction: column; gap: 2px; margin: 8px 0; }
+.earn-list .earn-row { padding: 4px 6px; border-radius: 6px; background: rgba(255,255,255,.03); }
+
+/* Codex knowledge (9.23): the locked Bestiary entry and faction or region bundles. */
+.bestiary-lock { display: flex; flex-direction: column; align-items: flex-start; }
+.bestiary-bundle { align-items: center; padding: 6px 10px; border-radius: 10px; background: rgba(120,190,255,.06); border: 1px solid rgba(120,190,255,.18); margin-bottom: 8px; }

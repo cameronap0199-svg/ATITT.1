@@ -184,7 +184,7 @@ The workspace is kept in the browser. **Load workspace** and **Export workspace*
 - **Saved Decks:** search, sort, tags and favourites, and folders: Manage → Folder puts a deck in one, and the folder menu shows one folder at a time. Manage → Customize gives a deck its own card back, battlefield, decorations and Match conclusion effect for its matches; Manage → Description and Banner and emblem give it a short description and its own look on its tile and overview. An overview lists every revision with the rules version it was saved under (Duplicate turns an older one into its own deck) and the balance updates of its cards, before and now; anything left on Account default follows what you have equipped.
 - **Codex:** every card, with its stats, level and mastery, and an encyclopedia of the world:
   - **Cards:** filters, grid or list, **Recently viewed** (newest first) and saved filters.
-  - **Card entries:** an Identity has a bestiary entry (temperament, habitat, anatomy, movement and behavior); other cards have an encyclopedia entry. Each entry also lists the stories that feature the card. The entry and the flavour text unlock when you obtain the card. A field nobody has written yet says "Not yet recorded": nothing is made up.
+  - **Card entries:** an Identity has a bestiary entry (temperament, habitat, anatomy, movement and behavior); other cards have an encyclopedia entry. Each entry also lists the stories that feature the card. A Bestiary entry is bought with 20 Condensed Context (🔓 Unlock in the inspector), whether or not you own the card, and stays yours if you sell or recycle it; a faction or region page sells its remaining entries together for 15% less and shows Bestiary completion. Accounts from before this keep the entries they could already read. Other entries, and the flavour text, unlock when you obtain the card. A field nobody has written yet says "Not yet recorded": nothing is made up.
   - **History:** when you first met a card in a match, first obtained it, and first and last played it.
   - **Related:** links to the card's region, faction, Class and Archetype, the tokens it creates, and its collection in the Shop. A token's page lists the cards that create it.
   - **World pages:** Cards → Regions, Factions, Classes and Archetypes.
@@ -214,13 +214,21 @@ The workspace is kept in the browser. **Load workspace** and **Export workspace*
   - Select an Award for each tier's exact requirement, your progress, its reward, the date you earned it and a link to the match that earned it.
   - Two Awards stay secret until earned. Awards from events that have ended, or are not available yet, don't count against completion.
 - **437 unlockables:** 29 portraits, 280 card mastery portraits (one for each card, earned at its Level 100 and shown among the portraits once earned), 18 banners, 11 card backs, 29 frames, 29 titles, 8 battlefields, 5 battlefield decorations, 7 menu backgrounds, 12 emotes, 5 Match conclusion effects and 4 announcer voices. Battlefield decorations are objects on the empty ground beyond the battlefield's corners that only you see; Reduce cosmetic effects hides them. A Match conclusion effect plays over the results when a match ends, whether you win or lose; Settings → Accessibility → Reduce cosmetic effects turns it off.
-- **Currency:** Acorns are earned by playing; Tearstones are the scarce currency. Nothing here costs real money.
+- **Five currencies** (13.6), shown together in the top bar; 👛 opens the Wallet (balances, what is held or waiting in the Mailbox, conversion and the ledger). Nothing here costs real money.
+  - 🧵 **Fabric of Reality:** Quick Play, player levels (15 each), card milestones, ordinary quests and the 100-point introduction reward. Buys current boosters and starter decks.
+  - 📜 **Condensed Context:** the weekly experiment, Tactical Trials and their quests. Buys cosmetics, Codex knowledge and premium Audio.
+  - 🔱 **Pieces of Godhead:** Competitive matches and competitive quests. Buys the Archive and All of Creation, or converts one way: every 100 become 75 Fabric, 50 Context or 50 Essence (rounded down, no fee, no cap, never back).
+  - 💧 **Ethereal Essence:** recycling and conversion. For individual cards, trades and auctions, which come next.
+  - 🌌 **All of Creation:** 300 Pieces of Godhead each, one Wishing Well wish per token.
+  - **Match earnings:** Quick Play pays 75 + 50 × outcome + up to 50 for performance in Fabric; Competitive pays 60 + 40 × outcome + up to 40 in Godhead, plus 25% of the Quick Play amount in Fabric; the weekly experiment pays 70 + up to 60 in Context, the same Fabric spillover and 40 more for the first completion of each experiment (four a week). Outcome is 1 for a win, ½ for a draw, 0 for a loss; in Free-for-All 1, 0.6, 0.3 and 0. Performance comes from a private contribution score in eight capped categories, shown on the results. A surrender, a no-contest, practice, Custom Games and tournaments pay nothing. Earnings gather in one Mailbox message until claimed.
+  - **Earlier accounts:** Acorns became Fabric one for one, and Tearstones Condensed Context two for one, with spending limits and unclaimed rewards.
 - **Recycling:** Decks → Manage Collection shows one tile per palette you own, with its exact copies. Filters cover excess copies (over three), duplicates, favourites, unfavourited, unused in decks, new and mastered copies, by palette category and level, and an ID search. Select copies one by one, all unprotected copies, or the extras (keeping the highest-level copies a deck needs, at least three). Then review once and confirm. The review warns about copies used in a deck, levelled copies and the last copy of a palette. Recycling returns Acorns by mechanical rarity, never by palette or level, and nothing is recycled automatically.
 - **Public profile preview:** Profile → 👁 Preview public profile shows what any player, a friend and you see under your privacy settings. The game server applies the same rule (`shared/privacy.js`).
 
 ### The Shop
 
-- **Tabs:** Featured, New Releases, Packs (your unopened packs, the boosters with their published odds, and the starter decks), Cosmetics, Audio, Wishlist, Redeem Code and Purchases (purchases, gifts sent, gifts received and spending controls). The search box looks through the whole Shop; Cosmetics and Audio can hide what you own and sort by catalog order, newest, price or name.
+- **Tabs:** Featured, New Releases, Packs (your unopened packs, the boosters with their published odds, and the starter decks), Cosmetics, The Archive, Audio, Wishlist, Redeem Code and Purchases (purchases, gifts sent, gifts received and spending controls). The search box looks through the whole Shop; Cosmetics and Audio can hide what you own and sort by catalog order, newest, price or name.
+- **The Archive** (8.13): Event Booster Packs and starter decks that have left Packs, for Pieces of Godhead (boosters 600, one to five at a time; starter decks 2,400, once). An off-season product is here until its season returns. "Coming to the Archive" lists what leaves Packs next, and when.
 - **Spending controls:** Shop → Purchases → Spending controls can pause every purchase and gift, and limit how much of each currency is spent in any seven days. A stricter setting applies at once; a looser one waits a day. Every payment goes through them.
 - **Reveals:** each rarity turns over with its own sound and effect, from Base's paper snap and Bronze's metallic strike to Void's distortion; an Infinite card tears the stage open for about two and a half seconds (any click or key skips it). Frequent interface and battlefield sounds vary slightly each time, so they do not tire.
 - **Opening packs:** **Open all (N)** opens every unopened pack at once into one summary. Each card shows its exact palette and is labelled New card, New palette, Event palette, Reacquired, Duplicate or Protected, with the copies you now own. **Manage Collection** is one click from the summary, and the summary celebrates a faction collection completed or a quarter of the region reached; nothing is recycled during opening. **📜 Cards** on a booster lists every card it can contain, with your completion, filters by type, rarity and ownership, inspection and the wishlist.
@@ -610,7 +618,10 @@ client/
                         match reports, tournaments and Online Decks, and the Codex's
                         region, faction, Class and Archetype pages (codexWorld)
 shared/                 used by both the browser and the server
-  constants.js          rules numbers, formats, card framework, currencies
+  constants.js          rules numbers, formats, card framework
+  wallet.js             the five currencies: balances, ledger, holds, conversion and migration
+  earnings.js           match earnings by mode and the private contribution score
+  knowledge.js          Codex knowledge: Bestiary entitlements, quotes and bundles
   engine.js             the authoritative rules engine
   board.js              battlefield geometry, movement and pathfinding
   effects.js            the effect language cards are written in
@@ -676,7 +687,9 @@ Everything below is data or a single file, so you can replace it without touchin
 | Audiobooks and podcast | Their text is in `shared/radio.js` |
 | Rules numbers (hand size, costs, timers, deck limits) | `shared/constants.js` |
 | Custom Game options and presets | `shared/variants.js` |
-| Currency names, prices, rewards, XP, quests, Awards, unlockables | `shared/progression.js` (`CURRENCY`, `QUEST_REWARD`, `SEASON_REWARD`) |
+| Currency names, conversion rates | `shared/wallet.js` (`CURRENCY`, `CONVERT_RATES`, `TOKEN_PRICE`) |
+| Match earnings, contribution weights and caps | `shared/earnings.js` (`PAYOUT`, `FIRST_CLEAR`, `CATEGORY_CAP`, `TARGET`) |
+| Prices, rewards, XP, quests, Awards, unlockables | `shared/progression.js` (`PRICES`, `QUEST_REWARD`, `QUEST_CURRENCY`, `SEASON_REWARD`) |
 | Quest objectives, quest opponents and the weekly experiment | `shared/quests.js` (`TEMPLATES`, `FOES`, `EXPERIMENTS`) |
 | Seasonal activities (routes, clues, campaigns and their targets) | `shared/questSeason.js` |
 | Tactical Trials and Battle Gauntlets | `shared/trials.js`. Run `npm test` and `npm run trials` after changing one. |

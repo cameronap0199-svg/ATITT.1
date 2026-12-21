@@ -89,7 +89,7 @@ test('the mastery curve (13.3): Base reaches Level 100 at 1,327 XP; rarity scale
   assert.deepEqual([CP.levelOf(0).level, CP.levelOf(4).level, CP.levelOf(1327).level, CP.levelOf(99999).max], [1, 2, 100, true]);
   // Milestones: 3 at each fifth level, 10 at every 25th; 88 per mechanical card in all.
   let total = 0;
-  for (let L = 2; L <= 100; L++) { const m = PG.cardMilestoneReward(L); if (m) total += m.lesser; }
+  for (let L = 2; L <= 100; L++) { const m = PG.cardMilestoneReward(L); if (m) total += m.fabric; }
   assert.equal(total, PG.MILESTONE_CAP);
   assert.equal(PG.cardMilestoneReward(100).cosmetic, true);
 });
@@ -133,6 +133,9 @@ test('card XP goes to the exact copy that played; milestones are paid once per c
   const a = PG.newAccount({ name: 'T' });
   const c = CARDS.find((x) => x.rarity === 'Base' && x.type === 'Identity');
   const [one, two] = PG.addCard(a, c.id, 2);
+  // Milestones pay Fabric of Reality (13.6.10); player levels pay it too, so read the source total.
+  const ms = () => ((a.ledger.bySrc || {}).fabric || {})['Card milestone'] || 0;
+  const lesser = ms();
   const sum = (use) => ({ id: 'm' + Math.random(), mode: 'quick', format: '1v1', eligible: true, won: true, at: T0, duration: 60, used: { [c.id]: 1 }, deckList: [c.id, c.id], feats: {}, stats: { summons: 3, tiles: 4 }, copyUse: use });
   const r = PG.applyMatch(a, sum({ [two.uid]: { id: c.id, used: 1, contrib: 1 } }), T0);
   assert.equal(one.xp, 0, 'the copy that sat in the deck earns nothing');
@@ -140,17 +143,16 @@ test('card XP goes to the exact copy that played; milestones are paid once per c
   assert.equal(r.cardLines[0].uid, two.uid);
   assert.equal(two.life.matches, 1);
   assert.equal(two.life.wins, 1);
-  // Reaching Level 5 pays 3 once; a second copy reaching it pays nothing more.
-  const lesser = a.currency.lesser;
+  // Reaching Level 5 pays 3 Fabric once; a second copy reaching it pays nothing more.
   two.xp = CP.xpForLevel(5, c.rarity) - 1;
   PG.applyMatch(a, sum({ [two.uid]: { id: c.id, used: 1, contrib: 0 } }), T0 + 1);
   assert.ok(a.msLedger[c.id][5]);
-  const paid = a.currency.lesser - lesser;
+  const paid = ms() - lesser;
   assert.ok(paid >= 3);
   one.xp = CP.xpForLevel(5, c.rarity) - 1;
-  const l2 = a.currency.lesser;
+  const l2 = ms();
   PG.applyMatch(a, sum({ [one.uid]: { id: c.id, used: 1, contrib: 0 } }), T0 + 2);
-  assert.ok(a.currency.lesser - l2 < paid, 'the Level 5 milestone of this card was already claimed');
+  assert.ok(ms() - l2 < paid, 'the Level 5 milestone of this card was already claimed');
   assert.ok(CP.copyLevel(one).level >= 5);
 });
 

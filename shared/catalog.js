@@ -7,6 +7,7 @@ import { ALBUMS, AUDIOBOOKS, TRACKS, mediaById } from './radio.js';
 import { PRACTICE_DECKS } from './decks.js';
 import { makeRng, hashString } from './rng.js';
 import * as L from './liveops.js';
+import * as W from './wallet.js';
 import { EVENT_THEMES } from './cards/variantTable.js';
 
 // Boosters (GDD 8.1, v0.65): the named-set Knots In Thoughts booster and one Event Booster Pack
@@ -61,8 +62,8 @@ export const buyable = (acct, key, now = Date.now()) => { const p = product(key)
 // ---------------------------------------------------------------------------
 const round5 = (x) => Math.round(x / 5) * 5;
 export function addPrices(list) {
-  const t = { lesser: 0, primary: 0 };
-  for (const p of list) { t.lesser += (p && p.lesser) || 0; t.primary += (p && p.primary) || 0; }
+  const t = {};
+  for (const p of list) for (const [k, n] of W.priceParts(p)) t[k] = (t[k] || 0) + n;
   return t;
 }
 // What the collection holds for this account: each item with its availability and whether it is
@@ -80,10 +81,10 @@ export function bundleQuote(id, acct, now = Date.now()) {
   const buy = items.filter((i) => i.buy);
   const full = addPrices(buy.map((i) => i.p.price));
   const discount = buy.length >= 2 ? L.BUNDLE_DISCOUNT : 0;
-  const price = { lesser: round5(full.lesser * (1 - discount)), primary: round5(full.primary * (1 - discount)) };
+  const price = Object.fromEntries(W.priceParts(full).map(([k, n]) => [k, round5(n * (1 - discount))]));
   return { c, av: L.collectionAvailability(c, now), items, buy, full, price, discount, owned: items.filter((i) => i.owned).length, complete: items.every((i) => i.owned) };
 }
-const samePrice = (a, b) => (a.lesser || 0) === (b.lesser || 0) && (a.primary || 0) === (b.primary || 0);
+const samePrice = (a, b) => W.CURRENCIES.every((k) => ((a && a[k]) || 0) === ((b && b[k]) || 0));
 // Buy every item the bundle still holds, once, at the price the player confirmed: if that
 // changed meanwhile (a season ended, a gift arrived), nothing is bought and the new quote is
 // returned to confirm again. Never grants an item twice. Returns { ok, quote, why? }.
@@ -92,7 +93,7 @@ export function buyBundle(acct, id, expect, now = Date.now()) {
   if (!q) return { ok: false, why: 'unknown' };
   if (q.buy.length < 2) return { ok: false, why: 'single', quote: q };
   if (!expect || !samePrice(expect, q.price)) return { ok: false, why: 'changed', quote: q };
-  if (!pay(acct, q.price)) return { ok: false, why: 'funds', quote: q };
+  if (!pay(acct, q.price, `Collection: ${q.c.name}`)) return { ok: false, why: 'funds', quote: q };
   for (const i of q.buy) {
     if (i.p.kind === 'cosmetic') unlock(acct, i.p.id);
     else if (i.p.kind === 'audio') grantMedia(acct, i.p.id);

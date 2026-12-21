@@ -12,6 +12,7 @@ globalThis.window = { addEventListener() {}, removeEventListener() {} };
 globalThis.document = { body: null, hidden: false, documentElement: { style: { setProperty() {} }, dataset: {} }, addEventListener() {}, removeEventListener() {}, querySelector: () => null, querySelectorAll: () => [] };
 
 const PG = await import('../shared/progression.js');
+const W = await import('../shared/wallet.js');
 const { allCards, CARD_IDS, balanceChanges } = await import('../shared/cards/index.js');
 const store = await import('../client/js/store.js');
 store.loadAll();
@@ -59,32 +60,32 @@ test('Battlefield Decorations: an equippable kind, bare by default, per deck (8.
 test('spending controls: pause, seven-day limits, tightening at once, loosening after a day (8.6)', () => {
   const t = Date.UTC(2026, 11, 10);
   const a = PG.newAccount({ now: t });
-  a.currency = { lesser: 10000, primary: 1000 };
+  a.currency = { ...W.blankBalances(), fabric: 10000, context: 1000 };
   const realNow = Date.now;
   Date.now = () => t;
   try {
-    assert.equal(PG.pay(a, { lesser: 300 }), true);
-    assert.deepEqual(PG.spentRecently(a, t), { lesser: 300, primary: 0 });
-    let r = PG.setSpending(a, { limit: { lesser: 500 } }, t);
-    assert.deepEqual(r.now, ['lesser'], 'a new limit applies at once');
-    assert.equal(PG.spendBlocked(a, { lesser: 300 }, t), 'limit:lesser');
-    assert.equal(PG.pay(a, { lesser: 300 }), false, 'pay refuses past the limit');
-    assert.equal(a.currency.lesser, 9700, 'nothing was taken');
-    assert.equal(PG.pay(a, { lesser: 200 }), true, 'up to the limit is fine');
-    assert.equal(PG.spendBlocked(a, { primary: 10 }, t), '', 'the other currency has no limit');
-    r = PG.setSpending(a, { limit: { lesser: 0 } }, t);
-    assert.deepEqual(r.later, ['lesser'], 'removing a limit waits');
-    assert.equal(PG.spending(a, t).limit.lesser, 500);
-    assert.equal(PG.spending(a, t + DAY).limit.lesser, 0, 'after a day it applies');
+    assert.equal(PG.pay(a, { fabric: 300 }), true);
+    assert.deepEqual(PG.spentRecently(a, t), { ...W.blankBalances(), fabric: 300 });
+    let r = PG.setSpending(a, { limit: { fabric: 500 } }, t);
+    assert.deepEqual(r.now, ['fabric'], 'a new limit applies at once');
+    assert.equal(PG.spendBlocked(a, { fabric: 300 }, t), 'limit:fabric');
+    assert.equal(PG.pay(a, { fabric: 300 }), false, 'pay refuses past the limit');
+    assert.equal(a.currency.fabric, 9700, 'nothing was taken');
+    assert.equal(PG.pay(a, { fabric: 200 }), true, 'up to the limit is fine');
+    assert.equal(PG.spendBlocked(a, { context: 10 }, t), '', 'the other currency has no limit');
+    r = PG.setSpending(a, { limit: { fabric: 0 } }, t);
+    assert.deepEqual(r.later, ['fabric'], 'removing a limit waits');
+    assert.equal(PG.spending(a, t).limit.fabric, 500);
+    assert.equal(PG.spending(a, t + DAY).limit.fabric, 0, 'after a day it applies');
     r = PG.setSpending(a, { paused: true }, t + DAY);
     assert.deepEqual(r.now, ['paused']);
-    assert.equal(PG.spendBlocked(a, { lesser: 1 }, t + DAY), 'paused');
+    assert.equal(PG.spendBlocked(a, { fabric: 1 }, t + DAY), 'paused');
     assert.equal(PG.spendBlocked(a, {}, t + DAY), '', 'a free claim is never blocked');
     r = PG.setSpending(a, { paused: false }, t + DAY);
     assert.deepEqual(r.later, ['paused']);
     r = PG.setSpending(a, { paused: true }, t + DAY + 1000);
     assert.equal(PG.spending(a, t + 3 * DAY).paused, true, 'tightening again cancels the waiting change');
-    assert.equal(PG.spentRecently(a, t + 8 * DAY).lesser, 0, 'spending older than seven days no longer counts');
+    assert.equal(PG.spentRecently(a, t + 8 * DAY).fabric, 0, 'spending older than seven days no longer counts');
   } finally { Date.now = realNow; }
 });
 

@@ -743,7 +743,7 @@ function awards(ctx) {
     el('div.row', el('input.field', { type: 'search', placeholder: 'Search Awards…', value: f.q, 'aria-label': 'Search Awards', onchange: (e) => { f.q = e.target.value; refresh(); } }), el('span.grow'), filtering ? el('button.btn.small.ghost', { onclick: () => { state.af = null; refresh(); } }, 'Clear filters') : null),
     el('div.chipset', chip('cat', 'all', 'All categories'), cats.map((c) => chip('cat', c, `${CAT_ICON[c] || ''} ${c}`))),
     el('div.chipset', chip('show', 'all', 'Any status'), chip('show', 'earned', 'Earned'), chip('show', 'progress', 'In progress'), chip('show', 'locked', 'Not yet earned'), chip('show', 'later', 'Not available now')),
-    el('div.chipset', chip('reward', 'all', 'Any reward'), chip('reward', 'lesser', `${PG.CURRENCY.lesser.icon} ${PG.CURRENCY.lesser.name}`), chip('reward', 'primary', `${PG.CURRENCY.primary.icon} ${PG.CURRENCY.primary.name}`), chip('reward', 'cosmetic', '🎨 Cosmetic unlock')),
+    el('div.chipset', chip('reward', 'all', 'Any reward'), ...['fabric', 'context', 'godhead'].map((k) => chip('reward', k, `${PG.CURRENCY[k].icon} ${PG.CURRENCY[k].name}`)), chip('reward', 'cosmetic', '🎨 Cosmetic unlock')),
     list.length ? el('div.award-grid', list.map((a) => awardTile(a, A, ctx, meter))) : el('div.empty', 'No Awards match these filters.'),
     el('p.tiny.muted', 'Awards count eligible Quick Play, Competitive and tournament matches. Practice, Custom Games and the introduction never count toward them. Collection Awards count every card you have ever acquired, so recycling never takes them back.'));
 }

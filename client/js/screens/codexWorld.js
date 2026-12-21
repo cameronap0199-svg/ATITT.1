@@ -13,6 +13,7 @@ import * as PG from '../../../shared/progression.js';
 import { allCards } from '../../../shared/cards/index.js';
 import * as LO from '../../../shared/lore.js';
 import { cardEl, inspectCard } from '../cardView.js';
+import { bestiaryBundle } from '../knowledgeUi.js';
 
 const STATE_ICON = { undiscovered: '🔒', encountered: '👁', obtained: '✓' };
 const STATE_WORD = { undiscovered: 'Undiscovered', encountered: 'Encountered', obtained: 'Obtained' };
@@ -219,6 +220,7 @@ export function regionPage(region) {
       loreBox(LO.regionLore(region)),
       progressPanel(cards, { region, missing: true }, 'Show missing cards')),
     el('h3', 'Inhabitants'), el('p.small.muted', 'Identities of this region, by faction. Open a faction for its members.'),
+    bestiaryBundle({ region }, { onBought: () => router.refresh() }),
     el('div.progress-grid', C.FACTIONS.map((f) => {
       const m = LO.factionMembers(f, region);
       if (!m.length) return null;
@@ -268,6 +270,7 @@ export function factionPage(faction) {
       loreBox(LO.factionLore(faction)),
       progressPanel(members, { type: 'Identity', faction, missing: true }, 'Show missing members')),
     el('h3', { 'data-sec': 'members' }, 'Known members'),
+    bestiaryBundle({ faction }, { onBought: () => router.refresh() }),
     el('div.tile-grid', { style: { gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', justifyItems: 'center' } },
       members.map((c) => { const st = store.discoveryState(c.id); const own = A.collection[c.id]; return cardEl(c, { size: 'small', state: st, count: own ? own.n : null, dim: st === 'undiscovered', onClick: () => inspectCard(c.id, { mode: 'codex', list: ids }) }); })),
     el('div.two-col',

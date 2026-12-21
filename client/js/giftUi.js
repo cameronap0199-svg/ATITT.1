@@ -16,7 +16,9 @@ import { portraitIcon, frameColor } from './art.js';
 import { sfx } from './sfx.js';
 import { availText, availBadge } from './avail.js';
 
-export const priceEl = (p) => el('span.price', p.lesser ? [emoji(PG.CURRENCY.lesser.icon), fmt(p.lesser)] : null, p.primary ? [emoji(PG.CURRENCY.primary.icon), fmt(p.primary)] : null);
+export { priceEl } from './walletUi.js';
+import { priceEl, priceText as walletPriceText } from './walletUi.js';
+import * as W from '../../shared/wallet.js';
 const A = () => store.acct();
 const friendsSorted = () => [...A().friends].sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0) || a.name.localeCompare(b.name));
 const productLine = (p, qty = 1) => el('span.row.nowrap', { style: { gap: '6px' } }, emoji(p.icon), el('b', p.name), !p.permanent && qty > 1 ? el('span.pill.small', `×${qty}`) : null);
@@ -138,7 +140,7 @@ const STEPS = {
     const p = G.giftProduct(st.product);
     const cost = G.priceFor(st.product, st.qty);
     const fr = A().friends.find((x) => x.code === st.to);
-    const after = { lesser: A().currency.lesser - (cost.lesser || 0), primary: A().currency.primary - (cost.primary || 0) };
+    const after = Object.fromEntries(W.priceParts(cost).map(([k, n]) => [k, W.available(A(), k) - n]));
     const send = async () => {
       st.busy = true; st.err = null; render();
       try {

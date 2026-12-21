@@ -63,12 +63,12 @@ test('recycling refunds by rarity and never touches protected copies', () => {
   assert.ok(bad.errors.length);
   // Naming a favourite copy exactly is refused too.
   assert.ok(P.recycleQuote(a, [made[0].uid]).errors.some((e) => /favourite/.test(e)));
-  const before = a.currency.lesser;
+  const before = a.currency.essence;
   const ok = P.recycle(a, { 'KF-001': 2 });
   assert.equal(ok.errors.length, 0);
   assert.equal(a.collection['KF-001'].n, 3);
   assert.deepEqual(CP.copiesOf(a, 'KF-001').map((cp) => cp.uid).sort(), made.slice(0, 3).map((cp) => cp.uid).sort(), 'the favourites stay');
-  assert.equal(a.currency.lesser - before, 2 * P.RECYCLE[getCard('KF-001').rarity]);
+  assert.equal(a.currency.essence - before, 2 * P.RECYCLE[getCard('KF-001').rarity]);
 });
 
 test('awards are granted once per tier', () => {

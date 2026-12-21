@@ -28,6 +28,8 @@ function summary(over = {}) {
     used: {}, abil: {}, deckList: [], feats: {}, ...over,
   };
 }
+// A deck list that holds every card type, for objectives about deck shape.
+const SEVEN = [...new Set(allCards().filter((c) => !c.token).map((c) => c.type))].flatMap((t) => allCards().filter((c) => !c.token && c.type === t).slice(0, t === 'Identity' ? 18 : 7)).map((c) => c.id);
 // Finish one quest step by the route it names (activities, ordinary matches or its own battles).
 function finish(a, q, now = T0 + H) {
   const Tp = Q.templateById(q.tpl);
@@ -42,7 +44,7 @@ function finish(a, q, now = T0 + H) {
     const used = Object.fromEntries([...allCards().filter((c) => !c.token).slice(0, 40).map((c) => c.id), ...theme].map((id) => [id, { used: 1, contrib: 2 }]));
     const battle = Tp.battle || !!q.deck;
     P.questMatch(a, summary({ mode: battle ? 'quest' : 'quick', eligible: !battle, quest: battle ? q.uid : null, loan: !!q.deck, format: q.req.format || (Tp.id === 'ffa-top' ? 'ffa4' : /2v2|together/.test(Tp.id) ? '2v2' : '1v1'), placement: 1,
-      used, abil: Object.fromEntries(theme.map((id) => [id, 5])), deckList: allCards().filter((c) => !c.token).slice(0, 60).map((c) => c.id), feats: { homeSafe: true, together: true } }), allCards().slice(0, 50).map((c) => c.id), now);
+      used, abil: Object.fromEntries(theme.map((id) => [id, 5])), deckList: SEVEN, feats: { homeSafe: true, together: true } }), allCards().slice(0, 50).map((c) => c.id), now);
   }
   assert.ok(q.done, `finished: ${q.text}`);
 }
@@ -105,7 +107,7 @@ test('Expedition: one path per stage, the same reward either way, progress kept,
   assert.ok(S.exp.finished);
   assert.ok(granted(a, `exp:${S.key}:final`));
   assert.deepEqual(S.exp.rewards.stage[0], S.exp.rewards.stage[1], 'stage rewards are equivalent');
-  assert.ok(!('lesser' in S.exp.rewards.final) && !('primary' in S.exp.rewards.final), 'no currency from seasonal formats');
+  assert.ok(['lesser', 'primary', ...P.CURRENCIES].every((k) => !(k in S.exp.rewards.final)), 'no currency from seasonal formats');
 });
 
 test('Creature Hunt: public clues, free guesses and hints, then a curated encounter with the creature', () => {

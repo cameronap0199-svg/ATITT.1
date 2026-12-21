@@ -13,6 +13,7 @@ import {
 import { practiceDeck, deckToList, validateDeck } from '../shared/decks.js';
 import { cleanRules } from '../shared/variants.js';
 import { grant } from '../shared/progression.js';
+import * as W from '../shared/wallet.js';
 
 const idle = (G, d) => (d.kind === 'retaliate' ? { t: 'retaliate', yes: false } : d.kind === 'response' ? { t: 'pass' } : { t: 'endTurn' });
 
@@ -80,31 +81,33 @@ test('objectives: limits, losses and the trial tracker', () => {
 });
 
 test('rewards: the first clear grants once, repeats grant nothing', () => {
-  const acct = { currency: { lesser: 0, primary: 0 }, xp: 0, level: 1 };
+  const acct = { currency: W.blankBalances(), xp: 0, level: 1 };
   const T = TRIALS.find((t) => t.stars === 2);
   recordTrialTry(acct, T.id);
   const a = recordTrialClear(acct, T, { turns: 3, hints: 1 }, grant);
   assert.equal(a.first, true);
-  assert.equal(acct.currency.lesser, trialReward(T).lesser);
+  const r = trialReward(T);
+  assert.ok(r.context > 0 && r.fabric > 0, 'trials pay Condensed Context with a little Fabric of Reality (13.6.3)');
+  assert.deepEqual([acct.currency.context, acct.currency.fabric], [r.context, r.fabric]);
   assert.ok(a.lines.length >= 1);
   const b = recordTrialClear(acct, T, { turns: 2, hints: 0 }, grant);
   assert.equal(b.first, false);
   assert.deepEqual(b.lines, []);
-  assert.equal(acct.currency.lesser, trialReward(T).lesser);
+  assert.deepEqual([acct.currency.context, acct.currency.fabric], [r.context, r.fabric], 'repeats pay nothing');
   assert.deepEqual({ tries: acct.trials[T.id].tries, clears: acct.trials[T.id].clears, best: acct.trials[T.id].best, hints: acct.trials[T.id].hints }, { tries: 1, clears: 2, best: 2, hints: 0 });
   const g = GAUNTLETS[0];
   const c = recordGauntletClear(acct, g, { losses: 2 }, grant);
   assert.equal(c.first, true);
-  assert.equal(acct.currency.primary, g.reward.primary);
+  assert.equal(acct.currency.context, r.context + g.reward.context);
   const d = recordGauntletClear(acct, g, { losses: 0 }, grant);
   assert.equal(d.first, false);
-  assert.equal(acct.currency.primary, g.reward.primary);
+  assert.equal(acct.currency.context, r.context + g.reward.context);
   assert.equal(acct.gauntlets[g.id].best, 0);
 });
 
 test('Battle Gauntlets: curated opponents with legal decks under published rules', () => {
   for (const g of GAUNTLETS) {
-    assert.ok(g.stages.length >= 3 && g.reward && (g.reward.lesser || g.reward.primary));
+    assert.ok(g.stages.length >= 3 && g.reward && g.reward.context > 0);
     assert.deepEqual(cleanRules(g.rules), g.rules, `${g.id}: rules are offered Custom Game rules`);
     g.stages.forEach((S, i) => {
       const deck = practiceDeck(S.deck);

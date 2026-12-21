@@ -9,6 +9,7 @@ import { el, emoji, fmt, modal, toast, untilText, confirmBox } from './ui.js';
 import * as store from './store.js';
 import * as C from '../../shared/constants.js';
 import * as PG from '../../shared/progression.js';
+import * as W from '../../shared/wallet.js';
 import * as Q from '../../shared/quests.js';
 import { getCard } from '../../shared/cards/index.js';
 import { deckToList, deckSize } from '../../shared/decks.js';
@@ -24,8 +25,8 @@ export function rewardChips(r) {
   const out = [];
   if (!r) return out;
   if (r.kind === 'starter') out.push(el('span.reward', emoji('🗂️'), 'Free 60-card starter deck'));
-  if (r.lesser) out.push(el('span.reward', emoji(PG.CURRENCY.lesser.icon), `${fmt(r.lesser)} ${PG.CURRENCY.lesser.name}`));
-  if (r.primary) out.push(el('span.reward', emoji(PG.CURRENCY.primary.icon), `${fmt(r.primary)} ${PG.CURRENCY.primary.name}`));
+  if (r.kind === 'currency') r = { [r.cur]: r.n };
+  for (const [k, n] of W.priceParts(W.fromLegacy(r))) out.push(el('span.reward', { 'data-reward-cur': k }, emoji(PG.CURRENCY[k].icon), `${fmt(n)} ${PG.CURRENCY[k].name}`));
   if (r.xp) out.push(el('span.reward', emoji('⭐'), `${fmt(r.xp)} player XP`));
   for (const u of [r.unlock, r.unlock2, ...(r.unlocks || [])].filter(Boolean)) { const x = PG.unlockable(u); out.push(el('span.reward', emoji('✨'), ...(x ? [PG.UNLOCK_KINDS[x.kind] ? PG.UNLOCK_KINDS[x.kind].replace(/s$/, '') : 'Cosmetic', ': ', x.name] : [u]))); }
   for (const a of r.audio || []) { const m = mediaById(a); out.push(el('span.reward', emoji('📻'), m ? m.title : a)); }
@@ -53,11 +54,12 @@ const STEP_NOTE = { exp: 'Completes this stage of the route', evi: 'Reveals the 
 // Direct entry actions (13.5.8)
 // ---------------------------------------------------------------------------
 const FORMAT_PLAY = { '1v1': 'Play 1v1', '2v2': 'Play 2v2', ffa4: 'Play Free-for-All' };
-const ACTION_ICON = { play: '⚡', battle: '⚔️', inspect: '🔍', cards: '🃏', builder: '🛠️', codex: '📖', radio: '📻', experimental: '🧪', trial: '🎯' };
+const ACTION_ICON = { play: '⚡', battle: '⚔️', inspect: '🔍', cards: '🃏', builder: '🛠️', codex: '📖', radio: '📻', experimental: '🧪', trial: '🎯', competitive: '🏆' };
 export function actionLabel(a) {
   switch (a.kind) {
     case 'play': return a.format ? FORMAT_PLAY[a.format] : 'Play';
     case 'battle': return 'Play Quest';
+    case 'competitive': return 'Play Competitive';
     case 'inspect': return 'Inspect Deck';
     case 'cards': return 'Find Eligible Cards';
     case 'builder': return 'Open Deck Builder';
@@ -71,6 +73,7 @@ export function actionLabel(a) {
 const ACTION_TIP = {
   play: 'Opens Quick Play with the format selected. Nothing starts until you choose Find Match.',
   battle: 'Opens the quest battle in Play, where you choose a deck and confirm.',
+  competitive: 'Opens Competitive in Play. Nothing starts until you choose Find Match.',
   inspect: 'The Quest Deck’s full composition and strategy.',
   cards: 'Opens the Codex with matching cards filtered.',
   builder: 'Opens a new deck in the Deck Builder with matching cards filtered.',
@@ -91,6 +94,7 @@ export function runAction(q, a, { go, state = null } = {}) {
   switch (a.kind) {
     case 'play': return go('play', { tab: 'quick', formats: a.format ? [a.format] : null });
     case 'battle': return go('play', { tab: 'quick', quest: q.uid, loan: !!a.loan });
+    case 'competitive': return go('play', { tab: 'competitive' });
     case 'inspect': return inspectDeck(a.deck, { go, quest: q });
     case 'cards': return go('codex', { tab: 'cards', filter: a.filter });
     case 'builder': return go('builder', { fresh: true, filter: builderFilter(q) });

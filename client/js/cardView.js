@@ -15,6 +15,8 @@ import { sfx } from './sfx.js';
 import { questNotice } from './questNotice.js';
 import { explorerDialog } from './deckTools.js';
 import { toggleCompare, inCompare } from './compare.js';
+import * as KN from '../../shared/knowledge.js';
+import { bestiaryLock } from './knowledgeUi.js';
 
 export const GLOSSARY = {
   BP: '<b>Body (BP)</b> — health. Damage persists until healed. At 0 the Identity is defeated.',
@@ -205,17 +207,22 @@ export function inspectCard(id, { mode = 'codex', list = null, extra = null, act
     } else {
       right.appendChild(el('div.locked-box', '🔒 Statistics and abilities unlock when you encounter this card in a match or obtain it.'));
     }
-    // Flavour, the encyclopedia entry and its stories are card-specific narrative: they need
-    // acquisition (GDD 9.12). Tokens are never collected; they carry only their flavour.
+    // Flavour and the encyclopedia entries of other Card Types need acquisition (GDD 9.12);
+    // Bestiary entries are bought (9.23). Tokens are never collected; they carry only their flavour.
     if (c.token) {
       if (c.flavor) right.appendChild(el('p.flavor', '“' + c.flavor + '”'));
       right.appendChild(el('p.small.muted', 'Tokens are created by card effects: they are never in decks or packs and are not collected.'));
       const makers = tokenMakers(c.id).filter((m) => store.discoveryState(m.id) !== 'undiscovered');
       if (makers.length) right.appendChild(el('div.related', el('span.small.muted', 'Created by'), el('div.chipset', makers.map((m) => el('button.chip', { onclick: () => inspectCard(m.id, { mode: mode === 'battle' ? 'battle' : 'codex' }) }, emoji(m.emoji), ' ', raw(m.name))))));
+    } else if (KN.hasEntry(c)) {
+      // A Bestiary entry is its own entitlement (9.23): bought with Condensed Context, never
+      // opened by encountering or obtaining the card, never closed by selling it.
+      if (showLore && c.flavor) right.appendChild(el('p.flavor', '“' + c.flavor + '”'));
+      right.appendChild(KN.ownsEntry(store.acct(), c.id) ? entryBox(c, mode, () => close()) : bestiaryLock(c, { mode, onBought: render }));
     } else if (showLore) {
       if (c.flavor) right.appendChild(el('p.flavor', '“' + c.flavor + '”'));
       right.appendChild(entryBox(c, mode, () => close()));
-    } else if (mode !== 'owned') right.appendChild(el('div.locked-box.small', c.type === 'Identity' ? '📖 Bestiary entry unlocks when you obtain this card.' : '📖 Encyclopedia entry unlocks when you obtain this card.'));
+    } else if (mode !== 'owned') right.appendChild(el('div.locked-box.small', '📖 Encyclopedia entry unlocks when you obtain this card.'));
     // Mastery belongs to each copy (13.2): the variant tiles open to every owned copy with its
     // level, XP, stamp, protection and record. Milestones this account earned itself are shown
     // apart from the mastery it owns (7.10.7).

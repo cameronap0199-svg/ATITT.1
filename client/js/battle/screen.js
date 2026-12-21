@@ -1926,7 +1926,7 @@ class Battle {
       out.won = won; out.draw = !!(result && result.draw); out.noContest = !!(result && result.noContest);
       out.placement = V.s.players[this.me].place || (out.players.find((P) => P.idx === this.me) || {}).place || null;
       if (st.tutorial) {
-        store.mutate((a) => { a.onboarding.stage = 'done'; a.onboarding.tutorialDone = true; a.tutorial = null; seedFromTutorial(a.ai, won ? 0.7 : 0.35); });
+        store.mutate((a) => { PG.completeTutorial(a); a.tutorial = null; seedFromTutorial(a.ai, won ? 0.7 : 0.35); });
         out.lines = ['🎓 Introduction complete: the match reached its end.', 'Every menu is now open to you.'];
         out.conclusion = 'match'; out.witnesses = st.witnesses || [];
       } else if (H.local) {
@@ -1949,7 +1949,7 @@ class Battle {
           }
           return r;
         });
-        out.lines = res.lines; out.cardLines = res.cardLines; out.xp = res.xp; out.ratingDelta = res.ratingDelta; out.rating = res.rating; out.eligible = !!st.eligible; out.quests = res.quests;
+        out.lines = res.lines; out.cardLines = res.cardLines; out.xp = res.xp; out.ratingDelta = res.ratingDelta; out.rating = res.rating; out.eligible = !!st.eligible; out.quests = res.quests; out.earn = res.earn || null;
         if (st.quest) { out.quest = st.quest; out.loan = !!st.loan; }
         if (st.experiment) out.experiment = st.experiment;
       } else if (remoteSummary) {
@@ -1977,7 +1977,7 @@ class Battle {
           }
           return r;
         });
-        out.lines = res.lines; out.cardLines = res.cardLines; out.xp = res.xp; out.eligible = remoteSummary.eligible; out.ratingDelta = res.ratingDelta; out.rating = res.rating; out.ladder = res.ladder || null; out.quests = res.quests;
+        out.lines = res.lines; out.cardLines = res.cardLines; out.xp = res.xp; out.eligible = remoteSummary.eligible; out.ratingDelta = res.ratingDelta; out.rating = res.rating; out.ladder = res.ladder || null; out.quests = res.quests; out.earn = res.earn || null;
         if (remoteSummary.tourney) out.tourney = remoteSummary.tourney;
       }
     }

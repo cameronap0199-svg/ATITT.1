@@ -30,7 +30,7 @@ export const SLOTS = { daily: 3, weekly: 3, bingo: 9, seasonal: 3 };
 // Objectives that ask for something beyond ordinary play (a theme, a quest battle, a trial or the
 // experiment), at most this many in a set: dailies are mostly done in ordinary play (13.5).
 export const SPECIAL_MAX = { daily: 1, weekly: 2, bingo: 5, seasonal: 1 };
-const SPECIAL = new Set(['faction', 'archetype', 'class', 'opponent', 'eventdeck', 'custom', 'experimental']);
+const SPECIAL = new Set(['faction', 'archetype', 'class', 'opponent', 'eventdeck', 'custom', 'experimental', 'competitive']);
 export const isSpecial = (family) => SPECIAL.has(family);
 export const ORDINARY_MODES = ['quick', 'competitive', 'tournament'];
 
@@ -67,7 +67,7 @@ export const FAMILIES = {
   regional: { name: 'Regional', icon: '🌳' }, deck: { name: 'Deck Construction', icon: '🗂️' }, mastery: { name: 'Card Mastery', icon: '🏵️' },
   strategic: { name: 'Strategic', icon: '♟️' }, custom: { name: 'Custom Battle', icon: '🎯' }, eventdeck: { name: 'Event Deck', icon: '🎁' },
   opponent: { name: 'Opponent Challenge', icon: '👹' }, mode: { name: 'Game Mode', icon: '🧭' }, experimental: { name: 'Experimental', icon: '🧪' },
-  narrative: { name: 'Narrative', icon: '📜' }, radio: { name: 'Radio', icon: '📻' }, codex: { name: 'Codex', icon: '📖' },
+  competitive: { name: 'Competitive', icon: '🔱' }, narrative: { name: 'Narrative', icon: '📜' }, radio: { name: 'Radio', icon: '📻' }, codex: { name: 'Codex', icon: '📖' },
   cooperative: { name: 'Cooperative', icon: '🤝' }, community: { name: 'Community', icon: '🌍' },
 };
 
@@ -178,6 +178,13 @@ export const TEMPLATES = [
   T('ffa-top', 'mode', '🥈', { daily: [1, 1], weekly: [2, 3], bingo: [1, 1] },
     (r) => (r.n === 1 ? 'Finish in the top two of a Free-for-All' : `Finish in the top two of ${N(r.n)} Free-for-All matches`),
     { match: (F) => (F.format === 'ffa4' && F.placement && F.placement <= 2 ? 1 : 0), act: () => ({ kind: 'play', format: 'ffa4' }) }),
+  // Competitive (13.6.9): these pay Pieces of Godhead, the Competitive currency.
+  T('comp-play', 'competitive', '🔱', { daily: [1, 2], weekly: [3, 5], bingo: [2, 2] },
+    (r) => (r.n === 1 ? 'Complete a Competitive match' : `Complete ${N(r.n)} Competitive matches`),
+    { match: (F) => (F.mode === 'competitive' ? 1 : 0), act: () => ({ kind: 'competitive' }) }),
+  T('comp-wins', 'competitive', '🏅', { daily: [1, 1], weekly: [2, 3] },
+    (r) => (r.n === 1 ? 'Win a Competitive match' : `Win ${N(r.n)} Competitive matches`),
+    { match: (F) => (F.mode === 'competitive' && F.won ? 1 : 0), act: () => ({ kind: 'competitive' }) }),
   // Combat
   T('wins', 'combat', '🏆', { daily: [1, 1], weekly: [4, 5], bingo: [2, 2], seasonal: [30, 30] },
     (r) => (r.n === 1 ? 'Win a match' : `Win ${N(r.n)} matches`), { match: (F) => (F.won ? 1 : 0), act: () => ({ kind: 'play' }) }),
@@ -364,7 +371,7 @@ export function generate(kind, key, ctx = {}, count = SLOTS[kind]) {
       const Tp = TPL[slot % 2 ? 'wins' : 'play'];
       made = makeInstance(Tp, { n: quantity(Tp.q[kind] || Tp.q.daily, rand) }, { kind, key, slot, end: ctx.end, now: ctx.now });
     }
-    if (ctx.reward) made.reward = ctx.reward(kind, slot, rand);
+    if (ctx.reward) made.reward = ctx.reward(kind, slot, rand, made);
     out.push(made);
     fam.set(made.family, (fam.get(made.family) || 0) + 1);
   }

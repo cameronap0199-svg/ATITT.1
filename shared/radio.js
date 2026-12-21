@@ -52,15 +52,15 @@ export const TRACKS = [
   // Singles
   T('t-predator', "Predator's Moon", { album: null, single: true, mood: 'Fierce', genre: 'Battle', bpm: 138, key: 'E', mode: 'phrygian', prog: [1, 2, 7, 1], inst: { lead: 'saw', pad: 'dark', bass: 'pulse', drums: 'taiko', arp: 'pulse' }, seed: 61, bars: 48, source: { type: 'quest' } }),
   T('t-harvest', 'Harvest Festival Reel', { album: null, single: true, mood: 'Joyful', genre: 'Reel', bpm: 150, key: 'D', mode: 'major', prog: [1, 4, 5, 1], inst: { lead: 'fiddle', pad: 'warm', bass: 'pluck', drums: 'hand', arp: 'pluck' }, seed: 62, bars: 48, source: { type: 'level', level: 12 } }),
-  T('t-speyeder', 'Speyeder Silk', { album: null, single: true, mood: 'Creeping', genre: 'Ambient', bpm: 74, key: 'B', mode: 'locrian', prog: [1, 2, 1, 5], inst: { lead: 'pluck', pad: 'dark', bass: 'drone', drums: 'clock', arp: 'pluck' }, seed: 63, bars: 40, identity: 'Speyeder', source: { type: 'shop', price: { primary: 25 } } }),
+  T('t-speyeder', 'Speyeder Silk', { album: null, single: true, mood: 'Creeping', genre: 'Ambient', bpm: 74, key: 'B', mode: 'locrian', prog: [1, 2, 1, 5], inst: { lead: 'pluck', pad: 'dark', bass: 'drone', drums: 'clock', arp: 'pluck' }, seed: 63, bars: 40, identity: 'Speyeder', source: { type: 'shop', price: { context: 25 } } }),
 ];
 
 export const ALBUMS = [
   { id: 'al-canopy', title: 'Knotwood: Songs of the Canopy', artist: 'The Knotwood Ensemble', cover: { icon: '🌳', css: 'linear-gradient(135deg,#0f2418,#3c6e3f)' }, desc: 'The default soundtrack rotation: forest folk, lullabies and the drums of the Void.', source: { type: 'default' }, tracks: [] },
   { id: 'al-mire', title: 'Lanterns in the Mire', artist: 'The Knotwood Ensemble', cover: { icon: '🏮', css: 'linear-gradient(135deg,#0b1a14,#2f5d4d 60%,#d8a64a)' }, desc: 'Night music from Gloamfen Marsh, where the lamps are lit by hands that are not quite there.', source: { type: 'level', level: 5 }, tracks: [] },
-  { id: 'al-brass', title: 'Brass & Bramble: Workshop Sessions', artist: 'Kettle-Bot & the Foundry Five', cover: { icon: '⚙️', css: 'linear-gradient(135deg,#1f160b,#8a6326 60%,#e7c46a)' }, desc: 'Clockwork grooves recorded (by ear) in Dr. Knotwood\'s workshop. Some tracks contain steam.', source: { type: 'shop', price: { primary: 100 } }, tracks: [] },
+  { id: 'al-brass', title: 'Brass & Bramble: Workshop Sessions', artist: 'Kettle-Bot & the Foundry Five', cover: { icon: '⚙️', css: 'linear-gradient(135deg,#1f160b,#8a6326 60%,#e7c46a)' }, desc: 'Clockwork grooves recorded (by ear) in Dr. Knotwood\'s workshop. Some tracks contain steam.', source: { type: 'shop', price: { context: 200 } }, tracks: [] },
   { id: 'al-tear', title: 'The Tear Suite', artist: 'The Knotwood Ensemble', cover: { icon: '🌌', css: 'radial-gradient(circle at 70% 30%,#c86bff,#2a0d45 45%,#05020a)' }, desc: 'Five movements for the night the sky tore open.', source: { type: 'quest' }, tracks: [] },
-  { id: 'al-hearth', title: 'Hearthside Lullabies', artist: 'The Knotwood Ensemble', cover: { icon: '🕯️', css: 'linear-gradient(135deg,#2a160b,#7a4a24 60%,#f0c27a)' }, desc: 'Quiet songs for long nights at Granny Burdock\'s cabin.', source: { type: 'shop', price: { primary: 100 } }, tracks: [] },
+  { id: 'al-hearth', title: 'Hearthside Lullabies', artist: 'The Knotwood Ensemble', cover: { icon: '🕯️', css: 'linear-gradient(135deg,#2a160b,#7a4a24 60%,#f0c27a)' }, desc: 'Quiet songs for long nights at Granny Burdock\'s cabin.', source: { type: 'shop', price: { context: 200 } }, tracks: [] },
 ];
 for (const t of TRACKS) if (t.album) ALBUMS.find((a) => a.id === t.album).tracks.push(t.id);
 // Duration in seconds: a recording states its own; a procedural track's follows from
@@ -134,7 +134,7 @@ Above them the Tear was still open. It would be open for a long time. But under 
     cover: { icon: '🌿', css: 'linear-gradient(135deg,#13200f,#43612a 55%,#c2a35a)' }, region: 'Knotwood Forest',
     related: ['Granny Burdock', 'Mossback Boar', 'Gearmouse', 'Hollowhare'],
     desc: 'Three house calls from the most stubborn healer in the forest, with recipes you should absolutely not try at home.',
-    source: { type: 'shop', price: { primary: 150 } }, spoilers: false,
+    source: { type: 'shop', price: { context: 125 } }, spoilers: false,
     chapters: [
       { title: 'A Thorn for the Boar', text: `The Mossback Boar came to my door with a bramble thorn in its foot the size of my thumb, and it was very rude about it. Boars always are. They charge first and apologise never.
 
@@ -228,7 +228,7 @@ There's room for everyone inside.` },
     cover: { icon: '📓', css: 'linear-gradient(135deg,#1e2a36,#4b6378 60%,#d6c7a1)' }, region: 'Knotwood Forest',
     related: ['Ranger Pell', 'Zoyoke', 'TRT-L', 'Gär-Gär'],
     desc: 'Recordings from a ranger\'s pocket journal: tracks, habits and a few warnings, in his own words.',
-    source: { type: 'shop', price: { primary: 150 } }, spoilers: true,
+    source: { type: 'shop', price: { context: 125 } }, spoilers: true,
     chapters: [
       { title: 'On Zoyoke', text: `Entry, late autumn. Zoyoke tracks again on the Poacher's Run, four toes and a drag mark. It moves like a dog and hunts like a wolf and, as far as I can tell, is neither.
 

@@ -9,6 +9,7 @@ import { installGifts, SEND_MAX, PENDING_MAX, EXPIRE_DAYS, HISTORY_DAYS } from '
 import { giftProduct, giftProducts, rewardFor, priceFor, isWishKey, isCardKey, themedFor, giftable, ownsProduct, ownedKeys, giftLabel, MAX_PACKS } from '../shared/gifts.js';
 import { newAccount, grant } from '../shared/progression.js';
 import * as C from '../shared/constants.js';
+import * as W from '../shared/wallet.js';
 
 CFG.quiet = true;
 CFG.officialTournaments = false;
@@ -26,7 +27,7 @@ test('the gift catalog: packs, cosmetics and audio sold in the Shop, with prices
   assert.ok(all.some((p) => p.kind === 'cosmetic') && all.some((p) => p.kind === 'audio'));
   for (const p of all) {
     assert.equal(giftProduct(p.key), p);
-    assert.ok(p.price && (p.price.lesser || p.price.primary), `${p.key} has a price`);
+    assert.ok(p.price && !W.isFree(p.price), `${p.key} has a price`);
     assert.equal(p.permanent, p.kind !== 'pack');
   }
   const f = C.FACTIONS[0];
@@ -37,7 +38,7 @@ test('the gift catalog: packs, cosmetics and audio sold in the Shop, with prices
   const audio = all.find((p) => p.kind === 'audio');
   assert.deepEqual(rewardFor(cos.key), { unlock: cos.id });
   assert.deepEqual(rewardFor(audio.key), { audio: [audio.id] });
-  assert.equal(priceFor('pack:standard', 4).lesser, giftProduct('pack:standard').price.lesser * 4);
+  assert.equal(priceFor('pack:standard', 4).fabric, giftProduct('pack:standard').price.fabric * 4);
   assert.deepEqual(priceFor(cos.key, 5), priceFor(cos.key, 1), 'a permanent product is given once');
   assert.equal(priceFor('nope'), null);
   // Wishlists hold cards, cosmetics and audio products (GDD 8.7); packs are given, not wished for.

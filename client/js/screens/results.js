@@ -19,6 +19,8 @@ import * as Q from '../../../shared/quests.js';
 import { placeText } from '../tourney.js';
 import { playFinale } from '../finale.js';
 import { viewProfile } from '../ladder.js';
+import { money, moneyText } from '../walletUi.js';
+import * as E from '../../../shared/earnings.js';
 
 // Parts joined by dots, each translated on its own.
 const dots = (parts) => parts.filter(Boolean).flatMap((x, i) => (i ? [' · ', x] : [x]));
@@ -125,7 +127,7 @@ export default {
     } else if (!R.eligible) {
       prog.append(el('p.small.muted', R.mode === 'practice' ? 'Practice grants no XP, card mastery or rating: it is for trying things out.'
         : R.mode === 'quest' ? 'Quest battles grant no XP, card mastery or rating. They count toward the quest that started them.'
-          : R.mode === 'experimental' ? 'Experiments grant no XP, card mastery or rating. They count toward this week’s experiment quests.'
+          : R.mode === 'experimental' ? 'Experiments grant no XP, card mastery or rating. They earn Condensed Context and count toward this week’s experiment quests.'
             : 'Custom Games grant no XP, card mastery or rating. Statistics are still recorded under Custom.'));
     } else {
       const lv = PG.playerLevel(A.xp);
@@ -141,6 +143,7 @@ export default {
       }
     }
     if (R.tourney) prog.append(tourneyLine(R.tourney));
+    const earned = earningsPanel(R, go);
     if (R.lines && R.lines.length) prog.append(el('div.res-lines', R.lines.map((l) => el('div', l))));
 
     // card XP ----------------------------------------------------------------------
@@ -216,11 +219,42 @@ export default {
     if (R.finale && !R.finalePlayed) { R.finalePlayed = true; setTimeout(() => playFinale(R.finale, document.body, { screen: true }), 120); }
     return el('div.results',
       el('div.res-hero', el('div.res-icon', o.icon), el('h1.' + (o.cls || 'gold-text'), o.title), o.sub ? el('p.muted', o.sub) : null, facts),
-      el('div.res-grid', el('div.col', players, prog, miles, cards), el('div.col', questResults(R.quests, { go }), disc)),
+      el('div.res-grid', el('div.col', players, prog, earned, miles, cards), el('div.col', questResults(R.quests, { go }), disc)),
       actions);
   },
 };
 // What a tournament match meant (GDD 6.3), as the server decided it.
+// Match earnings (13.6.3, I.4): what this match paid and why. The contribution breakdown is
+// private to the player and only explains the performance bonus.
+function earningsPanel(R, go) {
+  const e = R.earn;
+  if (!e) {
+    if (R.tutorial || R.spectate || !R.eligible || !['quick', 'competitive'].includes(R.mode)) return null;
+    const meP = (R.players || []).find((P) => P.idx === R.me);
+    return meP && meP.surrendered ? el('div.panel', { 'data-res-earn': 'none' }, el('p.small.muted', '🪙 A surrendered match earns no currency.')) : null;
+  }
+  const row = (label, k, n, note) => el('div.row.small.earn-row', el('span.grow', label, note ? el('span.tiny.muted', ` · ${note}`) : null), n > 0 ? money(k, n) : el('span.tiny.muted', '—'));
+  const outcomeNote = e.factor === 1 ? (R.format === 'ffa4' && R.placement ? `${ORD(R.placement)} place` : 'victory') : e.factor > 0 ? (R.format === 'ffa4' && R.placement ? `${ORD(R.placement)} place, ${Math.round(e.factor * 100)}%` : 'draw, half') : 'no victory bonus';
+  const total = e.amount + (e.firstClear || 0);
+  const cats = el('div.earn-cats', Object.entries(E.CATEGORIES).map(([k, c]) => {
+    const v = e.cats[k] || 0;
+    return el('div.earn-cat', { 'data-cat': k }, el('span.small', emoji(c.icon), ' ', c.name), el('div.bar.thin', el('i', { style: { width: `${Math.round((v / E.CATEGORY_CAP) * 100)}%` } })), el('span.tiny.muted', fmt(Math.round(v))));
+  }));
+  return el('div.panel.res-earn', { 'data-res-earn': e.cur },
+    el('div.panel-title', '🪙 Match earnings', el('span.grow'), money(e.cur, total), e.spill && e.spill.amount ? [' ', money(e.spill.cur, e.spill.amount)] : null),
+    row('Participation', e.cur, e.parts.base),
+    e.mode === 'experimental' ? null : row('Outcome', e.cur, e.parts.outcome, outcomeNote),
+    row('Performance', e.cur, e.parts.perf, `contribution ${e.score}/100`),
+    e.firstClear ? row('First completion this week', e.cur, e.firstClear) : null,
+    e.spill && e.spill.amount ? row('Spillover', e.spill.cur, e.spill.amount, '25% of the Quick Play equivalent') : null,
+    el('details.earn-detail', el('summary.small', 'Your contribution (private)'),
+      el('p.tiny.muted', 'Consequences your play caused, in eight categories. Each is capped, and repeating one thing stops counting, so any strategy can reach the full bonus. Only you see this; it never affects rating or matchmaking.'),
+      cats),
+    el('div.row.small', { style: { marginTop: '6px', gap: '8px' } },
+      el('span.muted', `📬 Waiting in the Mailbox under Match earnings: ${moneyText(e.cur, total)}${e.spill && e.spill.amount ? ' + ' + moneyText(e.spill.cur, e.spill.amount) : ''}.`),
+      el('button.btn.tiny.ghost', { 'data-act': 'earn-mail', onclick: () => go('mailbox', { tab: 'mail' }) }, 'Open Mailbox')));
+}
+
 function tourneyLine(T) {
   const at = `${T.name} · ${T.roundName}`;
   const text = T.replay ? 'This match is played again: watch for the call.'

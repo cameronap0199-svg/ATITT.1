@@ -37,8 +37,10 @@ import { spendGate, spendingPanel } from '../spendingUi.js';
 import { productInfo } from '../../../shared/redeem.js';
 import { priceEl, priceText, cosPreview, cosmeticDialog, collectionCard, collectionDialog, buyCosmetic, equipCosmetic, isEquipped } from '../catalogUi.js';
 import { availBadge, availText, dayText } from '../avail.js';
+import { balances, walletDialog, priceRank } from '../walletUi.js';
+import * as W from '../../../shared/wallet.js';
 
-const TABS = ['featured', 'new', 'packs', 'cosmetics', 'audio', 'wishlist', 'redeem', 'history'];
+const TABS = ['featured', 'new', 'packs', 'cosmetics', 'archive', 'audio', 'wishlist', 'redeem', 'history'];
 const ALIAS = { starter: 'packs' }; // Starter Decks are a kind of pack product (GDD 8.2)
 
 export default {
@@ -63,6 +65,7 @@ export default {
       { id: 'new', label: 'New Releases', icon: '🆕' },
       { id: 'packs', label: 'Packs', icon: '🎴', badge: packsOwned || null, sep: true },
       { id: 'cosmetics', label: 'Cosmetics', icon: '🎨' },
+      { id: 'archive', label: 'The Archive', icon: '🏛️' },
       { id: 'audio', label: 'Audio', icon: '🎧' },
       { id: 'wishlist', label: 'Wishlist', icon: '💜', sep: true },
       { id: 'redeem', label: 'Redeem Code', icon: '🎟️' },
@@ -83,8 +86,7 @@ export default {
         search,
         // Redeeming is a step away from every tab (GDD 8.11.1).
         el('button.btn.small', { 'data-redeem-dialog': '', onclick: () => redeemDialog({ onOpen: (claim) => openExact(claim, refresh) }) }, '🎟️ Redeem Code'),
-        el('span.pill', { 'data-tip': PG.CURRENCY.lesser.desc }, emoji(PG.CURRENCY.lesser.icon), ' ', fmt(A.currency.lesser), ' ', PG.CURRENCY.lesser.name),
-        el('span.pill.tear', { 'data-tip': PG.CURRENCY.primary.desc }, emoji(PG.CURRENCY.primary.icon), ' ', fmt(A.currency.primary), ' ', PG.CURRENCY.primary.name)),
+        balances(SHOP_BALANCES[state.tab] || PG.CURRENCIES), el('button.btn.small.ghost', { 'data-act': 'wallet', onclick: () => walletDialog() }, '👛 Wallet')),
       t.node, bodyBox);
   },
 };
@@ -190,14 +192,14 @@ function boosterTile(key, ctx) {
   if (kind === 'event' && !th) return null;
   const name = store.packLabel(key);
   state.qty = state.qty || 1;
-  const price = { lesser: (P.price.lesser || 0) * state.qty, primary: (P.price.primary || 0) * state.qty };
+  const price = Object.fromEntries(W.priceParts(P.price).map(([k, n]) => [k, n * state.qty]));
   const afford = PG.canAfford(A, price);
   const av = availability('pack:' + key);
   return el('div.product', { 'data-product': `pack:${key}` },
     el('div.p-art', { style: { height: '214px', background: 'radial-gradient(circle at 50% 30%, rgba(255,255,255,.08), transparent 60%)' } }, packArt(kind, theme)),
     el('div.p-body',
       el('h3', name), el('p.small.dim', P.desc),
-      th ? el('p.small', el('span.pill.small.var-event', '🏮 Event palettes'), ' ', av.until ? `On sale until ${fmtDateTime(av.until - 1)}.` : '') : null,
+      th ? el('p.small', el('span.pill.small.var-event', '🏮 Event palettes'), ' ', av.until ? `On sale until ${fmtDateTime(av.until - 1)}, then in the Archive for Pieces of Godhead.` : '') : null,
       el('span.grow'),
       el('div.row', priceEl(price), el('span.grow'),
         el('button.btn.small.ghost', { 'data-act': 'pack-pool', 'data-tip': 'Every card this pack can contain, and how much of it you own', onclick: () => poolDialog(P, theme) }, '📜 Cards'),
@@ -294,7 +296,7 @@ function showOdds() {
       el('tr', el('td', '1 Wildcard'), el('td', 'Any card type; Infinite rarity is always an Identity'), el('td', pct(WILDCARD)))),
     el('p.small', `Flex slots draw a card type with weights: ${Object.entries(FLEX_WEIGHTS).map(([t, w]) => `${t} ${(w / flexTot * 100).toFixed(0)}%`).join(' · ')}.`),
     el('p.small', `Variants (7.10.1): each card first picks its mechanical card by the odds above, then its artwork separately. ${Math.round(ORIGINAL_SHARE * 100)}% of copies are the Original; the rest are one of that card's approved Standard palettes, equally likely. In an Event Booster Pack, a card with that event's palette arrives in it ${Math.round(EVENT_PACK_SHARE * 100)}% of the time; Event palettes never appear in other boosters. Every Infinite card is holographic, and no other card is. Artwork never changes mechanics.`),
-    el('p.small.muted', 'Duplicates beyond three copies can be recycled for Acorns in Decks → Manage Collection.')) });
+    el('p.small.muted', 'Duplicates beyond three copies can be recycled for Ethereal Essence in Decks → Manage Collection.')) });
 }
 
 // Bulk opening (8.8): every common unopened pack at once, straight to one consolidated summary.
@@ -643,8 +645,8 @@ function cosTile(u, ctx) {
           : el('div.row', el('button.btn.small' + (afford ? '.gold' : ''), { disabled: !afford, 'data-buy-cos': u.id, onclick: () => buyCosmetic(u, ctx.refresh) }, afford ? 'Buy' : 'Not enough'), giftButton(key, { label: '🎁', cls: '.ghost.tiny' })));
 }
 const SORTS = [['catalog', 'Catalog order'], ['new', 'Newest first'], ['low', 'Price: low to high'], ['high', 'Price: high to low'], ['name', 'Name']];
-// Acorn prices before Tearstone prices: the two currencies are earned at very different rates.
-const priceRank = (p) => (p.primary ? 1e6 + p.primary : p.lesser || 0);
+// Contextual balances (13.6): each Shop destination shows the currencies it takes.
+const SHOP_BALANCES = { packs: ['fabric', 'godhead'], archive: ['godhead'], cosmetics: ['context'], audio: ['context'], featured: ['fabric', 'context', 'godhead'], new: ['fabric', 'context', 'godhead'] };
 function sortKeys(list, sort, nameOf, keyOf, priceOf) {
   const out = [...list];
   if (sort === 'new') out.sort((a, b) => L.releasedAt(keyOf(b)) - L.releasedAt(keyOf(a)));
@@ -754,4 +756,46 @@ function history(ctx) {
     A.purchases.slice(0, 200).map((p) => el('tr', el('td.small.muted', timeAgo(p.at)), el('td', p.what), el('td', priceEl(p.price || {})))))));
 }
 
-const VIEWS = { featured: featuredView, new: newView, packs, cosmetics, audio, wishlist, redeem: redeemTab, history };
+// ---------------------------------------------------------------------------
+// Archive (GDD 8.13, E.58): retired Event Booster Packs and starter decks, permanently, for
+// Pieces of Godhead. Nothing in it changes what you own or what is legal to play.
+// ---------------------------------------------------------------------------
+function archive(ctx) {
+  const { state, refresh } = ctx;
+  const A = store.acct();
+  const keys = store.archiveProducts();
+  const soon = store.rotationSoon();
+  state.aqty = state.aqty || 1;
+  const tile = (key) => {
+    const isPack = key.startsWith('pack:event:');
+    const theme = isPack ? key.slice(11) : null;
+    const d = isPack ? null : PRACTICE_DECKS.find((x) => x.id === key.slice(8));
+    const unit = isPack ? PG.PRICES.archivePack : PG.PRICES.archiveStarter;
+    const price = isPack ? { godhead: unit.godhead * state.aqty } : unit;
+    const owned = !isPack && A.purchases.some((p) => p.product === key || p.product === 'archive:' + key);
+    const afford = PG.canAfford(A, price);
+    const av = availability(key);
+    const name = isPack ? store.packLabel('event:' + theme) : `Starter deck: ${d.name}`;
+    return el('div.product', { 'data-archive': key },
+      el('div.p-art', { style: { height: isPack ? '214px' : null } }, isPack ? packArt('event', theme) : d.cover),
+      el('div.p-body', el('h3', name),
+        el('p.small.dim', isPack ? `12 cards, with the ${EVENT_THEMES[theme].name} Event palette in half of them, as when it was on sale.` : `${d.personality} style · ${d.factions.join(' & ')}. A fixed 60-card deck.`),
+        el('p.tiny.muted', `Released ${fmtDateTime(L.releasedAt(key))}. ${av.state === 'offseason' && av.from ? `Back in Packs on ${fmtDateTime(av.from)}.` : 'Retired from Packs.'}`),
+        el('span.grow'),
+        el('div.row', priceEl(price), el('span.grow'),
+          isPack ? el('button.btn.small.ghost', { 'data-act': 'pack-pool', onclick: () => poolDialog(store.PACKS.event, theme) }, '📜 Cards') : el('button.btn.small.ghost', { onclick: () => previewDeck(d.name, practiceDeck(d.id)) }, 'Preview list'),
+          el('button.btn.gold', { disabled: owned || !afford, 'data-buy-archive': key, onclick: async () => {
+            if (!(await spendGate(price))) return;
+            if (!(await confirmBox(`Buy ${isPack && state.aqty > 1 ? state.aqty + ' × ' : ''}${name} for ${priceText(price)}?`, { yes: 'Buy', title: 'Confirm purchase' }))) return;
+            if (store.buyArchive(key, state.aqty)) { sfx('coin'); toast(isPack ? `${state.aqty} × ${name} added to your packs.` : `${d.name} added to Saved Decks.`, 'good'); refresh(); }
+            else toast(store.spendProblem(price) || 'That purchase could not be completed.', 'bad');
+          } }, owned ? '✓ Owned' : afford ? 'Buy' : 'Not enough'))));
+  };
+  return el('div.col', { 'data-archive-view': '', style: { gap: '14px' } },
+    el('p.small.muted', 'Products leave Packs at a seasonal rotation and stay here for good, bought with Pieces of Godhead from Competitive play. Boosters cost 600 and starter decks 2,400. What you already own, and what is legal to play, never changes with a rotation.'),
+    keys.length ? el('div', el('div.row', el('span.small', 'Boosters at a time:'), [1, 3, 5].map((n) => el('button.chip' + (state.aqty === n ? '.on' : ''), { onclick: () => { state.aqty = n; refresh(); } }, '×' + n))), el('div.shop-grid', { style: { marginTop: '8px' } }, keys.map(tile)))
+      : el('div.panel', { 'data-archive-empty': '' }, el('p', { style: { margin: 0 } }, 'Nothing has retired yet. While Knots In Thoughts is the only released set, the Archive stays empty until an Event Booster Pack or a starter deck leaves Packs.')),
+    soon.length ? el('div.panel', { 'data-rotation': '' }, el('div.panel-title', '🗓️ Coming to the Archive'),
+      soon.map((x) => el('div.row.small', el('span.grow', x.key.startsWith('pack:event:') ? store.packLabel('event:' + x.key.slice(11)) : x.key), el('span.muted', `from ${fmtDateTime(x.at)}`)))) : null);
+}
+const VIEWS = { featured: featuredView, new: newView, packs, cosmetics, archive, audio, wishlist, redeem: redeemTab, history };

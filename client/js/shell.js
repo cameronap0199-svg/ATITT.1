@@ -4,7 +4,8 @@ import { el, emoji, clear, fmt, $, modal } from './ui.js';
 import { tHtml } from './i18n.js';
 import * as store from './store.js';
 import * as router from './router.js';
-import { CURRENCY, playerLevel } from '../../shared/progression.js';
+import { playerLevel } from '../../shared/progression.js';
+import { walletChip } from './walletUi.js';
 import { portraitIcon, frameColor, titleName } from './art.js';
 import { unlockable } from '../../shared/progression.js';
 import { queueState, cancelQueue, widenOptions, widenDialog } from './matchmaking.js';
@@ -47,8 +48,7 @@ export function renderTopbar() {
     el('button.icon-btn.nav-more', { 'aria-label': 'Destinations', 'data-tip': 'Play, Decks, Shop, Codex and Radio', onclick: () => navMenu(route) }, '☰'),
     el('span.grow'),
     q ? el('div.queue-chip', { 'data-tip': 'Matchmaking continues while you browse. ' + (q.note || '') + (q.estimate != null ? ` Usual wait about ${fmtSecs(q.estimate)}.` : '') }, el('span.spin'), el('span.qc-label', `${q.label} · ${fmtSecs(q.elapsed)}`), widenOptions().length ? el('button.btn.tiny', { 'data-act': 'widen', onclick: () => widenDialog() }, 'Widen') : null, el('button.btn.tiny.ghost', { onclick: () => cancelQueue() }, 'Cancel Search')) : null,
-    el('span.cur', { 'data-tip': `<b>${CURRENCY.lesser.name}</b> — ${CURRENCY.lesser.desc}` }, emoji(CURRENCY.lesser.icon), fmt(A.currency.lesser)),
-    el('span.cur', { 'data-tip': `<b>${CURRENCY.primary.name}</b> — ${CURRENCY.primary.desc}` }, emoji(CURRENCY.primary.icon), fmt(A.currency.primary)),
+    walletChip(),
     el('button.icon-btn', { 'data-nav': 'notices', onclick: () => openHistory({ go: () => router.go('settings', { group: 'general' }) }), 'aria-label': 'Notifications', 'data-tip': 'Notifications: recent alerts, including ones held during matches' }, emoji('🔔'), noticeBadge()),
     el('button.icon-btn', { 'data-nav': 'mailbox', onclick: () => router.go('mailbox'), 'aria-label': 'Mailbox', 'data-tip': 'Mailbox: rewards and quests' }, emoji('📬'), unread ? el('span.badge', unread > 99 ? '99+' : unread) : null),
     el('button.icon-btn', { 'data-nav': 'friends', onclick: () => router.go('friends'), 'aria-label': 'Friends', 'data-tip': 'Friends' }, emoji('👥'), socialUnread() ? el('span.badge', socialUnread()) : null),

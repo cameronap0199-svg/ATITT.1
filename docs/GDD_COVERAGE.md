@@ -22,7 +22,17 @@ The owner supplied GDD v0.65 later. These rows track what it adds to the v0.30 s
 | 7.10.7 / 13 | Mastery curve to level 100 by rarity; milestones once per card; Gold+ and level-100 copies favourited; favourites never recycled | ✅ |
 | 7.10.1 | Manage Collection by variant and copy: filters, search by ID, select extras, one review with warnings | ✅ |
 | 7.10.7 | Decks choose which copies play: highest, lowest, favourites or by hand; a missing chosen copy is never silently replaced | ✅ the deck carries its copy choice into every match mode and the server checks the copy IDs |
-| 13 | Five currencies, Ethereal Essence recycling, starter deck price 2000, Archive | ⬜ next phase |
+| 13.6 / B.7 | Five persistent currencies with a shared ledger, receipts and holds; contextual balances on each screen | ✅ `shared/wallet.js`. The top bar shows all five and opens the Wallet (balances, held and waiting amounts, conversion, ledger) |
+| 13.6.5 | One-way conversion out of Pieces of Godhead (75 / 50 / 50 per 100), floored, quoted, idempotent, no fee or cap | ✅ |
+| 13.6.3 / 13.6.6 / I.4 | Match earnings by mode (Quick Play Fabric, Competitive Godhead plus 25% Fabric spillover, weekly experiment Context with first-completion bonus up to four a week); outcome multipliers incl. Free-for-All; private eight-category contribution score | ✅ `shared/earnings.js`; one Mailbox message gathers earnings until claimed; results show the breakdown. Weights and caps are provisional |
+| 13.6.9 | Player levels 15 Fabric, introduction 100 Fabric once, card milestones in Fabric | ✅ |
+| 13.5 | Quests pay their family's currency (daily 50 / 40 / 40, weekly 100 / 80 / 80); Competitive quests | ✅ |
+| 13.6.8 | Cosmetics, audio and Codex prices in Condensed Context | ✅ |
+| 13.6.7 | Ethereal Essence recycling refunds; starter deck 2,000 Fabric | ✅ |
+| 8.13 | The Archive: retired and off-season Event Booster Packs (600 Godhead) and starter decks (2,400 Godhead); upcoming rotation | ✅ a Shop tab |
+| 9.23 | Bestiary entries bought with Condensed Context (20), apart from card ownership; faction and region bundles 15% off; completion; retry-safe | ✅ `shared/knowledge.js`; entries readable before were kept. Comic chapters and Records await authored content |
+| G.4 | All of Creation tokens for 300 Godhead | ✅ bought in the Wallet; the Wishing Well that uses them is planned |
+| 21.6.2 | Competitive season rewards in Godhead and All of Creation | ⬜ planned with the Wishing Well |
 | 8.12 / I | Trading Hub, Auction Ring, reservation locks, collector matching | ⬜ planned |
 | G | Wishing Well and TWW origin acquisition | ⬜ planned (the TWW origin already exists in IDs) |
 | J / K / L | Provenance views, population tracker, single-use codes for all game codes, private Shop History | ⬜ planned |

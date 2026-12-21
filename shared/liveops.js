@@ -125,6 +125,20 @@ export function availability(key, now = Date.now()) {
   return { state: 'permanent', onSale: true, released };
 }
 export const onSale = (key, now = Date.now()) => availability(key, now).onSale;
+// The Archive (8.13, 13.6.7): Event Booster Packs and starter decks that have left ordinary
+// sale (their event ended, or their season is over until it returns) stay purchasable here for
+// Pieces of Godhead. Themed and Collector boosters are not Archive products: those categories
+// no longer exist. While a seasonal product is back in season it is sold in Packs instead.
+export const archivable = (key) => /^pack:event:|^starter:/.test(String(key));
+export function inArchive(key, now = Date.now()) {
+  if (!archivable(key)) return false;
+  const av = availability(key, now);
+  return (av.state === 'retired' || av.state === 'offseason') && now >= releasedAt(key);
+}
+export const archiveKeys = (keys, now = Date.now()) => keys.filter((k) => inArchive(k, now));
+// Products on sale now that will move to the Archive, soonest first: [{ key, at }].
+export const upcomingRotation = (keys, now = Date.now()) => keys.filter(archivable).map((key) => ({ key, av: availability(key, now) }))
+  .filter((x) => x.av.onSale && x.av.until).map((x) => ({ key: x.key, at: x.av.until })).sort((a, b) => a.at - b.at);
 export const releasedAt = (key) => dayStart((SCHEDULE[key] && SCHEDULE[key].released) || LAUNCH);
 // Came out after launch, within NEW_DAYS of now (and not still to come).
 export function isNew(key, now = Date.now()) {

@@ -17,8 +17,7 @@ import { practiceDeck, deckToList, PRACTICE_DECKS } from '../../../shared/decks.
 import { randomSeed } from '../../../shared/rng.js';
 
 const ICON = '🎯';
-const amount = (k, n) => `${PG.CURRENCY[k].icon} ${n} ${n === 1 && PG.CURRENCY[k].one ? PG.CURRENCY[k].one : PG.CURRENCY[k].name}`;
-export const rewardText = (r) => (r ? [r.lesser ? amount('lesser', r.lesser) : null, r.primary ? amount('primary', r.primary) : null].filter(Boolean).join(' + ') : 'nothing');
+export const rewardText = (r) => (r ? PG.CURRENCIES.filter((k) => r[k]).map((k) => `${PG.CURRENCY[k].icon} ${r[k]} ${PG.CURRENCY[k].name}`).join(' + ') || 'nothing' : 'nothing');
 export const trialRecord = (id) => ((store.acct().trials || {})[id] || null);
 export const trialCleared = (id) => !!((trialRecord(id) || {}).clears);
 export const stars = (n) => '★'.repeat(n) + '☆'.repeat(5 - n);

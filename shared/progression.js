@@ -12,25 +12,36 @@ import * as QS from './questSeason.js';
 import { onSale } from './liveops.js';
 import * as CP from './copies.js';
 import { legacyVariant, variantInfo, variantsOf } from './cardVariants.js';
+import * as W from './wallet.js';
+import * as E from './earnings.js';
 
 // ---------------------------------------------------------------------------
-// Currencies (GDD 13.6). Final names are open; these are placeholders.
+// Currencies (GDD 13.6): the five balances of the shared wallet (shared/wallet.js).
 // ---------------------------------------------------------------------------
-export const CURRENCY = {
-  lesser: { id: 'lesser', name: 'Acorns', one: 'Acorn', icon: '🌰', desc: 'The common currency: quests, player levels and card milestones.' },
-  primary: { id: 'primary', name: 'Tearstones', one: 'Tearstone', icon: '💠', desc: 'The scarce currency: weekly quests, 25-level milestones and Awards.' },
-};
+export const CURRENCY = W.CURRENCY;
+export const CURRENCIES = W.CURRENCIES;
+// Provisional prices (13.6.7, 13.6.8). Current products cost Fabric of Reality, the Archive
+// Pieces of Godhead (ceil(1.2 × current)), cosmetics and Audio Condensed Context; animated
+// cosmetics are about 1.5 × standard, rounded up to 5. Titles have no GDD price yet: 100.
 export const PRICES = {
-  standardPack: { lesser: 500 }, eventPack: { lesser: 500 }, themedPack: { lesser: 750 }, collectorPack: { primary: 100 }, starterDeck: { lesser: 2500 },
-  portrait: { lesser: 300 }, banner: { lesser: 750 }, cardBack: { lesser: 1000 }, frame: { lesser: 900 }, title: { lesser: 400 },
-  animated: { primary: 200 }, board: { primary: 300 }, menuBg: { primary: 250 }, audiobook: { primary: 150 }, album: { primary: 100 },
-  emote: { lesser: 200 }, finale: { primary: 150 }, announcer: { primary: 120 }, decor: { lesser: 600 },
+  standardPack: { fabric: 500 }, eventPack: { fabric: 500 }, starterDeck: { fabric: 2000 },
+  archivePack: { godhead: 600 }, archiveStarter: { godhead: 2400 },
+  themedPack: { godhead: 600 }, collectorPack: { godhead: 600 }, // retired; never sold again
+  portrait: { context: 75 }, banner: { context: 150 }, cardBack: { context: 250 }, frame: { context: 200 }, title: { context: 100 },
+  animated: { context: 115 }, animatedCardBack: { context: 375 }, board: { context: 500 }, menuBg: { context: 300 },
+  emote: { context: 100 }, finale: { context: 250 }, announcer: { context: 400 }, decor: { context: 150 },
+  track: { context: 25 }, ep: { context: 100 }, album: { context: 200 }, collection: { context: 350 },
+  audiobookShort: { context: 50 }, audiobook: { context: 125 }, audiobookLong: { context: 250 },
+  bestiary: { context: 20 }, record: { context: 10 },
 };
-// Manual recycling refunds by mechanical rarity (GDD 13.6.1), lesser currency per copy.
+// Manual recycling refunds in Ethereal Essence by mechanical rarity (GDD 13.6.1), per copy.
 export const RECYCLE = { Base: 5, Bronze: 10, Silver: 20, Gold: 40, Crystal: 75, Void: 150, Infinite: 300 };
+export const RECYCLE_CURRENCY = 'essence';
 // Bumped whenever the RECYCLE rates change: a quote made under older rates must be confirmed again (GDD 18.30).
-export const RECYCLE_RATES_VERSION = 1;
-export const START_CURRENCY = { lesser: 1500, primary: 60 };
+export const RECYCLE_RATES_VERSION = 2;
+// A new account's opening balances (not set by the GDD): three boosters' worth of Fabric and
+// enough Context for a first cosmetic.
+export const START_CURRENCY = { fabric: 1500, context: 120 };
 
 // ---------------------------------------------------------------------------
 // Player level (13.4): 250 XP per level forever.
@@ -41,10 +52,14 @@ export function playerLevel(xp) {
   return { level: 1 + Math.floor(xp / PLAYER_XP_PER_LEVEL), into: xp % PLAYER_XP_PER_LEVEL, need: PLAYER_XP_PER_LEVEL };
 }
 export function playerStamp(level) { return Math.floor(level / 25) * 25; } // upgrades every 25 levels
+// 13.4 / 13.6.9: 15 Fabric of Reality for every level gained; an emblem every 25 levels and a
+// commemorative reward every 100. No other currency at 25 or 100.
+export const LEVEL_FABRIC = 15;
+export const TUTORIAL_FABRIC = 100;
 export function levelReward(level) {
-  const r = { lesser: 100 };
-  if (level % 25 === 0) { r.primary = 50; r.unlock = `emblem-player-${Math.min(level, 500)}`; }
-  if (level % 100 === 0) { r.primary = (r.primary || 0) + 100; r.unlock2 = 'title-centurion'; }
+  const r = { fabric: LEVEL_FABRIC };
+  if (level % 25 === 0) r.unlock = `emblem-player-${Math.min(level, 500)}`;
+  if (level % 100 === 0) r.unlock2 = 'title-centurion';
   return r;
 }
 
@@ -72,8 +87,8 @@ export const cardStamp = CP.stampOf;
 // cosmetic at 100. Paid once per account, mechanical card and milestone, and only for XP the
 // account earned itself: 16 × 3 + 4 × 10 = 88 at most per mechanical card.
 export function cardMilestoneReward(level) {
-  if (level % 25 === 0) return { lesser: 10, stamp: level, cosmetic: level === 100 };
-  if (level % 5 === 0) return { lesser: 3 };
+  if (level % 25 === 0) return { fabric: 10, stamp: level, cosmetic: level === 100 };
+  if (level % 5 === 0) return { fabric: 3 };
   return null;
 }
 export const MILESTONE_CAP = 88;
@@ -281,7 +296,9 @@ export const cardMasteryCount = (acct) => ({ have: UNLOCKABLES.filter((u) => u.m
 // cap: milestones beyond what released content allows stay unavailable until it exists.
 // event: Special Awards that can only be earned while that kind of event runs.
 // ---------------------------------------------------------------------------
-const A = (id, cat, name, desc, counter, tiers, reward = {}, x = {}) => ({ id, cat, name, desc, counter, tiers, reward, ...x });
+// Award amounts are written in the earlier two-currency terms and mapped onto the wallet:
+// Competitive Awards pay Pieces of Godhead, the others Fabric of Reality and Condensed Context.
+const A = (id, cat, name, desc, counter, tiers, reward = {}, x = {}) => ({ id, cat, name, desc, counter, tiers, reward: W.fromLegacy(reward, cat === 'Competitive' ? { lesser: 'godhead', primary: 'godhead' } : undefined), ...x });
 export const AWARDS = [
   A('CR01', 'Career', 'The Beginning', 'Complete your first eligible match.', 'matches', [1], { primary: 10 }),
   A('CR02', 'Career', 'First Blood', 'Win your first eligible match.', 'wins', [1], { primary: 10 }),
@@ -439,18 +456,34 @@ export function awardStatus(a, acct, now = Date.now()) {
 // ---------------------------------------------------------------------------
 import { dayKey, weekKey, seasonKey } from './quests.js';
 export { dayKey, weekKey, seasonKey };
-// The provisional recurring budget (13.5.3 / 13.5.9): a daily is 50 Acorns and 100 player XP; a
-// weekly reward (a weekly quest or a Bingo milestone, three a week) is 100 Acorns, 20
-// Tearstones and 500 player XP. Seasonal quests have their own capped budget.
+// The provisional recurring budget (13.6.9): each quest pays its own currency only. A daily is
+// 50 Fabric of Reality, or 40 Condensed Context for an official-mode quest, or 40 Pieces of
+// Godhead for a competitive one, with 100 player XP; a weekly reward (a weekly quest or a
+// Bingo milestone, three a week) is 100 / 80 / 80 with 500 player XP. Seasonal quests have
+// their own authored budget: player XP and a booster.
+export const QUEST_CURRENCY = { daily: { fabric: 50, context: 40, godhead: 40 }, weekly: { fabric: 100, context: 80, godhead: 80 } };
 export const QUEST_REWARD = {
-  daily: { lesser: 50, xp: PLAYER_XP.daily },
-  weekly: { lesser: 100, primary: 20, xp: PLAYER_XP.weekly },
-  seasonal: { primary: 120, xp: PLAYER_XP.seasonal },
+  daily: { fabric: 50, xp: PLAYER_XP.daily },
+  weekly: { fabric: 100, xp: PLAYER_XP.weekly },
+  seasonal: { xp: PLAYER_XP.seasonal, packs: { standard: 1 } },
 };
+// Which currency a quest pays (13.6.9): Competitive objectives pay Pieces of Godhead, the
+// official modes (the weekly experiment and Tactical Trials) Condensed Context, the rest Fabric.
+export function questCurrency(q) {
+  const r = (q && q.req) || {};
+  if (q && q.family === 'competitive') return 'godhead';
+  if (q && (q.family === 'experimental' || q.family === 'custom' || r.experiment || r.trial)) return 'context';
+  return 'fabric';
+}
+export function questRewardFor(kind, cur = 'fabric') {
+  const base = { ...(QUEST_REWARD[kind] || QUEST_REWARD.daily) };
+  if (QUEST_CURRENCY[kind]) { delete base.fabric; base[cur] = QUEST_CURRENCY[kind][cur]; }
+  return base;
+}
 // Occasional cosmetic rewards that only quests grant.
 const QUEST_COSMETICS = UNLOCKABLES.filter((u) => u.source.type === 'quest').map((u) => u.id);
-function questReward(kind, slot, rand) {
-  const reward = { ...(QUEST_REWARD[kind] || QUEST_REWARD.daily) };
+function questReward(kind, slot, rand, q = null) {
+  const reward = questRewardFor(kind, questCurrency(q));
   if ((kind === 'weekly' || kind === 'seasonal') && slot === 0 && QUEST_COSMETICS.length) reward.unlock = QUEST_COSMETICS[Math.floor(rand() * QUEST_COSMETICS.length)];
   if (kind === 'weekly' && slot === 1 && QUEST_MEDIA.length) reward.audio = [QUEST_MEDIA[Math.floor(rand() * QUEST_MEDIA.length)]];
   return reward;
@@ -546,7 +579,10 @@ export function newAccount({ name = 'Wanderer', id = null, now = Date.now() } = 
     id: id || 'acct-' + hashString(name + ':' + now).toString(36),
     name, created: now,
     xp: 0,
-    currency: { ...START_CURRENCY },
+    currency: { ...W.blankBalances(), ...START_CURRENCY },
+    ledger: { seq: 0, entries: [], totals: {}, bySrc: {}, receipts: [] },
+    // Codex knowledge (9.23): Bestiary entries bought with Condensed Context (shared/knowledge.js).
+    knowledge: { v: 1, bestiary: [], receipts: [] },
     collection: {},       // cardId -> count index kept from the copies: { n, variants: { vid: n }, vseen, protect, acquired }
     copies: {},           // copy uid -> one permanent card copy (shared/copies.js)
     copiesV: 1,
@@ -593,10 +629,11 @@ export function mail(acct, { from = 'The Knotwood Post', subject, body = '', rew
 }
 
 // Grant a bundle of rewards immediately. Returns a list of human-readable lines.
-export function grant(acct, r, lines = []) {
+export function grant(acct, r, lines = [], src = null) {
   if (!r) return lines;
-  if (r.lesser) { acct.currency.lesser += r.lesser; lines.push(`${CURRENCY.lesser.icon} +${r.lesser} ${CURRENCY.lesser.name}`); }
-  if (r.primary) { acct.currency.primary += r.primary; lines.push(`${CURRENCY.primary.icon} +${r.primary} ${CURRENCY.primary.name}`); }
+  if (r.kind === 'currency') r = { [r.cur]: r.n, src: r.src };
+  if ('lesser' in r || 'primary' in r) r = W.fromLegacy(r); // a reward written before the five currencies
+  for (const [k, n] of W.grantParts(acct, r, src || r.src || 'Reward')) lines.push(`${CURRENCY[k].icon} +${n.toLocaleString('en-US')} ${CURRENCY[k].name}`);
   if (r.xp) addPlayerXp(acct, r.xp, lines);
   for (const u of [r.unlock, r.unlock2, ...(r.unlocks || [])]) if (u) unlock(acct, u, lines);
   if (r.cards) for (const c of r.cards) addCard(acct, c.id, c.n || 1, c.variant ?? null, false, lines, { src: c.src || r.src || 'reward' });
@@ -640,8 +677,7 @@ export function addPlayerXp(acct, n, lines = []) {
   for (let L = before + 1; L <= after; L++) {
     lines.push(`⬆ Player Level ${L}`);
     const r = levelReward(L);
-    acct.currency.lesser += r.lesser;
-    if (r.primary) acct.currency.primary += r.primary;
+    W.credit(acct, 'fabric', r.fabric, 'Player level');
     for (const u of UNLOCKABLES) if (u.source.type === 'level' && u.source.level === L) unlock(acct, u.id, lines);
     if (r.unlock2) unlock(acct, r.unlock2, lines);
     for (const id of mediaUnlocksAtLevel(L)) grantMedia(acct, id, lines);
@@ -1062,6 +1098,7 @@ function noteCopies(acct, sum) {
 export function applyMatch(acct, sum, now = Date.now()) {
   const lines = [];
   CP.ensure(acct);
+  W.ensureWallet(acct, now);
   // The match is settled: the copies it locked are free again (7.10.7).
   CP.unlockCopies(acct, (l) => l.kind === 'match' || l.kind === 'queue');
   const cardLines = [];
@@ -1098,6 +1135,18 @@ export function applyMatch(acct, sum, now = Date.now()) {
     if (!cs.first) cs.first = sum.at || now; // first and latest played dates (GDD 9.6)
     cs.last = sum.at || now;
   }
+  // The weekly experiment is an official Custom mode (13.6.6): it earns Condensed Context
+  // and a Fabric spillover, but no XP, card mastery or rating.
+  if (sum.mode === 'experimental' && !sum.noContest) {
+    const played = participated(sum);
+    const wk = weekKey(now);
+    const oc = acct.officialClears && acct.officialClears.week === wk ? acct.officialClears : (acct.officialClears = { week: wk, ids: [] });
+    const firstClear = played && !sum.surrendered && !oc.ids.includes(sum.experiment || 'experiment') && oc.ids.length < E.FIRST_CLEAR.weeklyMax;
+    const earn = E.matchEarnings(sum, { played, firstClear });
+    if (earn && firstClear) oc.ids.push(sum.experiment || 'experiment');
+    if (earn) depositEarnings(acct, earn, sum, now);
+    return { lines, cardLines, xp: 0, earn, quests: questMatch(acct, sum, [], now) };
+  }
   // Quests read every match; each objective decides which modes count (shared/quests.js).
   if (!sum.eligible || sum.noContest) return { lines, cardLines, xp: 0, quests: questMatch(acct, sum, [], now) };
   if (!participated(sum)) {
@@ -1107,6 +1156,9 @@ export function applyMatch(acct, sum, now = Date.now()) {
   // Player XP
   const xp = PLAYER_XP.match + (sum.won ? PLAYER_XP.win : 0);
   addPlayerXp(acct, xp, lines);
+  // Match earnings (13.6.3): recorded by the ledger and claimable from the Mailbox.
+  const earn = E.matchEarnings(sum, { played: true });
+  if (earn) depositEarnings(acct, earn, sum, now);
   // Card XP goes to each exact participating copy, once per match (13.2): every copy that was
   // used earns its type's base XP, bounded contribution bonuses and the victory bonus. Copies
   // that were included but never used earn nothing. Milestone rewards come from the account's
@@ -1127,7 +1179,7 @@ export function applyMatch(acct, sum, now = Date.now()) {
       if (L === CP.CARD_MAX_LEVEL && !cp.unfav) cp.fav = true; // Level 100 copies are favourited (7.10.2)
       if (ledger[L]) continue; // this account already claimed this milestone for the card
       ledger[L] = now;
-      if (r.lesser) acct.currency.lesser += r.lesser;
+      if (r.fabric) W.credit(acct, 'fabric', r.fabric, 'Card milestone', { now });
       if (r.cosmetic) unlock(acct, `portrait-mastery-${c.id}`, lines);
     }
     if (after >= CP.CARD_MAX_LEVEL) CP.sync(acct, c.id);
@@ -1170,7 +1222,37 @@ export function applyMatch(acct, sum, now = Date.now()) {
   if (played.length >= 3 && new Set(played.map((c) => c.type)).size >= 2) add('region_knotwood', 1);
   const quests = questMatch(acct, sum, cardLines.filter((l) => l.gain > 0).map((l) => l.id), now);
   checkAwards(acct, now, { matchId: sum.id });
-  return { lines, cardLines, xp, quests };
+  return { lines, cardLines, xp, earn, quests };
+}
+// Match earnings wait in one Mailbox message until claimed (13.6.3): each settled match adds
+// its currencies and its private breakdown; claiming credits the wallet under one receipt and
+// the next match starts a new message.
+export function depositEarnings(acct, earn, sum, now = Date.now()) {
+  const bundle = E.earningsBundle(earn);
+  if (!W.priceParts(bundle).length) return null;
+  let m = acct.mailbox.find((x) => !x.claimed && x.earnings);
+  if (!m) { m = mail(acct, { from: 'Match earnings', subject: 'Match earnings', now }); m.earnings = []; }
+  m.earnings.unshift({ id: sum.id, at: now, mode: sum.mode, won: !!sum.won, draw: !!sum.draw, placement: sum.placement || null, ...bundle, parts: earn.parts, score: earn.score, firstClear: earn.firstClear || 0, spill: earn.spill ? earn.spill.amount : 0 });
+  if (m.earnings.length > 60) m.earnings.length = 60;
+  const tot = { ...(m.rewards[0] || {}) };
+  for (const [k, n] of Object.entries(bundle)) tot[k] = (tot[k] || 0) + n;
+  m.rewards = [{ ...tot, src: 'Match earnings' }];
+  const n = m.earnings.length;
+  m.subject = n === 1 ? 'Match earnings: 1 match' : `Match earnings: ${n} matches`;
+  m.body = 'What your matches earned, recorded by the shared ledger. Claim to add it to your wallet.';
+  m.at = now; m.read = false;
+  // Keep the newest messages first.
+  acct.mailbox = [m, ...acct.mailbox.filter((x) => x !== m)];
+  return bundle;
+}
+// The one-time introduction reward (13.6.9): 100 Fabric of Reality, through the Mailbox.
+export function completeTutorial(acct, now = Date.now()) {
+  acct.onboarding = acct.onboarding || {};
+  acct.onboarding.stage = 'done'; acct.onboarding.tutorialDone = true;
+  if (acct.onboarding.tutorialReward) return false;
+  acct.onboarding.tutorialReward = now;
+  mail(acct, { from: 'The Knotwood Post', subject: 'Introduction complete', body: 'Well played. Here is something for your first booster.', rewards: [{ fabric: TUTORIAL_FABRIC, src: 'Introduction' }], now });
+  return true;
 }
 
 // Competitive rating (placeholder Elo until Section 21 finalizes the model), with the
@@ -1306,14 +1388,14 @@ export function rankOf(rating) {
 // ---------------------------------------------------------------------------
 // Shop & collection transactions
 // ---------------------------------------------------------------------------
-export function canAfford(acct, price) {
-  return (!price.lesser || acct.currency.lesser >= price.lesser) && (!price.primary || acct.currency.primary >= price.primary);
-}
-export function pay(acct, price) {
+export function canAfford(acct, price) { return W.canAfford(acct, price || {}); }
+// Every purchase pays through here, so spending controls cover every path. `sink` names what
+// was bought in the ledger.
+export function pay(acct, price, sink = 'Shop purchase') {
   if (!canAfford(acct, price) || spendBlocked(acct, price)) return false;
-  if (price.lesser) acct.currency.lesser -= price.lesser;
-  if (price.primary) acct.currency.primary -= price.primary;
-  if (price.lesser || price.primary) spending(acct).log.push({ at: Date.now(), lesser: price.lesser || 0, primary: price.primary || 0 });
+  if (!W.charge(acct, price, sink)) return false;
+  const parts = W.priceParts(price);
+  if (parts.length) spending(acct).log.push({ at: Date.now(), ...Object.fromEntries(parts) });
   return true;
 }
 // Spending controls and purchasing restrictions (GDD 8.6): purchases can be paused, and each
@@ -1321,33 +1403,45 @@ export function pay(acct, price) {
 // loosening one (resuming purchases, raising or removing a limit) waits a day, so a decision is
 // not undone on impulse. Every payment goes through pay(), so no purchase path escapes them.
 export const SPEND_WINDOW = 7 * 86400000, SPEND_COOLDOWN = 86400000;
-export const SPEND_LIMITS = { lesser: [0, 500, 1000, 2500, 5000, 10000], primary: [0, 50, 100, 200, 300, 600] };
+export const SPEND_LIMITS = {
+  fabric: [0, 500, 1000, 2500, 5000, 10000], context: [0, 250, 500, 1000, 2000, 5000],
+  godhead: [0, 300, 600, 1200, 2400, 6000], essence: [0, 250, 500, 1000, 2500, 5000], creation: [0, 1, 2, 5, 10, 20],
+};
+const SPEND_KEYS = W.CURRENCIES;
 export function spending(acct, now = Date.now()) {
-  const s = acct.spending || (acct.spending = { paused: false, limit: { lesser: 0, primary: 0 }, pending: null, log: [] });
-  s.limit = s.limit || { lesser: 0, primary: 0 };
-  s.log = (s.log || []).filter((e) => now - e.at < SPEND_WINDOW);
+  const s = acct.spending || (acct.spending = { paused: false, limit: {}, pending: null, log: [] });
+  s.limit = s.limit || {};
+  // Limits set before the five currencies: Acorns become Fabric, Tearstones Context.
+  if ('lesser' in s.limit || 'primary' in s.limit) {
+    const m = { fabric: s.limit.lesser || 0, context: (s.limit.primary || 0) * W.LEGACY_RATE.primary };
+    delete s.limit.lesser; delete s.limit.primary;
+    Object.assign(s.limit, m);
+    if (s.pending && s.pending.limit) s.pending.limit = W.fromLegacy(s.pending.limit);
+  }
+  for (const k of SPEND_KEYS) s.limit[k] = s.limit[k] || 0;
+  s.log = (s.log || []).filter((e) => now - e.at < SPEND_WINDOW).map((e) => ('lesser' in e || 'primary' in e ? { at: e.at, ...W.fromLegacy({ lesser: e.lesser || 0, primary: e.primary || 0 }) } : e));
   if (s.pending && now >= s.pending.at) {
     if ('paused' in s.pending) s.paused = s.pending.paused;
-    for (const k of ['lesser', 'primary']) if (s.pending.limit && k in s.pending.limit) s.limit[k] = s.pending.limit[k];
+    for (const k of SPEND_KEYS) if (s.pending.limit && k in s.pending.limit) s.limit[k] = s.pending.limit[k];
     s.pending = null;
   }
   return s;
 }
 export function spentRecently(acct, now = Date.now()) {
-  const out = { lesser: 0, primary: 0 };
-  for (const e of spending(acct, now).log) { out.lesser += e.lesser || 0; out.primary += e.primary || 0; }
+  const out = W.blankBalances();
+  for (const e of spending(acct, now).log) for (const k of SPEND_KEYS) out[k] += e[k] || 0;
   return out;
 }
 // Why a payment may not be made: '' when it may, 'paused', or 'limit:<currency>'.
 export function spendBlocked(acct, price, now = Date.now()) {
   const s = spending(acct, now);
-  if (!(price.lesser || price.primary)) return '';
+  if (W.isFree(price)) return '';
   if (s.paused) return 'paused';
   const spent = spentRecently(acct, now);
-  for (const k of ['lesser', 'primary']) if (s.limit[k] && price[k] && spent[k] + price[k] > s.limit[k]) return 'limit:' + k;
+  for (const k of SPEND_KEYS) if (s.limit[k] && price[k] && spent[k] + price[k] > s.limit[k]) return 'limit:' + k;
   return '';
 }
-// change: { paused?, limit?: { lesser?, primary? } } (a limit of 0 means none).
+// change: { paused?, limit?: { <currency>?: n } } (a limit of 0 means none).
 // Returns { now: [fields applied], later: [fields waiting], at } .
 export function setSpending(acct, change, now = Date.now()) {
   const s = spending(acct, now);
@@ -1359,7 +1453,7 @@ export function setSpending(acct, change, now = Date.now()) {
     else if (want) { s.paused = true; if (s.pending) delete s.pending.paused; applied.push('paused'); }
     else { pend().paused = false; s.pending.at = now + SPEND_COOLDOWN; waiting.push('paused'); }
   }
-  for (const k of ['lesser', 'primary']) {
+  for (const k of SPEND_KEYS) {
     if (!change.limit || !(k in change.limit)) continue;
     const v = Math.max(0, Math.floor(+change.limit[k] || 0)), old = s.limit[k];
     if (v === old) { if (s.pending && s.pending.limit) delete s.pending.limit[k]; continue; }
@@ -1374,7 +1468,7 @@ export function setSpending(acct, change, now = Date.now()) {
 export function buyUnlockable(acct, id, now = Date.now()) {
   const u = unlockable(id);
   if (!u || u.source.type !== 'shop' || acct.unlocks.includes(id) || !onSale(`cos:${id}`, now)) return false;
-  if (!pay(acct, u.source.price)) return false;
+  if (!pay(acct, u.source.price, `Cosmetic: ${u.name}`)) return false;
   unlock(acct, id);
   return true;
 }
@@ -1428,7 +1522,7 @@ export function recycle(acct, picks, { tx = null, quote = null, now = Date.now()
     if (cp) gone.push(cp);
   }
   if (pool) for (const cp of gone) pool(cp);
-  acct.currency.lesser += q.total;
+  W.credit(acct, RECYCLE_CURRENCY, q.total, 'Recycling', { now, ref: tx || undefined });
   // Inventory only: lifetime acquisition, discoveries, earned milestones and Awards are untouched.
   const result = { total: q.total, errors: [], rates: q.rates, tx, cards: q.cards, copies: gone.map((cp) => ({ uid: cp.uid, id: cp.id, v: cp.v, level: CP.copyLevel(cp).level })), at: now };
   if (tx) {

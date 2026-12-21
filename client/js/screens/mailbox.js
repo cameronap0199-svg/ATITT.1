@@ -13,9 +13,10 @@ import * as net from '../net.js';
 import { UPDATES } from '../../../shared/updates.js';
 import { SEASONS, seasonWindow, COLLECTIONS, collectionAvailability } from '../../../shared/liveops.js';
 import { serverNotices } from '../notify.js';
+import { priceEl } from '../walletUi.js';
 
 export { rewardChips };
-const FROM_ICON = { 'The Knotwood Post': '📮', Awards: '🏆', Quests: '📜', 'Redeem Code': '🎟️', Shop: '🛍️', Season: '🌀', Gifts: '🎁' };
+const FROM_ICON = { 'The Knotwood Post': '📮', Awards: '🏆', Quests: '📜', 'Redeem Code': '🎟️', Shop: '🛍️', Season: '🌀', Gifts: '🎁', 'Match earnings': '🪙' };
 // What became of a gift (GDD 8.7), shown in place of Claimed.
 const GIFT_STATE = { claimed: ['good', '✓ Opened'], returned: ['', '↩️ Sent back to the sender'], expired: ['', '⌛ Not opened in time: sent back'], unknown: ['bad', '⚠️ Not found on the game server'] };
 
@@ -77,6 +78,7 @@ function mailTab(A, state, refresh, go) {
       // A gift's body quotes the sender's own note, which stays as they wrote it.
       el('p', { style: { lineHeight: 1.6 } }, m.gift && m.gift.note ? raw(m.body) : m.body),
       m.rewards.length ? el('div', el('div.small.muted', 'Rewards'), el('div.reward-list', m.rewards.flatMap(rewardChips))) : null,
+      m.earnings && m.earnings.length ? earningsList(m) : null,
       m.gift ? giftNote(m) : null,
       m.receipt ? el('p.tiny.muted', { 'data-receipt': m.receipt.id }, `Claimed ${fmtDateTime(m.receipt.at)} · receipt ${m.receipt.id}`) : null,
       m.claimError && !m.claimed ? el('p.tiny.warn', 'The last claim did not finish, so nothing was added. The rewards are still here: claim again.') : null,
@@ -219,4 +221,19 @@ function claimStarter(m, go) {
 function showLines(title, lines) {
   if (!lines || !lines.length) { toast('Claimed.'); return; }
   modal({ title, body: el('div.res-lines', lines.map((l) => el('div', l))) });
+}
+
+// The matches behind a Match earnings message (13.6.3): one line each, newest first.
+const EARN_MODE = { quick: 'Quick Play', competitive: 'Competitive', experimental: 'Weekly experiment' };
+function earningsList(m) {
+  const ORD = ['', '1st', '2nd', '3rd', '4th'];
+  return el('div.earn-list', { 'data-earn-list': m.earnings.length },
+    el('div.small.muted', 'Matches'),
+    m.earnings.slice(0, 20).map((x) => {
+      const bundle = Object.fromEntries(PG.CURRENCIES.filter((k) => x[k]).map((k) => [k, x[k]]));
+      const res = x.placement ? `${ORD[x.placement] || x.placement + 'th'} place` : x.won ? 'Victory' : x.draw ? 'Draw' : x.mode === 'experimental' ? 'Completed' : 'Defeat';
+      return el('div.row.small.earn-row', { 'data-tip': `Participation ${x.parts.base} · outcome ${x.parts.outcome} · performance ${x.parts.perf} (contribution ${x.score}/100)${x.spill ? ` · spillover ${x.spill}` : ''}${x.firstClear ? ` · first completion ${x.firstClear}` : ''}` },
+        el('span.grow', `${EARN_MODE[x.mode] || x.mode} · ${res}`, el('span.tiny.muted', ` · ${timeAgo(x.at)}`)), priceEl(bundle));
+    }),
+    m.earnings.length > 20 ? el('div.tiny.muted', `…and ${m.earnings.length - 20} earlier matches.`) : null);
 }

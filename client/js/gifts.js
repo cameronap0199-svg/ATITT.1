@@ -11,6 +11,7 @@
 import * as store from './store.js';
 import * as net from './net.js';
 import * as PG from '../../shared/progression.js';
+import * as W from '../../shared/wallet.js';
 import * as G from '../../shared/gifts.js';
 import { notify } from './notify.js';
 
@@ -24,7 +25,7 @@ function book(a) { a.gifts = a.gifts && typeof a.gifts === 'object' ? a.gifts : 
 export const sent = () => book(A()).sent;
 export const received = () => book(A()).received;
 const keep = (list, n = 200) => { if (list.length > n) list.splice(n); };
-const price = (p) => [p.lesser ? `${p.lesser} ${PG.CURRENCY.lesser.name}` : null, p.primary ? `${p.primary} ${PG.CURRENCY.primary.name}` : null].filter(Boolean).join(' + ');
+const price = (p) => W.priceParts(W.fromLegacy(p)).map(([k, n]) => `${n} ${PG.CURRENCY[k].name}`).join(' + ');
 
 // ---- wishlist ---------------------------------------------------------------------------
 export const wished = (key) => A().wishlist.includes(key);
@@ -95,7 +96,7 @@ export async function send({ to, toName, product, qty = 1, note = '' }) {
   const cost = G.priceFor(product, qty);
   const id = newId();
   const ok = store.mutate((a) => {
-    if (!PG.pay(a, cost)) return false;
+    if (!PG.pay(a, cost, `Gift to ${toName}`)) return false;
     book(a).sent.unshift({ id, to, toName, product, qty, note: String(note || '').slice(0, G.NOTE_MAX), price: cost, at: Date.now(), state: 'unsent', why: null, refunded: false });
     keep(a.gifts.sent);
     a.purchases.unshift({ at: Date.now(), what: `🎁 Gift to ${toName}: ${G.giftLabel(product, qty)}`, price: cost, gift: id });
@@ -125,9 +126,10 @@ export async function send({ to, toName, product, qty = 1, note = '' }) {
 function refund(a, g, why) {
   if (g.refunded) return false;
   g.refunded = true;
-  PG.grant(a, g.price);
+  const price = W.fromLegacy(g.price) || {};
+  W.grantParts(a, price, `Refund: gift to ${g.toName}`, { kind: 'refund' });
   // a refunded gift no longer counts toward the spending limits (8.6)
-  PG.spending(a).log.push({ at: g.at || Date.now(), lesser: -(g.price.lesser || 0), primary: -(g.price.primary || 0) });
+  PG.spending(a).log.push({ at: g.at || Date.now(), ...Object.fromEntries(W.priceParts(price).map(([k, n]) => [k, -n])) });
   a.purchases.unshift({ at: Date.now(), what: `↩️ Refund: gift to ${g.toName} (${G.giftLabel(g.product, g.qty)})${why ? ' · ' + why : ''}`, price: g.price, gift: g.id, refund: true });
   return true;
 }

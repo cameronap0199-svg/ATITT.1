@@ -389,7 +389,7 @@ function manageCollection({ state, refresh, go }) {
         el('span.grow', el('div', el('span.emoji', c.emoji), ' ', el('b', c.name), ' · ', v ? v.name : vid, ' ', v ? categoryPill(v) : null),
           el('div.tiny.muted', `${publicCardId(id)} · ${c.rarity} ${c.type} · ${cps.length} shown of ${all} owned · ${cps.filter((x) => x.fav).length} protected`, usedBy[id] ? ` · a deck needs ${usedBy[id]}` : ' · unused in decks')),
         selN ? el('span.pill.gold.small', `${selN} selected`) : null,
-        el('span.small', { 'data-tip': 'Refund per copy, by mechanical rarity' }, `${PG.RECYCLE[c.rarity]} ${PG.CURRENCY.lesser.icon}`)),
+        el('span.small', { 'data-tip': 'Refund per copy, by mechanical rarity' }, `${PG.RECYCLE[c.rarity]} ${PG.CURRENCY[PG.RECYCLE_CURRENCY].icon}`)),
       el('div.row.small', { style: { gap: '6px', margin: '6px 0' } },
         el('button.btn.tiny.ghost', { 'data-act': 'mc-select-free', disabled: !free.length, onclick: () => { for (const cp of free) state.sel[cp.uid] = true; refresh(); } }, `Select all unprotected (${free.length})`),
         all > keep ? el('button.btn.tiny.ghost', { 'data-act': 'mc-select-extra', 'data-tip': `Keeps your ${keep} highest-level copies of this card`, onclick: () => {
@@ -414,7 +414,7 @@ function manageCollection({ state, refresh, go }) {
       sel('sort', 'Sort', [['num', 'Card number'], ['high', 'Highest level'], ['low', 'Lowest level'], ['count', 'Most copies']]),
       el('input.field', { placeholder: 'Name or ID (KIT000, KIT0001233…)', 'data-mc': 'q', value: state.q, oninput: (e) => { state.q = e.target.value; }, onchange: () => { state.more = 0; refresh(); } }),
       el('span.grow'),
-      el('span.pill' + (uids.length ? '.gold' : ''), { 'data-mc-total': quote.total }, `${uids.length} selected · ${fmt(quote.total)} ${PG.CURRENCY.lesser.icon}`),
+      el('span.pill' + (uids.length ? '.gold' : ''), { 'data-mc-total': quote.total }, `${uids.length} selected · ${fmt(quote.total)} ${PG.CURRENCY[PG.RECYCLE_CURRENCY].icon}`),
       el('button.btn.small.ghost', { disabled: !uids.length, onclick: () => { state.sel = {}; refresh(); } }, 'Clear selection'),
       el('button.btn.small.gold', { 'data-act': 'mc-review', disabled: !uids.length, onclick: () => review(uids, quote, state, refresh) }, 'Review recycling…')),
     list.length ? el('div.col.mc-list', { style: { gap: '6px' } }, tiles,
@@ -432,11 +432,11 @@ async function review(uids, quote, state, refresh) {
     el('div.val-list', { 'data-recycle-review': '' }, Object.entries(byCard).map(([id, cps]) => {
       const c = getCard(id);
       const left = CP.owned(A, id) - cps.length;
-      return el('span', el('b', c.name), `: ${cps.map((cp) => `${(variantInfo(cp.v) || {}).name || cp.v} Lv ${CP.copyLevel(cp).level}`).join(', ')} → ${fmt(PG.RECYCLE[c.rarity] * cps.length)} ${PG.CURRENCY.lesser.icon}`, el('span.tiny.muted', ` · ${left} left`));
+      return el('span', el('b', c.name), `: ${cps.map((cp) => `${(variantInfo(cp.v) || {}).name || cp.v} Lv ${CP.copyLevel(cp).level}`).join(', ')} → ${fmt(PG.RECYCLE[c.rarity] * cps.length)} ${PG.CURRENCY[PG.RECYCLE_CURRENCY].icon}`, el('span.tiny.muted', ` · ${left} left`));
     })),
     warn.length ? el('div.val-list', { style: { marginTop: '10px' }, 'data-recycle-warn': warn.length }, warn.map((w) => el('span.w', (w.kind === 'event' ? '✦ ' : '⚠ ') + w.text))) : null,
     el('p.small.muted', 'Recycled copies leave your account with their levels and history. Awards, discoveries and milestones you earned are kept.'),
-    el('p', el('b', `Total: ${fmt(quote.total)} ${PG.CURRENCY.lesser.name}`))),
+    el('p', el('b', `Total: ${fmt(quote.total)} ${PG.CURRENCY[PG.RECYCLE_CURRENCY].name}`))),
     actions: [{ label: 'Cancel', value: false, cls: 'ghost' }, { label: `Recycle ${uids.length}`, value: true, cls: 'red' }] });
   if (!ok) return;
   // One transaction id per confirmation, so a repeated commit returns the same receipt (GDD 18.30).
@@ -451,7 +451,7 @@ async function review(uids, quote, state, refresh) {
   }
   state.recycleTx = null;
   sfx('coin');
-  toast(`Recycled ${res.copies.length} ${res.copies.length === 1 ? 'copy' : 'copies'} for ${fmt(res.total)} ${PG.CURRENCY.lesser.name}.`, 'good');
+  toast(`Recycled ${res.copies.length} ${res.copies.length === 1 ? 'copy' : 'copies'} for ${fmt(res.total)} ${PG.CURRENCY[PG.RECYCLE_CURRENCY].name}.`, 'good');
   state.sel = {};
   refresh();
 }

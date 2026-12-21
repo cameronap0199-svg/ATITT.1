@@ -2,6 +2,8 @@
 // rule; this file only loads, migrates, saves and notifies. (In a production build the
 // server would hold the authoritative account; see docs/ARCHITECTURE.md.)
 import * as PG from '../../shared/progression.js';
+import * as W from '../../shared/wallet.js';
+import * as KN from '../../shared/knowledge.js';
 import * as QS from '../../shared/quests.js';
 import * as C from '../../shared/constants.js';
 import { starterDeck, deckSize, deckTypeCounts, practiceDeck, PRACTICE_DECKS, validateDeck } from '../../shared/decks.js';
@@ -10,7 +12,7 @@ import * as CP from '../../shared/copies.js';
 import { originalVid, legacyVariant, variantInfo, isHolo } from '../../shared/cardVariants.js';
 import { productInfo } from '../../shared/redeem.js';
 import * as K from '../../shared/catalog.js';
-import { onSale, collection, activePackEvents } from '../../shared/liveops.js';
+import { onSale, collection, activePackEvents, EVENT_PACK_THEMES, archiveKeys, upcomingRotation, inArchive } from '../../shared/liveops.js';
 import { EVENT_THEMES } from '../../shared/cards/variantTable.js';
 import { getCard, allCards } from '../../shared/cards/index.js';
 import { makeRng, hashString } from '../../shared/rng.js';
@@ -98,6 +100,12 @@ function migrate(a) {
   // Individual copies (v0.65): older saves counted copies per card; each becomes its own copy.
   CP.migrateLegacy(a);
   CP.ensure(a);
+  // The five currencies (v0.65): Acorns and Tearstones move into the shared wallet.
+  W.ensureWallet(a);
+  // Codex knowledge (9.23): Bestiary entries readable before they were sold stay readable.
+  KN.ensureKnowledge(a);
+  // The one-time introduction reward is owed to anyone who finished it before it existed.
+  if (a.onboarding && a.onboarding.stage === 'done' && !a.onboarding.tutorialReward) PG.completeTutorial(a);
   a.inventory = a.inventory || { packs: {} };
   a.inventory.packs = a.inventory.packs || {};
   // Packs redeemed from physical codes (GDD 8.11): each its own exact product, by claim.
@@ -510,6 +518,30 @@ export function saleBoosters(now = Date.now()) {
   return [{ P: PACKS.standard, key: 'standard' }, ...activePackEvents(now).map((t) => ({ P: PACKS.event, key: 'event:' + t, theme: t }))];
 }
 export const packTheme = (key) => (String(key).startsWith('event:') ? String(key).slice(6) : null);
+// The wallet (GDD 13.6.5, G.4): one-way conversion out of Pieces of Godhead, under a quote the
+// player confirmed and a transaction id, and All of Creation tokens bought with Pieces of Godhead.
+export const convertQuote = (to, n) => W.convertQuote(A, to, n);
+export function convertCurrency(quote, tx) {
+  const r = W.convert(A, quote, { tx });
+  if (r.ok && !r.repeated) save();
+  return r;
+}
+// Codex knowledge purchases (9.23).
+export const knowledgeQuote = (scope) => KN.entryQuote(A, scope);
+export function buyKnowledge(quote, tx) {
+  const r = KN.buyEntries(A, quote, { tx });
+  if (r.ok && !r.repeated) { A.purchases.unshift({ at: r.at, what: r.name.replace(/^the /, 'The '), price: r.price, product: 'knowledge:' + r.ids.join(',') }); save(); }
+  return r;
+}
+export function buyTokens(n = 1) {
+  n = Math.max(1, Math.min(20, n | 0));
+  const price = { godhead: W.TOKEN_PRICE.godhead * n };
+  if (!PG.pay(A, price, n === 1 ? 'All of Creation token' : `${n} All of Creation tokens`)) return false;
+  W.credit(A, 'creation', n, 'Token purchase');
+  A.purchases.unshift({ at: Date.now(), what: `${n} × All of Creation`, price, product: 'token:creation' });
+  save();
+  return true;
+}
 // Spending controls (GDD 8.6): see PG.setSpending.
 export const spendingState = () => ({ ...PG.spending(A), spent: PG.spentRecently(A) });
 export function setSpending(change) { const r = PG.setSpending(A, change); save(); return r; }
@@ -520,17 +552,46 @@ export function spendProblem(price) {
     const k = why.slice(6), c = PG.CURRENCY[k], s = PG.spending(A);
     return `This would go over your limit of ${s.limit[k]} ${c.name} in seven days: ${PG.spentRecently(A)[k]} spent so far.`;
   }
-  return PG.canAfford(A, price) ? '' : 'Not enough currency.';
+  if (PG.canAfford(A, price)) return '';
+  const short = W.priceParts(price).filter(([k, n]) => W.available(A, k) < n).map(([k]) => PG.CURRENCY[k].name);
+  return short.length ? `Not enough ${short.join(' or ')}.` : 'Not enough currency.';
 }
 export function buyPack(kind, sub, n = 1) {
   const p = PACKS[kind];
   const key = packKey(kind, sub);
   if (!p || p.retired || !onSale(`pack:${key}`)) return false;
   if (kind === 'event' && !EVENT_THEMES[sub]) return false;
-  const price = { lesser: (p.price.lesser || 0) * n, primary: (p.price.primary || 0) * n };
-  if (!PG.pay(A, price)) return false;
+  const price = Object.fromEntries(W.priceParts(p.price).map(([k, v]) => [k, v * n]));
+  if (!PG.pay(A, price, `${n} × ${packLabel(key)}`)) return false;
   A.inventory.packs[key] = (A.inventory.packs[key] || 0) + n;
   A.purchases.unshift({ at: Date.now(), what: `${n} × ${packLabel(key)}`, price });
+  save();
+  return true;
+}
+// The Archive (GDD 8.13): retired Event Booster Packs and starter decks for Pieces of Godhead.
+export const ARCHIVE_SOURCES = () => [...EVENT_PACK_THEMES.map((t) => 'pack:event:' + t), ...PRACTICE_DECKS.map((d) => 'starter:' + d.id)];
+export const archiveProducts = (now = Date.now()) => archiveKeys(ARCHIVE_SOURCES(), now);
+export const rotationSoon = (now = Date.now()) => upcomingRotation(ARCHIVE_SOURCES(), now);
+export function buyArchive(key, n = 1) {
+  if (!inArchive(key)) return false;
+  if (key.startsWith('pack:event:')) {
+    n = Math.max(1, Math.min(10, n | 0));
+    const t = key.slice(11);
+    if (!EVENT_THEMES[t]) return false;
+    const price = { godhead: PG.PRICES.archivePack.godhead * n };
+    if (!PG.pay(A, price, `Archive: ${n} × ${packLabel('event:' + t)}`)) return false;
+    A.inventory.packs['event:' + t] = (A.inventory.packs['event:' + t] || 0) + n;
+    A.purchases.unshift({ at: Date.now(), what: `Archive: ${n} × ${packLabel('event:' + t)}`, price, product: key });
+    save();
+    return true;
+  }
+  const id = key.slice(8), d = PRACTICE_DECKS.find((x) => x.id === id);
+  if (!d || A.purchases.some((p) => p.product === key || p.product === 'archive:' + key)) return false;
+  if (!PG.pay(A, PG.PRICES.archiveStarter, `Archive: starter deck ${d.name}`)) return false;
+  const cards = practiceDeck(id);
+  grantCards(Object.entries(cards).map(([cid, k]) => ({ id: cid, n: k })), [], { src: 'starter' });
+  A.decks.unshift(newDeckRecord(d.name, cards, { cover: coverFor(cards) }));
+  A.purchases.unshift({ at: Date.now(), what: `Archive: starter deck ${d.name}`, price: PG.PRICES.archiveStarter, product: 'archive:' + key });
   save();
   return true;
 }
@@ -633,7 +694,7 @@ export function grantExact(claim, product, cards) {
 export function buyStarterProduct(id) {
   const d = PRACTICE_DECKS.find((x) => x.id === id);
   if (!d || A.purchases.some((p) => p.product === 'starter:' + id) || !onSale('starter:' + id)) return null;
-  if (!PG.pay(A, PG.PRICES.starterDeck)) return null;
+  if (!PG.pay(A, PG.PRICES.starterDeck, `Starter deck: ${d.name}`)) return null;
   const cards = practiceDeck(id);
   grantCards(Object.entries(cards).map(([cid, n]) => ({ id: cid, n })), [], { src: 'starter' });
   const deck = newDeckRecord(d.name, cards, { cover: coverFor(cards) });
@@ -645,7 +706,7 @@ export function buyStarterProduct(id) {
 export function buyMedia(item) {
   const price = item.source && item.source.price;
   if (!price || A.radio.owned.includes(item.id) || !onSale(`audio:${item.id}`)) return false;
-  if (!PG.pay(A, price)) return false;
+  if (!PG.pay(A, price, `Audio: ${item.title}`)) return false;
   A.radio.owned.push(item.id);
   if (item.tracks) for (const t of item.tracks) if (!A.radio.owned.includes(t)) A.radio.owned.push(t);
   A.purchases.unshift({ at: Date.now(), what: item.title, price });
@@ -668,8 +729,8 @@ export function buyBundle(id, expect) {
 // Redeem Code (GDD 8.11). Placeholder codes for the prototype.
 export const CODES = {
   KNOTWOOD: { label: 'One Knotwood Forest Booster', apply: (a) => { a.inventory.packs.standard = (a.inventory.packs.standard || 0) + 1; } },
-  LANTERNROAD: { label: '100 Tearstones', apply: (a) => { a.currency.primary += 100; } },
-  ACORNFALL: { label: '1,000 Acorns', apply: (a) => { a.currency.lesser += 1000; } },
+  LANTERNROAD: { label: '200 Condensed Context', apply: (a) => { W.credit(a, 'context', 200, 'Redeem Code'); } },
+  ACORNFALL: { label: '1,000 Fabric of Reality', apply: (a) => { W.credit(a, 'fabric', 1000, 'Redeem Code'); } },
   TEARSUITE: { label: 'The Tear Suite album', apply: (a) => { for (const id of ['al-tear', 't-tear1', 't-tear2', 't-tear3', 't-tear4', 't-tear5']) if (!a.radio.owned.includes(id)) a.radio.owned.push(id); } },
 };
 export function redeem(code) {

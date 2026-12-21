@@ -190,12 +190,8 @@ export const ATTACK_RECIPES = ['Strike', 'Bite', 'Claw', 'Lunge', 'Slam', 'Charg
 export const IDENTITY_STATES = ['Idle', 'Selected', 'Move', 'Attack', 'Ability', 'Hurt', 'Retaliate', 'Buffed', 'Debuffed', 'Defeated', 'Summoned'];
 
 // ---------------------------------------------------------------------------
-// Economy (GDD 13.6) — currency names are placeholders, renamed in one place.
+// Economy (GDD 13.6) — the five currencies live in shared/wallet.js.
 // ---------------------------------------------------------------------------
-export const CURRENCY = {
-  lesser: { id: 'lesser', name: 'Glimmer', icon: '✨', blurb: 'Common currency earned by playing.' },
-  primary: { id: 'primary', name: 'Tearstones', icon: '💎', blurb: 'Scarce currency for premium products.' },
-};
 export const RECYCLE_REFUND = { Base: 5, Bronze: 10, Silver: 20, Gold: 40, Crystal: 75, Void: 150, Infinite: 300 };
 export const PROTECTED_RARITY = 'Gold'; // Gold-or-higher copies are favorited (protected) on acquisition
 export const VARIANTS = ['Original', 'Standard', 'Event'];

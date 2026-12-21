@@ -35,11 +35,11 @@ function acct() {
 
 test('A.8.1: a claim grants once, under a receipt named after the message', () => {
   const a = acct();
-  const m = PG.mail(a, { subject: 'Quest reward', rewards: [{ lesser: 40 }], now: 1000 });
-  const before = a.currency.lesser;
+  const m = PG.mail(a, { subject: 'Quest reward', rewards: [{ fabric: 40 }], now: 1000 });
+  const before = a.currency.fabric;
   const lines = PG.claimMail(a, m.id, 2000);
   assert.ok(lines.length);
-  assert.equal(a.currency.lesser, before + 40);
+  assert.equal(a.currency.fabric, before + 40);
   assert.equal(m.claimed, true);
   assert.deepEqual(m.receipt, { id: 'rc-' + m.id, at: 2000 });
   assert.equal(a.claimReceipts[0].id, 'rc-' + m.id);
@@ -49,40 +49,40 @@ test('A.8.1: a claim grants once, under a receipt named after the message', () =
   m.claimed = false;
   assert.equal(PG.claimMail(a, m.id, 4000), null);
   assert.equal(m.claimed, true);
-  assert.equal(a.currency.lesser, before + 40);
+  assert.equal(a.currency.fabric, before + 40);
   assert.equal(a.claimReceipts.length, 1);
 });
 
 test('A.8.1: a claim that fails part way changes nothing and stays claimable', () => {
   const a = acct();
-  const m = PG.mail(a, { subject: 'Bundle', rewards: [{ lesser: 25, packs: { standard: 1 } }], now: 1000 });
-  const before = a.currency.lesser;
+  const m = PG.mail(a, { subject: 'Bundle', rewards: [{ fabric: 25, packs: { standard: 1 } }], now: 1000 });
+  const before = a.currency.fabric;
   a.inventory.packs = Object.freeze({}); // adding the pack throws in strict mode
   assert.equal(PG.claimMail(a, m.id), null);
   const again = a.mailbox.find((x) => x.id === m.id);
-  assert.equal(a.currency.lesser, before, 'the currency granted before the failure was put back');
+  assert.equal(a.currency.fabric, before, 'the currency granted before the failure was put back');
   assert.equal(again.claimed, false);
   assert.ok(again.claimError);
   assert.equal((a.claimReceipts || []).length, 0);
   // Once the cause is gone, the same message claims normally.
   a.inventory.packs = {};
   assert.ok(PG.claimMail(a, m.id));
-  assert.equal(a.currency.lesser, before + 25);
+  assert.equal(a.currency.fabric, before + 25);
   assert.equal(a.inventory.packs.standard, 1);
   assert.equal(a.mailbox.find((x) => x.id === m.id).claimError, undefined);
 });
 
 test('A.8.1: Claim All keeps the claims that succeed and leaves a failed one recoverable', () => {
   const a = acct();
-  const ok1 = PG.mail(a, { subject: 'One', rewards: [{ lesser: 5 }], now: 1 });
+  const ok1 = PG.mail(a, { subject: 'One', rewards: [{ fabric: 5 }], now: 1 });
   const bad = PG.mail(a, { subject: 'Two', rewards: [{ packs: { standard: 2 } }], now: 2 });
-  const ok2 = PG.mail(a, { subject: 'Three', rewards: [{ primary: 3 }], now: 3 });
-  const L = a.currency.lesser, P = a.currency.primary;
+  const ok2 = PG.mail(a, { subject: 'Three', rewards: [{ context: 3 }], now: 3 });
+  const L = a.currency.fabric, P = a.currency.context;
   a.inventory.packs = Object.freeze({});
   const lines = PG.claimAll(a);
   assert.equal(lines.failed, 1);
-  assert.equal(a.currency.lesser, L + 5);
-  assert.equal(a.currency.primary, P + 3);
+  assert.equal(a.currency.fabric, L + 5);
+  assert.equal(a.currency.context, P + 3);
   const byId = (id) => a.mailbox.find((x) => x.id === id);
   assert.equal(byId(ok1.id).claimed, true);
   assert.equal(byId(ok2.id).claimed, true);
@@ -92,7 +92,7 @@ test('A.8.1: Claim All keeps the claims that succeed and leaves a failed one rec
   assert.equal(retry.failed, 0);
   assert.equal(byId(bad.id).claimed, true);
   assert.equal(a.inventory.packs.standard, 2);
-  assert.equal(a.currency.lesser, L + 5, 'nothing was paid twice');
+  assert.equal(a.currency.fabric, L + 5, 'nothing was paid twice');
 });
 
 test('A.12: analytics record nothing without consent, and stable ids with it', () => {

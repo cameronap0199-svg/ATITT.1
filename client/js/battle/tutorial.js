@@ -11,6 +11,7 @@ import { deckToList, validateDeck } from '../../../shared/decks.js';
 import { makeRng, randomSeed } from '../../../shared/rng.js';
 import { GUIDE, GUIDE_AI, curatedOpening, guideDeck } from '../../../shared/tutorial.js';
 import { seedFromTutorial } from '../../../shared/opponents.js';
+import * as PG from '../../../shared/progression.js';
 import * as router from '../router.js';
 
 const REQUIRED = ['zone', 'build', 'summon', 'move', 'end', 'combat'];
@@ -383,7 +384,7 @@ export class Tutor {
     if (kind === 'objective' && !(await confirmBox('Finish the introduction here? It is marked complete, the guided match ends without a winner, and every menu opens up.', { yes: 'Finish introduction', title: 'Finish the introduction' }))) return;
     b.finished = true;
     const quality = this.quality();
-    store.mutate((a) => { a.onboarding.stage = 'done'; a.onboarding.tutorialDone = true; a.tutorial = null; seedFromTutorial(a.ai, quality); }, 'account');
+    store.mutate((a) => { PG.completeTutorial(a); a.tutorial = null; seedFromTutorial(a.ai, quality); }, 'account');
     this.leave(kind === 'objective' ? 'objective' : kind);
   }
   async skip() {

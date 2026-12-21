@@ -15,18 +15,18 @@ function acctWith(n) {
 
 test('18.30 recycling with a transaction id: a repeated command returns the original receipt and changes nothing', () => {
   const { a, id } = acctWith(5);
-  const lesser = a.currency.lesser;
+  const essence = a.currency.essence;
   const picks = { [id]: 2 };
   const quote = PG.recycleQuote(a, picks);
   const r1 = PG.recycle(a, picks, { tx: 'tx-1', quote, now: 10 });
   assert.equal(r1.errors.length, 0);
   assert.equal(a.collection[id].n, 3);
-  assert.equal(a.currency.lesser, lesser + quote.total);
+  assert.equal(a.currency.essence, essence + quote.total);
   const r2 = PG.recycle(a, picks, { tx: 'tx-1', quote, now: 20 });
   assert.equal(r2.repeated, true);
   assert.equal(r2.total, r1.total);
   assert.equal(a.collection[id].n, 3, 'not removed twice');
-  assert.equal(a.currency.lesser, lesser + quote.total, 'not credited twice');
+  assert.equal(a.currency.essence, essence + quote.total, 'not credited twice');
   assert.deepEqual(r2.cards, { [id]: 2 });
 });
 
@@ -42,11 +42,11 @@ test('18.30 a quote that changed (protection or rates) is not committed; it need
   const favs = CP.copiesOf(a, id).slice(0, 4);
   for (const cp of favs) CP.setFavorite(a, cp.uid, true);
   assert.equal(a.collection[id].protect, 4, 'the count index follows the favourites');
-  const lesser = a.currency.lesser;
+  const essence = a.currency.essence;
   const r2 = PG.recycle(a, picks, { tx: 'tx-3', quote });
   assert.ok(r2.errors.some((e) => /protected/.test(e)));
   assert.equal(a.collection[id].n, 5);
-  assert.equal(a.currency.lesser, lesser);
+  assert.equal(a.currency.essence, essence);
   // A failed transaction left no receipt, so the same id can be confirmed again later.
   for (const cp of favs) CP.setFavorite(a, cp.uid, false);
   assert.equal(PG.recycle(a, picks, { tx: 'tx-3', quote }).errors.length, 0);

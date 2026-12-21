@@ -19,6 +19,7 @@ import * as L from '../../../shared/liveops.js';
 import * as W from './codexWorld.js';
 import { RELEASED_REGIONS, REGION_INFO, regionOf, factionMembers } from '../../../shared/lore.js';
 import { presetControls } from '../filterPresets.js';
+import { priceText } from '../walletUi.js';
 
 const PAGE = 60;
 const DEFAULT_F = () => ({ q: '', type: null, region: null, faction: null, rarity: null, disc: null, cls: null, archetype: null, sort: 'set', view: 'grid', fav: false, wish: false, fresh: false, missing: false, recent: false, lvl: null, only: null });
@@ -231,7 +232,7 @@ function requirement(u, A) {
   const s = u.source;
   if (s.type === 'default') return { text: 'Available from the start', prog: null };
   if (s.type === 'level') { const L = PG.playerLevel(A.xp).level; return { text: `Reach player level ${s.level}`, prog: [Math.min(L, s.level), s.level] }; }
-  if (s.type === 'shop') return { text: `Shop · ${[s.price.lesser ? fmt(s.price.lesser) + ' ' + PG.CURRENCY.lesser.name : '', s.price.primary ? fmt(s.price.primary) + ' ' + PG.CURRENCY.primary.name : ''].filter(Boolean).join(' + ')}`, prog: null, link: 'shop' };
+  if (s.type === 'shop') return { text: `Shop · ${priceText(s.price)}`, prog: null, link: 'shop' };
   if (s.type === 'award') { const aw = PG.awardById(s.award); if (!aw) return { text: 'Award reward', prog: null }; const tier = s.tier || 1; const need = aw.tiers[tier - 1]; const have = Math.min(need, PG.awardMeter(A)(aw)); const secret = aw.hidden && !(A.awards[aw.id] && A.awards[aw.id].tier); const tn = PG.awardTierName(aw, tier); return { text: secret ? 'Secret Award' : `Award: ${aw.name}${tn ? ` (${tn})` : ''}`, prog: secret ? null : [have, need], link: 'profile' }; }
   if (s.type === 'quest') return { text: 'Quest reward (Mailbox)', prog: null, link: 'mailbox' };
   // collection milestones count lifetime acquisitions (9.8): recycling never takes progress away

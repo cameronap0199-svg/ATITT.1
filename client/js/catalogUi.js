@@ -19,8 +19,7 @@ import { availBadge, availText, dayText } from './avail.js';
 import { playFinale } from './finale.js';
 
 export const MAX_EMOTES = 6;
-export const priceEl = (p) => el('span.price', p.lesser ? [emoji(PG.CURRENCY.lesser.icon), fmt(p.lesser)] : null, p.primary ? [emoji(PG.CURRENCY.primary.icon), fmt(p.primary)] : null);
-export const priceText = (p) => [p.lesser ? `${fmt(p.lesser)} ${PG.CURRENCY.lesser.name}` : null, p.primary ? `${fmt(p.primary)} ${PG.CURRENCY.primary.name}` : null].filter(Boolean).join(' + ');
+export { priceEl, priceText } from './walletUi.js';
 
 // ---- equipping -------------------------------------------------------------------------------
 export const isEquipped = (A, u) => (u.kind === 'emote' ? (A.equipped.emotes || []).includes(u.id) : A.equipped[u.kind] === u.id);

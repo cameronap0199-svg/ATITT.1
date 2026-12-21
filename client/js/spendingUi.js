@@ -53,7 +53,7 @@ export function spendingPanel(refresh) {
       el('div.grow', el('b', 'Pause all purchases'), el('div.small.muted', 'Nothing can be bought or given as a gift. Redeeming codes and claiming rewards still work.'),
         pend && 'paused' in pend ? el('div.tiny.warn-text', { 'data-spend-pending': 'paused' }, `Purchases resume on ${fmtDateTime(pend.at)}.`) : null),
       el('input', { type: 'checkbox', 'data-spend-pause': '', 'aria-label': 'Pause all purchases', checked: s.paused, style: { width: '20px', height: '20px', accentColor: 'var(--gold)' }, onchange: (e) => apply({ paused: e.target.checked }) })),
-    limitRow('lesser'), limitRow('primary'),
+    ...PG.CURRENCIES.map(limitRow),
     pend ? el('div.row', el('span.small.muted.grow', 'A looser setting is waiting.'),
       el('button.btn.small.ghost', { 'data-spend-cancel': '', onclick: () => apply({ paused: s.paused, limit: { ...s.limit } }) }, 'Keep the current controls')) : null);
 }

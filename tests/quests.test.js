@@ -41,8 +41,8 @@ function play(a, q, now = T0 + H) {
   const theme = ids(subject).slice(0, 12);
   const used = Object.fromEntries(theme.map((id) => [id, { used: 1, contrib: 2 }]));
   const abil = Object.fromEntries(theme.map((id) => [id, 5]));
-  const mode = Tp.battle || q.deck ? 'quest' : q.req.experiment ? 'experimental' : 'quick';
-  const sum = summary({ mode, eligible: mode === 'quick', quest: mode === 'quest' ? q.uid : null, loan: !!q.deck, experiment: q.req.experiment || null, format: q.req.format || (Tp.id === 'ffa-top' ? 'ffa4' : Tp.id.includes('2v2') || Tp.id === 'together' ? '2v2' : '1v1'), placement: 1,
+  const mode = Tp.battle || q.deck ? 'quest' : q.req.experiment ? 'experimental' : Tp.family === 'competitive' ? 'competitive' : 'quick';
+  const sum = summary({ mode, eligible: mode === 'quick' || mode === 'competitive', quest: mode === 'quest' ? q.uid : null, loan: !!q.deck, experiment: q.req.experiment || null, format: q.req.format || (Tp.id === 'ffa-top' ? 'ffa4' : Tp.id.includes('2v2') || Tp.id === 'together' ? '2v2' : '1v1'), placement: 1,
     used, abil, deckList: SEVEN, feats: { homeSafe: true, together: true }, ...facts });
   sum.stats = Object.fromEntries(Object.entries(sum.stats).map(([k, v]) => [k, v * 40]));
   sum.used = { ...used, ...Object.fromEntries(allCards().filter((c) => !c.token).slice(0, 60).map((c) => [c.id, { used: 1, contrib: 1 }])), ...used };
@@ -103,7 +103,7 @@ test('every template binds for every kind it offers, with readable text and acti
   // Eighteen families here; Narrative and Community live in the seasonal formats.
   assert.ok(fams.size >= 18, `families: ${[...fams].join(', ')}`);
   for (const f of fams) assert.ok(Q.FAMILIES[f], f);
-  assert.equal(Object.keys(Q.FAMILIES).length, 20);
+  assert.equal(Object.keys(Q.FAMILIES).length, 21, 'twenty families and Competitive (v0.65)');
 });
 
 test('every Quest Deck and foe deck is legal and carries its theme', () => {

@@ -44,7 +44,7 @@ async function online() {
 }
 
 test('on connecting, gift settings, the wishlist and owned products go to the server', async () => {
-  store.mutate((a) => { a.friendCode = 'KW-750001'; a.currency.lesser = 5000; a.currency.primary = 500; a.unlocks.push(COS2.id); });
+  store.mutate((a) => { a.friendCode = 'KW-750001'; a.currency.fabric = 5000; a.currency.context = 500; a.unlocks.push(COS2.id); });
   gifts.toggleWish('KF-001');
   gifts.toggleWish(COS.key);
   gifts.toggleWish(COS2.key);
@@ -62,13 +62,13 @@ test('on connecting, gift settings, the wishlist and owned products go to the se
 });
 
 test('a sent gift is paid once and refunded once, whatever the server repeats', async () => {
-  const before = A().currency.lesser;
+  const before = A().currency.fabric;
   const p = gifts.send({ to: 'KW-750002', toName: 'Rowan', product: 'pack:standard', qty: 3, note: 'Hi' });
   await tick();
   const m = lastSent('gifts.send');
   assert.deepEqual([m.to, m.product, m.qty, m.note], ['KW-750002', 'pack:standard', 3, 'Hi']);
   assert.match(m.id, /^g[a-z0-9]{16}$/);
-  assert.equal(A().currency.lesser, before - 1500, 'paid before sending');
+  assert.equal(A().currency.fabric, before - 1500, 'paid before sending');
   assert.equal(gifts.sent()[0].state, 'unsent');
   deliver({ t: 'gifts.sent', id: m.id, gift: { id: m.id, state: 'sent' } });
   const r = await p;
@@ -77,25 +77,25 @@ test('a sent gift is paid once and refunded once, whatever the server repeats', 
   assert.ok(A().purchases[0].what.includes('Rowan'));
   const back = { id: m.id, to: 'KW-750002', product: 'pack:standard', qty: 3, state: 'returned', why: 'declined' };
   deliver({ t: 'gifts.state', gift: back });
-  assert.equal(A().currency.lesser, before, 'refunded');
+  assert.equal(A().currency.fabric, before, 'refunded');
   deliver({ t: 'gifts.state', gift: back });
   deliver({ t: 'gifts.states', list: [back], all: true });
-  assert.equal(A().currency.lesser, before, 'refunded exactly once');
+  assert.equal(A().currency.fabric, before, 'refunded exactly once');
   assert.equal(A().purchases.filter((x) => x.refund && x.gift === m.id).length, 1);
   assert.equal(gifts.sent()[0].why, 'declined');
 });
 
 test('a refused gift is refunded, and a paid gift the server never had is sent on reconnecting', async () => {
-  const before = A().currency.primary;
+  const before = A().currency.context;
   const p = gifts.send({ to: 'KW-750002', toName: 'Rowan', product: AUDIO.key });
   await tick();
   const m = lastSent('gifts.send');
   deliver({ t: 'gifts.failed', id: m.id, msg: 'Rowan already owns it.' });
   await assert.rejects(p, /already owns/);
-  assert.equal(A().currency.primary, before);
+  assert.equal(A().currency.context, before);
   assert.equal(gifts.sent()[0].state, 'failed');
   deliver({ t: 'gifts.failed', id: m.id, msg: 'again' });
-  assert.equal(A().currency.primary, before, 'not refunded twice');
+  assert.equal(A().currency.context, before, 'not refunded twice');
   // Paid and recorded, but the connection dropped before it was sent.
   store.mutate((a) => { PG.pay(a, G.priceFor('pack:collector')); a.gifts.sent.unshift({ id: 'gunsentgift00001', to: 'KW-750002', toName: 'Rowan', product: 'pack:collector', qty: 1, note: '', price: G.priceFor('pack:collector'), at: Date.now(), state: 'unsent', why: null, refunded: false }); });
   const n = sent('gifts.send').length;

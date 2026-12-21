@@ -29,8 +29,10 @@ export const TRIAL_KINDS = {
   specialist: { icon: '👑', name: 'Specialist', text: 'One formidable opponent with tricks of its own.' },
 };
 // First-clear rewards by difficulty; a repeat clear grants nothing (GDD 13.5: explicit
-// first-clear and repeat eligibility, no entry fees).
-export const TRIAL_REWARD = { 1: { lesser: 40 }, 2: { lesser: 60 }, 3: { lesser: 80 }, 4: { lesser: 100, primary: 1 }, 5: { lesser: 120, primary: 2 } };
+// first-clear and repeat eligibility, no entry fees). Trials are official scenarios (13.6.6):
+// they pay Condensed Context, with a smaller Fabric of Reality spillover, scaled by the
+// scenario's authored workload (its difficulty) against a standard match.
+export const TRIAL_REWARD = { 1: { context: 30, fabric: 5 }, 2: { context: 40, fabric: 10 }, 3: { context: 50, fabric: 15 }, 4: { context: 60, fabric: 20 }, 5: { context: 70, fabric: 25 } };
 export const REPEAT_REWARD = null;
 
 export const TRIAL_FOE = { name: 'Trial Warden', avatar: '🦉', title: 'Tactical Trials' };
@@ -520,7 +522,7 @@ export const GAUNTLETS = [
       { deck: 'brass', name: 'Tock', avatar: '🤖', title: 'Brass Gardener', persona: 'Guardian', skill: 0.5, blurb: 'Builds walls first and asks questions later.' },
       { deck: 'hunt', name: 'Hollis Thorne', avatar: '🐺', title: 'Moonlit Hunter', persona: 'Aggressor', skill: 0.7, blurb: 'Comes straight for your Identities.' },
     ],
-    reward: { lesser: 250, primary: 3 },
+    reward: { context: 200, fabric: 50 },
   },
   {
     id: 'restless', icon: '🌀', title: 'The Restless Road',
@@ -531,7 +533,7 @@ export const GAUNTLETS = [
       { deck: 'tear', name: 'The Seamstress', avatar: '🌀', title: 'Of the Tear', persona: 'Manipulator', skill: 0.6, blurb: 'Answers your plays with plays of its own.' },
       { deck: 'hunt', name: 'Hollis Thorne', avatar: '🐺', title: 'Moonlit Hunter, unleashed', persona: 'Aggressor', skill: 0.85, blurb: 'The hunter again, playing near its best.' },
     ],
-    reward: { lesser: 300, primary: 5 },
+    reward: { context: 250, fabric: 60 },
   },
 ];
 export const gauntletById = (id) => GAUNTLETS.find((g) => g.id === id) || null;

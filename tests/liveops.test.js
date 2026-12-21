@@ -7,10 +7,11 @@ import assert from 'node:assert/strict';
 import * as L from '../shared/liveops.js';
 import * as K from '../shared/catalog.js';
 import * as PG from '../shared/progression.js';
+import * as W from '../shared/wallet.js';
 import { giftable, giftProduct, notOnSale } from '../shared/gifts.js';
 
 const at = (s) => Date.parse(s);
-const rich = () => { const a = PG.newAccount({ name: 'Tester' }); a.currency.lesser = 100000; a.currency.primary = 10000; return a; };
+const rich = () => { const a = PG.newAccount({ name: 'Tester' }); a.currency.fabric = 100000; a.currency.context = 10000; return a; };
 const state = (key, s) => L.availability(key, at(s)).state;
 
 test('season windows repeat every year, across the new year, to the end of their last day', () => {
@@ -71,7 +72,7 @@ test('every collection holds real products; Four-Restless has every piece of the
       const p = K.product(key);
       assert.ok(p, `${key} exists`);
       assert.ok(L.collectionsOf(key).includes(c));
-      if (p.sold) assert.ok(p.price.lesser || p.price.primary, `${key} has a price`);
+      if (p.sold) assert.ok(!W.isFree(p.price), `${key} has a price`);
     }
   }
   for (const key of Object.keys(L.SCHEDULE)) assert.ok(K.product(key), `${key} is scheduled and exists`);
@@ -95,7 +96,7 @@ test('only what is on sale can be bought or given; owners keep what retires', ()
   assert.deepEqual(A.currency, before, 'nothing was charged');
   assert.equal(PG.buyUnlockable(A, 'frame-firstlight', at('2026-12-15T00:00:00Z')), true);
   assert.equal(PG.buyUnlockable(A, 'frame-firstlight', at('2026-12-15T00:00:00Z')), false, 'never twice');
-  assert.equal(A.currency.lesser, before.lesser - PG.PRICES.frame.lesser);
+  assert.equal(A.currency.context, before.context - PG.PRICES.frame.context, 'cosmetics are priced in Condensed Context (13.6.8)');
   assert.ok(K.ownsKey(A, 'cos:frame-firstlight'));
   assert.equal(state('cos:frame-firstlight', '2027-03-01T00:00:00Z'), 'retired');
   assert.ok(A.unlocks.includes('frame-firstlight'), 'retiring takes nothing away');
@@ -122,16 +123,16 @@ test('bundles: the price leaves out what is owned, earned or off sale, and is pa
   assert.equal(q.buy.length, 8);
   assert.deepEqual(q.full, sum(L.collection('four-restless').items));
   assert.equal(q.discount, L.BUNDLE_DISCOUNT);
-  assert.equal(q.price.lesser, Math.round((q.full.lesser * 0.8) / 5) * 5);
-  assert.equal(q.price.primary, Math.round((q.full.primary * 0.8) / 5) * 5);
+  assert.ok(!W.isFree(q.full));
+  for (const k of W.CURRENCIES) assert.equal(q.price[k] || 0, Math.round(((q.full[k] || 0) * 0.8) / 5) * 5, k);
   // Owning a piece lowers the price by that piece.
   PG.buyUnlockable(A, 'board-hardpan', now);
   q = K.bundleQuote('four-restless', A, now);
   assert.equal(q.buy.length, 7);
-  assert.equal(q.full.primary, sum(L.collection('four-restless').items).primary - PG.PRICES.board.primary);
+  assert.equal(q.full.context, sum(L.collection('four-restless').items).context - PG.PRICES.board.context);
   // The price confirmed must still be the price: otherwise nothing is bought.
   const cash = { ...A.currency };
-  assert.equal(K.buyBundle(A, 'four-restless', { lesser: 1, primary: 1 }, now).why, 'changed');
+  assert.equal(K.buyBundle(A, 'four-restless', { fabric: 1, context: 1 }, now).why, 'changed');
   assert.equal(K.buyBundle(A, 'four-restless', null, now).why, 'changed');
   assert.deepEqual(A.currency, cash);
   const poor = PG.newAccount();
@@ -139,8 +140,7 @@ test('bundles: the price leaves out what is owned, earned or off sale, and is pa
   assert.equal(poor.unlocks.includes('back-grove'), false);
   const r = K.buyBundle(A, 'four-restless', q.price, now);
   assert.equal(r.ok, true);
-  assert.equal(A.currency.lesser, cash.lesser - q.price.lesser);
-  assert.equal(A.currency.primary, cash.primary - q.price.primary);
+  for (const k of W.CURRENCIES) assert.equal(A.currency[k], cash[k] - (q.price[k] || 0), k);
   assert.ok(K.bundleQuote('four-restless', A, now).complete);
   assert.equal(K.buyBundle(A, 'four-restless', q.price, now).why, 'single', 'nothing left to buy');
   assert.equal(A.unlocks.filter((u) => u === 'back-grove').length, 1);
