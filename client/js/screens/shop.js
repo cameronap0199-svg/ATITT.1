@@ -573,24 +573,38 @@ function showOpening({ pulls, label, css, icon, refresh, next, list = false, not
     phase = 'collect';
     release();
     skipBtn.remove();
+    // GDD E.12: the receipt. Acquisition markers sit under the relevant copies (New, New palette,
+    // Wishlist, Reacquired; otherwise the card's position) and the totals sit above.
+    const wished = A.wishlist || [];
     tiles.forEach((t, i) => {
       const c = pulls[i];
-      t.append(el('div.rv-labels', pullPills(c).filter((p) => !/New card|New palette|Reacquired/.test(p.textContent)), el('span.pill.small', { 'data-tip': 'Copies you own now' }, `own ${PG.owned(store.acct(), c.id)}`)));
+      const [label, cls] = c.isNew ? ['New', '.new'] : c.newPalette ? ['New palette', '.new'] : c.eventPalette ? ['Event palette', '.new'] : wished.includes(c.id) ? ['Wishlist', '.wish'] : c.reacquired ? ['Reacquired', ''] : [String(i + 1), '.n'];
+      t.append(el('div.rv-mark' + cls, { 'data-mark': label }, label),
+        el('div.rv-labels', pullPills(c).filter((p) => !/New card|New palette|Event palette|Reacquired/.test(p.textContent)), el('span.pill.small', { 'data-tip': 'Copies you own now' }, `own ${PG.owned(store.acct(), c.id)}`)));
+      // Closing an inspection returns to the card that was opened.
+      t.addEventListener('click', () => { const back = () => setTimeout(() => { if (t.isConnected && !document.querySelector('.modal-back')) t.focus({ preventScroll: true }); else if (t.isConnected) setTimeout(back, 120); }, 120); back(); });
     });
     const fresh = new Set(pulls.filter((c) => c.isNew).map((c) => c.id)).size;
+    const wishN = pulls.filter((c) => wished.includes(c.id)).length;
     const more = next ? next() : null;
     const body = stage.querySelector('.ps-body');
     const hint = body.querySelector('.tear-hint'); if (hint) hint.remove();
     const acts = body.querySelector('.ps-actions');
     clear(acts).append(
-      more ? el('button.btn', { 'data-act': 'open-another', onclick: () => { stage.remove(); document.removeEventListener('keydown', key2, true); more.go(); } }, more.text) : null,
+      more ? el('button.atlas-link', { 'data-act': 'open-another', onclick: () => { stage.remove(); document.removeEventListener('keydown', key2, true); more.go(); } }, more.text) : null,
       // Nothing is recycled during opening; recycling stays a separate, explicit step (8.2.2).
-      el('button.btn.ghost', { 'data-act': 'manage-collection', onclick: () => { close(); router.go('decks', { view: 'collection' }); } }, '🧺 Manage Collection'),
-      el('button.btn.gold', { 'data-act': 'collect-done', onclick: close }, 'Done'));
+      el('button.atlas-link', { 'data-act': 'manage-collection', onclick: () => { close(); router.go('decks', { view: 'collection' }); } }, 'Manage Collection'),
+      el('span.grow'),
+      // Done leaves the completed receipt; it never replays the opening.
+      el('button.atlas-go', { 'data-act': 'collect-done', onclick: close }, 'Done'));
+    body.prepend(el('div.ps-receipt-head', { 'data-receipt-head': '' },
+      el('h2.ps-rtitle', pulls.length === 1 ? '1 card revealed' : `${pulls.length} cards revealed`),
+      el('span.grow'),
+      el('span.ps-totals', el('span', { 'data-total-new': fresh }, `${fresh} new`), el('span.ps-slash', '/'), el('span', { 'data-total-wish': wishN }, wishN === 1 ? '1 on your wishlist' : `${wishN} on your wishlist`))));
     acts.before(...[el('p.small.dim.ps-note', fresh ? `${fresh === 1 ? '1 card' : `${fresh} cards`} new to your collection · select a card to inspect it` : 'Select a card to inspect it'),
       note ? el('p.small', note) : null, completionBanner(pulls.completed, close)].filter(Boolean));
     stage.classList.add('collected');
-    (acts.querySelector('.btn.gold') || acts).focus({ preventScroll: true });
+    (acts.querySelector('.atlas-go') || acts).focus({ preventScroll: true });
     if (pulls.completed && pulls.completed.length) sfx('legend');
   }
 
@@ -688,15 +702,17 @@ function previewDeck(name, cards) {
 // Cosmetics (GDD 8.3 / 9.7): collections first, then each kind; details and previews open
 // from any tile. Off-sale items show when they return; retired ones only in their collections.
 // ---------------------------------------------------------------------------
-function cosTile(u, ctx) {
+function cosTile(u, ctx, selected = null) {
   const A = store.acct();
+  const pick = selected != null;   // in Cosmetics: select first, then Preview or select again
   const key = `cos:${u.id}`;
   const own = A.unlocks.includes(u.id);
   const av = L.availability(key);
   const afford = PG.canAfford(A, u.source.price);
   const eq = own && isEquipped(A, u);
-  return el('div.cos-tile' + (own ? '.on' : ''), { 'data-cos': u.id },
-    el('button.cos-open', { 'aria-label': `${u.name}: details and preview`, onclick: () => cosmeticDialog(u.id, { refresh: ctx.refresh }) }, cosPreview(u, A)),
+  const open = () => cosmeticDialog(u.id, { refresh: ctx.refresh });
+  return el('div.cos-tile' + (pick ? (selected ? '.on.sel' : '') : own ? '.on' : ''), { 'data-cos': u.id, 'data-owned': String(own) },
+    el('button.cos-open', { 'aria-label': `${u.name}: details and preview`, 'aria-pressed': pick ? String(selected) : null, onclick: () => { if (!pick || selected) open(); else { ctx.state.cosSel = u.id; ctx.refresh(); requestAnimationFrame(() => { const n = document.querySelector(`[data-cos="${u.id}"] .cos-open`); if (n) n.focus({ preventScroll: true }); }); } }, ondblclick: open }, cosPreview(u, A)),
     el('b.small', u.name),
     availBadge(key),
     el('div.row', own || !av.onSale ? null : priceEl(u.source.price), el('span.grow'), own ? null : wishButton(key)),
@@ -718,25 +734,43 @@ function sortKeys(list, sort, nameOf, keyOf, priceOf) {
 }
 const sortSelect = (ctx) => el('select.field.small', { 'aria-label': 'Sort', 'data-sort': '', onchange: (e) => { ctx.state.sort = e.target.value; ctx.refresh(); } },
   SORTS.map(([v, l]) => el('option', { value: v, selected: (ctx.state.sort || 'catalog') === v }, l)));
+// GDD E.13: the categories as separate previews with their names beneath (Card backs, Profile
+// frames, Banners, …). Selecting an item and "Preview" shows it on its destination; previewing
+// never changes ownership or what is equipped. "Owned only" narrows the selection.
 function cosmetics(ctx) {
   const { state, refresh } = ctx;
   const A = store.acct();
   const forSale = PG.UNLOCKABLES.filter((u) => u.source.type === 'shop');
-  const kinds = ['collections', ...Object.keys(PG.UNLOCK_KINDS).filter((k) => forSale.some((u) => u.kind === k))];
-  state.kind = kinds.includes(state.kind) ? state.kind : 'collections';
-  const chips = el('div.chipset', kinds.map((k) => el('button.chip' + (k === state.kind ? '.on' : ''), { 'data-cos-kind': k, onclick: () => { state.kind = k; refresh(); } }, k === 'collections' ? '🗂️ Collections' : PG.UNLOCK_KINDS[k] || k)));
+  const FIRST = ['cardBack', 'frame', 'banner'];   // the atlas leads with these three
+  const kinds = [...FIRST, ...Object.keys(PG.UNLOCK_KINDS).filter((k) => !FIRST.includes(k))].filter((k) => forSale.some((u) => u.kind === k)).concat('collections');
+  state.kind = kinds.includes(state.kind) ? state.kind : (kinds.includes('cardBack') ? 'cardBack' : kinds[0]);
+  const sample = (k) => { const of = forSale.filter((u) => u.kind === k); return of.find((u) => isEquipped(A, u)) || of.find((u) => A.unlocks.includes(u.id)) || of[0]; };
+  const cats = el('div.cs-cats', { role: 'tablist', 'aria-label': 'Cosmetic categories' }, kinds.map((k) => {
+    const u = k === 'collections' ? null : sample(k);
+    return el('button.cs-cat' + (k === state.kind ? '.on' : ''), { type: 'button', role: 'tab', 'aria-selected': String(k === state.kind), 'data-cos-kind': k, onclick: () => { state.kind = k; state.cosSel = null; refresh(); } },
+      // Kinds whose preview is a performance (finales, voices, decorations) show their icon here.
+      el('span.cs-prev', !u ? el('div.cos-prev.cs-col', '❖') : ['finale', 'announcer', 'decor'].includes(k) ? el('div.cos-prev.cs-col', u.icon || PG.UNLOCK_KINDS[k].slice(0, 1)) : cosPreview(u, A, true)),
+      el('span.cs-name', k === 'collections' ? 'Collections' : PG.UNLOCK_KINDS[k] || k));
+  }));
   if (state.kind === 'collections') {
-    return el('div.col', chips,
+    return el('div.col.cs-wrap', cats,
       el('p.small.muted', 'Coordinated sets of cosmetics, sold one by one or together: a bundle’s price leaves out what you already own. Cosmetics never change gameplay.'),
       L.COLLECTIONS.map((c) => collectionCard(c.id, { refresh })));
   }
   let list = forSale.filter((u) => u.kind === state.kind && (A.unlocks.includes(u.id) || L.availability(`cos:${u.id}`).state !== 'retired'));
-  if (state.hideOwned) list = list.filter((u) => !A.unlocks.includes(u.id));
+  if (state.ownedOnly) list = list.filter((u) => A.unlocks.includes(u.id));
+  else if (state.hideOwned) list = list.filter((u) => !A.unlocks.includes(u.id));
   list = sortKeys(list, state.sort, (u) => u.name, (u) => `cos:${u.id}`, (u) => u.source.price);
-  return el('div.col', chips,
-    el('div.row.small', hideOwned(ctx, refresh), el('span.grow'), sortSelect(ctx)),
+  const sel = list.find((u) => u.id === state.cosSel) || list[0] || null;
+  return el('div.col.cs-wrap', cats,
+    el('div.row.small', state.ownedOnly ? null : hideOwned(ctx, refresh), el('span.grow'), sortSelect(ctx)),
+    list.length ? el('div.cos-grid', list.map((u) => cosTile(u, ctx, sel && u.id === sel.id))) : el('div.empty', state.ownedOnly ? 'You own nothing of this kind yet.' : 'You own everything here.'),
     el('p.small.muted', 'Cosmetics never change gameplay. Buying never changes what you have equipped: equip here or in Profile → Customize.'),
-    list.length ? el('div.cos-grid', list.map((u) => cosTile(u, ctx))) : el('div.empty', 'You own everything here.'));
+    el('div.atlas-foot.cs-foot',
+      el('button.atlas-link' + (state.ownedOnly ? '.on' : ''), { type: 'button', role: 'checkbox', 'aria-checked': String(!!state.ownedOnly), 'data-owned-only': '', onclick: () => { state.ownedOnly = !state.ownedOnly; state.cosSel = null; refresh(); } }, 'Owned only'),
+      el('span.grow'),
+      sel ? el('span.cs-selname', sel.name) : null,
+      el('button.atlas-go', { 'data-act': 'cos-preview', disabled: !sel, onclick: () => sel && cosmeticDialog(sel.id, { refresh }) }, 'Preview')));
 }
 
 // ---------------------------------------------------------------------------

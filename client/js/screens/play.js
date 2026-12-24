@@ -2,6 +2,7 @@
 // and Find Match on one screen. AI participation is disclosed at queue entry and the
 // saved consent / human-only preference is honoured (6.7, 20.19). The first-launch
 // guided 1v1 lives here during onboarding (A.1.2 / 19).
+import { openFriendsDrawer } from '../friendsDrawer.js';
 import { el, raw, emoji, fmt, tabs, toast, modal, confirmBox, promptBox, alertBox, pct } from '../ui.js';
 import * as store from '../store.js';
 import * as C from '../../../shared/constants.js';
@@ -167,7 +168,7 @@ function partyColumn(ctx, mode) {
     el('div.atlas-kicker', 'Party'),
     P ? el('div.qp-members', P.members.map((m) => el('div.qp-member', el('span.qp-av', portraitIcon(m.avatar || m.portrait)), el('span', m.name))))
       : el('div.qp-member', el('span.qp-av', portraitIcon(A.equipped.portrait)), el('span', 'Solo')),
-    el('button.atlas-link.gold-link', { 'data-act': 'invite', onclick: () => go('friends') }, '+  Invite friend'),
+    el('button.atlas-link.gold-link', { 'data-act': 'invite', onclick: () => openFriendsDrawer() }, '+  Invite friend'),
     partyBar(ctx, mode),
     el('button.atlas-link.mint.qp-ai', { 'data-act': 'ai-fill', 'aria-pressed': aiOn ? 'true' : 'false', 'data-tip': 'Disclosed computer-controlled participants may complete a match when humans are unavailable. Human players always come first.', onclick: () => { store.setSetting('social', 'aiFill', !aiOn); store.setSetting('social', 'humanOnly', aiOn); refresh(); } }, aiOn ? 'AI fill allowed' : 'Human players only'),
     el('div.qp-note', net.connected() ? `Connected to ${net.serverName()}: human players are matched first.` : 'Offline: computer-controlled opponents complete the match after a short search.'));

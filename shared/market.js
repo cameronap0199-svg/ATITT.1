@@ -252,6 +252,7 @@ export function receipt(acct, e, now = Date.now()) {
   return mail(acct, {
     from: 'Trading Hub', subject: `${title} complete: ${e.with}`,
     body: `You gave: ${sideText(e.gave)}.\nYou received: ${sideText(e.got)}.\nTransaction ${e.tx}. Settled at once; there is nothing to claim.`,
+    link: e.tx ? { route: 'trading', params: { tab: 'history', tx: e.tx }, label: 'Open receipt' } : null,
     now,
   });
 }

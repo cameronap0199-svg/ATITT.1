@@ -1,5 +1,6 @@
 // Persistent chrome: top bar (five destinations + utilities, currencies, Mailbox badge,
 // queue indicator), animated menu background, and onboarding highlights (GDD 01, A.1.1, 19.1).
+import { openFriendsDrawer, closeFriendsDrawer, drawerOpen } from './friendsDrawer.js';
 import { el, emoji, clear, fmt, $, modal } from './ui.js';
 import { tHtml } from './i18n.js';
 import * as store from './store.js';
@@ -53,7 +54,7 @@ export function renderTopbar() {
     // The four utilities as words (GDD E.01): Profile, Friends, Mailbox, Settings.
     el('div.utils',
       el('button.util' + (route === 'profile' ? '.on' : ''), { 'data-nav': 'profile', onclick: () => router.go('profile'), 'aria-label': 'Player Profile', 'data-tip': `${A.name} · Level ${L.level} · ${titleName(A.equipped.title)}` }, 'Profile'),
-      el('button.util' + (route === 'friends' ? '.on' : ''), { 'data-nav': 'friends', onclick: () => router.go('friends'), 'aria-label': 'Friends', 'data-tip': 'Friends' }, 'Friends', socialUnread() ? el('span.badge', socialUnread()) : null),
+      el('button.util' + (route === 'friends' ? '.on' : ''), { 'data-nav': 'friends', 'aria-haspopup': 'dialog', 'aria-expanded': String(drawerOpen()), onclick: () => (route === 'friends' ? null : drawerOpen() ? closeFriendsDrawer() : openFriendsDrawer()), 'aria-label': 'Friends', 'data-tip': 'Friends and Party' }, 'Friends', socialUnread() ? el('span.badge', socialUnread()) : null),
       el('button.util' + (route === 'mailbox' ? '.on' : ''), { 'data-nav': 'mailbox', onclick: () => router.go('mailbox'), 'aria-label': 'Mailbox', 'data-tip': 'Mailbox: rewards and quests' }, 'Mailbox', unread ? el('span.badge', unread > 99 ? '99+' : unread) : null),
       el('button.util' + (route === 'settings' ? '.on' : ''), { 'data-nav': 'settings', onclick: () => router.go('settings'), 'aria-label': 'Settings', 'data-tip': 'Settings' }, 'Settings'),
       el('button.icon-btn.help-btn' + (helpOpen() ? '.on' : ''), { 'data-nav': 'help', onclick: () => toggleHelp(), 'aria-label': 'About this screen', 'data-tip': 'About this screen · Rules · Lessons' }, '?')),

@@ -20,7 +20,7 @@ import { getCard, allCards } from '../../../shared/cards/index.js';
 import { variantInfo, variantsOf, copyPublicId, ORIGINS, parseId } from '../../../shared/cardVariants.js';
 import { cardArt } from '../art.js';
 import { inspectCard } from '../cardView.js';
-import { categoryPill, stampBadge, copyRow } from '../copiesUi.js';
+import { categoryPill, stampBadge, copyRow, copyRecord } from '../copiesUi.js';
 import { money, balances } from '../walletUi.js';
 
 const TABS = ['market', 'auction', 'listings', 'offers', 'friends', 'history', 'wishlist'];
@@ -479,6 +479,38 @@ async function editTerms(L, ctx) {
 function sideEl(side) {
   return el('div.small', (side.copies || []).map((c) => copyLine(c)), side.essence ? el('div', ess(side.essence)) : null, !(side.copies || []).length && !side.essence ? el('span.muted', 'nothing') : null);
 }
+// One exact copy, opened in its record (from an offer, a counteroffer or a receipt).
+function inspectCopy(c) {
+  const cp = (c.uid && CP.copy(A(), c.uid)) || c;
+  try { modal({ title: cardName(c.id), body: copyRecord(cp), actions: [{ label: 'Close', value: true, cls: 'gold' }] }); } catch { inspectCard(c.id); }
+}
+// GDD E.15 / E.63 / E.65: the two sides of an exchange keep their places, what leaves you on the
+// left and what comes to you on the right; each heading names the first copy it holds.
+function exSide(title, side, { prior = null } = {}) {
+  const copies = side.copies || [];
+  const head = copies.length ? [title, ' · ', cardName(copies[0].id), copies[0].sn != null ? ` ${copyPublicId(copies[0])}` : ''] : [title];
+  const was = prior && (prior.essence || 0) !== (side.essence || 0) ? el('span.ex-was', { 'data-was': prior.essence || 0 }, ess(prior.essence || 0), ' → ') : null;
+  return el('div.ex-col',
+    el('div.ex-head', ...head),
+    copies.map((c) => el('button.ex-copy', { type: 'button', 'data-ex-copy': c.uid || c.id, 'aria-label': `${cardName(c.id)}: copy record`, onclick: () => inspectCopy(c) }, copyLine(c))),
+    side.essence || was ? el('div.ex-ess', was, ess(side.essence || 0)) : null,
+    !copies.length && !side.essence ? el('div.ex-none', 'Nothing') : null);
+}
+function exchange({ attrs = {}, kicker = null, status = null, left, right, foot = null, note = null }) {
+  return el('div.ex', attrs,
+    kicker ? el('div.atlas-kicker.ex-kicker', kicker) : null,
+    el('div.ex-cols', left, right),
+    status ? el('div.ex-status', status) : null,
+    note ? el('p.ex-note', note) : null,
+    foot ? el('div.ex-foot', foot) : null);
+}
+// The whole offer, checked before acceptance (E.15 "Review acceptance").
+function reviewBody(giveSide, getSide, extra = null) {
+  return el('div.col', { style: { gap: '10px' } },
+    el('div.ex-cols.ex-review', exSide('You give', giveSide), exSide('You get', getSide)),
+    el('p.small.muted', 'Both sides exchange at once. Copies keep their levels and history.'), extra);
+}
+
 function offers(ctx) {
   const a = A();
   const m = M.ensureMarket(a);
@@ -490,26 +522,40 @@ function offers(ctx) {
   const pClosed = T.live.offers.filter((o) => o.state !== 'pending').slice(0, 15);
   const sysRow = (o) => {
     const L = M.systemListing(a, o.lid);
-    return el('div.panel.offer-row', { 'data-sys-offer': o.oid, 'data-state': o.state },
-      el('div.row.nowrap', L ? thumb(L.id, L.v) : null, el('div.grow', el('b', L ? cardName(L.id) : 'An ended listing'), el('div.tiny.muted', `${o.with} · sent ${timeAgo(o.at)}`)), el('span.pill.tiny', o.state)),
-      el('div.small', 'You offer: ', ess(o.give.essence || 0), o.give.uids.length ? ` + ${o.give.uids.length} cop${o.give.uids.length === 1 ? 'y' : 'ies'}` : ''),
-      o.state === 'pending' ? el('p.tiny.muted', `The trader answers ${o.decideAt > Date.now() ? 'in about ' + Math.max(1, Math.ceil((o.decideAt - Date.now()) / 60000)) + ' min' : 'shortly'}. What you offered is reserved.`) : null,
-      o.state === 'countered' ? el('div',
-        el('div.small', 'Counteroffer: ', ess(o.counter.essence), o.give.uids.length ? ' plus the copies you offered' : '', ` · expires ${left(o.counter.exp).replace(' left', '')}`),
-        el('div.row', el('button.btn.tiny.gold', { 'data-act': 'accept-counter', onclick: async () => { const ok = await confirmBox(el('div', el('p', 'Accept the counteroffer of ', ess(o.counter.essence), '?'), balanceNote(o.counter.essence - (o.give.essence || 0))), { yes: 'Accept' }); if (!ok) return; const r = store.mutate((x) => M.answerCounter(x, o.oid, true)); if (r.error) toast(r.error, 'bad', 4); else toast('Trade complete. The receipt is in your Mailbox.', 'good'); ctx.refresh(); } }, 'Accept'),
-          el('button.btn.tiny', { onclick: async () => { store.mutate((x) => M.answerCounter(x, o.oid, false)); const row = M.systemRows(a).find((x) => x.lid === o.lid); if (row) { try { await offerDialog(row); } catch (e) { toast(e.message, 'bad', 4); } } ctx.refresh(); } }, 'Counteroffer'),
-          el('button.btn.tiny.ghost', { onclick: () => { store.mutate((x) => M.answerCounter(x, o.oid, false)); ctx.refresh(); } }, 'Decline'))) : null,
-      o.state === 'pending' ? el('button.btn.tiny.ghost', { 'data-act': 'withdraw', onclick: () => { store.mutate((x) => M.withdrawOffer(x, o.oid)); toast('Offer withdrawn; what it reserved is free again.'); ctx.refresh(); } }, 'Withdraw') : null);
+    const mineSide = { copies: o.give.uids.map((u) => CP.copy(a, u)).filter(Boolean), essence: o.give.essence || 0 };
+    const theirs = { copies: L ? [{ id: L.id, v: L.v, level: L.level }] : [], essence: 0 };
+    const STATE = { pending: 'Waiting for the trader', countered: 'Counteroffer received', accepted: 'Accepted', declined: 'Declined', withdrawn: 'Withdrawn', expired: 'Expired' };
+    const counterSide = o.state === 'countered' ? { copies: mineSide.copies, essence: o.counter.essence } : null;
+    const accept = async () => { const ok = await confirmBox(reviewBody(counterSide, theirs, balanceNote(o.counter.essence - (o.give.essence || 0))), { title: 'Review acceptance', yes: 'Accept' }); if (!ok) return; const r = store.mutate((x) => M.answerCounter(x, o.oid, true)); if (r.error) toast(r.error, 'bad', 4); else toast('Trade complete. The receipt is in your Mailbox.', 'good'); ctx.refresh(); };
+    return exchange({
+      attrs: { 'data-sys-offer': o.oid, 'data-state': o.state },
+      kicker: [o.state === 'countered' ? 'Incoming counteroffer' : 'Outgoing offer', ' · ', o.with, ' · ', 'sent', ' ', timeAgo(o.at)],
+      left: exSide(o.state === 'countered' ? 'You give' : 'You reserved', counterSide || mineSide, { prior: counterSide ? mineSide : null }),
+      right: exSide(o.state === 'countered' ? 'You get' : 'You requested', theirs),
+      status: [el('span.ex-state', { 'data-ex-state': o.state }, STATE[o.state] || o.state), o.state === 'pending' ? [' · ', o.decideAt > Date.now() ? `The trader answers in about ${Math.max(1, Math.ceil((o.decideAt - Date.now()) / 60000))} min` : 'The trader answers shortly'] : null, o.state === 'countered' ? [' · ', `expires ${left(o.counter.exp).replace(' left', '')}`] : null],
+      note: o.state === 'pending' ? 'What you offered is reserved until the trader answers or you withdraw.' : null,
+      foot: o.state === 'countered' ? [
+        el('button.atlas-link', { onclick: () => { store.mutate((x) => M.answerCounter(x, o.oid, false)); ctx.refresh(); } }, 'Decline'),
+        el('button.atlas-link', { onclick: async () => { store.mutate((x) => M.answerCounter(x, o.oid, false)); const row = M.systemRows(a).find((x) => x.lid === o.lid); if (row) { try { await offerDialog(row); } catch (e) { toast(e.message, 'bad', 4); } } ctx.refresh(); } }, 'Counteroffer'),
+        el('span.grow'),
+        el('button.atlas-go', { 'data-act': 'accept-counter', onclick: accept }, 'Review acceptance')]
+        : o.state === 'pending' ? [el('button.atlas-link', { 'data-act': 'withdraw', onclick: () => { store.mutate((x) => M.withdrawOffer(x, o.oid)); toast('Offer withdrawn; what it reserved is free again.'); ctx.refresh(); } }, 'Withdraw')] : null,
+    });
   };
-  const pRow = (o, mine) => el('div.panel.offer-row', { 'data-offer': o.oid, 'data-state': o.state },
-    el('div.row.nowrap', el('b.grow', mine ? `To ${o.toName}` : `From ${o.fromName}`), el('span.pill.tiny', o.friend ? 'Friend trade' : 'On a listing'), el('span.pill.tiny', o.state), el('span.tiny.muted', o.state === 'pending' ? left(o.exp).replace('left', 'to answer') : timeAgo(o.closed || o.at))),
-    el('div.row.wrap', el('div.grow', el('div.tiny.muted', mine ? 'You give' : 'They give'), sideEl(o.give)), el('div.grow', el('div.tiny.muted', mine ? 'You receive' : 'They ask of you'), sideEl(o.want))),
-    o.state === 'pending' && !mine ? el('div.row',
-      el('button.btn.tiny.gold', { 'data-act': 'accept-offer', onclick: async () => { const ok = await confirmBox(el('div', el('p', 'Accept exactly these terms?'), el('p.small.muted', 'Both sides exchange at once. Copies keep their levels and history.'), balanceNote(o.want.essence || 0)), { yes: 'Accept' }); if (!ok) return; try { await T.accept(o); toast('Accepted. The trade settles now.', 'good'); } catch (e) { toast(e.message, 'bad', 4); } } }, 'Accept'),
-      el('button.btn.tiny', { onclick: () => counterDialog(o, ctx) }, 'Counteroffer'),
-      el('button.btn.tiny.ghost', { onclick: () => { T.decline(o); toast('Declined.'); } }, 'Decline')) : null,
-    o.state === 'pending' && mine ? el('button.btn.tiny.ghost', { 'data-act': 'withdraw-offer', onclick: async () => { try { await T.withdraw(o); toast('Offer withdrawn.'); } catch (e) { toast(e.message, 'bad', 4); } ctx.refresh(); } }, 'Withdraw') : null,
-    o.why ? el('p.tiny.muted', o.why) : null);
+  const pRow = (o, mine) => exchange({
+    attrs: { 'data-offer': o.oid, 'data-state': o.state },
+    kicker: [mine ? 'Outgoing offer' : 'Incoming offer', ' · ', mine ? `to ${o.toName}` : `from ${o.fromName}`, ' · ', o.friend ? 'Friend trade' : 'On a listing'],
+    left: exSide(mine ? 'You reserved' : 'You give', mine ? o.give : o.want),
+    right: exSide(mine ? 'You requested' : 'You get', mine ? o.want : o.give),
+    status: [el('span.ex-state', { 'data-ex-state': o.state }, o.state === 'pending' ? (mine ? 'Waiting for their reply' : 'Waiting for your answer') : o.state), ' · ', o.state === 'pending' ? left(o.exp).replace('left', 'to answer') : timeAgo(o.closed || o.at)],
+    note: o.why || (mine && o.state === 'pending' ? 'What you offered stays reserved until they answer, you withdraw, or the offer expires.' : null),
+    foot: o.state === 'pending' && !mine ? [
+      el('button.atlas-link', { onclick: () => { T.decline(o); toast('Declined.'); } }, 'Decline'),
+      el('button.atlas-link', { 'data-act': 'counter-offer', onclick: () => counterDialog(o, ctx) }, 'Counteroffer'),
+      el('span.grow'),
+      el('button.atlas-go', { 'data-act': 'accept-offer', onclick: async () => { const ok = await confirmBox(reviewBody(o.want, o.give, balanceNote(o.want.essence || 0)), { title: 'Review acceptance', yes: 'Accept' }); if (!ok) return; try { await T.accept(o); toast('Accepted. The trade settles now.', 'good'); } catch (e) { toast(e.message, 'bad', 4); } } }, 'Review acceptance')]
+      : o.state === 'pending' && mine ? [el('button.atlas-link', { 'data-act': 'withdraw-offer', onclick: async () => { if (!(await confirmBox('Withdraw this offer? What it reserved is released.', { yes: 'Withdraw' }))) return; try { await T.withdraw(o); toast('Offer withdrawn.'); } catch (e) { toast(e.message, 'bad', 4); } ctx.refresh(); } }, 'Withdraw')] : null,
+  });
   return el('div.col',
     exchanges(ctx),
     el('h3.sec-title', 'With the System Collector'),
@@ -523,22 +569,48 @@ function offers(ctx) {
 }
 // A counteroffer replaces the earlier offer with new terms (E.64): what I give (copies and
 // Essence) and what I ask of them (from what they offered, and Essence).
+// The two sides keep their places; a changed amount shows the prior and proposed values together,
+// and every change is reviewed before the counteroffer is sent. Cancel leaves the terms as they were.
 async function counterDialog(o, ctx) {
-  const st = { give: [], essence: 0, want: o.give.copies.map((c) => c.uid), wantEss: o.give.essence || 0 };
+  const prior = { give: (o.want.copies || []).map((c) => c.uid), essence: o.want.essence || 0, want: o.give.copies.map((c) => c.uid), wantEss: o.give.essence || 0 };
+  const st = { give: [...prior.give].filter((u) => CP.copy(A(), u)), essence: prior.essence, want: [...prior.want], wantEss: prior.wantEss };
   const L = o.lid ? M.listing(A(), o.lid) : null;
-  const box = el('div');
+  const box = el('div.ex-counter');
+  const was = (now, then) => (now !== then ? el('span.ex-was', { 'data-was': then }, 'was ', ess(then)) : null);
+  const changes = () => {
+    const out = [];
+    if (st.essence !== prior.essence) out.push(['Essence you give', prior.essence, st.essence]);
+    if (st.wantEss !== prior.wantEss) out.push(['Essence you ask', prior.wantEss, st.wantEss]);
+    const added = st.give.filter((u) => !prior.give.includes(u)), dropped = prior.give.filter((u) => !st.give.includes(u));
+    const askDrop = prior.want.filter((u) => !st.want.includes(u)), askAdd = st.want.filter((u) => !prior.want.includes(u));
+    for (const u of added) { const c = CP.copy(A(), u); out.push(['You add', null, c ? cardName(c.id) : u]); }
+    for (const u of dropped) { const c = (o.want.copies || []).find((x) => x.uid === u); out.push(['You no longer give', null, c ? cardName(c.id) : u]); }
+    for (const u of askDrop) { const c = o.give.copies.find((x) => x.uid === u); out.push(['You no longer ask for', null, c ? cardName(c.id) : u]); }
+    for (const u of askAdd) { const c = o.give.copies.find((x) => x.uid === u); out.push(['You ask for', null, c ? cardName(c.id) : u]); }
+    return out;
+  };
   const draw = () => fill(box,
     el('p.small.muted', 'New terms replace the earlier offer; they must accept again.'),
-    el('b.small', 'Ask of them'),
-    o.give.copies.map((c) => el('label.row.nowrap.small', el('input', { type: 'checkbox', checked: st.want.includes(c.uid), onchange: (e) => { st.want = e.target.checked ? [...st.want, c.uid] : st.want.filter((u) => u !== c.uid); } }), copyLine(c))),
-    el('label.small', 'Essence ', el('input.field', { type: 'number', min: 0, value: st.wantEss, style: { width: '110px' }, oninput: (e) => { st.wantEss = Math.max(0, Math.floor(+e.target.value || 0)); } })),
-    el('div', { style: { marginTop: '8px' } }, el('b.small', 'You give'), L ? el('p.tiny.muted', 'Your listed copy is included.') : null),
-    st.give.map((u) => copyLine(CP.copy(A(), u))),
-    el('button.btn.tiny', { onclick: async () => { const p = await pickCopies({ title: 'Copies you give', multi: true }); if (p) { st.give = p; draw(); } } }, '+ Choose copies'),
-    el('label.small', ' Essence ', el('input.field', { type: 'number', min: 0, value: st.essence, style: { width: '110px' }, oninput: (e) => { st.essence = Math.max(0, Math.floor(+e.target.value || 0)); } })));
+    el('div.ex-cols',
+      el('div.ex-col',
+        el('div.ex-head', 'You give'),
+        L ? el('p.tiny.muted', 'Your listed copy is included.') : null,
+        st.give.map((u) => { const c = CP.copy(A(), u); return c ? el('div.row.nowrap', el('div.grow', copyLine(c)), el('button.atlas-link.small', { onclick: () => { st.give = st.give.filter((x) => x !== u); draw(); } }, 'Remove')) : null; }),
+        el('button.atlas-link.small.gold-link', { onclick: async () => { const p = await pickCopies({ title: 'Copies you give', multi: true }); if (p) { st.give = [...new Set([...st.give, ...p])]; draw(); } } }, 'Add copies'),
+        el('label.ex-amount', 'Essence ', el('input.field', { type: 'number', min: 0, value: st.essence, 'data-counter-give': '', style: { width: '110px' }, onchange: (e) => { st.essence = Math.max(0, Math.floor(+e.target.value || 0)); draw(); } }), was(st.essence, prior.essence))),
+      el('div.ex-col',
+        el('div.ex-head', 'You ask of them'),
+        o.give.copies.map((c) => el('label.row.nowrap.small', el('input', { type: 'checkbox', checked: st.want.includes(c.uid), onchange: (e) => { st.want = e.target.checked ? [...st.want, c.uid] : st.want.filter((u) => u !== c.uid); draw(); } }), el('div.grow', copyLine(c)))),
+        el('label.ex-amount', 'Essence ', el('input.field', { type: 'number', min: 0, value: st.wantEss, 'data-counter-want': '', style: { width: '110px' }, onchange: (e) => { st.wantEss = Math.max(0, Math.floor(+e.target.value || 0)); draw(); } }), was(st.wantEss, prior.wantEss)))));
   draw();
-  const go = await modal({ title: 'Counteroffer', body: box, actions: [{ label: 'Cancel', value: null, cls: 'ghost' }, { label: 'Send counteroffer', value: 'ok', cls: 'gold' }] });
+  const go = await modal({ title: 'Counteroffer', cls: 'wide', body: box, actions: [{ label: 'Cancel', value: null, cls: 'ghost' }, { label: 'Review changes', value: 'ok', cls: 'gold' }] });
   if (go !== 'ok') return;
+  const ch = changes();
+  const ok = await confirmBox(el('div.col', { style: { gap: '6px' } },
+    ch.length ? ch.map(([k, a, b]) => el('div.row.small', { 'data-change': k }, el('span.muted', { style: { minWidth: '170px' } }, k), a == null ? el('b', b) : [ess(a), ' → ', el('b', ess(b))]))
+      : el('p.small', 'You have not changed the terms. Sending repeats the same offer back.'),
+    el('p.tiny.muted', 'Nothing changes until they accept.')), { title: 'Review your counteroffer', yes: 'Send counteroffer' });
+  if (!ok) return;
   try { await T.makeOffer({ prev: o.oid, give: { uids: st.give, essence: st.essence }, want: { uids: st.want, essence: st.wantEss } }); toast('Counteroffer sent.', 'good'); } catch (e) { toast(e.message, 'bad', 4); }
   ctx.refresh();
 }
@@ -582,15 +654,35 @@ function friends(ctx) {
 // ---------------------------------------------------------------------------
 // Trade History (8.12.2, E.65)
 // ---------------------------------------------------------------------------
-function history() {
+const TRADE_KIND = { buy: 'Bought', sale: 'Sold', trade: 'Traded', auction: 'Auction won', friend: 'Friend trade', listing: 'Listing' };
+// GDD E.65: a completed trade's receipt. What left on the left, what arrived on the right, with
+// History and Collection below. It is a record: reopening it never runs the exchange again.
+function receiptView(e, ctx) {
+  return exchange({
+    attrs: { 'data-receipt': e.tx },
+    kicker: ['Receipt', ' · ', TRADE_KIND[e.kind] || e.kind, ' · ', e.with, ' · ', fmtDateTime(e.at)],
+    left: exSide('Transferred', e.gave || {}),
+    right: exSide('Received', e.got || {}),
+    status: [el('span.ex-state', { 'data-ex-state': e.status }, e.status), ' · ', 'Transaction ', el('code', e.tx)],
+    note: 'A completed exchange. Reopening its receipt never repeats it.',
+    foot: [
+      el('button.atlas-link', { 'data-act': 'receipt-history', onclick: () => { ctx.state.rtx = null; ctx.refresh(); } }, 'History'),
+      el('button.atlas-link.mint', { 'data-act': 'receipt-collection', onclick: () => router.go('decks', { view: 'collection' }) }, 'Collection')],
+  });
+}
+function history(ctx) {
+  const { state, params } = ctx;
   const rowsT = M.ensureMarket(A()).trades;
-  const KIND = { buy: 'Bought', sale: 'Sold', trade: 'Traded', auction: 'Auction won', friend: 'Friend trade', listing: 'Listing' };
+  if (params.tx && !state.txApplied) { state.txApplied = true; state.rtx = params.tx; }
+  const open = state.rtx ? rowsT.find((e) => e.tx === state.rtx) : null;
   const side = (s) => [...(s.copies || []).map((c) => `${cardName(c.id)} ${c.pid} (Lv ${c.level})`), s.essence ? `${fmt(s.essence)} Essence` : null].filter(Boolean).join(', ') || '—';
   return el('div',
-    el('p.small.muted', 'Every completed trade, purchase, sale and auction, with the exact copies, the counterpart and the transaction ID.'),
+    open ? receiptView(open, ctx) : null,
+    el('p.small.muted', 'Every completed trade, purchase, sale and auction, with the exact copies, the counterpart and the transaction ID. Select one for its receipt.'),
     rowsT.length ? el('table.trade-table', { 'data-trade-history': rowsT.length },
       el('thead', el('tr', ['When', 'What', 'With', 'Gave', 'Received', 'Status', 'Transaction'].map((h) => el('th', h)))),
-      el('tbody', rowsT.slice(0, 200).map((e) => el('tr', el('td.tiny', fmtDateTime(e.at)), el('td', KIND[e.kind] || e.kind), el('td.small', e.with), el('td.small', side(e.gave)), el('td.small', side(e.got)), el('td', el('span.pill.tiny', e.status)), el('td', el('code.tiny', e.tx)))))) : el('div.panel.empty', 'No trades yet.'));
+      el('tbody', rowsT.slice(0, 200).map((e) => el('tr' + (open === e ? '.on' : ''), { tabindex: 0, 'data-trade-row': e.tx, style: { cursor: 'pointer' }, onclick: () => { state.rtx = e.tx; ctx.refresh(); window.scrollTo({ top: 0, behavior: 'smooth' }); }, onkeydown: (ev) => { if (ev.key === 'Enter') { state.rtx = e.tx; ctx.refresh(); } } },
+        el('td.tiny', fmtDateTime(e.at)), el('td', TRADE_KIND[e.kind] || e.kind), el('td.small', e.with), el('td.small', side(e.gave)), el('td.small', side(e.got)), el('td', el('span.pill.tiny', e.status)), el('td', el('code.tiny', e.tx)))))) : el('div.panel.empty', 'No trades yet.'));
 }
 
 // ---------------------------------------------------------------------------

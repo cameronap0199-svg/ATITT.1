@@ -29,6 +29,7 @@ const EMPTY = {
   review: 'Nothing to review.',
 };
 const KNOTWOOD = 'The Knotwood Post';
+const words = (label) => label.replace(/^\S+\s/, '');   // atlas text links carry no icon
 const same = (a, b) => String(a || '').toUpperCase() === String(b || '').toUpperCase();
 const live = (ctx) => router.current() === ctx.entry;
 const byType = (cards) => Object.keys(cards).sort((a, b) => C.CARD_TYPES.indexOf(getCard(a).type) - C.CARD_TYPES.indexOf(getCard(b).type) || getCard(a).num - getCard(b).num);
@@ -43,19 +44,42 @@ function editorialRow(e) {
   return { id: e.id, name: e.name, owner: { code: null, name: KNOTWOOD, editorial: true }, editorial: true, desc: e.desc, tags: e.tags, cover: null, cards, size: deckSize(cards), rules: C.RULES_VERSION, rev: null, offline: true, lineage: {}, revisions: [], comments: [], visibility: 'public' };
 }
 
-// ---- one deck in a list -----------------------------------------------------------------------
-function tile(x, go) {
+// ---- one deck in a list (GDD E.10) ------------------------------------------------------------
+// The list names each deck and its author; the selected listing groups author, card count and
+// missing copies, with Inspect (its page) and "Copy deck" (into Saved Decks; composition only).
+function listRow(x, on, pick, open) {
   const lack = shortfall(x.cards);
-  const open = () => go('decks-online', { id: x.id });
-  return el('div.deck-card', { role: 'button', tabindex: 0, 'data-listing': x.id, onclick: open, onkeydown: (e) => { if (e.key === 'Enter') open(); } },
-    el('div.dc-art', { html: coverSvg({ cover: x.cover || store.coverFor(x.cards) }) },
-      el('div.dc-flags', x.featured ? el('span.pill.gold', { 'data-tip': 'Featured deck' }, '⭐') : null, x.visibility && x.visibility !== 'public' ? el('span.pill', { 'data-tip': VIS[x.visibility][1] }, VIS[x.visibility][0]) : null, x.hidden || x.removed ? el('span.pill.bad', 'Hidden') : null)),
-    el('div.dc-body',
-      el('b', raw(x.name)),
-      el('div.small.muted', '👤 ', x.editorial ? KNOTWOOD : raw(x.owner.name)),
-      x.desc ? el('div.small', x.editorial ? x.desc : raw(clean(x.desc))) : null,
-      x.offline ? null : el('div.row.small', el('span', { 'data-tip': 'Average rating' }, '⭐ ' + (x.rating.n ? x.rating.avg.toFixed(1) : '—')), el('span.muted', { 'data-tip': 'Downloads' }, `⤓ ${fmt(x.downloads)}`), el('span.muted', { 'data-tip': 'Favorites' }, `♥ ${fmt(x.favorites)}`), el('span.grow'), factionIcons(x.cards)),
-      el('span.pill.small.' + (lack ? 'warn' : 'good'), { style: { alignSelf: 'flex-start' } }, lack ? `You own ${x.size - lack} of ${x.size} cards` : '✓ You own every card')));
+  return el('button.cd-row' + (on ? '.on' : ''), { type: 'button', 'data-listing': x.id, 'aria-pressed': String(on), onclick: () => (on ? open() : pick()), ondblclick: open },
+    el('span.cd-cover', { html: coverSvg({ cover: x.cover || store.coverFor(x.cards) }) }),
+    el('span.cd-text',
+      el('span.cd-name', raw(x.name), x.featured ? el('span.cd-flag', { 'data-tip': 'Featured deck' }, ' ★') : null, x.visibility && x.visibility !== 'public' ? el('span.cd-flag', { 'data-tip': VIS[x.visibility][1] }, ' ', VIS[x.visibility][0]) : null, x.hidden || x.removed ? el('span.cd-flag.bad', ' · ', 'Hidden') : null),
+      el('span.cd-meta', x.editorial ? KNOTWOOD : raw(x.owner.name), ' · ', `${x.size} cards`, ' · ', lack ? el('span.cd-miss', `${lack} missing`) : el('span.cd-ok', 'All owned'))),
+    x.offline ? null : el('span.cd-stats', el('span', { 'data-tip': 'Average rating' }, '★ ' + (x.rating.n ? x.rating.avg.toFixed(1) : '—')), el('span', { 'data-tip': 'Downloads' }, `⤓ ${fmt(x.downloads)}`)));
+}
+function listingPanel(ctx, x) {
+  const lack = shortfall(x.cards);
+  const open = () => ctx.go('decks-online', { id: x.id });
+  return el('div.cd-panel', { 'data-od-selected': x.id },
+    el('div.cd-cover-big', { html: coverSvg({ cover: x.cover || store.coverFor(x.cards) }) }),
+    el('div.cd-title', raw(x.name), ' · ', el('span.cd-author', x.editorial ? KNOTWOOD : raw(x.owner.name))),
+    el('div.cd-line', `${x.size} cards`, ' · ', lack ? el('span.cd-miss', `${lack} missing`) : el('span.cd-ok', 'You own every card')),
+    el('div.cd-line', factionIcons(x.cards)),
+    x.desc ? el('p.cd-desc', x.editorial ? x.desc : raw(clean(x.desc))) : null,
+    el('div.cd-line.cd-note', 'Copy composition only'),
+    el('p.cd-small', 'Copying saves the list in Saved Decks. It never grants cards; missing copies show before you queue.'),
+    el('div.atlas-foot.cd-foot',
+      el('button.atlas-link', { 'data-act': 'inspect-listing', onclick: open }, 'Inspect'),
+      el('span.grow'),
+      el('button.atlas-go', { 'data-act': 'copy-listing', onclick: () => getCopy(ctx, x, false) }, 'Copy deck')));
+}
+function communityList(ctx, list, attrs = {}) {
+  const { state } = ctx;
+  const sel = list.find((x) => x.id === state.osel) || list[0];
+  const pick = (x) => () => { state.osel = x.id; ctx.refresh(); requestAnimationFrame(() => { const n = document.querySelector(`.cd-row[data-listing="${x.id}"]`); if (n) n.focus({ preventScroll: true }); }); };
+  const open = (x) => () => ctx.go('decks-online', { id: x.id });
+  return el('div.cd-wrap', attrs,
+    el('div.cd-list', { role: 'list', 'aria-label': 'Community decks' }, list.map((x) => listRow(x, x === sel, pick(x), open(x)))),
+    sel ? listingPanel(ctx, sel) : null);
 }
 
 // ---- the Online Decks tab ---------------------------------------------------------------------
@@ -100,15 +124,15 @@ export function onlineTab(ctx) {
     el('button.btn.small.ghost', { 'aria-label': 'Refresh the list', 'data-tip': 'Refresh the list', onclick: reset(() => { state.omine = null; }) }, '↻'),
     el('button.btn.small', { 'data-act': 'open-code', onclick: () => openByCode(go) }, '🔗 Open by code'),
     el('button.btn.small.gold', { 'data-act': 'publish', onclick: () => pickAndPublish(go) }, '📤 Publish a deck'));
-  const views = el('div.chipset', { style: { marginBottom: '6px' }, 'aria-label': 'Collections' }, [...VIEWS, ...(res && res.mod ? [['review', '🛡️ Reports']] : [])].map(([k, label]) => el('span.chip' + (state.ov === k ? '.on' : ''), { role: 'button', tabindex: 0, 'data-view': k, onclick: () => { state.ov = k; ctx.refresh(); } }, label)));
-  const filters = el('div.chipset', { style: { marginBottom: '12px' }, 'aria-label': 'Filters' }, FILTERS.map(([k, label]) => el('span.chip' + (state.of[k] ? '.on' : ''), { role: 'checkbox', tabindex: 0, 'aria-checked': String(!!state.of[k]), 'data-filter': k, onclick: () => { const o = { ...state.of }; if (o[k]) delete o[k]; else o[k] = true; state.of = o; ctx.refresh(); } }, label)));
+  const views = el('div.cd-views', { 'aria-label': 'Collections' }, [...VIEWS, ...(res && res.mod ? [['review', '🛡️ Reports']] : [])].map(([k, label]) => el('button.atlas-link' + (state.ov === k ? '.on' : ''), { type: 'button', 'data-view': k, onclick: () => { state.ov = k; ctx.refresh(); } }, words(label))));
+  const filters = el('div.cd-views.cd-filters', { 'aria-label': 'Filters' }, FILTERS.map(([k, label]) => el('button.atlas-link.small' + (state.of[k] ? '.on' : ''), { type: 'button', role: 'checkbox', 'aria-checked': String(!!state.of[k]), 'data-filter': k, onclick: () => { const o = { ...state.of }; if (o[k]) delete o[k]; else o[k] = true; state.of = o; ctx.refresh(); } }, words(label))));
   let results;
   if (!res) results = el('div.empty', { 'data-od-loading': '' }, el('span.big', '⏳'), 'Loading decks…');
   else if (state.oerr) results = el('div.empty', el('span.big', '⚠️'), state.oerr, el('button.btn', { onclick: reset(() => {}) }, 'Try again'));
   else if (!res.list.length) results = el('div.empty', { 'data-od-empty': '' }, el('span.big', '🗂️'), state.oq || state.ofac || Object.keys(state.of).length ? 'No decks match these filters.' : EMPTY[state.ov] || 'No decks here yet.');
   else {
     results = el('div', el('div.small.muted', { style: { marginBottom: '6px' } }, res.total === 1 ? '1 deck' : `${res.total} decks`),
-      el('div.deck-grid', { 'data-od-grid': '' }, res.list.map((x) => tile(x, go))),
+      communityList(ctx, res.list, { 'data-od-grid': '' }),
       res.more ? el('div.center', { style: { marginTop: '12px' } }, el('button.btn', { 'data-act': 'more', disabled: !!state.oloading, onclick: () => load(ctx, key, res.page + 1) }, 'Show more')) : null);
   }
   return el('div', { 'data-online': 'live' }, head, views, filters, results, minePanel(ctx));
@@ -135,7 +159,7 @@ function offlineTab(ctx) {
     el('div.panel.flat', { style: { marginBottom: '12px' } },
       el('p.small', 'Community decks live on a game server. Connect to one to browse, publish, rate and comment (Settings → Account & Social). The Knotwood Post’s lists are here to study and copy meanwhile.'),
       el('button.btn.small', { onclick: () => ctx.go('settings', { group: 'social' }) }, 'Server settings')),
-    el('div.deck-grid', EDITORIAL_DECKS.map((e) => tile(editorialRow(e), ctx.go))));
+    communityList(ctx, EDITORIAL_DECKS.map((e) => editorialRow(e))));
 }
 async function openByCode(go) {
   const v = await promptBox('The code of a published deck, such as D7KQ2M, or a shared link.', { title: 'Open a published deck', placeholder: 'D7KQ2M', max: 200 });
@@ -291,7 +315,7 @@ async function reportIt(ctx, d, comment = null) {
 async function getCopy(ctx, d, edit) {
   try {
     const deck = d.offline ? OD.saveEditorial(EDITORIAL_DECKS.find((e) => e.id === d.id), d.cards) : await OD.downloadToSaved(d.id);
-    if (!d.offline) reload(ctx);   // downloaded: ratings open, and the page is current on return
+    if (!d.offline && ctx.params.id) reload(ctx);   // downloaded: ratings open, and the page is current on return
     sfx('confirm');
     toast(`Saved “${deck.name}” in your decks. Downloads never grant cards.`, 'good', 4);
     if (edit) ctx.go('builder', { deckId: deck.id }); else ctx.go('decks', { deck: deck.id });
@@ -448,7 +472,7 @@ export async function publishDialog({ deck = null, listing = null, go = router.g
     preview.replaceChildren(
       el('div.small.muted', 'Preview: what other players see'),
       el('div.row', { style: { gap: '14px', alignItems: 'flex-start', flexWrap: 'wrap' } },
-        el('div', { style: { width: '230px', pointerEvents: 'none' } }, tile(row, () => {})),
+        el('div.cd-list', { style: { width: '320px', pointerEvents: 'none' } }, listRow(row, true, () => {}, () => {})),
         el('div.col', { style: { flex: 1, minWidth: '200px', gap: '4px' } },
           el('div.small', VIS[F.visibility][0], ' ', VIS[F.visibility][1]),
           g ? el('div.od-text.small', { style: { maxHeight: '140px', overflow: 'auto' } }, raw(g)) : el('div.small.muted', 'No strategy guide.'),
