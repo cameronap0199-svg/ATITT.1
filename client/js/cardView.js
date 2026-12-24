@@ -166,7 +166,9 @@ export function statRow(stats, cur = null, mods = null) {
 // Inspector. mode: 'codex' (discovery gated), 'battle' (full mechanics, lore gated),
 // 'owned' (full). list: optional array of ids for previous/next navigation.
 // ---------------------------------------------------------------------------
-export function inspectCard(id, { mode = 'codex', list = null, extra = null, actions = [], variant = null, foil = false, deck = null } = {}) {
+// readOnly (spectators, M.11): no collection actions and nothing recorded as seen. handle, if
+// given, receives close() so the caller can shut the inspection when its data is withdrawn.
+export function inspectCard(id, { mode = 'codex', list = null, extra = null, actions = [], variant = null, foil = false, deck = null, readOnly = false, handle = null } = {}) {
   const A = store.acct();
   let idx = list ? list.indexOf(id) : -1;
   const body = el('div.inspector');
@@ -237,7 +239,7 @@ export function inspectCard(id, { mode = 'codex', list = null, extra = null, act
     if (!c.token) { const rel = relatedRow(c, state, mode, () => close()); if (rel) right.appendChild(rel); }
     if (extra) right.appendChild(extra(c));
     const row = el('div.row.insp-actions');
-    if (!c.token && (own || state !== 'undiscovered')) row.appendChild(el('button.btn.small.ghost', { onclick: () => { toggleFav(id); render(); } }, A.favorites.includes(id) ? '★ Favorite' : '☆ Favorite'));
+    if (!readOnly && !c.token && (own || state !== 'undiscovered')) row.appendChild(el('button.btn.small.ghost', { onclick: () => { toggleFav(id); render(); } }, A.favorites.includes(id) ? '★ Favorite' : '☆ Favorite'));
     // Card wishes (I.1) may name any palette and are allowed for owned cards too; the full editor
     // (palettes, levels, quantity, acquisition) is in Trading Hub → Wishlist & Matches.
     if (!c.token && mode !== 'battle') row.appendChild(el('button.btn.small.ghost', { 'data-act': 'wish', onclick: () => { toggleWish(id); render(); } }, A.wishlist.includes(id) ? '💜 On wishlist' : '🤍 Wishlist'));
@@ -260,10 +262,10 @@ export function inspectCard(id, { mode = 'codex', list = null, extra = null, act
     }
     body.append(left, right);
     if (mode === 'codex' && state !== 'undiscovered' && !c.token) noteCodexRead(id);
-    store.markSeen(id);
+    if (!readOnly) store.markSeen(id);
   };
   let close = () => {};
-  const p = modal({ title: null, body, actions: [{ label: 'Close', value: null, cls: 'ghost' }], cls: 'wide insp-modal', onOpen: (box, cl) => { close = cl; } });
+  const p = modal({ title: null, body, actions: [{ label: 'Close', value: null, cls: 'ghost' }], cls: 'wide insp-modal', onOpen: (box, cl) => { close = cl; if (handle) handle.close = cl; } });
   render();
   const keys = (e) => { if (!list) return; if (e.key === 'ArrowLeft' && idx > 0) { idx--; id = list[idx]; render(); } if (e.key === 'ArrowRight' && idx < list.length - 1) { idx++; id = list[idx]; render(); } };
   document.addEventListener('keydown', keys);

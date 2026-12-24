@@ -122,7 +122,7 @@ After a match, the results lead with the outcome, any promotion and the rating c
 
   Practice, lessons and deck testing give no rewards. Practice, lessons, trials, gauntlets and deck testing record no Codex discoveries.
 - **Rules page:** the full rules with a section list, search that highlights matches, the essentials and the keyword glossary. Each section a lesson covers links to that lesson.
-- **Spectate:** watch computer opponents play a whole match with every hand hidden.
+- **Spectate:** watch computer opponents play a whole match in the neutral view: switch between players to see each hand and deck.
 - **Help along the way:** after the introduction, the first visit to each screen shows a short note at the top explaining what it is for, and your first ordinary match explains its tools. The **?** button in the top bar shows the current screen's note again. Settings → Interface turns the notes off or shows them all again; your introduction is never reset. After three weeks away, the Main Menu offers an optional refresher.
 
 ### Cards
@@ -323,7 +323,11 @@ With the game server running and connected (Settings → Account & Social):
   - Players on the same network connect directly. Across the internet, give the server STUN or TURN servers in `ICE_SERVERS`.
 - **Spectating:**
   - Watch a friend's match from the Friends list, or a Custom Game from Browse Games or by its code when its host allows it.
-  - Spectators see the public view only (no hands, no deck order), a few seconds behind the players. They cannot act, ping or emote, and chat among themselves, never with the players.
+  - Spectators see the match a few seconds behind the players. They cannot act, ping or emote, and chat among themselves, never with the players.
+  - **Friend view:** when a friend is playing, you see that friend's hand and deck (which cards, never their order) plus the public battlefield. If several friends are playing, you choose whose view on entry and keep it until you leave.
+  - **Neutral view:** when no friend is playing, switch between the players and see every hand and deck.
+  - Open **Hand** or **Deck** in the bar under the battlefield; clicking a card inspects it read-only. **Leave Spectating** ends the session.
+  - Watching never earns XP, rewards or quest progress, and never unlocks anything in your Codex.
   - Players see how many people are watching, and which of their friends.
   - Live Competitive matches are never shown. Settings → Account & Social decides who can watch your matches, and blocks always win.
 - **Leaderboards** (Play → Competitive): Global, regional and Friends standings for each format, by season, from the rated matches the server ran. A player takes a position after their placement matches. Their Ratings privacy decides who sees them, and Settings → Account & Social sets the region. Computer opponents never hold a position.

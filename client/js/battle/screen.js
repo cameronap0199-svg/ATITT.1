@@ -333,7 +333,9 @@ class Battle {
   onView(view, evs) {
     if (!view || this.dead) return;
     this.V = new Game(view);
+    this.spec = view.spec || null; // what this spectator may see beyond the public view (M.11)
     this.view.setState(this.V);
+    this.checkSpecInspect();
     if (!this.homed) this.initialView();
     // Skipping ahead after going out: no animation, sound or toasts, and at most one redraw a frame.
     if (this.skipping) { if (!this.skipFrame) this.skipFrame = requestAnimationFrame(() => { this.skipFrame = null; if (!this.dead) this.render(); }); return; }
@@ -857,7 +859,7 @@ class Battle {
     const turnWord = s.over ? 'Match over' : mine ? 'Your turn' : `${s.players[s.active].name}’s turn`;
     const custom = s.rules && (s.rules.custom || s.rules.restrict) ? ruleLines(s.rules.custom, s.rules.restrict, s.format) : [];
     this.timerEl = el('span.b-timer');
-    const pills = [this.modePill(), this.setup.tutorial ? el('span.pill.tear.small', '🎓 Introduction') : null, this.replay ? el('span.pill.tear.small', '🎬 Replay') : this.spectator ? el('span.pill.small', { tabindex: 0, 'data-tip': this.host.watching ? (this.host.delay >= 1000 ? `Hands and decks are hidden. You see the match about ${Math.round(this.host.delay / 1000)} s after the players.` : 'Hands and decks are hidden.') : null }, '👁 Spectating') : this.watchPill(),
+    const pills = [this.modePill(), this.setup.tutorial ? el('span.pill.tear.small', '🎓 Introduction') : null, this.replay ? el('span.pill.tear.small', '🎬 Replay') : this.spectator ? el('span.pill.small', { tabindex: 0, 'data-tip': this.spectatorTip() }, '👁 Spectating') : this.watchPill(),
       custom.length ? el('button.pill.tear.small.b-custom', { 'data-tip': custom.join('<br>'), 'aria-label': 'Custom rules', onclick: () => modal({ title: 'Custom rules', body: el('div', el('p.small.muted', 'This match differs from the standard rules:'), el('ul.rule-lines', custom.map((l) => el('li', l)))) }) }, '⚙ Custom rules') : null].filter(Boolean);
     const turnLine = el('div.b-turnline', { 'data-turn': mine ? 'mine' : s.over ? 'over' : 'theirs', style: { '--pc': s.over ? null : this.view.colorOf(s.active) } },
       el('span.b-turnword', turnWord),
@@ -1042,7 +1044,11 @@ class Battle {
   }
   renderHand() {
     const V = this.V, box = clear(this.handBox);
-    if (this.spectator) { box.appendChild(el('div.small.muted.center', this.replay ? 'Public view: hands and decks are hidden.' : 'Spectating: hands and decks are hidden.')); return; }
+    if (this.spectator) {
+      if (this.replay || !this.spec) { box.appendChild(el('div.small.muted.center', this.replay ? 'Public view: hands and decks are hidden.' : 'Spectating: hands and decks are hidden.')); return; }
+      box.appendChild(this.spectatorBar());
+      return;
+    }
     const P = V.s.players[this.me];
     if (!P) return;
     const dec = this.host.myDecision();
@@ -1144,6 +1150,85 @@ class Battle {
   }
   // E.21: the selected Identity's name and statistics with its permitted commands beside the
   // hand, and Map / Log below. The full details stay in the side panel.
+  // ---------------------------------------------------------------------------
+  // Spectator mode (M.11): read only. The friend view follows one friend for the whole session;
+  // the neutral view switches freely between players. Hand and Deck open on demand, and a card
+  // opens a read-only inspection: no Use, Commit, targets or any other action.
+  // ---------------------------------------------------------------------------
+  specSeatNow() {
+    const sp = this.spec;
+    if (!sp) return null;
+    if (sp.mode === 'friend') return sp.persp;
+    return sp.allowed.includes(this.specSeat) ? this.specSeat : sp.persp;
+  }
+  spectatorBar() {
+    const sp = this.spec, V = this.V;
+    const seat = this.specSeatNow();
+    const P = V.s.players[seat];
+    const hand = (sp.hands && sp.hands[seat]) || [];
+    const deck = (sp.decks && sp.decks[seat]) || { n: 0, cards: [] };
+    const panel = this.specPanel || null;
+    const toggle = (k) => { this.specPanel = panel === k ? null : k; this.renderHand(); this.layoutHud && this.layoutHud(); };
+    const friendName = sp.mode === 'friend' && V.s.players[sp.persp] ? V.s.players[sp.persp].name : '';
+    const who = sp.mode === 'friend'
+      ? el('span.spec-who', { tabindex: 0, 'data-tip': 'Your friend is playing, so you see their hand and deck, and the public battlefield. Other players’ hands and decks stay hidden. This perspective is kept until you leave.' },
+        el('span.spec-dot', { style: { background: this.view.colorOf(sp.persp) } }), friendName)
+      : el('span.spec-players', { role: 'group', 'aria-label': 'Player to inspect' }, sp.allowed.map((i) => el('button.spec-player', {
+        'aria-pressed': String(i === seat), 'data-seat': i, onclick: () => { this.specSeat = i; this.renderHand(); } },
+        el('span.spec-dot', { style: { background: this.view.colorOf(i) } }), V.s.players[i].name)));
+    const bar = el('div.spec-bar',
+      el('span.spec-label', '👁 Spectating'),
+      el('span.spec-mode', { 'data-mode': sp.mode }, sp.mode === 'friend' ? 'Friend view' : 'Neutral view'),
+      who,
+      el('span.grow'),
+      el('button.atlas-link', { 'data-act': 'spec-hand', 'aria-expanded': String(panel === 'hand'), onclick: () => toggle('hand') }, `Hand (${hand.length})`),
+      el('button.atlas-link', { 'data-act': 'spec-deck', 'aria-expanded': String(panel === 'deck'), onclick: () => toggle('deck') }, `Deck (${deck.n})`),
+      el('button.atlas-back', { 'data-act': 'spec-leave', onclick: () => this.leaveSpectating() }, 'Leave Spectating'));
+    const out = el('div.spec-wrap', bar);
+    if (panel === 'hand') {
+      out.appendChild(el('div.spec-panel', { 'data-panel': 'hand' },
+        hand.length ? el('div.spec-hand', hand.map((h) => {
+          const d = getCard(h.cardId);
+          if (!d) return null;
+          const node = cardEl(d, { size: 'mini', tilt: false, variant: h.variant || null });
+          return el('button.spec-card', { 'data-iid': h.iid, 'aria-label': d.name, onclick: () => this.specInspect(seat, { iid: h.iid, cardId: h.cardId, variant: h.variant || null }) }, node);
+        })) : el('p.small.muted', `${P ? P.name : 'This player'} has no cards in hand.`)));
+    }
+    if (panel === 'deck') {
+      out.appendChild(el('div.spec-panel', { 'data-panel': 'deck' },
+        el('p.tiny.muted', `${deck.n} card${deck.n === 1 ? '' : 's'} left · order hidden`),
+        deck.cards.length ? el('div.spec-deck', deck.cards.map(([id, n]) => {
+          const d = getCard(id);
+          return d ? el('button.spec-deckrow', { 'data-card': id, onclick: () => this.specInspect(seat, { cardId: id }) },
+            el('span', C.TYPE_ICONS[d.type] || ''), el('span.grow', d.name), el('span.muted', '×' + n)) : null;
+        })) : el('p.small.muted', 'The deck is empty.')));
+    }
+    return out;
+  }
+  // A read-only inspection of a permitted card. It closes by itself if the card stops being
+  // visible (played, drawn away, or the view changed).
+  specInspect(seat, it) {
+    if (this.specInsp && this.specInsp.close) this.specInsp.close();
+    const handle = {};
+    this.specInsp = { seat, ...it, handle };
+    inspectCard(it.cardId, { mode: 'battle', variant: it.variant || null, readOnly: true, handle });
+  }
+  checkSpecInspect() {
+    const I = this.specInsp;
+    if (!I) return;
+    const sp = this.spec;
+    const ok = sp && sp.allowed.includes(I.seat) && (I.iid
+      ? ((sp.hands && sp.hands[I.seat]) || []).some((h) => h.iid === I.iid)
+      : ((sp.decks && sp.decks[I.seat]) || { cards: [] }).cards.some(([id]) => id === I.cardId));
+    if (!ok) { if (I.handle && I.handle.close) I.handle.close(); this.specInsp = null; }
+  }
+  spectatorTip() {
+    const sp = this.spec;
+    const what = !sp ? 'Hands and decks are hidden.' : sp.mode === 'friend' ? 'Friend view: your friend’s hand and deck, and the public battlefield.' : 'Neutral view: every player’s hand and deck, and the public battlefield.';
+    const late = this.host.watching && this.host.delay >= 1000 ? `You see the match about ${Math.round(this.host.delay / 1000)} s after the players.` : '';
+    return [what, late, 'Watching earns nothing and unlocks nothing in your Codex.'].filter(Boolean).map((x) => tx(x)).join(' ');
+  }
+  leaveSpectating() { this.finished = true; router.back({ force: true }); }
   renderUnitBar() {
     const V = this.V, box = clear(this.unitBar);
     if (!V) return;
@@ -1426,7 +1511,7 @@ class Battle {
       { label: '📘 Rules reference', value: 'rules' },
       { label: 'Settings', value: 'settings' },
       { label: 'Report a problem', value: 'problem', cls: 'ghost' },
-      ...(this.replay ? [{ label: 'Exit replay', value: 'exit-replay', cls: 'red' }] : this.spectator ? [{ label: 'Stop watching', value: 'leave', cls: 'red' }] : this.setup.lesson ? [{ label: '↺ Restart lesson', value: 'restart' }, { label: 'Leave lesson', value: 'leave-lesson', cls: 'red' }]
+      ...(this.replay ? [{ label: 'Exit replay', value: 'exit-replay', cls: 'red' }] : this.spectator ? [{ label: 'Leave Spectating', value: 'leave', cls: 'red' }] : this.setup.lesson ? [{ label: '↺ Restart lesson', value: 'restart' }, { label: 'Leave lesson', value: 'leave-lesson', cls: 'red' }]
         : this.setup.trial ? [{ label: '↺ Retry trial', value: 'trial-retry' }, { label: 'Leave trial', value: 'trial-leave', cls: 'red' }]
         : this.setup.sandbox ? [{ label: '⟲ Retry this turn', value: 'rewind', disabled: !this.canRetryTurn() }, { label: '↺ Reset scenario', value: 'sb-reset' }, { label: '✎ Edit scenario', value: 'sb-edit' }, { label: 'Leave', value: 'sb-leave', cls: 'red' }]
         : this.setup.tutorial ? [{ label: 'Skip Introduction', value: 'skip', cls: 'ghost' }, { label: 'Leave (resume later)', value: 'leave' }]
@@ -2042,7 +2127,8 @@ class Battle {
     }
     dropSavedMatch();
     // Rewards this match sent to the Mailbox (A.10): listed on the results, never forced.
-    out.newMail = store.acct().mailbox.filter((m) => !this.mailSeen.has(m.id) && !m.claimed && m.rewards.length).map((m) => m.id);
+    // Spectators receive nothing (M.11), so their results list no rewards at all.
+    out.newMail = this.spectator ? [] : store.acct().mailbox.filter((m) => !this.mailSeen.has(m.id) && !m.claimed && m.rewards.length).map((m) => m.id);
     sfx(out.won ? 'victory' : out.spectate ? 'confirm' : 'loss');
     // The introduction's results are kept until seen, so a closed tab can recover them (GDD 19.6).
     if (st.tutorial && !this.spectator) store.keepIntroResults(out);

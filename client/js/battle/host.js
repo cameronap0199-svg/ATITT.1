@@ -6,6 +6,7 @@ import { createMatch, Game, viewFor, redactEvents } from '../../../shared/engine
 import { aiCommand } from '../../../shared/ai.js';
 import { recordGame, sealRecording } from '../../../shared/replay.js';
 import * as C from '../../../shared/constants.js';
+import * as SV from '../../../shared/spectator.js';
 import { planTimer } from '../../../shared/timers.js';
 import * as net from '../net.js';
 import * as voice from '../voice.js';
@@ -67,7 +68,12 @@ export class LocalHost extends Emitter {
     queueMicrotask(() => { this.emit('view', this.view()); this.armTimer(); this.pump(); });
   }
   destroy() { this.dead = true; clearTimeout(this.timer); if (this.worker) this.worker.terminate(); for (const w of this.waiting.values()) w(null); }
-  view() { return viewFor(this.G.s, this.me == null ? 0 : this.me, this.spectator); }
+  // Watching a computer match: nobody playing is a friend, so the neutral view (M.11).
+  view() {
+    const v = viewFor(this.G.s, this.me == null ? 0 : this.me, this.spectator);
+    if (this.spectator) v.spec = SV.specBlock(this.G.s, SV.decideMode({ seats: this.G.s.players.map((P, i) => i), keep: this.persp ?? null }));
+    return v;
+  }
   full() { return this.G; }
   isOver() { return this.G.s.over; }
   myDecision() { const d = this.G.decision(); return d && !this.spectator && d.p === this.me ? d : null; }
@@ -207,7 +213,7 @@ export function dropSavedMatch() { try { localStorage.removeItem(SAVE_KEY); } ca
 // Server-simulated match. The server sends this seat's authorised view with each batch.
 // ---------------------------------------------------------------------------
 export class RemoteHost extends Emitter {
-  constructor({ matchId, seat, mode, eligible, lobby = null, spectate = false, delay = 0, tourney = null }) {
+  constructor({ matchId, seat, mode, eligible, lobby = null, spectate = false, delay = 0, tourney = null, persp = null }) {
     super();
     this.matchId = matchId;
     this.me = seat;
@@ -215,6 +221,7 @@ export class RemoteHost extends Emitter {
     // Watching someone else's match (GDD 5.7): the public view, a little behind the players.
     this.watching = !!spectate && seat == null;
     this.delay = delay || 0;
+    this.persp = Number.isInteger(persp) ? persp : null; // the perspective asked for on entry (M.11)
     this.watchers = { n: 0, friends: [] };
     this.setup = { mode: mode || 'quick', eligible: !!eligible, remote: true, lobbyCode: lobby, watching: this.watching, tourney: tourney || null };
     this.local = false;
@@ -240,7 +247,9 @@ export class RemoteHost extends Emitter {
       net.on('spectate.chat', (m) => { if (m.matchId === this.matchId && m.from) this.emit('chat', { spect: true, name: m.from.name, code: m.from.code, text: m.text, at: m.at || Date.now() }); }),
       net.on('spectate.end', (m) => { if (m.matchId === this.matchId) this.emit('spectateEnd', m.reason || 'You are no longer watching this match.'); }),
       net.on('error', (m) => { if (this.watching && m.re === 'spectate.join') this.emit('spectateEnd', m.msg); }),
-      net.on('reconnected', () => net.send(this.watching ? { t: 'spectate.join', matchId: this.matchId } : { t: 'match.resume', matchId: this.matchId })),
+      net.on('spectate.joined', (m) => { if (m.matchId === this.matchId && Number.isInteger(m.persp)) this.persp = m.persp; }),
+      // A reconnect asks for the same perspective again; the server checks it is still allowed.
+      net.on('reconnected', () => net.send(this.watching ? this.joinMsg() : { t: 'match.resume', matchId: this.matchId })),
       net.on('disconnected', () => this.emit('connection', false)),
     ];
     if (!this.watching) {
@@ -250,8 +259,9 @@ export class RemoteHost extends Emitter {
       this.offs.push(net.on('match.events', (m) => { if (m.matchId === this.matchId && m.view && m.view.over) net.setLiveMatch(null); }));
       this.offs.push(net.on('match.out', (m) => { if (m.matchId === this.matchId) net.setLiveMatch(null); }));
     }
-    net.send(this.watching ? { t: 'spectate.join', matchId: this.matchId } : { t: 'match.resume', matchId: this.matchId });
+    net.send(this.watching ? this.joinMsg() : { t: 'match.resume', matchId: this.matchId });
   }
+  joinMsg() { return { t: 'spectate.join', matchId: this.matchId, ...(this.persp != null ? { seat: this.persp } : {}) }; }
   apply(m) {
     this.V = m.view;
     // Voice chat: this match's channels (match voice and, in 2v2, team voice) for players only.

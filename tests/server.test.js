@@ -918,11 +918,21 @@ test('spectating: friends watch the public view a little behind, chat among them
   assert.equal(sv.spectate, true);
   assert.ok(sv.view.players.every((P) => P.hand.every((x) => x === null) && P.deck.every((x) => x === null)), 'no hands and no deck order');
   assert.equal(sv.view.rng, 0);
+  // M.11 friend view: Cedar, Ash's friend, sees Ash's hand and deck composition, never Birch's.
+  const sp = sv.view.spec;
+  assert.deepEqual([sp.mode, sp.persp, sp.allowed], ['friend', 0, [0]]);
+  assert.deepEqual(Object.keys(sp.hands), ['0']); assert.deepEqual(Object.keys(sp.decks), ['0']);
+  assert.equal(sp.hands[0].length, sv.view.players[0].hand.length);
+  assert.equal(sp.decks[0].cards.reduce((n, [, k]) => n + k, 0), sv.view.players[0].deck.length);
+  assert.equal(sp.decks[0].n, sv.view.players[0].deck.length);
+  assert.ok(sp.hands[0].every((h) => h.cardId && !('copy' in h)), 'cards and palettes only, no copy ids');
+  assert.ok(sp.decks[0].cards.every(([x], i, L) => i === 0 || L[i - 1][0] < x), 'the deck is sorted by card, so its order stays secret');
   assert.deepEqual(await a.wait('match.watchers').then((m) => [m.n, m.friends]), [1, ['Cedar']]);
   assert.deepEqual(await b.wait('match.watchers').then((m) => [m.n, m.friends]), [1, []]);
   // Birch's friend joins by Birch's code; spectators chat among themselves only.
   e.send({ t: 'spectate.join', code: b.code });
-  await e.wait((m) => m.t === 'match.state' && m.matchId === id);
+  const ev = await e.wait((m) => m.t === 'match.state' && m.matchId === id);
+  assert.deepEqual([ev.view.spec.mode, ev.view.spec.persp, Object.keys(ev.view.spec.hands)], ['friend', 1, ['1']]);
   assert.deepEqual(await b.wait((m) => m.t === 'match.watchers' && m.n === 2).then((m) => m.friends), ['Elm']);
   c.send({ t: 'spectate.chat', matchId: id, text: '  nice   move ' });
   const sc = await e.wait('spectate.chat');
@@ -981,6 +991,63 @@ test('spectating: friends watch the public view a little behind, chat among them
   h.send({ t: 'act', matchId: sg.matchId, cmd: { t: 'surrender', id: 'sp2' } });
   await g.wait((m) => m.t === 'match.events' && m.view.over);
   for (const p of [c, g, h]) p.close();
+  CFG.spectateDelay = delay;
+});
+
+test('spectator views (M.11): neutral view for strangers, one kept perspective with several friends, a friendship change ends the session', async () => {
+  const delay = CFG.spectateDelay;
+  CFG.spectateDelay = 0;
+  const a = await named('Ivy', 'KW-851001');
+  const b = await named('Juniper', 'KW-851002');
+  const c = await named('Kale', 'KW-851003');
+  const d = await named('Lime', 'KW-851004');
+  await friends(c, a); await friends(c, b);
+  a.send({ t: 'lobby.create', name: 'Open table', format: '1v1', visibility: 'public', spectators: 'anyone', rules: {}, slots: [{ kind: 'me' }, { kind: 'open' }] });
+  const L = (await a.wait('lobby')).lobby;
+  b.send({ t: 'lobby.join', code: L.code });
+  await b.wait((m) => m.t === 'lobby' && m.lobby.slots.some((s) => s.id === b.welcome.id));
+  for (const p of [a, b]) p.send({ t: 'lobby.ready', ready: true, deck: DECK, deckName: 'Starter' });
+  await a.wait((m) => m.t === 'lobby' && m.lobby.canStart);
+  a.send({ t: 'lobby.start' });
+  const [st] = await Promise.all([a.wait('match.start'), b.wait('match.start')]);
+  const id = st.matchId;
+  // A stranger (no participating friend): the neutral view, every hand and deck.
+  d.send({ t: 'spectate.check', lobby: L.code });
+  const okd = await d.wait('spectate.ok');
+  assert.deepEqual([okd.view, okd.friends], ['neutral', []]);
+  d.send({ t: 'spectate.join', lobby: L.code });
+  const vd = await d.wait((m) => m.t === 'match.state' && m.matchId === id);
+  assert.deepEqual([vd.view.spec.mode, vd.view.spec.allowed, Object.keys(vd.view.spec.hands).sort()], ['neutral', [0, 1], ['0', '1']]);
+  assert.ok(vd.view.players.every((P) => P.hand.every((x) => x === null)), 'the public part stays public');
+  // Two friends playing: the check lists both; the chosen perspective is the only one sent,
+  // and the public lobby route never bypasses friend view.
+  c.send({ t: 'spectate.check', lobby: L.code });
+  const okc = await c.wait('spectate.ok');
+  assert.equal(okc.view, 'friend');
+  assert.deepEqual(okc.friends.map((f) => f.name), ['Ivy', 'Juniper']);
+  c.send({ t: 'spectate.join', lobby: L.code, seat: 1 });
+  const vc = await c.wait((m) => m.t === 'match.state' && m.matchId === id);
+  assert.deepEqual([vc.view.spec.mode, vc.view.spec.persp, Object.keys(vc.view.spec.hands)], ['friend', 1, ['1']]);
+  // Asking for a seat that is not a friend's falls back to a friend, never to neutral.
+  const e = await named('Moss', 'KW-851005');
+  await friends(e, a);
+  e.send({ t: 'spectate.join', lobby: L.code, seat: 1 });
+  const ve = await e.wait((m) => m.t === 'match.state' && m.matchId === id);
+  assert.deepEqual([ve.view.spec.mode, ve.view.spec.persp, Object.keys(ve.view.spec.hands)], ['friend', 0, ['0']]);
+  // Juniper unfriends Kale: Kale's perspective is no longer allowed, so the session ends.
+  b.friends.delete(c.code);
+  b.send({ t: 'friends.watch', codes: [...b.friends], blocked: [...b.blocks] });
+  await b.wait('presence.list');
+  for (const p of [a, b]) p.send({ t: 'act', matchId: id, cmd: { t: 'endTurn', id: 'nv1' } });
+  assert.match((await c.wait('spectate.end')).reason, /changed/);
+  // Updates keep each spectator's own private part.
+  const ud = await d.wait((m) => m.t === 'match.events' && m.matchId === id);
+  assert.deepEqual(Object.keys(ud.view.spec.hands).sort(), ['0', '1']);
+  const ue = await e.wait((m) => m.t === 'match.events' && m.matchId === id);
+  assert.deepEqual(Object.keys(ue.view.spec.hands), ['0']);
+  b.send({ t: 'act', matchId: id, cmd: { t: 'surrender', id: 'nv2' } });
+  await a.wait((m) => m.t === 'match.events' && m.view.over);
+  for (const p of [a, b, c, d, e]) p.close();
   CFG.spectateDelay = delay;
 });
 

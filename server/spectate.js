@@ -1,8 +1,10 @@
 // Spectating (GDD 5.7 / 6.4 / A.9). Friends watch a match in progress from the Friends list,
 // and a Custom Game can be watched from Browse Games or by its code when its host allows it.
 //
-// What a spectator gets: the public view only (no hands, no deck order, no random state),
-// a few seconds behind the players (CFG.spectateDelay), read only. Spectators cannot act,
+// What a spectator gets (GDD M.11): the public view plus the hands and deck compositions their
+// view allows (shared/spectator.js): a friend's only when a friend is playing (friend view, one
+// perspective kept for the session), every player's when none is (neutral view). Never deck
+// order or random state. A few seconds behind the players (CFG.spectateDelay), read only. Spectators cannot act,
 // ping or emote, are never in match or team voice, and chat among themselves, never with
 // the players. Players see how many people are watching, and which of their friends.
 //
@@ -14,6 +16,7 @@
 //   - other matches: friends of a player who allows it (favourites only, if they chose that);
 //   - blocks always win, in either direction.
 import { viewFor, redactEvents } from '../shared/engine.js';
+import * as SV from '../shared/spectator.js';
 
 export const SPECTATORS = ['off', 'friends', 'anyone'];
 
@@ -58,7 +61,16 @@ export function installSpectating(X) {
   }
   // The public view now: the same for every spectator. Player Cards show only what their
   // owners share with everyone.
-  function snapshot(M) { return { view: X.scrubView(M.seats, -1, viewFor(M.G.s, 0, true)), step: M.rec.cmds.length }; }
+  function publicView(M) { return X.scrubView(M.seats, -1, viewFor(M.G.s, 0, true)); }
+  // The seats this spectator's friends hold, and what they may see (M.11).
+  // A seat stays its holder's while they are disconnected or replaced by the computer, so a
+  // friend's perspective survives both; only a change in the friendship itself ends it.
+  const holder = (S) => live(S) || (S.code ? clientByCode(S.code) : null);
+  const friendSeats = (c, M) => M.seats.map((S, i) => (S.code && mutual(c, holder(S)) ? i : -1)).filter((i) => i >= 0);
+  const decide = (c, M, want = null, keep = null) => SV.decideMode({ seats: M.G.s.players.map((P, i) => i), friendSeats: friendSeats(c, M), want, keep });
+  // The view one spectator receives: the shared public view and their own private part.
+  function viewFor1(M, pub, w) { return { ...pub, spec: SV.specBlock(M.G.s, w.dec) }; }
+  function snapshot(M) { return { view: publicView(M), step: M.rec.cmds.length }; }
   const info = (M) => ({ matchId: M.id, mode: M.mode, format: M.format, lobby: M.lobbyInfo ? M.lobbyInfo.code : null, name: M.lobbyInfo ? M.lobbyInfo.name : M.tourney ? `${M.tourney.name} · ${M.tourney.roundName}` : null, players: M.seats.map((S) => ({ name: S.name, ai: S.kind === 'ai' })), delay: CFG.spectateDelay });
 
   // Players hear how many are watching, and which of their own friends.
@@ -69,18 +81,23 @@ export function installSpectating(X) {
       if (o) send(o, { t: 'match.watchers', matchId: M.id, n: W.length, friends: W.filter((w) => mutual(o, w)).map((w) => w.profile.name).slice(0, 8) });
     }
   }
-  function join(c, M) {
+  function join(c, M, want = null) {
     const no = canWatch(c, M);
     if (no) return no;
+    // The perspective chosen on entry is kept for the session, reconnects included.
+    const keep = c.spectKeep && c.spectKeep.matchId === M.id ? c.spectKeep.persp : null;
+    const dec = decide(c, M, Number.isInteger(want) ? want : null, keep);
+    c.spectKeep = { matchId: M.id, persp: dec.persp };
     for (const N of matches.values()) if (N !== M && N.watchers && N.watchers.has(c.id)) leave(c, N); // one match at a time
     const first = !M.watchers.has(c.id);
     const seq = M.pubSeq;
-    M.watchers.set(c.id, { seq, since: Date.now() });
+    const w = { seq, since: Date.now(), dec };
+    M.watchers.set(c.id, w);
     c.watching = M.id;
     const snap = snapshot(M);
-    const msg = { t: 'match.state', matchId: M.id, view: snap.view, step: snap.step, deadline: null, spectate: true };
+    const msg = { t: 'match.state', matchId: M.id, view: viewFor1(M, snap.view, w), step: snap.step, deadline: null, spectate: true };
     later(() => { const w = M.watchers && M.watchers.get(c.id); if (w && w.seq === seq) send(c, msg); });
-    send(c, { t: 'spectate.joined', ...info(M), watchers: M.watchers.size });
+    send(c, { t: 'spectate.joined', ...info(M), watchers: M.watchers.size, view: dec.mode, persp: dec.persp });
     if (first) counted(M);
     return null;
   }
@@ -118,13 +135,18 @@ export function installSpectating(X) {
       if (!M) return error(c, m.t, 'That player is not in a match you can watch.');
       const no = canWatch(c, M);
       if (no) return error(c, m.t, no);
-      send(c, { t: 'spectate.ok', ...info(M), watchers: M.watchers.size });
+      const dec = decide(c, M, Number.isInteger(m.seat) ? m.seat : null);
+      const names = M.seats.map((S) => S.name);
+      send(c, { t: 'spectate.ok', ...info(M), watchers: M.watchers.size, view: dec.mode, persp: dec.persp, friends: dec.friends.map((i) => ({ seat: i, name: names[i] })) });
     },
     'spectate.join'(c, m) {
       if (!allow(c.spectRate || (c.spectRate = { t: 0, n: 0 }), 20, 10000)) return error(c, m.t, 'Too many requests: try again shortly.');
       const M = resolve(c, m);
       if (!M) return error(c, m.t, 'That match is no longer running.');
-      const no = join(c, M);
+      // From a friend's code, that friend is the perspective unless another friend was chosen.
+      let want = Number.isInteger(m.seat) ? m.seat : null;
+      if (want == null && typeof m.code === 'string') { const o = clientByCode(m.code.trim().toUpperCase()); if (o) { const i = M.seats.findIndex((S) => S.kind === 'human' && S.cid === o.id); if (i >= 0) want = i; } }
+      const no = join(c, M, want);
       if (no) error(c, m.t, no);
     },
     'spectate.leave'(c, m) { const M = watched(c, m.matchId); if (M) leave(c, M); },
@@ -158,8 +180,27 @@ export function installSpectating(X) {
       const seq = ++M.pubSeq;
       if (!M.watchers.size) return;
       const snap = snapshot(M);
-      const msg = { t: 'match.events', matchId: M.id, events: redactEvents(evs, 0, true), view: snap.view, step: snap.step, deadline: null, spectate: true };
-      later(() => { for (const [id, w] of M.watchers) if (w.seq < seq) send(clients.get(id), msg); });
+      const events = redactEvents(evs, 0, true);
+      // Each spectator's private part is computed now, from the state the players see now,
+      // and revalidated: a friend perspective that is no longer a friend, or a view that
+      // would change kind, ends the session instead of quietly granting more (M.11).
+      const out = [];
+      for (const [id, w] of M.watchers) {
+        const c = clients.get(id);
+        if (!c) continue;
+        const now = decide(c, M, null, w.dec.persp);
+        if (!SV.stillValid(w.dec, now)) { out.push([c, null]); continue; }
+        w.dec = now;
+        out.push([c, { t: 'match.events', matchId: M.id, events, view: viewFor1(M, snap.view, w), step: snap.step, deadline: null, spectate: true }]);
+      }
+      later(() => {
+        for (const [c, msg] of out) {
+          const w = M.watchers && M.watchers.get(c.id);
+          if (!w) continue;
+          if (!msg) { leave(c, M, 'Who you can watch in this match changed. Open it again from Friends or Spectate.'); continue; }
+          if (w.seq < seq) send(c, msg);
+        }
+      });
     },
     // Emotes are public: spectators see them too, as late as everything else.
     emote(M, msg) { if (M.watchers.size) later(() => { for (const id of M.watchers.keys()) send(clients.get(id), msg); }); },

@@ -9,6 +9,21 @@ const TYPE_ES = { Identity: 'Identidad', Zone: 'Zona', Structure: 'Estructura', 
 const RARITY_TYPES = Object.entries(RARITY_ES).flatMap(([r, rs]) => Object.entries(TYPE_ES).map(([ty, ts]) => [`${r} ${ty}`, `${ts} (${rs})`]));
 
 const exact = {
+  // v0.72 spectator mode (M.11)
+  "Whose view?": "¿Qué vista?",
+  "Several of your friends are playing. You will see the hand and deck of the friend you choose, and the public battlefield, for the rest of this session.": "Varios de tus amigos están jugando. Verás la mano y el mazo del amigo que elijas, y el campo de batalla público, durante el resto de esta sesión.",
+  "👁 Spectating": "👁 Observando",
+  "Friend view": "Vista de amigo",
+  "Neutral view": "Vista neutral",
+  "Player to inspect": "Jugador que inspeccionar",
+  "Leave Spectating": "Dejar de observar",
+  "This player has no cards in hand.": "Este jugador no tiene cartas en la mano.",
+  "The deck is empty.": "El mazo está vacío.",
+  "Your friend is playing, so you see their hand and deck, and the public battlefield. Other players’ hands and decks stay hidden. This perspective is kept until you leave.": "Tu amigo está jugando, así que ves su mano y su mazo, y el campo de batalla público. Las manos y los mazos de los demás jugadores siguen ocultos. Esta perspectiva se mantiene hasta que salgas.",
+  "Friend view: your friend’s hand and deck, and the public battlefield.": "Vista de amigo: la mano y el mazo de tu amigo, y el campo de batalla público.",
+  "Neutral view: every player’s hand and deck, and the public battlefield.": "Vista neutral: la mano y el mazo de cada jugador, y el campo de batalla público.",
+  "Watching earns nothing and unlocks nothing in your Codex.": "Observar no otorga nada ni desbloquea nada en tu Códice.",
+  "Who you can watch in this match changed. Open it again from Friends or Spectate.": "Ha cambiado a quién puedes observar en esta partida. Ábrela de nuevo desde Amigos u Observar.",
   // v0.72 battlefield (E.21)
   "Expand hand": "Ampliar la mano",
   "Collapse hand": "Reducir la mano",
@@ -4442,6 +4457,13 @@ const exact = {
 // Patterns: {name} is copied as it is, {~name} is translated too and {#n} matches only a
 // number. Earlier patterns win.
 const patterns = [
+  // v0.72 spectator mode (M.11)
+  ["Hand ({#n})", "Mano ({n})"],
+  ["Deck ({#n})", "Mazo ({n})"],
+  ["{x} has no cards in hand.", "{x} no tiene cartas en la mano."],
+  ["{#n} cards left · order hidden", "Quedan {n} cartas · orden oculto"],
+  ["{#n} card left · order hidden", "Queda {n} carta · orden oculto"],
+  ["You see the match about {#n} s after the players.", "Ves la partida unos {n} s después que los jugadores."],
   // v0.72 battlefield (E.21)
   ["Inactivity {#m}:{#s}", "Inactividad {m}:{s}"],
   ["Response {#m}:{#s}", "Respuesta {m}:{s}"],
