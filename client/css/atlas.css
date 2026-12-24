@@ -369,3 +369,69 @@ body.reduced-motion .region-scene .rs-mote, body.reduced-motion .region-scene .r
 .pc-sub { color: var(--ink-mute); font-size: 12px; margin-bottom: 4px; }
 .pc .pm-level { font-size: 13px; }
 @media (max-width: 800px) { .results.atlas .res-title { font-size: 72px; } .res-promo { font-size: 30px; } .res-rewards { gap: 26px; font-size: 20px; } .pm-player-row { grid-template-columns: 1fr; } }
+
+/* E.48 Manage collection: owned variants on the left, the focused one's copies on the right. */
+.mc { display: flex; flex-direction: column; gap: 14px; min-height: calc(100vh - 150px); }
+.mc-head { display: flex; align-items: baseline; gap: 20px; flex-wrap: wrap; }
+.mc-help { color: var(--ink-dim); font-size: 15px; max-width: 460px; }
+.mc-filters { display: flex; gap: 26px; flex-wrap: wrap; }
+.mc-filter { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--ink-dim); font-size: 18px; padding: 4px 0; cursor: pointer; }
+.mc-filter:hover { color: var(--ink); }
+.mc-filter.on { color: var(--gold); border-bottom-color: var(--gold); }
+.mc-tools { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.mc-tools .field { min-width: 0; }
+.mc-tools input.field { flex: 1 1 240px; max-width: 360px; }
+.mc-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 440px); gap: 36px; align-items: start; flex: 1; }
+.mc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 18px; align-content: start; }
+.mc-card { position: relative; display: flex; flex-direction: column; gap: 4px; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; color: var(--ink); }
+.mc-art { display: block; aspect-ratio: 5 / 7; border-radius: 10px; overflow: hidden; border: 1px solid rgba(220, 230, 255, .22); background: rgba(255, 255, 255, .03); }
+.mc-art svg { width: 100%; height: 100%; display: block; }
+.mc-card:hover .mc-art { border-color: rgba(255, 216, 140, .55); }
+.mc-card.on .mc-art { border: 3px solid var(--gold); box-shadow: 0 0 0 1px rgba(255, 216, 140, .25), 0 10px 26px rgba(0, 0, 0, .35); }
+.mc-card:focus-visible { outline: none; }
+.mc-card:focus-visible .mc-art { outline: 2px solid var(--mint); outline-offset: 3px; }
+.mc-name { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mc-var { font-size: 12px; color: var(--ink-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mc-count, .mc-sel, .mc-prot { position: absolute; font-size: 12px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: rgba(8, 14, 30, .82); }
+.mc-count { top: 8px; right: 8px; color: var(--ink); }
+.mc-sel { top: 8px; left: 8px; color: #10202a; background: var(--mint); }
+.mc-prot { top: 34px; right: 8px; color: var(--gold); }
+.mc-more { grid-column: 1 / -1; justify-self: start; }
+.mc-side { position: sticky; top: 72px; max-height: calc(100vh - 190px); overflow: auto; padding-right: 4px; }
+.mc-detail { display: flex; flex-direction: column; gap: 10px; }
+.atlas-kicker.gold { color: var(--gold); font-size: 22px; letter-spacing: 0; text-transform: none; }
+.mc-title { font-family: var(--font-title); font-size: 30px; line-height: 1.15; }
+.mc-line { font-size: 17px; }
+.mc-line.muted, .mc-line .muted { color: var(--ink-dim); font-size: 15px; }
+.mc-links { display: flex; gap: 6px 18px; flex-wrap: wrap; }
+.mc-links .atlas-link { font-size: 15px; }
+.mc-copies { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+.mc-copies .copy-row, .copies-panel .copy-row { background: rgba(255, 255, 255, .035); border: 1px solid rgba(220, 230, 255, .1); border-radius: 10px; }
+.mc-copies .copy-row.selected { border-color: var(--mint); }
+.copy-acts { display: flex; justify-content: flex-end; }
+.copy-acts .atlas-link { font-size: 14px; color: var(--mint); }
+.copy-acts .atlas-link:disabled { color: var(--ink-dim); opacity: .55; cursor: not-allowed; }
+.mc-empty { color: var(--ink-dim); font-size: 18px; padding: 40px 0; flex: 1; }
+.mc-total { color: var(--mint); font-size: 17px; }
+.mc .atlas-go:disabled { color: var(--ink-dim); opacity: .5; cursor: not-allowed; }
+@media (max-width: 860px) {
+  .mc-body { grid-template-columns: 1fr; }
+  .mc-side { position: static; max-height: none; }
+  .mc-grid { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
+}
+
+/* E.49 Recycle confirmation: the exact copy and its permanence on the left, the refund on the
+   right; Cancel and confirmation far apart. */
+.modal.atlas-dialog { max-width: 860px; width: min(860px, 94vw); }
+.modal.atlas-dialog .modal-title span { font-family: var(--font-title); font-size: 34px; }
+.modal.atlas-dialog .modal-actions { justify-content: space-between; }
+.modal.atlas-dialog .modal-actions .atlas-go { font-size: 24px; }
+.modal.atlas-dialog .modal-actions .atlas-back { font-size: 17px; }
+.rc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin: 6px 0 18px; }
+.rc-col { display: flex; flex-direction: column; gap: 10px; }
+.rc-head { color: var(--gold); font-weight: 700; font-size: 22px; }
+.rc-line { font-size: 17px; }
+.rc-line.muted { color: var(--ink-dim); font-size: 14px; }
+.rc-note { color: var(--ink-dim); font-size: 13px; }
+.recycle-modal .panel.replenish { background: rgba(255, 255, 255, .03); border: 1px solid rgba(220, 230, 255, .1); }
+@media (max-width: 640px) { .rc-grid { grid-template-columns: 1fr; } }

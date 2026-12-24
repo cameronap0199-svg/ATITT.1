@@ -49,6 +49,10 @@ export function copyRow(cp, { onChange = () => {}, select = null, selected = fal
         readOnly ? (cp.fav ? el('span.pill.tiny', '★ Protected') : null)
           : el('button.btn.tiny' + (cp.fav ? '.gold' : '.ghost'), { 'data-act': 'copy-fav', 'aria-pressed': String(!!cp.fav), 'data-tip': cp.fav ? 'Favourite: protected from trading and recycling. Click to remove protection.' : 'Favourite this copy to protect it from trading and recycling', onclick: () => { store.mutate((a) => CP.setFavorite(a, cp.uid, !cp.fav)); onChange(); } }, cp.fav ? '★ Favourite' : '☆ Favourite')),
       levelBar(cp),
+      readOnly ? null : el('div.copy-acts',
+        el('button.atlas-link.small', { 'data-act': 'copy-recycle', disabled: cp.fav || !!cp.lock,
+          'data-tip': cp.lock ? CP.lockText(cp.lock) : cp.fav ? 'Protected as a favourite. Remove the protection to recycle it.' : 'Recycle this exact copy for Ethereal Essence (you review it first)',
+          onclick: async () => { const m = await import('./recycleUi.js'); await m.reviewRecycle([cp.uid], { done: onChange }); } }, 'Recycle…')),
       el('div.tiny.muted', [
         `${fmt(cp.xp || 0)} XP`,
         ORIGINS[cp.o] || ORIGINS.D,

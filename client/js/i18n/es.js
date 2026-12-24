@@ -9,6 +9,27 @@ const TYPE_ES = { Identity: 'Identidad', Zone: 'Zona', Structure: 'Estructura', 
 const RARITY_TYPES = Object.entries(RARITY_ES).flatMap(([r, rs]) => Object.entries(TYPE_ES).map(([ty, ts]) => [`${r} ${ty}`, `${ts} (${rs})`]));
 
 const exact = {
+  // v0.72 Manage collection and recycling (E.48, E.49)
+  "Manage collection": "Gestionar la colección",
+  "Select exact copies, then Recycle. Nothing is ever recycled automatically, and favourites (★) are protected.": "Selecciona copias exactas y luego Reciclar. Nunca se recicla nada automáticamente, y las favoritas (★) están protegidas.",
+  "Choose a card on the left.": "Elige una carta a la izquierda.",
+  "Not protected": "Sin proteger",
+  "No copies selected": "Ninguna copia seleccionada",
+  "Recycle copy": "Reciclar copia",
+  "Recycle selected": "Reciclar selección",
+  "Recycle…": "Reciclar…",
+  "Removal is permanent": "La eliminación es permanente",
+  "Eligible copy": "Copia apta",
+  "All copies eligible": "Todas las copias son aptas",
+  "Nothing to recycle": "Nada que reciclar",
+  "Confirm recycle": "Confirmar reciclaje",
+  "The refund is final; an auction is not guaranteed.": "El reembolso es definitivo; no se garantiza una subasta.",
+  "Its level and history leave your account and go to the Auction Ring’s recycling pool. Awards, discoveries and milestones you earned are kept.": "Su nivel e historial salen de tu cuenta y van a la reserva de reciclaje del Anillo de Subastas. Conservas los galardones, descubrimientos e hitos que obtuviste.",
+  "Their levels and history leave your account and go to the Auction Ring’s recycling pool. Awards, discoveries and milestones you earned are kept.": "Sus niveles e historial salen de tu cuenta y van a la reserva de reciclaje del Anillo de Subastas. Conservas los galardones, descubrimientos e hitos que obtuviste.",
+  "No card has more than three copies. Try Duplicates or All owned.": "Ninguna carta tiene más de tres copias. Prueba Duplicados o Todas en propiedad.",
+  "Protected as a favourite. Remove the protection to recycle it.": "Protegida como favorita. Quita la protección para reciclarla.",
+  "Recycle this exact copy for Ethereal Essence (you review it first)": "Recicla esta copia exacta por Esencia Etérea (antes la revisas)",
+  "☆ Unfavourite this palette": "☆ Quitar esta paleta de favoritas",
   // v0.72 interface (Appendix E, M.10)
   "Solo": "En solitario",
   "+  Invite friend": "+  Invitar a un amigo",
@@ -4409,6 +4430,18 @@ const exact = {
 // Patterns: {name} is copied as it is, {~name} is translated too and {#n} matches only a
 // number. Earlier patterns win.
 const patterns = [
+  // v0.72 Manage collection and recycling (E.48, E.49)
+  ["Recycle {#n} copies", "Reciclar {n} copias"],
+  ["{x} · Copy {#n}", "{x} · Copia {n}"],
+  ["Levels {#a}–{#b}", "Niveles {a}–{b}"],
+  ["{#n} copies · {#m} cards", "{n} copias · {m} cartas"],
+  ["{#n} copies · 1 card", "{n} copias · 1 carta"],
+  ["{#n} selected · {#m} Ethereal Essence", "{n} seleccionadas · {m} de Esencia Etérea"],
+  ["★ {#a} of {#b} protected", "★ {a} de {b} protegidas"],
+  ["a deck needs {#a} · {#b} owned in all palettes", "un mazo necesita {a} · {b} en propiedad en todas las paletas"],
+  ["unused in decks · {#b} owned in all palettes", "sin usar en mazos · {b} en propiedad en todas las paletas"],
+  ["{#n} listed on the Trading Hub instead, with no refund for those.", "{n} se ponen a la venta en el Centro de Intercambio en su lugar, sin reembolso por ellas."],
+  ["{~v} · best Level {#n}", "{v} · mejor nivel {n}"],
   // v0.72 interface (Appendix E, M.10)
   ["Open owned packs ({#n})", "Abrir sobres propios ({n})"],
   ["{#n} copies gained XP", "{n} copias ganaron XP"],
