@@ -1,4 +1,7 @@
-// Codex (GDD 09): Cards, Progress and Unlockables. Every released card is catalogued by
+// Codex (GDD 09, M.12): six destinations — Cards, Bestiary, Appearances, Records, Progress and
+// Unlockables — with a landing page on the first visit (region art, recent discoveries and
+// unfinished reading) and the last view restored afterwards. A card opens its five-section
+// entry (codexEntry.js); the world library lives in codexLibrary.js. Every released card is catalogued by
 // name and artwork; statistics and rules unlock on encounter or acquisition, lore and
 // mastery on acquisition (9.12). Search never reveals locked text (9.3). The Cards tab also
 // holds the world directories (regions, factions, Classes, Archetypes) and the region and
@@ -20,13 +23,27 @@ import * as W from './codexWorld.js';
 import { RELEASED_REGIONS, REGION_INFO, regionOf, factionMembers } from '../../../shared/lore.js';
 import { presetControls } from '../filterPresets.js';
 import { priceText } from '../walletUi.js';
+import * as LBUI from './codexLibrary.js';
+import * as LB from '../../../shared/library.js';
+import * as KN from '../../../shared/knowledge.js';
+import { cardArt } from '../art.js';
+import { cardEntry } from './codexEntry.js';
+import { noteCodexRead } from '../cardView.js';
+
+// The six destinations (M.12), in two quiet groups: the world, then the collection.
+export const DESTS = [['bestiary', 'Bestiary'], ['appearances', 'Appearances'], ['records', 'Records'], ['cards', 'Cards'], ['progress', 'Progress'], ['unlockables', 'Unlockables']];
+const LAST_KEY = 'titt.codex.last';
+const lastView = () => { try { return JSON.parse(localStorage.getItem(LAST_KEY) || 'null'); } catch { return null; } };
+const keepView = (v) => { try { localStorage.setItem(LAST_KEY, JSON.stringify(v)); } catch { /* private mode */ } };
 
 const PAGE = 60;
 const DEFAULT_F = () => ({ q: '', type: null, region: null, faction: null, rarity: null, disc: null, cls: null, archetype: null, sort: 'set', view: 'grid', fav: false, wish: false, fresh: false, missing: false, recent: false, lvl: null, only: null });
 const STATE_LABEL = { undiscovered: '🔒 Undiscovered', encountered: '👁 Encountered', obtained: '✓ Obtained' };
 
 export default {
-  autoRefresh: true,
+  // The reader and the Showcase keep their own live state (position, frame loop): account saves
+  // they make themselves must not re-render them.
+  autoRefresh: (entry) => !(entry && entry.state && (entry.state.read || (entry.state.entry && entry.state.tab === 'cards'))),
   render(ctx) {
     const { state, params, refresh } = ctx;
     // A region or faction page (from Cards, Progress, the inspector or a link elsewhere).
@@ -34,7 +51,6 @@ export default {
       const body = params.page === 'region' ? W.regionPage(params.id) : W.factionPage(params.id);
       return el('div', el('div.screen-head', el('h1', 'Codex'), el('span.crumb', `${C.SET.name} · ${C.SET.size} cards`), el('span.grow')), body);
     }
-    state.tab = state.tab || params.tab || 'cards';
     if (params.highlight && !state.hlApplied) { state.hlApplied = true; state.f = { ...(state.f || {}), only: params.highlight }; }
     // A quest's Find Eligible Cards (GDD 13.5.8): the Cards tab with its filters preselected.
     if (params.filter && !state.filterApplied) {
@@ -45,13 +61,76 @@ export default {
         disc: ['undiscovered', 'encountered', 'obtained'].includes(pf.disc) ? pf.disc : null, missing: !!pf.missing, lvl: PG.MASTERY_STEPS.includes(pf.lvl) ? pf.lvl : null };
       if (state.f.archetype || state.f.cls) state.f.type = 'Identity';
     }
+    // First entry opens the landing page; later visits return to the last destination.
+    if (!state.tab) {
+      const last = lastView();
+      state.tab = params.tab || (params.filter || params.highlight ? 'cards' : last && DESTS.some(([k]) => k === last.tab) ? last.tab : 'home');
+      if (!params.tab && last && last.tab === state.tab && last.sub) state.sub = last.sub;
+    }
+    if (params.entry && !state.entryApplied) { state.entryApplied = true; state.tab = 'cards'; state.entry = params.entry; }
+    if (params.work && !state.workApplied) { state.workApplied = true; const w = LB.work(params.work); if (w) { state.tab = w.kind === 'record' ? 'records' : 'appearances'; state.work = w.id; } }
+    if (state.tab !== 'home') keepView({ tab: state.tab, sub: state.sub || null });
     const A = store.acct();
     const fresh = Object.keys(A.newCards).length;
-    const t = tabs([{ id: 'cards', label: 'Cards', icon: '🃏', badge: fresh || null }, { id: 'progress', label: 'Progress', icon: '📈' }, { id: 'unlockables', label: 'Unlockables', icon: '🎁' }], state.tab, (id) => { state.tab = id; refresh(); });
-    const body = state.tab === 'progress' ? progress(ctx) : state.tab === 'unlockables' ? unlockables(ctx) : cards(ctx);
-    return el('div', el('div.screen-head', el('h1', 'Codex'), el('span.crumb', `${C.SET.name} · ${C.SET.size} cards`), el('span.grow')), t.node, el('div', { style: { marginTop: '12px' } }, body));
+    const pick = (id) => { state.tab = id; state.entry = null; state.beast = null; state.work = null; state.read = null; refresh(); };
+    const nav = el('nav.cx-dests', { role: 'tablist', 'aria-label': 'Codex' },
+      el('button.cx-dest' + (state.tab === 'home' ? '.on' : ''), { role: 'tab', 'aria-selected': String(state.tab === 'home'), 'data-dest': 'home', onclick: () => pick('home') }, 'Overview'),
+      DESTS.map(([id, label], i) => [i === 3 ? el('span.cx-dest-gap', { 'aria-hidden': 'true' }) : null,
+        el('button.cx-dest' + (state.tab === id ? '.on' : ''), { role: 'tab', 'aria-selected': String(state.tab === id), 'data-dest': id, onclick: () => pick(id) }, label,
+          id === 'cards' && fresh ? el('span.cx-badge', String(fresh)) : null)]));
+    let body;
+    if (state.tab === 'cards' && state.entry) {
+      if (store.discoveryState(state.entry) !== 'undiscovered') noteCodexRead(state.entry);
+      store.markSeen(state.entry);
+      body = cardEntry(ctx, state.entry, { list: state.entryList || null, onClose: () => { state.entry = null; refresh(); } });
+    } else if (state.tab === 'home') body = landing(ctx);
+    else if (state.tab === 'bestiary') body = LBUI.bestiary(ctx);
+    else if (state.tab === 'appearances') body = LBUI.appearances(ctx);
+    else if (state.tab === 'records') body = LBUI.recordsPage(ctx);
+    else body = state.tab === 'progress' ? progress(ctx) : state.tab === 'unlockables' ? unlockables(ctx) : cards(ctx);
+    return el('div.cx', el('div.screen-head', el('h1', 'Codex'), el('span.crumb', `${C.SET.name} · ${C.SET.size} cards`), el('span.grow')), nav, el('div.cx-main', body));
   },
 };
+
+// ---------------------------------------------------------------------------
+// Landing (M.12): region art, what was found or unlocked lately, and what is unfinished. No
+// dashboard: three quiet rows and the way in.
+// ---------------------------------------------------------------------------
+function landing(ctx) {
+  const { state, refresh } = ctx;
+  const A = store.acct();
+  const region = RELEASED_REGIONS[0];
+  const RI = REGION_INFO[region];
+  // Recent: encounters and acquisitions with a recorded time, newest first.
+  const when = (id) => Math.max(typeof A.discoveries[id] === 'number' ? A.discoveries[id] : 0, (A.collection[id] && A.collection[id].acquired) || 0);
+  const recent = allCards().filter((c) => !c.token && when(c.id)).sort((a, b) => when(b.id) - when(a.id)).slice(0, 6);
+  const openCard = (id) => { state.tab = 'cards'; state.entry = id; state.entryList = recent.map((c) => c.id); state.esec = 'overview'; refresh(); };
+  const reading = LBUI.unfinished();
+  const all = allCards().filter((c) => !c.token);
+  const disc = all.filter((c) => store.discoveryState(c.id) !== 'undiscovered').length;
+  const owned = all.filter((c) => A.collection[c.id] && A.collection[c.id].n > 0).length;
+  const beasts = KN.bestiaryCards(), beastOpen = beasts.filter((c) => KN.ownsEntry(A, c.id)).length;
+  const toTab = (tab, extra = {}) => { state.tab = tab; Object.assign(state, extra); refresh(); };
+  const hero = allCards().find((c) => c.type === 'Zone' && regionOf(c) === region);
+  return el('div.cx-landing', { 'data-codex-landing': '' },
+    el('div.cx-hero', { style: { background: RI.css } },
+      hero ? el('div.cx-hero-art', { html: cardArt(hero, null) }) : null,
+      el('div.cx-hero-text', el('div.atlas-kicker', `${RI.setName}`), el('h2.atlas-title', region),
+        el('p.small', `${disc} of ${all.length} cards discovered · ${owned} owned · ${beastOpen} of ${beasts.length} Bestiary entries`),
+        el('div.cx-entry-nav', el('button.atlas-go', { 'data-act': 'land-cards', onclick: () => toTab('cards') }, 'Browse cards'),
+          el('button.atlas-link', { onclick: () => router.go('codex', { page: 'region', id: region }) }, 'Region page')))),
+    reading.length ? el('section.cx-land-row', el('h3.atlas-sub', 'Continue reading'), el('div.cx-land-items', reading.slice(0, 3).map((w) =>
+      el('button.cx-cont', { 'data-continue': w.id, onclick: () => LBUI.openReader(ctx, w.id) }, el('span.cx-cover', { style: { background: w.cover.css } }, el('span.cx-cover-icon', w.cover.icon)),
+        el('span', el('b', w.title), el('span.tiny.muted', `${Math.round(LB.progressOf(A, w) * 100)}% · ${w.kind === 'record' ? 'Record' : w.media}`)))))) : null,
+    recent.length ? el('section.cx-land-row', el('h3.atlas-sub', 'Recently discovered'), el('div.cx-land-items', recent.map((c) =>
+      el('button.cx-land-card', { 'data-recent': c.id, onclick: () => openCard(c.id) }, el('span.cx-beast-art', { html: cardArt(c, null) }), el('span.small', c.name),
+        el('span.tiny.muted', A.collection[c.id] ? 'Obtained' : 'Encountered'))))) : null,
+    el('section.cx-land-row', el('h3.atlas-sub', 'Still to find'), el('div.cx-land-links',
+      disc < all.length ? el('button.atlas-link', { onclick: () => toTab('cards', { f: { ...DEFAULT_F(), disc: 'undiscovered' } }) }, `${all.length - disc} undiscovered cards`) : null,
+      beastOpen < beasts.length ? el('button.atlas-link', { onclick: () => toTab('bestiary', { bf: { show: 'locked', q: '', faction: null } }) }, `${beasts.length - beastOpen} locked Bestiary entries`) : null,
+      LB.records().some((w) => LB.readState(A, w) === 'unread') ? el('button.atlas-link', { onclick: () => toTab('records', { rf: { show: 'unread', sel: [] } }) }, 'Unread Records') : null,
+      el('button.atlas-link', { onclick: () => toTab('appearances') }, 'Appearances'))));
+}
 
 // ---------------------------------------------------------------------------
 // Cards
@@ -130,7 +209,7 @@ function catalog(ctx) {
     el('div.chipset', { 'data-level-filter': '' }, el('span.tiny.muted', 'Card level'), PG.MASTERY_STEPS.map((n) => el('button.chip' + (f.lvl === n ? '.on' : ''), { 'data-lvl': n, onclick: () => set('lvl', n) }, n === 100 ? '🏵 100' : `${n}+`))),
     f.only ? el('div.row.small', el('span.pill.tear', `Showing ${f.only.length} highlighted cards`), el('button.btn.tiny.ghost', { onclick: () => { f.only = null; refresh(); } }, 'Show all')) : null);
   const shown = list.slice(0, state.limit);
-  const open = (id) => inspectCard(id, { mode: 'codex', list: ids });
+  const open = (id) => { state.entry = id; state.entryList = ids; state.esec = 'overview'; refresh(); };
   let view;
   if (!list.length) view = el('div.empty', el('span.big', '🔍'), 'No cards match these filters.', el('div', el('button.btn.small', { onclick: () => { state.f = null; refresh(); } }, 'Clear filters')));
   else if (f.view === 'list') {

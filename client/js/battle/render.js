@@ -1510,3 +1510,5 @@ function roundRect(g, x, y, w, h, r) {
   g.closePath();
 }
 export { keyXY, tileKey };
+// The Codex Showcase (M.12) draws Identities with the battlefield's own sprites and keyframes.
+export { spriteOf, tintOf, attackScale, FOOT };

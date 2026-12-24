@@ -2,6 +2,7 @@
 // banner is generated from card data so the whole set is presentable before final art.
 // Final art: list a card in shared/cards/art.js and its image replaces the generated one.
 import { variantInfo, legacyVariant, isHolo } from '../../shared/cardVariants.js';
+import * as K from '../../shared/coloration.js';
 import { unlockable } from '../../shared/progression.js';
 import { el } from './ui.js';
 
@@ -58,11 +59,14 @@ function hueOf(hex) {
 // SVG markup for a card's illustration window (200x140). `variant` is the Variant ID of the
 // appearance to draw (or a palette index from older data); the Original draws the card's own
 // palette. Only Infinite cards get the holographic finish, whatever is asked (8.2.2).
-export function cardArt(card, variant = null, { foil = false, collector = false } = {}) {
-  const vid = variant == null || variant === 0 ? null : String(variant).startsWith('KIT') ? variant : legacyVariant(card.id, variant);
+// tuple (M.12 coloration laboratory): four swatch indices painted instead of a variant, as a
+// preview only; highlight: a region index whose colour stays while the others turn neutral.
+export function cardArt(card, variant = null, { foil = false, collector = false, tuple = null, highlight = null } = {}) {
+  const T = tuple ? K.colorsOf(card.id, tuple) : null;
+  const vid = T || variant == null || variant === 0 ? null : String(variant).startsWith('KIT') ? variant : legacyVariant(card.id, variant);
   const V = vid ? variantInfo(vid) : null;
   const holo = isHolo(card.id);
-  const key = card.id + ':' + (V ? V.app : '1111') + (holo ? ':h' : '');
+  const key = card.id + ':' + (T ? 'T' + tuple.join('') + (highlight != null ? 'h' + highlight : '') : V ? V.app : '1111') + (holo ? ':h' : '');
   if (cache.has(key)) return cache.get(key);
   const r = rng(hash(card.id));
   const a = card.art || {};
@@ -71,18 +75,32 @@ export function cardArt(card, variant = null, { foil = false, collector = false 
   const em = card.emoji || a.emoji || '❔';
   const id = 'g' + hash(key).toString(36);
   let body = '';
-  if (a.src) return finishArt(key, card, final(a.src, id, alt ? hueOf(V.colors.primary) - hueOf(pal[0]) : 0, holo));
+  if (a.src) return finishArt(key, card, final(a.src, id, T && T[0] ? hueOf(T[0]) - hueOf(pal[0]) : alt ? hueOf(V.colors.primary) - hueOf(pal[0]) : 0, holo));
   let bg0 = card.type === 'Identity' ? pal[0] : (TYPE_BG[card.type] || pal)[0];
   let bg1 = card.type === 'Identity' ? pal[2] || '#1a1a1a' : (TYPE_BG[card.type] || pal)[1];
   let glow = pal[1];
   if (alt) { bg0 = V.colors.primary; bg1 = shade(V.colors.accent, card.type === 'Identity' ? 0.55 : 0.4); glow = V.colors.secondary; }
+  let marks = null; // the Markings region: the faction motif's tint (Identities) or a light motif layer
+  if (T) {
+    if (T[0]) bg0 = T[0];
+    if (T[1]) glow = T[1];
+    if (T[2]) bg1 = shade(T[2], card.type === 'Identity' ? 0.55 : 0.4);
+    marks = T[3] || null;
+    if (highlight != null) {
+      const g = ['#4a4f58', '#6a6f78', '#2a2e35', '#5a5f68'];
+      if (highlight !== 0) bg0 = g[0];
+      if (highlight !== 1) glow = g[1];
+      if (highlight !== 2) bg1 = g[2];
+      if (highlight !== 3) marks = marks ? g[3] : null;
+    }
+  }
   body += `<defs><linearGradient id="${id}a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${bg0}"/><stop offset="1" stop-color="${bg1}"/></linearGradient>`;
   body += `<radialGradient id="${id}b" cx=".5" cy=".45" r=".6"><stop offset="0" stop-color="${glow}" stop-opacity=".75"/><stop offset="1" stop-color="${glow}" stop-opacity="0"/></radialGradient>`;
   if (holo) body += `<linearGradient id="${id}f" x1="0" y1="0" x2="1" y2="1">${FOIL_STOPS}</linearGradient>`;
   body += `</defs><g><rect width="200" height="140" fill="url(#${id}a)"/>`;
   if (card.type === 'Identity') {
     const fs = FACTION_STYLE[card.faction] || FACTION_STYLE.Character;
-    body += motif(fs.motif, r, fs.tint);
+    body += motif(fs.motif, r, marks || (highlight != null && T && highlight !== 3 ? '#5a5f68' : fs.tint));
     body += `<rect width="200" height="140" fill="url(#${id}b)"/>`;
     body += `<ellipse cx="100" cy="118" rx="52" ry="10" fill="#000" opacity=".35"/>`;
   } else if (card.type === 'Zone') {
@@ -108,6 +126,7 @@ export function cardArt(card, variant = null, { foil = false, collector = false 
   body += `<text x="100" y="${y}" font-size="${size}" text-anchor="middle" font-family="${EMOJI_FONT}" style="filter:drop-shadow(0 4px 3px rgba(0,0,0,.45))">${em}</text>`;
   // The design position draws its authored detail as a pattern layer; Event palettes add
   // their event's motif and a soft frame in the accent colour.
+  if (marks && card.type !== 'Identity') body += `<g opacity=".7">${motif(DESIGN_MOTIF[hash(card.id) % DESIGN_MOTIF.length], rng(hash(card.id) + 7), marks)}</g>`;
   if (V && V.design === 1) body += `<g opacity=".9">${motif(DESIGN_MOTIF[hash(card.id) % DESIGN_MOTIF.length], rng(hash(card.id) + 7), V.colors.secondary)}</g>`;
   if (V && V.category === 'Event') {
     body += `<g>${motif(THEME_MOTIF[V.theme] || 'ray', rng(hash(card.id) + 11), V.colors.accent)}</g>`;

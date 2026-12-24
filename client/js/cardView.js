@@ -110,7 +110,7 @@ export function cardEl(cardOrId, opts = {}) {
   if (isHolo(c.id)) node.classList.add('foil'); // only Infinite cards are holographic (8.2.2)
   const face = el('div.c-face');
   face.appendChild(el('div.c-head', el('span.c-name', c.name), rarityGem(c.rarity)));
-  face.appendChild(el('div.c-art', { html: cardArt(c, opts.variant ?? null) }));
+  face.appendChild(el('div.c-art', { html: cardArt(c, opts.variant ?? null, opts.tuple ? { tuple: opts.tuple, highlight: opts.highlight ?? null } : undefined) }));
   if (opts.variant && variantInfo(opts.variant) && variantInfo(opts.variant).category === 'Event') node.classList.add('v-event');
   const typeLine = [c.type, c.cls, c.faction].filter(Boolean).join(' · ');
   face.appendChild(el('div.c-type', el('span.emoji', C.TYPE_ICONS[c.type]), ' ', typeLine));
@@ -324,7 +324,7 @@ function toggleWish(id) { const r = store.mutate((a) => MK.toggleCardWish(a, id)
 // Reading a card's Codex entry counts toward Codex quests (once per card).
 const readToday = new Set();
 // Every view also moves the card to the front of the Codex's Recently viewed list (9.9).
-function noteCodexRead(id) {
+export function noteCodexRead(id) {
   const first = !readToday.has(id);
   if (!first && store.acct().codexRecent[0] === id) return;
   readToday.add(id);

@@ -114,12 +114,14 @@ export function enqueue(id) { if (owned(id)) { st.queue.push(id); notify(); } }
 // ---------------------------------------------------------------------------
 // Spoken content
 // ---------------------------------------------------------------------------
-export function playBook(bookId, chapter = null) {
+// from: start at this paragraph (the Codex reader's Listen from here, M.12) instead of the
+// saved listening position.
+export function playBook(bookId, chapter = null, from = null) {
   const b = AUDIOBOOKS.find((x) => x.id === bookId);
   if (!b || !owned(bookId)) return false;
   const prog = store.acct().radio.progress[bookId] || { chapter: 0, unit: 0 };
   const ch = chapter != null ? chapter : prog.chapter || 0;
-  const unit = chapter != null && chapter !== prog.chapter ? 0 : prog.unit || 0;
+  const unit = Number.isInteger(from) ? from : chapter != null && chapter !== prog.chapter ? 0 : prog.unit || 0;
   stopAll();
   st.kind = 'book'; st.id = bookId; st.chapter = ch; st.playing = true; st.autoplay = false;
   const paras = b.chapters[ch].text.split(/\n\s*\n/).map((t) => ({ text: t.trim() })).filter((x) => x.text);

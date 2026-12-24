@@ -20,6 +20,7 @@ import * as W from './wallet.js';
 import * as CP from './copies.js';
 import { getCard, allCards } from './cards/index.js';
 import { variantInfo, variantsOf, rollVariant, copyPublicId, publicCardId } from './cardVariants.js';
+import * as K from './coloration.js';
 import { makeRng, hashString } from './rng.js';
 import { mail, spendBlocked, spending, recycle, recycleQuote } from './progression.js';
 
@@ -692,16 +693,20 @@ export const openCopies = (acct) => ensureMarket(acct).open.map((u) => CP.copy(a
 
 // ---- wishlist and matches (I.1) --------------------------------------------------------------
 // { wid, id, vids: [] (any variant) | [Variant IDs], cat: null | Original | Standard | Event,
+//   regions: null | four entries, each null (any colour) or swatch indices (M.12 Concern C),
 //   lmin, lmax, qty, acq: purchase | exchange | either, alerts, active, at }
+// Region preferences match issued copies by their stable swatch indices, never by image
+// similarity; they never change any probability, price or source.
 export const ACQ = ['either', 'purchase', 'exchange'];
 export function cleanWish(w) {
   const c = w && getCard(w.id);
   if (!c || c.token) return null;
   const vids = [...new Set((Array.isArray(w.vids) ? w.vids : []).filter((v) => variantInfo(v) && variantInfo(v).cardId === c.id))];
   const cat = ['Original', 'Standard', 'Event'].includes(w.cat) ? w.cat : null;
+  const regions = vids.length ? null : K.cleanPrefs(c.id, w.regions);
   let lmin = Math.max(1, Math.min(100, Math.floor(+w.lmin || 1))), lmax = Math.max(1, Math.min(100, Math.floor(+w.lmax || 100)));
   if (lmin > lmax) [lmin, lmax] = [lmax, lmin];
-  return { id: c.id, vids, cat: vids.length ? null : cat, lmin, lmax, qty: Math.max(1, Math.min(99, Math.floor(+w.qty || 1))), acq: ACQ.includes(w.acq) ? w.acq : 'either', alerts: w.alerts !== false, active: w.active !== false };
+  return { id: c.id, vids, cat: vids.length || regions ? null : cat, ...(regions ? { regions } : {}), lmin, lmax, qty: Math.max(1, Math.min(99, Math.floor(+w.qty || 1))), acq: ACQ.includes(w.acq) ? w.acq : 'either', alerts: w.alerts !== false, active: w.active !== false };
 }
 export function addWish(acct, w, { now = Date.now() } = {}) {
   const m = ensureMarket(acct, now);
@@ -734,6 +739,7 @@ export function wishMatches(w, { id, v, level }) {
   if (!w || id !== w.id) return false;
   if (level < w.lmin || level > w.lmax) return false;
   if (w.vids && w.vids.length) return w.vids.includes(v);
+  if (w.regions) return K.variantFits(w.regions, v);
   if (w.cat) { const info = variantInfo(v); return !!info && info.category === w.cat; }
   return true;
 }
@@ -743,7 +749,7 @@ export function wishProgress(acct, w) {
 }
 export function wishText(w) {
   const c = getCard(w.id);
-  const v = w.vids && w.vids.length ? w.vids.map((x) => (variantInfo(x) || {}).name || x).join(' or ') : w.cat ? `any ${w.cat} palette` : 'any palette';
+  const v = w.vids && w.vids.length ? w.vids.map((x) => (variantInfo(x) || {}).name || x).join(' or ') : w.regions ? K.prefsText(w.id, w.regions) : w.cat ? `any ${w.cat} palette` : 'any palette';
   const lv = w.lmin === 1 && w.lmax === 100 ? 'any level' : w.lmin === w.lmax ? `Level ${w.lmin}` : `Levels ${w.lmin}–${w.lmax}`;
   return `${c ? c.name : w.id} · ${v} · ${lv}`;
 }
