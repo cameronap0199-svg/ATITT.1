@@ -18,11 +18,11 @@
 
 export const CURRENCIES = ['fabric', 'context', 'godhead', 'essence', 'creation'];
 export const CURRENCY = {
-  fabric: { id: 'fabric', name: 'Fabric of Reality', short: 'Fabric', icon: '🧵', desc: 'Earned in Quick Play, from player levels, card milestones and ordinary quests. Buys current boosters and starter decks.' },
-  context: { id: 'context', name: 'Condensed Context', short: 'Context', icon: '📜', desc: 'Earned in the official weekly Custom modes and Tactical Trials. Buys cosmetics, Codex knowledge and premium Audio.' },
-  godhead: { id: 'godhead', name: 'Pieces of Godhead', short: 'Godhead', icon: '🔱', desc: 'Earned in Competitive matches, competitive quests and season rewards. Buys Archive products and All of Creation, or converts one way into the other currencies.' },
-  essence: { id: 'essence', name: 'Ethereal Essence', short: 'Essence', icon: '💧', desc: 'Earned by recycling copies, selling on the market and converting Pieces of Godhead. Buys individual cards, trades and auctions.' },
-  creation: { id: 'creation', name: 'All of Creation', short: 'Creation', icon: '🌌', desc: 'A token bought with Pieces of Godhead or won in Competitive seasons. Each one makes one Wishing Well wish; it has no other use and never converts.' },
+  fabric: { id: 'fabric', name: 'Fabric of Reality', short: 'Fabric', abbr: 'FoR', icon: '🧵', desc: 'Earned in Quick Play, from player levels, card milestones and ordinary quests. Buys current boosters and starter decks.' },
+  context: { id: 'context', name: 'Condensed Context', short: 'Context', abbr: 'CC', icon: '📜', desc: 'Earned in the official weekly Custom modes and Tactical Trials. Buys cosmetics, Codex knowledge and premium Audio.' },
+  godhead: { id: 'godhead', name: 'Pieces of Godhead', short: 'Godhead', abbr: 'PoG', icon: '🔱', desc: 'Earned in Competitive matches, competitive quests and season rewards. Buys Archive products and All of Creation, or converts one way into the other currencies.' },
+  essence: { id: 'essence', name: 'Ethereal Essence', short: 'Essence', abbr: 'EE', icon: '💧', desc: 'Earned by recycling copies, selling on the market and converting Pieces of Godhead. Buys individual cards, trades and auctions.' },
+  creation: { id: 'creation', name: 'All of Creation', short: 'Creation', abbr: 'AoC', icon: '🌌', desc: 'A token bought with Pieces of Godhead or won in Competitive seasons. Each one makes one Wishing Well wish; it has no other use and never converts.' },
 };
 export const isCurrency = (k) => CURRENCIES.includes(k);
 export const blankBalances = () => Object.fromEntries(CURRENCIES.map((k) => [k, 0]));

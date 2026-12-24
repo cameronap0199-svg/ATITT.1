@@ -43,20 +43,20 @@ export function renderTopbar() {
   clear(bar).appendChild(el('div.top',
     el('div.brand', { onclick: () => router.home(), title: 'Main Menu', role: 'button', tabindex: 0, onkeydown: (e) => { if (e.key === 'Enter') router.home(); } }, el('img', { src: 'favicon.svg', alt: '' }), el('span', 'A Tear in the Trinity')),
     route !== 'home' ? el('button.icon-btn', { onclick: () => router.back(), 'aria-label': 'Back', 'data-tip': 'Back <span class=kbd>Esc</span>' }, '←') : null,
-    nav,
+    route === 'home' ? null : nav,
     // On narrow screens the five destinations fold into one button (GDD 16.4).
     el('button.icon-btn.nav-more', { 'aria-label': 'Destinations', 'data-tip': 'Play, Decks, Shop, Codex and Radio', onclick: () => navMenu(route) }, '☰'),
     el('span.grow'),
     q ? el('div.queue-chip', { 'data-tip': 'Matchmaking continues while you browse. ' + (q.note || '') + (q.estimate != null ? ` Usual wait about ${fmtSecs(q.estimate)}.` : '') }, el('span.spin'), el('span.qc-label', `${q.label} · ${fmtSecs(q.elapsed)}`), widenOptions().length ? el('button.btn.tiny', { 'data-act': 'widen', onclick: () => widenDialog() }, 'Widen') : null, el('button.btn.tiny.ghost', { onclick: () => cancelQueue() }, 'Cancel Search')) : null,
     walletChip(),
     el('button.icon-btn', { 'data-nav': 'notices', onclick: () => openHistory({ go: () => router.go('settings', { group: 'general' }) }), 'aria-label': 'Notifications', 'data-tip': 'Notifications: recent alerts, including ones held during matches' }, emoji('🔔'), noticeBadge()),
-    el('button.icon-btn', { 'data-nav': 'mailbox', onclick: () => router.go('mailbox'), 'aria-label': 'Mailbox', 'data-tip': 'Mailbox: rewards and quests' }, emoji('📬'), unread ? el('span.badge', unread > 99 ? '99+' : unread) : null),
-    el('button.icon-btn', { 'data-nav': 'friends', onclick: () => router.go('friends'), 'aria-label': 'Friends', 'data-tip': 'Friends' }, emoji('👥'), socialUnread() ? el('span.badge', socialUnread()) : null),
-    el('button.icon-btn.help-btn' + (helpOpen() ? '.on' : ''), { 'data-nav': 'help', onclick: () => toggleHelp(), 'aria-label': 'About this screen', 'data-tip': 'About this screen · Rules · Lessons' }, '?'),
-    el('button.icon-btn', { 'data-nav': 'settings', onclick: () => router.go('settings'), 'aria-label': 'Settings', 'data-tip': 'Settings' }, emoji('⚙️')),
-    el('div.me', { 'data-nav': 'profile', onclick: () => router.go('profile'), role: 'button', tabindex: 0, 'aria-label': 'Player Profile' },
-      el('div.avatar.sm', { style: { borderColor: frameColor(A.equipped.frame) } }, portraitIcon(A.equipped.portrait)),
-      el('div.who', el('b', A.name), el('span', `Lv ${L.level} · ${titleName(A.equipped.title)}`))),
+    // The four utilities as words (GDD E.01): Profile, Friends, Mailbox, Settings.
+    el('div.utils',
+      el('button.util' + (route === 'profile' ? '.on' : ''), { 'data-nav': 'profile', onclick: () => router.go('profile'), 'aria-label': 'Player Profile', 'data-tip': `${A.name} · Level ${L.level} · ${titleName(A.equipped.title)}` }, 'Profile'),
+      el('button.util' + (route === 'friends' ? '.on' : ''), { 'data-nav': 'friends', onclick: () => router.go('friends'), 'aria-label': 'Friends', 'data-tip': 'Friends' }, 'Friends', socialUnread() ? el('span.badge', socialUnread()) : null),
+      el('button.util' + (route === 'mailbox' ? '.on' : ''), { 'data-nav': 'mailbox', onclick: () => router.go('mailbox'), 'aria-label': 'Mailbox', 'data-tip': 'Mailbox: rewards and quests' }, 'Mailbox', unread ? el('span.badge', unread > 99 ? '99+' : unread) : null),
+      el('button.util' + (route === 'settings' ? '.on' : ''), { 'data-nav': 'settings', onclick: () => router.go('settings'), 'aria-label': 'Settings', 'data-tip': 'Settings' }, 'Settings'),
+      el('button.icon-btn.help-btn' + (helpOpen() ? '.on' : ''), { 'data-nav': 'help', onclick: () => toggleHelp(), 'aria-label': 'About this screen', 'data-tip': 'About this screen · Rules · Lessons' }, '?')),
   ));
   if (onboarding || tipNode) applyGuide(); // a tip left from a stage that has since ended is removed too
 }

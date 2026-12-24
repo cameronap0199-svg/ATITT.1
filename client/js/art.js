@@ -3,6 +3,7 @@
 // Final art: list a card in shared/cards/art.js and its image replaces the generated one.
 import { variantInfo, legacyVariant, isHolo } from '../../shared/cardVariants.js';
 import { unlockable } from '../../shared/progression.js';
+import { el } from './ui.js';
 
 const cache = new Map();
 const EMOJI_FONT = "Apple Color Emoji,Segoe UI Emoji,Noto Color Emoji,Twemoji Mozilla,sans-serif";
@@ -179,3 +180,39 @@ export function bannerCss(id) {
 export function frameColor(id) { const u = unlockable(id); return (u && u.css) || '#6b4a2b'; }
 export function portraitIcon(id) { const u = unlockable(id); if (u && u.icon) return u.icon; return id && !/^[\w-]+$/.test(id) ? id : '🌰'; } // computer profiles carry an emoji portrait
 export function titleName(id) { const u = unlockable(id); return (u && u.name) || 'Wanderer'; }
+
+// The featured regional illustration (GDD E.01 / H): until final artwork arrives, a drawn
+// Knotwood night: a tear of light across the sky above layered forest silhouettes. The equipped
+// menu background tints the sky. Decorative only (aria-hidden); reduced motion stills the motes.
+export function regionScene({ sky = null } = {}) {
+  const trees = (y, h, n, seed, fill) => {
+    let d = `M0 ${y}`;
+    let r = seed;
+    const rnd = () => ((r = (r * 9301 + 49297) % 233280) / 233280);
+    const w = 1600 / n;
+    for (let i = 0; i <= n; i++) {
+      const x = i * w, th = h * (0.55 + rnd() * 0.6);
+      d += ` L${x - w * 0.42} ${y} L${x - w * 0.12} ${y - th * 0.55} L${x - w * 0.28} ${y - th * 0.52} L${x} ${y - th} L${x + w * 0.28} ${y - th * 0.52} L${x + w * 0.12} ${y - th * 0.55} L${x + w * 0.42} ${y}`;
+    }
+    return `<path d="${d} L1600 900 L0 900 Z" fill="${fill}"/>`;
+  };
+  const motes = Array.from({ length: 22 }, (_, i) => {
+    const x = (i * 211) % 1600, y = 420 + ((i * 137) % 420), r = 1.2 + (i % 4) * 0.7;
+    return `<circle class="rs-mote" style="animation-delay:-${(i * 0.7).toFixed(1)}s" cx="${x}" cy="${y}" r="${r}" fill="#ffe7a8"/>`;
+  }).join('');
+  const svg = `<svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<radialGradient id="rsGlow" cx="58%" cy="34%" r="45%"><stop offset="0" stop-color="#c9b6ff" stop-opacity=".42"/><stop offset=".5" stop-color="#5d76a8" stop-opacity=".16"/><stop offset="1" stop-color="#0b101b" stop-opacity="0"/></radialGradient>
+<linearGradient id="rsTear" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b48cff" stop-opacity="0"/><stop offset=".35" stop-color="#d8c4ff"/><stop offset=".7" stop-color="#6fe3ff"/><stop offset="1" stop-color="#6fe3ff" stop-opacity="0"/></linearGradient>
+<filter id="rsBlur"><feGaussianBlur stdDeviation="9"/></filter>
+</defs>
+<rect width="1600" height="900" fill="url(#rsGlow)"/>
+<path d="M930 40 C 900 150, 975 220, 940 320 S 905 470, 950 560" stroke="url(#rsTear)" stroke-width="26" fill="none" filter="url(#rsBlur)" opacity=".8"/>
+<path class="rs-tear" d="M930 40 C 900 150, 975 220, 940 320 S 905 470, 950 560" stroke="url(#rsTear)" stroke-width="6" fill="none" stroke-linecap="round"/>
+${trees(640, 260, 9, 7, '#22324a')}
+${trees(720, 300, 7, 31, '#18243a')}
+${trees(820, 340, 6, 59, '#0f1828')}
+${motes}
+</svg>`;
+  return el('div.region-scene', { 'aria-hidden': 'true', style: sky ? { background: sky } : {}, html: svg });
+}

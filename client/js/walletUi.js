@@ -30,7 +30,7 @@ export function walletChip() {
   const owed = W.unclaimed(a);
   const any = W.CURRENCIES.some((k) => owed[k] > 0);
   return el('button.wallet-chip', { 'data-nav': 'wallet', onclick: () => walletDialog(), 'aria-label': 'Wallet', 'data-tip': 'Wallet: your five currencies, conversion and history' + (any ? '. Currency is waiting in your Mailbox.' : '') },
-    W.CURRENCIES.map((k) => el('span.cur', { 'data-cur': k }, emoji(CUR[k].icon), fmt(W.available(a, k)))),
+    W.CURRENCIES.map((k) => el('span.cur', { 'data-cur': k, title: CUR[k].name }, emoji(CUR[k].icon), el('span.abbr', CUR[k].abbr), fmt(W.available(a, k)))),
     any ? el('span.badge', { 'data-unclaimed': '' }, '!') : null);
 }
 
