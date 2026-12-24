@@ -16,7 +16,6 @@ import { serverNotices } from '../notify.js';
 import { priceEl } from '../walletUi.js';
 
 export { rewardChips };
-const FROM_ICON = { 'The Knotwood Post': '📮', Awards: '🏆', Quests: '📜', 'Redeem Code': '🎟️', Shop: '🛍️', Season: '🌀', Gifts: '🎁', 'Match earnings': '🪙', 'Trading Hub': '⚖️', 'Auction Ring': '🔨' };
 // What became of a gift (GDD 8.7), shown in place of Claimed.
 const GIFT_STATE = { claimed: ['good', '✓ Opened'], returned: ['', '↩️ Sent back to the sender'], expired: ['', '⌛ Not opened in time: sent back'], unknown: ['bad', '⚠️ Not found on the game server'] };
 
@@ -33,7 +32,9 @@ export default {
     const root = el('div');
     const unclaimed = A.mailbox.filter((m) => !m.claimed && m.rewards.length).length;
     const t = tabs([{ id: 'mail', label: 'Mail', icon: '📬', badge: unclaimed || null }, { id: 'quests', label: 'Quests', icon: '📜' }, { id: 'news', label: 'Announcements', icon: '📣' }, { id: 'community', label: 'Community', icon: '🤝' }], state.tab, (id) => { state.tab = id; refresh(); });
-    root.append(el('div.screen-head', el('h1', 'Mailbox'), el('span.crumb', 'Rewards, quests and notices')), t.node);
+    const eligible = A.mailbox.filter(claimable).length;
+    root.append(el('div.screen-head', el('h1', 'Mailbox'), el('span.crumb', 'Rewards, quests and notices'), el('span.grow'),
+      state.tab === 'mail' ? el('button.mb-claim-all', { 'data-act': 'claim-all', disabled: !eligible, 'data-tip': A.mailbox.some((x) => x.gift && !x.claimed) ? 'Gifts are opened one at a time' : null, onclick: () => claimEverything() }, `Claim All (${eligible})`) : null), t.node);
     root.appendChild(state.tab === 'mail' ? mailTab(A, state, refresh, go) : state.tab === 'news' ? newsTab(go) : state.tab === 'community' ? communityTab(A, state, refresh, go) : questsTab(ctx));
     return root;
   },
@@ -50,6 +51,10 @@ const MAIL_FILTERS = [
 ];
 const pending = (m) => !m.claimed && m.rewards.length > 0;
 const claimable = (m) => pending(m) && !m.gift && !m.rewards.some((r) => r.kind === 'starter');
+function claimEverything() {
+  const lines = store.mutate((a) => PG.claimAll(a)); sfx('reward'); showLines('Rewards claimed', lines);
+  if (lines.failed) toast(`${lines.failed} message${lines.failed === 1 ? '' : 's'} could not be claimed and kept their rewards. Try them again.`, 'warn', 5);
+}
 function mailTab(A, state, refresh, go) {
   state.filter = state.filter || 'all';
   state.picked = state.picked || new Set();
@@ -63,31 +68,32 @@ function mailTab(A, state, refresh, go) {
     const gs = m.gift && m.gift.state !== 'open' ? GIFT_STATE[m.gift.state] : null;
     list.appendChild(el('div.mail-item' + (m.id === state.sel ? '.on' : '') + (!m.read ? '.unread' : ''), { onclick: () => { state.sel = m.id; if (!m.read) store.mutate(() => { m.read = true; }); else refresh(); }, role: 'button', tabindex: 0, 'data-mail': m.id },
       ...(state.selecting ? [el('input', { type: 'checkbox', 'aria-label': 'Select', checked: state.picked.has(m.id), onclick: (e) => { e.stopPropagation(); if (e.target.checked) state.picked.add(m.id); else state.picked.delete(m.id); refresh(); } })] : []),
-      el('span.mi-icon', FROM_ICON[m.from] || '✉️'),
-      el('div.grow', el('b', m.subject), el('div.tiny.muted', `${m.from} · ${timeAgo(m.at)}`)),
-      pend ? el('span.pill.gold', m.gift ? '🎁 Gift' : 'Claim') : gs ? el('span.tiny.muted', gs[1]) : m.claimed && m.rewards.length ? el('span.tiny.muted', 'Claimed') : null));
+      el('div.grow', el('b.mi-subject', m.subject), el('div.mi-meta', `${m.from} · ${timeAgo(m.at)}`)),
+      pend ? el('span.mi-state.gold', m.gift ? 'Gift' : 'Claim') : gs ? el('span.mi-state', gs[1]) : m.claimed && m.rewards.length ? el('span.mi-state', 'Claimed') : null));
   }
   if (!sorted.length) list.appendChild(el('div.empty', el('span.big', '📭'), A.mailbox.length ? 'No messages here.' : 'Your Mailbox is empty.'));
   const m = sorted.find((x) => x.id === state.sel);
-  const view = el('div.panel');
+  const view = el('div.panel.mail-view');
   if (m) {
     const starter = m.rewards.some((r) => r.kind === 'starter');
     // Native append() would print a null as text, so absent parts are dropped first.
     view.append(...[
-      el('div.row', el('span.emoji', { style: { fontSize: '30px' } }, FROM_ICON[m.from] || '✉️'), el('div', el('h2', m.subject), el('div.small.muted', `From ${m.from} · ${fmtDateTime(m.at)}`), el('div.tiny.muted', { 'data-mail-status': '' }, mailStatus(m)))),
+      el('div.atlas-kicker.mv-kicker', mailKicker(m)),
+      el('h2.mv-title', m.subject),
+      el('div.mv-from', `From ${m.from} · ${fmtDateTime(m.at)}`, el('span.mv-status', { 'data-mail-status': '' }, mailStatus(m))),
       // A gift's body quotes the sender's own note, which stays as they wrote it.
       el('p', { style: { lineHeight: 1.6 } }, m.gift && m.gift.note ? raw(m.body) : m.body),
-      m.rewards.length ? el('div', el('div.small.muted', 'Rewards'), el('div.reward-list', m.rewards.flatMap(rewardChips))) : null,
+      m.rewards.length ? el('div.mv-rewards', el('div.reward-list', m.rewards.flatMap(rewardChips))) : null,
       m.earnings && m.earnings.length ? earningsList(m) : null,
       m.gift ? giftNote(m) : null,
       m.receipt ? el('p.tiny.muted', { 'data-receipt': m.receipt.id }, `Claimed ${fmtDateTime(m.receipt.at)} · receipt ${m.receipt.id}`) : null,
       m.claimError && !m.claimed ? el('p.tiny.warn', 'The last claim did not finish, so nothing was added. The rewards are still here: claim again.') : null,
-      el('div.row',
+      el('div.row.mv-actions',
         m.gift && !m.claimed ? [
           el('button.btn.gold', { 'data-act': 'gift-open', disabled: !net.connected(), 'data-tip': net.connected() ? null : 'Gifts open while you are connected to the game server', onclick: () => openGift(m) }, '🎁 Open gift'),
           el('button.btn.ghost', { 'data-act': 'gift-return', disabled: !net.connected(), onclick: () => returnGift(m) }, '↩️ Send back'),
-        ] : m.rewards.length && !m.claimed ? el('button.btn.gold', { 'data-claim': m.id, onclick: () => starter ? claimStarter(m, go) : claim(m, refresh) }, starter ? 'Claim starter deck' : 'Claim') : null,
-        m.link && m.link.route ? el('button.btn.small', { 'data-mail-link': m.link.route, onclick: () => go(m.link.route, m.link.params || {}) }, m.link.label || 'Open') : null,
+        ] : m.rewards.length && !m.claimed ? el('button.atlas-go.mv-claim', { 'data-claim': m.id, onclick: () => starter ? claimStarter(m, go) : claim(m, refresh) }, starter ? 'Claim starter deck' : 'Claim') : null,
+        m.link && m.link.route ? el('button.atlas-link.mint', { 'data-mail-link': m.link.route, onclick: () => go(m.link.route, m.link.params || {}) }, m.link.label || 'Open') : null,
         m.gift && m.gift.state !== 'open' && GIFT_STATE[m.gift.state] ? el('span.pill' + (GIFT_STATE[m.gift.state][0] ? '.' + GIFT_STATE[m.gift.state][0] : ''), GIFT_STATE[m.gift.state][1])
           : m.claimed && m.rewards.length ? el('span.pill.good', '✓ Claimed') : null,
         el('span.grow'),
@@ -98,16 +104,23 @@ function mailTab(A, state, refresh, go) {
   const counts = Object.fromEntries(MAIL_FILTERS.map(([id, , f]) => [id, A.mailbox.filter(f).length]));
   const picked = A.mailbox.filter((x) => state.picked.has(x.id));
   const tools = el('div.row', { style: { marginBottom: '10px', flexWrap: 'wrap' } },
-    el('div.row', { 'data-mail-filter': state.filter, style: { gap: '4px', flexWrap: 'wrap' } }, MAIL_FILTERS.map(([id, label]) => el('button.chip' + (state.filter === id ? '.on' : ''), { 'data-filter': id, onclick: () => { state.filter = id; state.sel = null; refresh(); } }, `${label} (${counts[id]})`))),
+    el('div.row.mb-filters', { 'data-mail-filter': state.filter }, MAIL_FILTERS.map(([id, label]) => el('button.atlas-link' + (state.filter === id ? '.on' : ''), { 'data-filter': id, onclick: () => { state.filter = id; state.sel = null; refresh(); } }, `${label} (${counts[id]})`))),
     el('span.grow'),
     el('button.btn.small.ghost' + (state.selecting ? '.on' : ''), { 'data-act': 'mail-select', 'aria-pressed': String(!!state.selecting), onclick: () => { state.selecting = !state.selecting; state.picked.clear(); refresh(); } }, state.selecting ? '✓ Selecting' : '☑ Select'),
     ...(state.selecting ? [
       el('button.btn.small', { 'data-act': 'claim-selected', disabled: !picked.some(claimable), onclick: () => { const ids = picked.filter(claimable).map((x) => x.id); const lines = store.mutate((a) => ids.flatMap((id) => PG.claimMail(a, id) || [])); state.picked.clear(); sfx('reward'); showLines('Rewards claimed', lines); } }, `Claim selected (${picked.filter(claimable).length})`),
       el('button.btn.small.ghost', { 'data-act': 'archive-selected', disabled: !picked.some((x) => !x.archived && !pending(x)), 'data-tip': 'Messages with unclaimed rewards stay in the inbox', onclick: () => { const n = picked.filter((x) => !x.archived && !pending(x)); store.mutate(() => { for (const x of n) x.archived = true; }); state.picked.clear(); toast(`Archived ${n.length}.`); } }, 'Archive selected'),
       el('button.btn.small.ghost', { onclick: () => { for (const x of sorted) state.picked.add(x.id); refresh(); } }, 'Select all')] : []),
-    el('button.btn.small', { disabled: !A.mailbox.some((x) => !x.claimed && !x.gift && x.rewards.length && !x.rewards.some((r) => r.kind === 'starter')), 'data-tip': A.mailbox.some((x) => x.gift && !x.claimed) ? 'Gifts are opened one at a time' : null, onclick: () => { const lines = store.mutate((a) => PG.claimAll(a)); sfx('reward'); showLines('Rewards claimed', lines); if (lines.failed) toast(`${lines.failed} message${lines.failed === 1 ? '' : 's'} could not be claimed and kept their rewards. Try them again.`, 'warn', 5); } }, 'Claim all'),
     el('button.btn.small.ghost', { onclick: async () => { if (await confirmBox('Delete every read message whose rewards are claimed?', { yes: 'Delete' })) store.mutate((a) => { a.mailbox = a.mailbox.filter((x) => !(x.read && (x.claimed || !x.rewards.length))); }); } }, 'Delete read'));
   return el('div', tools, el('div.mail-layout', list, view));
+}
+
+// The line above a message's title (E.19): what kind of message it is.
+function mailKicker(m) {
+  if (m.gift) return m.claimed ? 'Gift opened' : 'Gift';
+  if (m.rewards.some((r) => r.kind === 'starter')) return 'Welcome';
+  const k = { Awards: 'Award earned', Quests: 'Quest complete', Season: 'Season rewards', 'Redeem Code': 'Code redeemed', Shop: 'Purchase', 'Match earnings': 'Match earnings', 'Trading Hub': 'Trading Hub', 'Auction Ring': 'Auction Ring', Gifts: 'Gift' }[m.from];
+  return k || (m.rewards.length ? (m.claimed ? 'Rewards claimed' : 'Rewards') : 'Message');
 }
 
 // Status line for a message (GDD A.8): read state, claim state, archive.

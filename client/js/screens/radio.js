@@ -143,9 +143,12 @@ export default {
     if ((state.q || '').trim()) body = results(ctx, state.q.trim().toLowerCase());
     else if (state.open) body = detail(ctx);
     else body = ({ home: landing, books, music, podcast, now: nowPlaying }[state.tab] || landing)(ctx);
+    // E.18: the destinations sit beside the title and Queue at the upper right.
+    const qn = s.queue.length;
     const root = el('div',
-      el('div.screen-head.radio-head', el('h1', 'Radio'), el('span.crumb', 'Your music, stories and the Dev Team Podcast'), el('span.grow'), search),
-      t.node, el('div', { style: { marginTop: '12px' } }, body));
+      el('div.screen-head.radio-head', el('h1', 'Radio'), t.node, el('span.grow'), search,
+        el('button.rs-queue', { 'data-act': 'radio-queue', onclick: () => { state.tab = 'music'; state.mv = 'queue'; state.open = null; state.q = ''; refresh(); } }, qn ? `Queue (${qn})` : 'Queue')),
+      el('div', { style: { marginTop: '12px' } }, body));
     let key = liveKey();
     ctx.cleanup(radio.onChange(() => { const k = liveKey(); if (k !== key) { key = k; refresh(); } else live(root); }));
     requestAnimationFrame(() => live(root, true));
@@ -238,15 +241,9 @@ function landing(ctx) {
   const favs = R.favorites.map(mediaById).filter(Boolean).slice(0, 12).map((m) => tile(m, ctx, { sub: kindOf(m) === 'track' ? 'Track' : kindOf(m) === 'album' ? 'Album' : kindOf(m) === 'book' ? 'Audiobook' : 'Episode' }));
   const fresh = [...PODCAST].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 2).map((ep) => tile(ep, ctx, { sub: `New episode · ${ep.date}` }))
     .concat(ALBUMS.filter((a) => a.source.type !== 'default').slice(0, 2).map((a) => tile(a, ctx, { sub: availability(a).text })));
-  const s = radio.state();
   return el('div.col',
-    el('div.panel', { style: { background: 'linear-gradient(120deg, rgba(43,32,80,.7), rgba(15,36,24,.7))' } },
-      el('div.row', el('div.detail-cover', { style: { width: '84px', height: '84px', fontSize: '42px', background: (radio.currentMeta() || { cover: ALBUMS[0].cover }).cover.css } }, (radio.currentMeta() || { cover: ALBUMS[0].cover }).cover.icon),
-        el('div.grow', el('b', radio.currentMeta() ? radio.currentMeta().title : 'Nothing playing'), el('div.small.muted', radio.currentMeta() ? radio.currentMeta().sub : 'The default soundtrack, Songs of the Canopy, is free and plays across every screen.'),
-          s.kind ? el('div.row.small', { style: { marginTop: '6px' } }, el('span', { dataset: { livePos: 1 } }, '0:00'), el('div.bar.tear.grow', { dataset: { liveBar: 1 }, style: { maxWidth: '360px' } }, el('i')), el('span', { dataset: { liveDur: 1 } }, '0:00')) : null),
-        el('div.row', s.kind ? el('button.btn', { onclick: () => radio.togglePlay() }, s.playing ? '⏸ Pause' : '▶ Resume') : el('button.btn.gold', { onclick: () => radio.playAlbum('al-canopy', Math.floor(Math.random() * 8)) }, '▶ Play the default soundtrack'),
-          s.kind ? el('button.btn.ghost', { onclick: () => { ctx.state.tab = 'now'; ctx.refresh(); } }, 'Now Playing') : null)),
-      el('label.check.small', { style: { marginTop: '10px' } }, el('input', { type: 'checkbox', checked: set.radioAutoplay, onchange: (e) => store.setSetting('audio', 'radioAutoplay', e.target.checked) }), 'Start the default soundtrack automatically when the game opens')),
+    stage(ctx),
+    el('label.check.small.rs-auto', el('input', { type: 'checkbox', checked: set.radioAutoplay, onchange: (e) => store.setSetting('audio', 'radioAutoplay', e.target.checked) }), 'Start the default soundtrack automatically when the game opens'),
     shelf('▶ Continue Listening', cont, ctx),
     shelf('🕘 Recently Played', recent, ctx, 'Everything you play appears here.'),
     shelf('♥ Favorites', favs, ctx),
@@ -256,6 +253,32 @@ function landing(ctx) {
       dest('🎵', 'Music', `${ALBUMS.length} albums · ${TRACKS.filter((t) => t.single).length} singles · ${TRACKS.length} tracks`, () => { ctx.state.tab = 'music'; ctx.refresh(); }),
       dest('🎙️', 'Dev Team Podcast', `${PODCAST.length} free episodes · ${R.follow ? 'Following' : 'Not following'}`, () => { ctx.state.tab = 'podcast'; ctx.refresh(); })),
     el('p.tiny.muted', 'Listening is personal: it is never routed into other players’ audio, and it never grants a competitive advantage.'));
+}
+// E.18: the current item's cover centred, its title and source beneath, then the seek bar
+// with elapsed and total time, and the playback controls.
+function stage(ctx) {
+  const s = radio.state();
+  const meta = radio.currentMeta();
+  const cover = (meta || { cover: ALBUMS[0].cover }).cover;
+  const spoken = s.kind === 'book' || s.kind === 'episode';
+  const seek = el('div.rs-seek', { dataset: { liveBar: 1 }, role: 'slider', tabindex: 0, 'aria-label': 'Playback position',
+    onclick: (e) => { const r = e.currentTarget.getBoundingClientRect(); radio.seek(((e.clientX - r.left) / r.width) * radio.duration()); },
+    onkeydown: (e) => { if (e.key === 'ArrowRight') radio.skip(10); else if (e.key === 'ArrowLeft') radio.skip(-10); } }, el('i'));
+  const back = () => (s.kind === 'book' ? radio.prevChapter() : spoken ? radio.skip(-15) : radio.prev());
+  const fwd = () => (s.kind === 'book' ? radio.nextChapter() : spoken ? radio.skip(15) : radio.next());
+  const detailId = s.kind === 'track' ? ((mediaById(s.id) || {}).album || s.id) : s.id;
+  return el('div.rs-stage', { 'data-radio-stage': '' },
+    el('button.rs-cover', { style: { background: cover.css }, 'aria-label': meta ? `${meta.title}: details` : 'Songs of the Canopy',
+      onclick: () => { if (!meta) return; ctx.state.tab = s.kind === 'book' ? 'books' : s.kind === 'episode' ? 'podcast' : 'music'; ctx.state.open = detailId; ctx.refresh(); } }, el('span', cover.icon)),
+    el('div.rs-title', meta ? meta.title : 'Nothing playing'),
+    el('div.rs-sub', meta ? meta.sub : 'The default soundtrack, Songs of the Canopy, is free and plays across every screen.'),
+    s.kind ? el('div.rs-time', el('span', { dataset: { livePos: 1 } }, fmtDuration(radio.position())), seek, el('span', { dataset: { liveDur: 1 } }, fmtDuration(radio.duration()))) : null,
+    s.kind ? el('div.rs-controls',
+      el('button', { 'aria-label': s.kind === 'book' ? 'Previous chapter' : spoken ? 'Back 15 seconds' : 'Previous', 'data-tip': s.kind === 'book' ? 'Previous chapter' : spoken ? 'Back 15 seconds' : 'Previous', onclick: back }, '‹‹'),
+      el('button.rs-play', { 'aria-label': s.playing ? 'Pause' : 'Play', 'data-act': 'radio-toggle', onclick: () => radio.togglePlay() }, s.playing ? '❚❚' : '▶'),
+      el('button', { 'aria-label': s.kind === 'book' ? 'Next chapter' : spoken ? 'Forward 15 seconds' : 'Next', 'data-tip': s.kind === 'book' ? 'Next chapter' : spoken ? 'Forward 15 seconds' : 'Next', onclick: fwd }, '››'))
+      : el('button.atlas-go', { 'data-act': 'radio-default', onclick: () => radio.playAlbum('al-canopy', Math.floor(Math.random() * 8)) }, 'Play the default soundtrack'),
+    s.kind ? el('button.atlas-link', { onclick: () => { ctx.state.tab = 'now'; ctx.refresh(); } }, 'Now Playing: transcript, speed and sleep timer') : null);
 }
 const dest = (icon, title, sub, onclick) => el('button.choice', { onclick }, el('div.ch-icon', icon), el('b', title), el('br'), el('small', sub));
 

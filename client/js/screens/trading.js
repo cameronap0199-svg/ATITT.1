@@ -151,35 +151,66 @@ function market(ctx) {
   const price = (r) => (r.ask.essence || M.askValue(r.ask));
   const sorts = { new: (a, b) => b.at - a.at, low: (a, b) => price(a) - price(b), high: (a, b) => price(b) - price(a), level: (a, b) => b.level - a.level, ending: (a, b) => a.ends - b.ends };
   list.sort(sorts[f.sort] || sorts.new);
-  const shown = list.slice(0, state.more || 48);
+  const shown = list.slice(0, state.more || 40);
   const sel = (key, opts) => el('select.field.small', { 'aria-label': key, onchange: (e) => { f[key] = e.target.value; state.more = 0; refresh(); } }, opts.map(([v, l]) => el('option', { value: v, selected: f[key] === v }, l)));
+  const active = Object.entries(f).filter(([k, v]) => k !== 'q' && k !== 'sort' && v && v !== 'all').length;
+  if (!shown.some((r) => r.lid === state.msel)) state.msel = shown[0] ? shown[0].lid : null;
+  const cur = shown.find((r) => r.lid === state.msel) || null;
   let timer = 0;
-  return el('div',
-    el('div.row.wrap.trade-filters',
-      el('input.field', { type: 'search', 'data-market-search': '', placeholder: 'Card name or ID (KIT…)', value: f.q, oninput: (e) => { f.q = e.target.value; clearTimeout(timer); timer = setTimeout(() => refresh(), 250); } }),
-      sel('rarity', [['', 'Any rarity'], ...C.RARITIES.map((r) => [r, r])]),
-      sel('type', [['', 'Any type'], ...C.CARD_TYPES.map((x) => [x, x])]),
-      sel('variant', [['', 'Any palette'], ['Original', 'Original'], ['Standard', 'Standard'], ['Event', 'Event']]),
-      sel('seller', [['all', 'All sellers'], ['system', 'System Collector'], ['players', 'Players']]),
-      sel('kind', [['all', 'Sale or exchange'], ['essence', 'For Essence'], ['cards', 'For cards']]),
-      sel('sort', [['new', 'Newest'], ['low', 'Lowest price'], ['high', 'Highest price'], ['level', 'Highest level'], ['ending', 'Ending soon']]),
-      el('label.small', el('input', { type: 'checkbox', checked: f.wish, onchange: (e) => { f.wish = e.target.checked; refresh(); } }), ' Wishlist matches')),
-    el('p.small.muted', `${fmt(list.length)} listings`, T.online() ? ` · ${fmt(T.live.market.length)} from players on ${net.serverName()}` : ' · connect to a game server to see other players’ listings', ' · System Collector listings are AI and last 12–72 hours.'),
-    el('div.market-grid', { 'data-market': list.length }, shown.map((r) => tile(r, ctx))),
-    list.length > shown.length ? el('button.btn.small', { onclick: () => { state.more = (state.more || 48) + 48; refresh(); } }, `Show more (${fmt(list.length - shown.length)})`) : null,
-    !list.length ? el('div.panel.empty', 'No listing matches these filters.') : null);
+  // E.14: search and filters above a list of card, level, seller and price; the selected exact
+  // copy on the right; available and reserved Essence below; Make Offer at the lower right.
+  const table = el('table.tm-table', { 'data-market': list.length },
+    el('thead', el('tr', el('th', 'Card'), el('th', 'Level'), el('th', 'Seller'), el('th', 'Price'), el('th', ''))),
+    el('tbody', shown.map((r) => marketRow(r, r.lid === state.msel, () => { state.msel = r.lid; refresh(); }, () => detail(r, ctx)))));
+  return el('div.tm-wrap',
+    el('div.tm-main',
+      el('div.tm-tools',
+        el('input.field.tm-search', { type: 'search', 'data-market-search': '', placeholder: 'Search cards', 'aria-label': 'Card name or ID (KIT…)', value: f.q, oninput: (e) => { f.q = e.target.value; clearTimeout(timer); timer = setTimeout(() => refresh(), 250); } }),
+        el('details.tm-filters', { open: state.filtersOpen || null, ontoggle: (e) => { state.filtersOpen = e.target.open; } },
+          el('summary', active ? `Filters (${active})` : 'Filters'),
+          el('div.row.wrap.trade-filters',
+            sel('rarity', [['', 'Any rarity'], ...C.RARITIES.map((r) => [r, r])]),
+            sel('type', [['', 'Any type'], ...C.CARD_TYPES.map((x) => [x, x])]),
+            sel('variant', [['', 'Any palette'], ['Original', 'Original'], ['Standard', 'Standard'], ['Event', 'Event']]),
+            sel('seller', [['all', 'All sellers'], ['system', 'System Collector'], ['players', 'Players']]),
+            sel('kind', [['all', 'Sale or exchange'], ['essence', 'For Essence'], ['cards', 'For cards']]),
+            el('label.small', el('input', { type: 'checkbox', checked: f.wish, onchange: (e) => { f.wish = e.target.checked; refresh(); } }), ' Wishlist matches'))),
+        el('span.grow'),
+        sel('sort', [['new', 'Newest'], ['low', 'Lowest price'], ['high', 'Highest price'], ['level', 'Highest level'], ['ending', 'Ending soon']])),
+      el('p.tm-note', `${fmt(list.length)} listings`, T.online() ? ` · ${fmt(T.live.market.length)} from players on ${net.serverName()}` : ' · connect to a game server to see other players’ listings', ' · System Collector listings are AI and last 12–72 hours.'),
+      list.length ? table : el('div.empty', 'No listing matches these filters.'),
+      list.length > shown.length ? el('button.atlas-link', { onclick: () => { state.more = (state.more || 40) + 40; refresh(); } }, `Show more (${fmt(list.length - shown.length)})`) : null),
+    cur ? marketPreview(cur, ctx) : el('div.tm-preview'),
+    el('div.atlas-foot.tm-foot',
+      el('span.tm-bal', el('span.muted', 'Available'), ess(W.available(A(), 'essence')), el('span.muted', 'Reserved'), ess(W.reserved(A(), 'essence'))),
+      el('span.grow'),
+      cur && cur.ask.essence ? el('button.atlas-link.gold-link', { 'data-act': 'buy-now', disabled: W.available(A(), 'essence') < cur.ask.essence, onclick: async () => { try { await buyNow(cur); } catch (e) { toast(e.message, 'bad', 4); } refresh(); } }, 'Buy Now') : null,
+      cur && cur.ask.cards ? el('button.atlas-link.gold-link', { 'data-act': 'trade-now', disabled: !M.eligibleFor(A(), cur.ask).length, onclick: async () => { try { await tradeNow(cur); } catch (e) { toast(e.message, 'bad', 4); } refresh(); } }, 'Trade Now') : null,
+      cur ? el('button.atlas-go', { 'data-act': 'make-offer', onclick: async () => { try { await offerDialog(cur); } catch (e) { toast(e.message, 'bad', 4); } refresh(); } }, 'Make Offer') : null));
 }
-function tile(r, ctx) {
+function marketRow(r, on, pick, open) {
+  const c = getCard(r.id);
+  const wish = M.ensureMarket(A()).wish.some((w) => w.active && M.wishMatches(w, r));
+  return el('tr' + (on ? '.on' : ''), { 'data-listing': r.lid, 'data-system': String(!!r.system), tabindex: 0, onclick: pick, ondblclick: open, onkeydown: (e) => { if (e.key === 'Enter') { if (on) open(); else pick(); } } },
+    el('td.tm-card', thumb(r.id, r.v), el('span.tm-name', c.name), wish ? el('span.tm-wish', { 'data-tip': 'Matches your wishlist' }, '♥') : null),
+    el('td', fmt(r.level)),
+    el('td', r.system ? el('span', { 'data-tip': `${M.SYSTEM_NAME}: an AI vendor, not a player.` }, 'AI trader') : r.seller),
+    el('td', askEl(r.ask)),
+    el('td.tm-left', left(r.ends).replace(' left', '')));
+}
+// The selected exact copy (E.14): its art, name, appearance and copy identity.
+function marketPreview(r, ctx) {
   const c = getCard(r.id);
   const v = variantInfo(r.v);
-  const wish = M.ensureMarket(A()).wish.some((w) => w.active && M.wishMatches(w, r));
-  return el('button.market-tile', { 'data-listing': r.lid, 'data-system': String(!!r.system), onclick: () => detail(r, ctx) },
-    el('div.mt-art', { html: cardArt(c, r.v) }),
-    el('div.mt-body',
-      el('div.row.nowrap', el('b.grow', c.name), stampBadge(r.level)),
-      el('div.tiny.muted', `${c.rarity} ${c.type} · Level ${r.level}`, ' · ', v ? v.name : ''),
-      el('div.row.nowrap', askEl(r.ask), el('span.grow'), wish ? el('span.pill.tiny', { 'data-tip': 'Matches your wishlist' }, '💜') : null),
-      el('div.row.wrap.tiny', { style: { gap: '4px' } }, sellerEl(r, true), el('span.grow'), el('span.muted.nowrap', left(r.ends).replace(' left', '')))));
+  const art = el('button.tm-art', { 'aria-label': `${c.name}: listing details`, onclick: () => detail(r, ctx), html: cardArt(c, r.v) });
+  const svg = art.querySelector('svg'); if (svg) svg.setAttribute('preserveAspectRatio', 'xMidYMid slice');
+  return el('div.tm-preview', { 'data-market-preview': r.lid },
+    art,
+    el('div.tm-pname', c.name),
+    el('div.tm-pid', v ? v.name : r.v, el('span.tm-slash', '/'), r.copy && r.copy.sn != null ? copyPublicId(r.copy) : 'New copy on purchase'),
+    el('div.tm-pmeta', `${c.rarity} ${c.type} · Level ${r.level}`, ' · ', sellerEl(r, true), ' · ', left(r.ends)),
+    simText(r.sim),
+    el('button.atlas-link.mint', { 'data-act': 'listing-details', onclick: () => detail(r, ctx) }, 'Listing details'));
 }
 // Listing detail (E.61): the exact copy and its record, then Buy Now, Trade Now and Make Offer.
 function detail(r, ctx) {
@@ -277,52 +308,84 @@ async function offerDialog(r, { prev = null } = {}) {
 // Auction Ring (8.12.5–8.12.6, E.16, E.66–E.68)
 // ---------------------------------------------------------------------------
 function auction(ctx) {
-  const { state, refresh } = ctx;
+  const { state } = ctx;
   if (T.online()) { T.watchRing(true); ctx.cleanup(() => T.watchRing(false)); }
+  state.bids = state.bids || {};
   const box = el('div');
   const draw = () => {
     if (!T.online()) T.localRing();
     const v = T.ringView();
+    const lots = v.lots.filter(Boolean);
+    if (!lots.some((l) => l.lot === state.lotSel)) state.lotSel = (lots.find((l) => l.leading) || lots[0] || {}).lot || null;
+    const cur = lots.find((l) => l.lot === state.lotSel) || null;
     fill(box,
-      el('p.small.muted', v.global ? `The global ring on ${net.serverName()}: every player here can bid. ` : 'Offline: your own ring, where you are the only bidder. ', 'Three standard lots of 2 minutes (any rarity) and two rare lots of 5 minutes (Gold and higher). Recycled copies are auctioned first; the System Collector fills the rest but never bids. No extensions: a lot closes on time.'),
+      el('p.tm-note', v.global ? `The global ring on ${net.serverName()}: every player here can bid. ` : 'Offline: your own ring, where you are the only bidder. ', 'Three standard lots of 2 minutes (any rarity) and two rare lots of 5 minutes (Gold and higher). Recycled copies are auctioned first; the System Collector fills the rest but never bids. No extensions: a lot closes on time.'),
       v.loading ? el('p.small.muted', 'Loading the ring…') : null,
-      el('div.auction-grid', { 'data-auction': v.lots.filter(Boolean).length }, v.lots.map((l) => (l ? lotCard(l, ctx) : null))),
-      v.recent && v.recent.length ? el('details.small', el('summary', 'Recent results'), v.recent.map((x) => el('div.row.nowrap.tiny', thumb(x.id, x.v), el('span.grow', `${cardName(x.id)} · Level ${x.level} · ${x.source === 'recycled' ? 'recycled copy' : 'System Collector stock'}`), x.price != null ? ess(x.price) : el('span.muted', 'no bids (disposed)')))) : null);
+      el('div.ar-row', { 'data-auction': lots.length }, lots.map((l) => lotCard(l, l.lot === state.lotSel, () => { state.lotSel = l.lot; draw(); }))),
+      cur ? lotPanel(cur, ctx) : null,
+      v.recent && v.recent.length ? el('details.small.ar-recent', el('summary', 'Recent results'), v.recent.map((x) => el('div.row.nowrap.tiny', thumb(x.id, x.v), el('span.grow', `${cardName(x.id)} · Level ${x.level} · ${x.source === 'recycled' ? 'recycled copy' : 'System Collector stock'}`), x.price != null ? ess(x.price) : el('span.muted', 'no bids (disposed)')))) : null);
   };
   draw();
-  // Countdowns move every second; a closing lot settles on its fixed time.
-  const iv = setInterval(() => { if (document.activeElement && document.activeElement.matches('[data-bid-input]')) { for (const n of box.querySelectorAll('[data-left]')) n.textContent = secs(+n.dataset.closes); return; } draw(); }, 1000);
+  // Countdowns move every second; a closing lot settles on its fixed time. While a bid field
+  // is in use only the clocks move, so typing is never interrupted.
+  const iv = setInterval(() => { if (document.activeElement && document.activeElement.matches('[data-bid-input], [data-bid-max]')) { for (const n of box.querySelectorAll('[data-left]')) n.textContent = secs(+n.dataset.closes); return; } draw(); }, 1000);
   ctx.cleanup(() => clearInterval(iv));
   return box;
 }
 const secs = (closes) => { const s = Math.max(0, Math.ceil((closes - Date.now()) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
-function lotCard(l, ctx) {
+const lotCloses = (l) => Date.now() + (l.left ?? (l.closes - Date.now()));
+// E.16: the tier above each lot, then the card, its name, the clock, the current or opening bid
+// and the player's status beneath.
+function lotCard(l, on, pick) {
+  const c = getCard(l.id);
+  const closes = lotCloses(l);
+  const status = l.leading ? ['Leading', 'lead'] : l.mine ? ['Outbid', 'out'] : on ? ['Selected', 'sel'] : l.bids ? [`${l.bids} bid${l.bids === 1 ? '' : 's'}`, 'none'] : ['No bid', 'none'];
+  const art = el('div.ar-art', { html: cardArt(c, l.v) });
+  const svg = art.querySelector('svg'); if (svg) svg.setAttribute('preserveAspectRatio', 'xMidYMid slice');
+  return el('button.ar-lot' + (on ? '.on' : '') + (l.leading ? '.leading' : ''), { 'data-lot': l.lot, 'data-kind': l.kind, 'aria-pressed': on ? 'true' : 'false', onclick: pick },
+    el('div.ar-tier' + (l.kind === 'rare' ? '.rare' : ''), l.kind === 'rare' ? 'Gold+' : 'Standard'),
+    art,
+    el('div.ar-name', c.name),
+    el('div.ar-left', { 'data-left': '', 'data-closes': closes }, secs(closes)),
+    el('div.ar-price', `${fmt(l.cur == null ? l.open : l.cur)} EE`),
+    el('div.ar-status.' + status[1], { 'data-bid-status': l.leading ? 'leading' : l.mine ? 'outbid' : 'none' }, status[0]));
+}
+// The selected lot (E.16): its copy, the next minimum, an optional maximum, funds and Review Bid.
+function lotPanel(l, ctx) {
+  const { state } = ctx;
   const c = getCard(l.id);
   const v = variantInfo(l.v);
   const held = W.held(A(), AUC.holdRef(l.lot));
-  const amount = el('input.field', { type: 'number', min: l.next, step: 1, value: l.next, 'data-bid-input': l.lot, style: { width: '90px' }, 'aria-label': 'Bid' });
-  const max = el('input.field', { type: 'number', min: l.next, step: 1, placeholder: 'Max', title: 'Optional maximum: the ring bids for you up to this amount', 'data-bid-max': l.lot, style: { width: '90px' }, 'aria-label': 'Maximum bid' });
-  const closes = Date.now() + (l.left ?? (l.closes - Date.now()));
-  return el('div.lot-card.panel' + (l.leading ? '.leading' : ''), { 'data-lot': l.lot, 'data-kind': l.kind },
-    el('div.row.nowrap', el('span.pill.tiny' + (l.kind === 'rare' ? '.gold' : ''), l.kind === 'rare' ? '💎 Rare lot · 5 min' : 'Standard lot · 2 min'), el('span.grow'), el('b.lot-left', { 'data-left': '', 'data-closes': closes }, secs(closes))),
-    el('div.row.nowrap', el('div.lot-art', { html: cardArt(c, l.v) }),
-      el('div.grow',
-        el('b', c.name), el('div.tiny.muted', `${c.rarity} · ${v ? v.name : l.v} · Level ${l.level}`), stampBadge(l.level),
-        el('div.tiny.muted', l.source === 'recycled' ? `A recycled copy · ${ORIGINS[l.o] || ORIGINS.D}${l.sn != null ? ' · ' + copyPublicId({ id: l.id, v: l.v, o: l.o, sn: l.sn }) : ''}` : 'System Collector stock (a new Digital Origin copy)'),
-        simText(l.sim),
-        el('button.btn.tiny.ghost', { onclick: () => inspectCard(l.id, { mode: 'codex', variant: l.v }) }, '🔍 Inspect'))),
-    el('div.small', l.cur == null ? ['Opening bid ', ess(l.open)] : ['Current bid ', ess(l.cur)], ` · ${l.bids} bid${l.bids === 1 ? '' : 's'} · next minimum `, ess(l.next)),
-    el('div.small', { 'data-bid-status': l.leading ? 'leading' : l.mine ? 'outbid' : 'none' }, l.leading ? ['✅ You lead', l.mine && l.mine.max > (l.cur || 0) ? [' · your maximum ', ess(l.mine.max)] : '', held ? ` · ${fmt(held)} held` : ''] : l.mine ? '❌ You were outbid. Your held Essence is free again.' : ''),
-    el('div.row.wrap', amount, max, el('button.btn.small.gold', { 'data-act': 'bid', onclick: async () => {
-      const amt = Math.floor(+amount.value || 0);
-      const mx = max.value ? Math.floor(+max.value) : null;
-      if (l.leading) { if (!mx) return toast('You already lead. Enter a higher maximum to raise it.', 'warn'); }
-      const ceil = Math.max(amt, mx || 0);
-      const ok = await confirmBox(el('div', el('p', 'Bid ', ess(amt), mx ? [' with a maximum of ', ess(mx)] : '', ` on ${c.name}?`), el('p.small.muted', `${fmt(ceil)} Ethereal Essence is held until you are outbid or the lot closes. A winning bid is final; the copy arrives automatically, even if you are away.`), balanceNote(ceil)), { title: 'Place bid', yes: 'Bid' });
-      if (!ok) return;
-      try { const r = await T.bid(l.lot, amt, mx); toast(r.leading ? 'You lead this lot.' : 'Outbid at once by a higher maximum.', r.leading ? 'good' : 'warn'); } catch (e) { toast(e.message, 'bad', 4); }
-      ctx.refresh();
-    } }, 'Bid')));
+  const keep = state.bids[l.lot] || (state.bids[l.lot] = {});
+  const amount = el('input.field', { type: 'number', min: l.next, step: 1, value: keep.amt && keep.amt >= l.next ? keep.amt : l.next, 'data-bid-input': l.lot, 'aria-label': 'Bid', oninput: (e) => { keep.amt = +e.target.value || 0; } });
+  const max = el('input.field', { type: 'number', min: l.next, step: 1, placeholder: '—', value: keep.max || '', title: 'Optional maximum: the ring bids for you up to this amount', 'data-bid-max': l.lot, 'aria-label': 'Maximum bid', oninput: (e) => { keep.max = +e.target.value || 0; } });
+  const review = async () => {
+    const amt = Math.floor(+amount.value || 0);
+    const mx = max.value ? Math.floor(+max.value) : null;
+    if (l.leading) { if (!mx) return toast('You already lead. Enter a higher maximum to raise it.', 'warn'); }
+    const ceil = Math.max(amt, mx || 0);
+    const ok = await confirmBox(el('div', el('p', 'Bid ', ess(amt), mx ? [' with a maximum of ', ess(mx)] : '', ` on ${c.name}?`), el('p.small.muted', `${fmt(ceil)} Ethereal Essence is held until you are outbid or the lot closes. A winning bid is final; the copy arrives automatically, even if you are away.`), balanceNote(ceil)), { title: 'Place bid', yes: 'Bid' });
+    if (!ok) return;
+    try { const r = await T.bid(l.lot, amt, mx); delete state.bids[l.lot]; toast(r.leading ? 'You lead this lot.' : 'Outbid at once by a higher maximum.', r.leading ? 'good' : 'warn'); } catch (e) { toast(e.message, 'bad', 4); }
+    ctx.refresh();
+  };
+  return el('div.ar-panel', { 'data-lot-panel': l.lot },
+    el('div.ar-line',
+      el('span.ar-pname', c.name),
+      el('label.ar-field', el('span', 'Next bid'), amount, el('span.muted', 'EE')),
+      el('label.ar-field', el('span', 'Max bid'), max)),
+    el('div.ar-sub',
+      `${c.rarity} · ${v ? v.name : l.v} · Level ${l.level}`, ' · ',
+      l.source === 'recycled' ? `A recycled copy · ${ORIGINS[l.o] || ORIGINS.D}${l.sn != null ? ' · ' + copyPublicId({ id: l.id, v: l.v, o: l.o, sn: l.sn }) : ''}` : 'System Collector stock (a new Digital Origin copy)',
+      ' · ', l.cur == null ? ['Opening bid ', ess(l.open)] : ['Current bid ', ess(l.cur)], ' · ', `${l.bids} bid${l.bids === 1 ? '' : 's'}`,
+      l.leading && l.mine && l.mine.max > (l.cur || 0) ? [' · your maximum ', ess(l.mine.max)] : '', held ? ` · ${fmt(held)} held` : '',
+      el('button.atlas-link.mint', { onclick: () => inspectCard(l.id, { mode: 'codex', variant: l.v }) }, 'Inspect')),
+    simText(l.sim),
+    l.mine && !l.leading ? el('div.ar-out', 'You were outbid. Your held Essence is free again.') : null,
+    el('div.atlas-foot.tm-foot',
+      el('span.tm-bal', el('span.muted', 'Available'), ess(W.available(A(), 'essence')), el('span.muted', 'Reserved'), ess(W.reserved(A(), 'essence'))),
+      el('span.grow'),
+      el('button.atlas-go', { 'data-act': 'bid', onclick: review }, 'Review Bid')));
 }
 
 // ---------------------------------------------------------------------------

@@ -57,17 +57,21 @@ function saved(ctx) {
   const tags = [...new Set(A.decks.flatMap((d) => d.tags || []))].sort();
   OD.checkCopies();
   ctx.cleanup(OD.onRevs(() => { if (router.current() === ctx.entry) refresh(); }));
-  const top = el('div.filters', { style: { marginBottom: '12px' } },
-    el('input.field', { placeholder: 'Search saved decks', value: state.q, oninput: (e) => { state.q = e.target.value; drawGrid(); } }),
-    el('select.field', { onchange: (e) => { state.sort = e.target.value; drawGrid(); } }, ['recent', 'name', 'size', 'wins', 'created'].map((k) => el('option', { value: k, selected: state.sort === k }, { recent: 'Recently edited', name: 'Name', size: 'Card count', wins: 'Wins', created: 'Created' }[k]))),
-    el('div.chipset', el('span.chip' + (!state.tag ? '.on' : ''), { onclick: () => { state.tag = ''; refresh(); } }, 'All'), el('span.chip' + (state.tag === '★' ? '.on' : ''), { onclick: () => { state.tag = '★'; refresh(); } }, '★ Favorites'), tags.map((t) => el('span.chip' + (state.tag === t ? '.on' : ''), { onclick: () => { state.tag = t; refresh(); } }, '#' + t)), el('span.chip' + (state.tag === '📦' ? '.on' : ''), { onclick: () => { state.tag = '📦'; refresh(); } }, '📦 Archived')),
-    // Folders (7.2): one folder per deck, alongside any number of tags.
-    folders.length ? el('select.field', { 'aria-label': 'Folder', 'data-folder-filter': '', onchange: (e) => { state.folder = e.target.value; drawGrid(); } },
-      el('option', { value: '' }, '📁 All folders'), folders.map((x) => el('option', { value: x, selected: state.folder === x }, '📁 ' + x)), el('option', { value: '∅', selected: state.folder === '∅' }, 'Not in a folder')) : null,
+  state.view = state.view || (localStorage.getItem('atitt.decksView') === 'list' ? 'list' : 'gallery');
+  // E.08: search, sort and list view above; the filters as plain words beneath them.
+  const filt = (id, label) => el('button.atlas-link' + (state.tag === id ? '.on' : ''), { 'data-deck-filter': id || 'all', onclick: () => { state.tag = id; state.sel = null; refresh(); } }, label);
+  const head = el('div.dg-head',
+    el('div.dg-filters', filt('', 'All'), filt('★', 'Favorites'), tags.map((t) => filt(t, '#' + t)), filt('📦', 'Archived'),
+      folders.length ? el('select.field.dg-folder', { 'aria-label': 'Folder', 'data-folder-filter': '', onchange: (e) => { state.folder = e.target.value; state.sel = null; drawGrid(); } },
+        el('option', { value: '' }, 'All folders'), folders.map((x) => el('option', { value: x, selected: state.folder === x }, x)), el('option', { value: '∅', selected: state.folder === '∅' }, 'Not in a folder')) : null),
     el('span.grow'),
-    el('button.btn.small', { 'data-act': 'import', onclick: importCode }, '⤓ Import code'));
-  const grid = el('div.deck-grid');
-  const drawGrid = () => {
+    el('input.field.dg-search', { type: 'search', placeholder: 'Search', 'aria-label': 'Search saved decks', value: state.q, oninput: (e) => { state.q = e.target.value; drawGrid(); } }),
+    el('select.field.dg-sort', { 'aria-label': 'Sort', onchange: (e) => { state.sort = e.target.value; drawGrid(); } }, ['recent', 'name', 'size', 'wins', 'created'].map((k) => el('option', { value: k, selected: state.sort === k }, { recent: 'Recently edited', name: 'Name', size: 'Card count', wins: 'Wins', created: 'Created' }[k]))),
+    el('button.atlas-link', { 'data-act': 'deck-view', onclick: () => { state.view = state.view === 'list' ? 'gallery' : 'list'; try { localStorage.setItem('atitt.decksView', state.view); } catch {} refresh(); } }, state.view === 'list' ? 'Gallery view' : 'List view'),
+    el('button.atlas-link', { 'data-act': 'import', onclick: importCode }, 'Import code'));
+  const grid = el('div');
+  const foot = el('div.atlas-foot.dg-foot');
+  const visible = () => {
     let list = A.decks.filter((d) => (state.tag === '📦' ? d.archived : !d.archived));
     if (state.tag === '★') list = list.filter((d) => d.favorite);
     else if (state.tag && state.tag !== '📦') list = list.filter((d) => (d.tags || []).includes(state.tag));
@@ -75,17 +79,42 @@ function saved(ctx) {
     else if (state.folder) list = list.filter((d) => d.folder === state.folder);
     if (state.q) list = list.filter((d) => d.name.toLowerCase().includes(state.q.toLowerCase()) || (d.tags || []).some((t) => t.includes(state.q.toLowerCase())));
     const ord = { recent: (a, b) => b.updated - a.updated, name: (a, b) => a.name.localeCompare(b.name), size: (a, b) => deckSize(b.cards) - deckSize(a.cards), wins: (a, b) => b.stats.wins - a.stats.wins, created: (a, b) => b.created - a.created };
-    list.sort((a, b) => (b.favorite - a.favorite) || ord[state.sort](a, b));
-    grid.replaceChildren(
-      state.tag !== '📦' ? el('div.deck-card.new-deck', { role: 'button', tabindex: 0, onclick: () => go('builder', { fresh: true }) }, el('div.center', el('div', { style: { fontSize: '40px' } }, '＋'), 'Create Deck')) : null,
-      ...list.map((d) => deckCard(d, go)));
-    if (!list.length && state.tag === '📦') grid.appendChild(el('div.empty', 'No archived decks.'));
+    return list.sort((a, b) => (b.favorite - a.favorite) || ord[state.sort](a, b));
   };
+  // Selecting a deck focuses it; selecting it again (or Enter) opens its Overview.
+  const pick = (d) => {
+    if (state.sel === d.id) { go('decks', { deck: d.id }); return; }
+    state.sel = d.id; sfx('select'); drawGrid();
+    const n = grid.querySelector(`[data-deck="${d.id}"]`); if (n) { n.focus({ preventScroll: true }); n.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+  };
+  const drawGrid = () => {
+    const list = visible();
+    if (!list.some((d) => d.id === state.sel)) state.sel = (list.find((d) => d.starter) || list[0] || {}).id || null;
+    const sel = list.find((d) => d.id === state.sel) || null;
+    if (state.view === 'list') {
+      grid.replaceChildren(list.length ? el('table.table.dg-table', { 'data-deck-list': '' },
+        el('thead', el('tr', el('th', 'Deck'), el('th', 'Cards'), el('th', 'Status'), el('th', 'Factions'), el('th', 'Record'), el('th', 'Edited'))),
+        el('tbody', list.map((d) => {
+          const r = readiness(d);
+          return el('tr' + (d.id === state.sel ? '.on' : ''), { 'data-deck': d.id, tabindex: 0, onclick: () => pick(d), ondblclick: () => go('decks', { deck: d.id }), onkeydown: (e) => { if (e.key === 'Enter') go('decks', { deck: d.id }); } },
+            el('td', d.favorite ? '★ ' : '', d.name, d.starter ? el('span.muted.small', '  Starter') : null), el('td', fmt(deckSize(d.cards))),
+            el('td', el('span.' + (r.ok ? 'dg-ok' : 'dg-bad'), { 'data-tip': explain(r) }, r.ok ? 'Legal' : r.label)), el('td', factionIcons(d.cards)),
+            el('td', d.stats.matches ? `${d.stats.wins}W ${d.stats.matches - d.stats.wins}L` : '—'), el('td.muted', timeAgo(d.updated)));
+        }))) : empty());
+    } else grid.replaceChildren(list.length ? el('div.deck-gallery', { 'data-deck-gallery': '' }, list.map((d) => galleryItem(d, d.id === state.sel, pick, go))) : empty());
+    foot.replaceChildren(
+      el('button.atlas-link.dg-new', { 'data-act': 'new-deck', onclick: () => go('builder', { fresh: true }) }, 'New Deck'),
+      el('button.atlas-link', { onclick: () => go('decks', { tab: 'online' }) }, 'Online Decks'),
+      sel ? el('button.atlas-link', { 'data-act': 'deck-overview', onclick: () => go('decks', { deck: sel.id }) }, 'Overview') : null,
+      el('span.grow'),
+      sel ? el('button.atlas-go', { 'data-act': 'deck-edit', onclick: () => go('builder', { deckId: sel.id }) }, `Edit ${sel.name}`) : null);
+  };
+  const empty = () => el('div.empty', state.tag === '📦' ? 'No archived decks.' : state.q ? 'No saved deck matches your search.' : 'No decks here yet. New Deck starts an empty composition.');
   drawGrid();
   const trash = (A.deletedDecks || []).filter((d) => Date.now() - d.deleted < 7 * 864e5);
   const recov = trash.length ? el('div.panel.flat', { style: { marginTop: '16px' } }, el('div.panel-title', '🗑️ Recently deleted', el('span.grow'), el('span.small.muted', 'Recoverable for 7 days')),
     trash.map((d) => el('div.row', el('b', d.name), el('span.small.muted', `${deckSize(d.cards)} cards · deleted ${timeAgo(d.deleted)}`), el('span.grow'), el('button.btn.tiny', { onclick: () => { store.restoreDeck(d.id); toast('Deck restored.'); } }, 'Restore')))) : null;
-  return el('div', top, grid, state.tag === '📦' ? null : questDecksGroup({ go }), recov);
+  return el('div', head, grid, foot, state.tag === '📦' ? null : questDecksGroup({ go }), recov);
 
   async function importCode() {
     const code = await promptBox('Paste a deck code (ATITT1:…), or a published deck’s code or link. Importing never grants cards; missing copies are listed so you can find them.', { title: 'Import deck', placeholder: 'ATITT1:My Deck:001x2.086x3…', max: 4000, multiline: true });
@@ -104,17 +133,21 @@ function saved(ctx) {
   }
 }
 
-function deckCard(d, go) {
+// E.08: a large cover, the name beneath it, then the card count and legal status.
+function galleryItem(d, on, pick, go) {
   const r = readiness(d);
-  return el('div.deck-card', { role: 'button', tabindex: 0, 'data-deck': d.id, onclick: () => go('decks', { deck: d.id }), onkeydown: (e) => { if (e.key === 'Enter') go('decks', { deck: d.id }); } },
-    el('div.dc-art', { html: coverSvg(d) }, el('div.dc-flags', d.favorite ? el('span.pill.gold', '★') : null, d.starter ? el('span.pill', 'Starter') : null, d.imported ? el('span.pill', 'Imported') : null,
-      d.listing ? el('span.pill', { 'data-tip': 'Published to Online Decks' }, '📤') : null, OD.updateFor(d) ? el('span.pill.gold', { 'data-tip': 'A newer revision of this deck is published', 'data-update-flag': '' }, '🔁') : null)),
-    d.banner ? el('div.dc-banner', { 'data-deck-banner': d.banner, style: { background: bannerCss(d.banner) } }) : null,
-    el('div.dc-body',
-      el('b', d.emblem ? emblemBadge(d.emblem) : null, d.emblem ? ' ' : null, d.name),
-      el('div.row.small', el('span.muted', `${deckSize(d.cards)} cards`), factionIcons(d.cards), el('span.grow'), d.stats.matches ? el('span.muted', `${d.stats.wins}W ${d.stats.matches - d.stats.wins}L`) : null),
-      el('span.pill.small.' + r.cls, { 'data-tip': explain(r), style: { alignSelf: 'flex-start' } }, r.icon + ' ' + r.label),
-      d.folder || (d.tags || []).length ? el('div.tiny.muted', d.folder ? `📁 ${d.folder}  ` : '', (d.tags || []).map((t) => '#' + t).join(' ')) : null));
+  const item = el('div.dg-item' + (on ? '.on' : ''), { role: 'button', tabindex: 0, 'data-deck': d.id, 'aria-pressed': on ? 'true' : 'false', 'aria-label': `${d.name}, ${deckSize(d.cards)} cards, ${r.ok ? 'Legal' : r.label}`,
+    onclick: () => pick(d), ondblclick: () => go('decks', { deck: d.id }), onkeydown: (e) => { if (e.key === 'Enter') go('decks', { deck: d.id }); }, onfocus: () => { if (!on) pick(d); } },
+    el('div.dg-cover', { html: coverSvg(d) },
+      d.banner ? el('div.dc-banner', { 'data-deck-banner': d.banner, style: { background: bannerCss(d.banner) } }) : null,
+      el('div.dc-flags', d.favorite ? el('span.pill.gold', '★') : null, d.starter ? el('span.pill', 'Starter') : null, d.imported ? el('span.pill', 'Imported') : null,
+        d.listing ? el('span.pill', { 'data-tip': 'Published to Online Decks' }, '📤') : null, OD.updateFor(d) ? el('span.pill.gold', { 'data-tip': 'A newer revision of this deck is published', 'data-update-flag': '' }, '🔁') : null)),
+    el('div.dg-name', d.emblem ? emblemBadge(d.emblem) : null, d.emblem ? ' ' : null, d.name),
+    el('div.dg-meta', `${deckSize(d.cards)} cards`, el('span.dg-dot', '·'), el('span.' + (r.ok ? 'dg-ok' : 'dg-bad'), { 'data-tip': r.ok ? 'Legal and fully owned.' : explain(r) }, r.ok ? 'Legal' : r.label)),
+    d.folder || (d.tags || []).length ? el('div.dg-tags', d.folder ? d.folder + '  ' : '', (d.tags || []).map((t) => '#' + t).join(' ')) : null);
+  // Covers are portrait here: the art fills the frame instead of letterboxing.
+  const svg = item.querySelector('.dg-cover svg'); if (svg) svg.setAttribute('preserveAspectRatio', 'xMidYMid slice');
+  return item;
 }
 
 const TYPE_ROLES = {

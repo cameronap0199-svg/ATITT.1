@@ -9,7 +9,25 @@ const TYPE_ES = { Identity: 'Identidad', Zone: 'Zona', Structure: 'Estructura', 
 const RARITY_TYPES = Object.entries(RARITY_ES).flatMap(([r, rs]) => Object.entries(TYPE_ES).map(([ty, ts]) => [`${r} ${ty}`, `${ts} (${rs})`]));
 
 const exact = {
-  // v0.65 leftovers: wishlist exchanges, Shop History, copy records and population
+  // v0.72 atlas layouts: Saved Decks, Deck Builder, Mailbox, Radio, Profile, Trading Hub, Auction Ring
+  'Gallery view': 'Vista de galería', 'Save Deck': 'Guardar mazo', 'Analysis': 'Análisis',
+  'No saved deck matches your search.': 'Ningún mazo guardado coincide con tu búsqueda.',
+  'No decks here yet. New Deck starts an empty composition.': 'Aún no hay mazos aquí. Nuevo mazo empieza una composición vacía.',
+  'Edited': 'Editado',   'Claim All': 'Reclamar todo', 'Award earned': 'Logro obtenido', 'Quest complete': 'Misión completada',   'Purchase': 'Compra', 'Welcome': 'Bienvenida',
+  'Message': 'Mensaje',
+  'Nothing playing': 'Nada en reproducción',
+  'The default soundtrack, Songs of the Canopy, is free and plays across every screen.': 'La banda sonora predeterminada, Canciones del Dosel, es gratuita y suena en todas las pantallas.',
+  'Now Playing: transcript, speed and sleep timer': 'En reproducción: transcripción, velocidad y temporizador',
+  'Start the default soundtrack automatically when the game opens': 'Iniciar la banda sonora predeterminada al abrir el juego',
+  'Search music, audiobooks and episodes…': 'Buscar música, audiolibros y episodios…', 'Search the Radio': 'Buscar en la Radio',
+  'Everything you play appears here.': 'Todo lo que reproduces aparece aquí.',
+  'Listening is personal: it is never routed into other players’ audio, and it never grants a competitive advantage.': 'Escuchar es personal: nunca llega al audio de otros jugadores y nunca da ventaja competitiva.',
+  'Back 15 seconds': 'Atrás 15 segundos', 'Forward 15 seconds': 'Adelante 15 segundos',
+    'Recent awards': 'Logros recientes',   'AI trader': 'Comerciante IA', 'New copy on purchase': 'Copia nueva al comprar', 'Listing details': 'Detalles del anuncio',   'System Collector: an AI vendor, not a player.': 'Coleccionista del Sistema: un vendedor IA, no un jugador.',
+  'type': 'tipo', 'seller': 'vendedor', 'kind': 'modalidad', 'sort': 'orden',
+  'No bid': 'Sin puja', 'Gold+': 'Oro+', 'Maximum bid': 'Puja máxima', 'Next bid': 'Siguiente puja', 'Max bid': 'Puja máx.', 'Review Bid': 'Revisar puja',
+  'Leading': 'En cabeza', 'Outbid': 'Superada', 'Selected': 'Seleccionado', 'Reserved': 'Reservado',
+    // v0.65 leftovers: wishlist exchanges, Shop History, copy records and population
   "any palette": "cualquier paleta",
   "any level": "cualquier nivel",
   "Offline: the System Collector, its AI buyers and your own Auction Ring work here. Connect in Settings → Account & Social to trade with other players.": "Sin conexión: el Coleccionista del Sistema, sus compradores de IA y tu propio Anillo de Subastas funcionan aquí. Conéctate en Ajustes → Cuenta y social para intercambiar con otros jugadores.",
@@ -6106,7 +6124,17 @@ const patterns = [
   ["{#n} Threat Signs retrieved", "{n} Señales de Amenaza recuperadas"],
   ["1 Threat Sign retrieved", "1 Señal de Amenaza recuperada"],
   ["Object: {a}", "Objeto: {a}"],
+  // v0.72 atlas layouts
+  ["System Collector: an AI vendor, not a player. {~x}", "Coleccionista del Sistema: un vendedor IA, no un jugador. {x}"],
+  ["{a}: listing details", "{a}: detalles del anuncio"],
+  ["{a}, {#n} cards, {~b}", "{a}, {n} cartas, {b}"],
+  ["{#n} EE", "{n} EE"],
+  ["{#n} bids", "{n} pujas"],
+  ["1 bid", "1 puja"],
+  ["{#a}d {#b}h", "{a} d {b} h"],
+  ["{#a}h {#b}m", "{a} h {b} min"],
   // v0.72 Codex (M.12): general shapes, after every specific one
+  ["Edit {~x}", "Editar {x}"],
   ["{a} for your {b}", "{a} por tu {b}"],
   ["{~a} or {~b}", "{a} o {b}"],
   ["Select {x}", "Seleccionar {x}"],

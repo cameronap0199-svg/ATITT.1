@@ -484,7 +484,13 @@ export default {
         el('span.tiny.muted', 'Click to add · Shift-click or right-click to remove · Ctrl+S saves'),
         w.id ? el('button.btn.small.ghost', { 'data-act': 'deck-stats', 'data-tip': 'This deck’s results, by revision', onclick: () => go('profile', { tab: 'stats', sv: 'decks', deck: w.id }) }, '📊 Statistics') : null,
         el('button.btn.small.ghost', { onclick: () => go('decks', { view: 'collection' }) }, '🧺 Manage Collection')),
-      el('div.builder', el('div.b-left', filterBar, pool), right));
+      el('div.builder', el('div.b-left', filterBar, pool), right),
+      // E.09: back to Decks and Analysis at the lower left, Save Deck at the lower right.
+      el('div.atlas-foot.bd-foot',
+        el('button.atlas-back', { 'data-act': 'to-decks', onclick: () => go('decks') }, 'Decks'),
+        el('button.atlas-link', { 'data-act': 'to-analysis', onclick: () => { const n = right.querySelector('[data-ana]'); if (n) n.closest('.panel, div').scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, 'Analysis'),
+        el('span.grow'),
+        el('button.atlas-go', { 'data-act': 'save-deck', onclick: () => saveDeck() }, 'Save Deck')));
     drawAll();
     return node;
   },

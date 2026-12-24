@@ -47,7 +47,11 @@ export default {
       { id: 'awards', label: 'Awards', icon: '🏅', badge: Object.values(A.awards).filter((s) => s.tier > 0).length || null },
     ], state.tab, (id) => { state.tab = id; refresh(); });
     const body = { overview, customize, stats, history, awards }[state.tab] || overview;
-    return el('div', playerCard(A, ctx), t.node, el('div', { style: { marginTop: '12px' } }, body(ctx)));
+    // E.05: the title with Customize at the upper right, then the banner behind the portrait and name.
+    return el('div',
+      el('div.screen-head', el('h1', 'Player Profile'), el('span.grow'),
+        el('button.atlas-link.pp-customize', { 'data-act': 'profile-customize', onclick: () => { state.tab = 'customize'; refresh(); } }, 'Customize')),
+      playerCard(A, ctx), t.node, el('div', { style: { marginTop: '12px' } }, body(ctx)));
   },
 };
 
@@ -109,19 +113,21 @@ function playerCard(A, ctx, preview = null) {
   const R = A.rating[f];
   const rk = R && R.games ? PG.rankOf(R.r) : null;
   const own = !preview;
-  return el('div.profile-head', { style: { background: bannerCss(eq.banner) } },
-    el('div.avatar.lg', { style: { borderColor: frameColor(eq.frame), borderWidth: '4px' } }, portraitIcon(eq.portrait)),
-    el('div.col', { style: { gap: '3px', flex: 1, minWidth: '220px' } },
-      el('div.row', { style: { gap: '8px' } }, el('h1', { style: { margin: 0 } }, A.name),
+  const region = (A.affiliation && A.affiliation.region) || 'Knotwood Forest';
+  return el('div.profile-head.pp-hero' + (own ? '' : '.pp-preview'), { 'data-profile-hero': '' },
+    el('div.pp-banner', { 'data-banner': eq.banner || '', style: { background: bannerCss(eq.banner) } }),
+    el('div.avatar.lg.pp-portrait', { style: { borderColor: frameColor(eq.frame) } }, portraitIcon(eq.portrait)),
+    el('div.pp-id',
+      el('div.pp-name-row', el('h2.pp-name', A.name),
         own ? el('button.btn.tiny.ghost', { 'aria-label': 'Change name', onclick: async () => { const n = await promptBox('Choose a display name (2–20 characters).', { title: 'Change name', value: A.name, max: 20 }); if (n == null) return; if (store.rename(n)) { renderTopbar(); toast('Name changed'); ctx.refresh(); } else toast('Names need 2–20 characters', 'bad'); } }, '✎') : null),
-      el('div.gold-text', titleName(eq.title)),
-      el('div.row.small', { style: { marginTop: '4px' } }, emblem(L.level), el('span', `Level ${L.level}`),
-        el('div.bar', { style: { width: '170px' } }, el('i', { style: { width: Math.round((L.into / L.need) * 100) + '%' } })), el('span.tiny', `${L.into}/${L.need} XP`)),
-      el('div.tiny', { style: { opacity: 0.8 } }, `Member since ${fmtDate(A.created)}`, ' · ', `Friend code ${A.friendCode}`),
-      own ? el('div', el('button.btn.tiny.ghost', { 'data-act': 'public-preview', style: { marginTop: '4px' }, 'data-tip': 'See your profile as other players see it under your privacy settings', onclick: () => publicPreview(ctx) }, '👁 Preview public profile')) : null),
-    el('div.col', { style: { gap: '6px', alignItems: 'flex-end' } },
-      rk ? el('span.pill.gold', { style: { fontSize: '14px', padding: '4px 12px' } }, `🏆 ${rk.rank} ${rk.div}`.trim()) : el('span.pill', 'Unranked'),
-      el('span.tiny', `${C.FORMATS[f].name} · rating ${fmt(R ? R.r : 1000)}`)));
+      el('div.pp-line', el('span', `Level ${L.level}`), el('span.pp-slash', '/'), el('span', region)),
+      el('div.pp-title', titleName(eq.title)),
+      el('div.pp-xp', emblem(L.level), el('div.bar', el('i', { style: { width: Math.round((L.into / L.need) * 100) + '%' } })), el('span', `${fmt(L.into)} / ${fmt(L.need)} XP`)),
+      el('div.pp-meta', `Member since ${fmtDate(A.created)}`, ' · ', `Friend code ${A.friendCode}`,
+        own ? el('button.atlas-link', { 'data-act': 'public-preview', 'data-tip': 'See your profile as other players see it under your privacy settings', onclick: () => publicPreview(ctx) }, 'Preview public profile') : null)),
+    el('div.pp-rank',
+      el('div.pp-rank-name', rk ? `${rk.rank} ${rk.div}`.trim() : 'Unranked'),
+      el('div.pp-rank-sub', `${C.FORMATS[f].name} · rating ${fmt(R ? R.r : 1000)}`)));
 }
 
 // ---------------------------------------------------------------------------
@@ -183,15 +189,23 @@ function overview(ctx) {
   const showcase = (A.equipped.showcase || []).map(PG.awardById).filter(Boolean);
   const toStats = () => { state.tab = 'stats'; refresh(); };
   const meter = PG.awardMeter(A);
+  const recent = Object.entries(A.awards).filter(([, st]) => st.tier > 0).map(([id, st]) => ({ a: PG.awardById(id), st, at: Math.max(0, ...(st.at || []).filter(Number.isFinite)) }))
+    .filter((x) => x.a).sort((x, y) => y.at - x.at).slice(0, 6);
   return el('div.col',
+    el('div.pp-over', { 'data-profile-overview': '' },
+      el('div.pp-feature',
+        el('div.pp-label', 'Featured Identity'),
+        featured ? el('button.pp-feature-name', { 'data-act': 'featured-open', onclick: () => inspectCard(featured.id, { mode: 'codex' }) }, featured.name) : el('div.pp-feature-none', 'None yet'),
+        el('div.pp-feature-sub', featured ? `${featured.faction} · ${featured.cls}` : 'Feature an Identity you own. It is personal preference, not a deck restriction.'),
+        el('button.atlas-link.mint', { onclick: () => pickIdentity(ctx) }, featured ? 'Change' : 'Choose an Identity')),
+      el('div.pp-awards',
+        el('div.pp-label', 'Recent awards'),
+        recent.length ? el('div.pp-diamonds', recent.map(({ a, st }, i) => el('button.pp-diamond.t' + Math.min(4, st.tier), { 'data-recent-award': a.id, 'aria-label': a.name, 'data-tip': `<b>${a.name}</b>${PG.awardTierName(a, st.tier) ? ' ' + PG.awardTierName(a, st.tier) : ''}<br>${timeAgo(Math.max(0, ...(st.at || [])))}`, onclick: () => { state.tab = 'awards'; refresh(); } }, el('i'), el('span', a.name))))
+          : el('div.pp-feature-sub', 'Awards you earn appear here.'))),
     el('div.row', el('h3', { style: { margin: 0 } }, 'Career snapshot'), el('span.tiny.muted', 'Quick Play and Competitive · lifetime')),
     el('div.stat-grid', tileStat(fmt(matches), 'Matches played', toStats), tileStat(fmt(wins), 'Victories', toStats), tileStat(wr(wins, wins + losses), 'Win rate', toStats, wrTip({ wins, losses })), tileStat(rk ? `${rk.rank} ${rk.div}`.trim() : '—', `Rank · ${C.FORMATS[f].name}`, () => { state.tab = 'stats'; state.sv = 'competitive'; refresh(); })),
     pub.length ? el('div.row.small', el('span.muted', 'Latest results'), pub.slice(0, 10).map((h) => { const o = outcomeOf(h); return el('span.pill', { style: { cursor: 'pointer' }, onclick: () => openMatch(h), 'data-tip': `${o.label} · ${MODES[h.mode]} · ${timeAgo(h.at)}` }, el('b.' + o.cls, o.short)); })) : el('p.small.muted', 'Play Quick Play or Competitive to build your career record. Custom Games and Practice are recorded separately.'),
-    el('div.three-col',
-      el('div.panel', el('div.panel-title', '⭐ Featured Identity'),
-        featured ? el('div.row', cardEl(featured, { size: 'mini', onClick: () => inspectCard(featured.id, { mode: 'codex' }) }), el('div.col', { style: { gap: '4px' } }, el('b', featured.name), el('span.tiny.muted', `${featured.faction} · ${featured.cls}`), el('button.btn.tiny.ghost', { onclick: () => go('codex', { tab: 'cards', highlight: [featured.id] }) }, 'Open in Codex')))
-          : el('p.small.muted', 'Feature an Identity you own. It is personal preference, not a deck restriction.'),
-        el('button.btn.small', { onclick: () => pickIdentity(ctx) }, featured ? 'Change' : 'Choose an Identity')),
+    el('div.two-col',
       el('div.panel', el('div.panel-title', '🛡 Faction'),
         aff.faction ? el('div.col', { style: { gap: '4px' } }, el('div', { style: { fontSize: '28px' } }, C.FACTION_INFO[aff.faction].icon), el('b', aff.faction), el('span.tiny.muted', C.FACTION_INFO[aff.faction].blurb), el('button.btn.tiny.ghost', { onclick: () => go('codex', { tab: 'cards' }) }, 'Browse in Codex'))
           : el('p.small.muted', 'Pick a faction you feel at home with. Decks may still mix every faction.'),
@@ -201,8 +215,8 @@ function overview(ctx) {
       showcase.length ? el('div.award-grid', { 'data-showcase': '' }, showcase.map((a, i) => showcaseSlot(a, i, showcase.length, awardTile(a, A, ctx, meter, true), refresh))) : el('p.small.muted', `Choose up to ${MAX_SHOWCASE} earned Awards to show here (Awards tab → Showcase).`),
       showcase.length > 1 ? el('p.tiny.muted', 'Drag an Award, or use its arrows, to change the order other players see.') : null),
     A.tracked.length ? el('div.panel', el('div.panel-title', '🎯 Tracked Awards'), el('div.award-grid', A.tracked.map(PG.awardById).filter(Boolean).map((a) => awardTile(a, A, ctx, meter)))) : null,
-    el('div.row', el('button.btn', { onclick: () => { state.tab = 'customize'; refresh(); } }, '🎨 Customize'), el('button.btn.ghost', { onclick: () => go('friends') }, '👥 Friends'),
-      el('button.btn.ghost', { onclick: async () => { await copyText(A.friendCode); toast('Friend code copied'); } }, `📋 Copy friend code ${A.friendCode}`)));
+    el('div.row', el('button.btn.ghost', { onclick: () => go('friends') }, 'Friends'),
+      el('button.btn.ghost', { onclick: async () => { await copyText(A.friendCode); toast('Friend code copied'); } }, `Copy friend code ${A.friendCode}`)));
 }
 async function pickIdentity(ctx) {
   const A = store.acct();
