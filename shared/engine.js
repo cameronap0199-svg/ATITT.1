@@ -8,6 +8,7 @@ import { nextRandom } from './rng.js';
 import { topology, cheb, tileKey, keyXY, reachable, pathTo, validRoute, canStep, DIRS8 } from './board.js';
 import { getCard, sharedFor } from './cards/index.js';
 import * as FX from './effects.js';
+import * as OB from './objects.js';
 import { territoryGoal, cleanRules, cleanRestrict } from './variants.js';
 
 const PHASE_INDEX = Object.fromEntries(C.PHASES.map((p, i) => [p, i]));
@@ -179,6 +180,13 @@ export class Game {
   // ---- geometry -------------------------------------------------------------
   laneAt(x, y) { return this.topo.laneAt(x, y); }
   laneOf(e) { return e && e.x != null ? this.topo.laneAt(e.x, e.y) : null; }
+  // Phase 2.2 combat boundary: Identity attacks and retaliations need both Identities in the same
+  // Plane of Existence (Lane), or both in the Void. Overrides come only from explicit card text.
+  samePlane(a, b) {
+    if (!a || !b) return false;
+    if (this.hasMod(a, 'crossPlane')) return true;
+    return this.laneOf(a) === this.laneOf(b);
+  }
   laneIds() { return this.topo.lanes.map((l) => l.id); }
   laneName(id) { return this.topo.laneById[id] ? this.topo.laneById[id].name + ' Lane' : 'the Void'; }
 
@@ -305,7 +313,7 @@ export class Game {
     for (const st of this.allStructs()) m.set(tileKey(st.x, st.y), st);
     return (c.occ = m);
   }
-  occupied(x, y) { return this.occ().has(tileKey(x, y)); }
+  occupied(x, y) { return this.occ().has(tileKey(x, y)) || OB.blockingAt(this, x, y); }
   at(x, y) { return this.occ().get(tileKey(x, y)) || null; }
   adjacentUnits(e) {
     const out = [];
@@ -330,7 +338,16 @@ export class Game {
     const list = this.unitsInLane(id);
     return list.filter((x) => this.allied(x.owner, u.owner)).length < list.filter((x) => this.foes(x.owner, u.owner)).length;
   }
-  blockedFn(except = null) { const o = this.occ(); return (x, y) => { const e = o.get(tileKey(x, y)); return !!e && e !== except; }; }
+  blockedFn(except = null) {
+    const o = this.occ();
+    const bound = OB.voidBound(this, except); // a Threat Identity never leaves the Void
+    return (x, y) => { const e = o.get(tileKey(x, y)); return (!!e && e !== except) || OB.blockingAt(this, x, y) || (bound && !this.isVoid(x, y)); };
+  }
+  // Event Objects (official rules 3.14): run an Object's entry effects for the Identity entering it.
+  runObjectOps(o, u, ops) {
+    const d = this.def(o.cardId);
+    FX.runOps(this, ops, { p: u.owner, self: u, bearer: null, targets: [], kind: 'event', name: d.name, cardId: d.id, iid: o.iid });
+  }
 
   // ---- statistics (GDD 18.23) ------------------------------------------------
   printed(e, k) { const d = this.def(e.cardId); return (d.stats && d.stats[k]) || 0; }
@@ -406,8 +423,8 @@ export class Game {
     for (const u of this.allUnits()) {
       const d = this.def(u.cardId);
       out.push({ kind: 'unit', iid: u.iid, owner: u.owner, cardId: u.cardId, anchor: u, abilities: d.abilities || [] });
-      const sh = !u.token && sharedFor(d.cls, d.archetype);
-      if (sh) out.push({ kind: 'unit', iid: u.iid, owner: u.owner, cardId: u.cardId, anchor: u, abilities: sh.parts || [sh], key: 'sh' });
+      const sh = !u.token && (d.shared && d.shared.parts ? d.shared.parts : null);
+      if (sh) out.push({ kind: 'unit', iid: u.iid, owner: u.owner, cardId: u.cardId, anchor: u, abilities: sh, key: 'sh' });
       if (u.eq) { const ed = this.def(this.s.inst[u.eq].cardId); out.push({ kind: 'equip', iid: u.eq, owner: u.owner, cardId: ed.id, anchor: u, bearer: u, abilities: ed.abilities || [] }); }
       if (u.cons) { const cd = this.def(this.s.inst[u.cons].cardId); if (cd.abilities) out.push({ kind: 'cons', iid: u.cons, owner: u.owner, cardId: cd.id, anchor: u, bearer: u, abilities: cd.abilities }); }
     }
@@ -423,6 +440,11 @@ export class Game {
     for (const ev of this.s.events) {
       const d = this.def(ev.cardId);
       out.push({ kind: 'event', iid: ev.iid, owner: ev.owner, cardId: d.id, anchor: null, abilities: d.abilities || [] });
+    }
+    for (const o of this.s.objects || []) {
+      if (o.kind === 'sign') continue;
+      const d = this.def(o.cardId);
+      if (d.abilities && d.abilities.length) out.push({ kind: 'object', iid: o.iid, owner: o.owner, cardId: d.id, anchor: null, obj: o, abilities: d.abilities });
     }
     return out;
   }
@@ -440,11 +462,11 @@ export class Game {
     return c.fx[k] || [];
   }
   srcCtx(src) {
-    return { p: src.owner, self: src.anchor || null, bearer: src.bearer || null, lane: src.lane || null, cardId: src.cardId, name: this.def(src.cardId).name, kind: src.kind };
+    return { p: src.owner, self: src.anchor || null, bearer: src.bearer || null, lane: src.lane || null, cardId: src.cardId, name: this.def(src.cardId).name, kind: src.kind, obj: src.obj || null };
   }
   defaultTo(src) {
     if (src.kind === 'zone') return { side: 'ally', lane: 'this' };
-    if (src.kind === 'event') return { side: 'any' };
+    if (src.kind === 'event' || src.kind === 'object') return { side: 'any' };
     if (src.kind === 'equip' || src.kind === 'cons') return 'bearer';
     return 'self';
   }
@@ -511,6 +533,7 @@ export class Game {
     const s = this.s;
     this.expire(pred);
     for (const Q of s.players) Q.survival = Q.survival.filter((sv) => !(sv.expire && pred(sv.expire)));
+    for (const Q of s.players) if (Q.revealed) Q.revealed = Q.revealed.filter((r) => !(r.expire && pred(r.expire)));
     s.events = s.events.filter((ev) => {
       if (!ev.expire || !pred(ev.expire)) return true;
       this.toDiscard(ev.iid);
@@ -729,7 +752,7 @@ export class Game {
       this.useFirst(fk);
       this.log(`${this.cname(u)} refuses to fall (${this.def(src.cardId).name}).`, 'combat');
       this.emit({ t: 'endure', target: refOf(u), name: fx.label || 'Last Stand' });
-      return Math.max(0, this.curBp(u) - 1);
+      return Math.max(0, this.curBp(u) - (fx.keep || 1));
     }
     if (u.cons) {
       const cd = this.def(this.s.inst[u.cons].cardId);
@@ -870,6 +893,7 @@ export class Game {
       u.x = nx; u.y = ny; moved++;
     }
     if (!moved) { this.emit({ t: 'resist', target: refOf(u), blocked: true }); return 0; }
+    OB.entered(this, u, [{ x: u.x, y: u.y }]);
     this.log(`${this.cname(u)} is moved ${moved} tile${moved === 1 ? '' : 's'} by an effect.`, 'move', { d: { src: refOf(u), card: u.cardId, from, to: { x: u.x, y: u.y }, by: info.source != null ? info.source : null } });
     this.dirty();
     this.emit({ t: 'forced', unit: u.iid, from, to: { x: u.x, y: u.y }, mode });
@@ -880,17 +904,20 @@ export class Game {
   }
   relocate(u, tile, info = {}) {
     if (!u || this.gone(u) || !this.topo.onBoard(tile.x, tile.y) || this.occupied(tile.x, tile.y)) return false;
+    if (OB.voidBound(this, u) && !this.isVoid(tile.x, tile.y)) { this.log(`${this.cname(u)} cannot leave the Void.`); return false; }
     if (info.p != null && this.foes(info.p, u.owner) && this.forcedBlocked(u, info).blocked) return false;
     const from = { x: u.x, y: u.y };
     u.x = tile.x; u.y = tile.y;
     this.dirty();
     this.emit({ t: 'blink', unit: u.iid, from, to: { x: u.x, y: u.y } });
+    OB.entered(this, u, [tile]);
     this.log(`${this.cname(u)} is relocated.`, 'move', { d: { src: refOf(u), card: u.cardId, from, to: { x: u.x, y: u.y } } });
     this.fire('move', { unit: u.iid, from, to: tile, steps: cheb(from, tile), blink: true, adjEnemyAfter: this.adjacentUnits(u).some((x) => this.foes(x.owner, u.owner)) });
     return true;
   }
   swap(a, b, info = {}) {
     for (const u of [a, b]) if (info.p != null && this.foes(info.p, u.owner) && this.forcedBlocked(u, info).blocked) return false;
+    if ((OB.voidBound(this, a) && !this.isVoid(b.x, b.y)) || (OB.voidBound(this, b) && !this.isVoid(a.x, a.y))) return false;
     const ax = a.x, ay = a.y;
     a.x = b.x; a.y = b.y; b.x = ax; b.y = ay;
     this.dirty();
@@ -1321,7 +1348,19 @@ export class Game {
     for (const m of tgt.mods || []) if (m.k === 'mark') n += m.n || 0;
     return n;
   }
+  // Extra damage on this Identity's damaging retaliations (e.g. Back Up).
+  retalBonus(def, att) {
+    let n = 0;
+    for (const { fx, src } of this.staticFx('retalBonus')) if (this.fxApplies(fx, src, def, att)) n += fx.n || 0;
+    return n;
+  }
   attackDamage(att, tgt, consume = false) { return Math.max(0, this.stat(att, 'sp') + this.attackBonus(att, tgt, consume)); }
+  // Basic attack cost: 2 MP, changed only by a rule-changing effect (a Phenomenon such as Heat Haze).
+  attackCost(u) {
+    let n = C.ATTACK_COST;
+    for (const { fx, src } of this.staticFx('attackCost')) if (this.fxApplies(fx, src, u)) n = fx.set != null ? fx.set : n + (fx.n || 0);
+    return Math.max(0, n);
+  }
   retaliationCost(def, consume = false) {
     let n = C.RETALIATION_COST;
     for (const { fx, src, key } of this.staticFx('retalCost')) {
@@ -1338,6 +1377,7 @@ export class Game {
     if (this.hasMod(att, 'unanswerable')) return false;
     for (const { fx, src } of this.staticFx('noRetal')) if (this.fxApplies(fx, src, att)) return false;
     if (cheb(def, att) > this.stat(def, 'rp')) return false;
+    if (att.kind === 'unit' && !this.samePlane(def, att)) return false;
     return this.curMp(def) >= this.retaliationCost(def);
   }
   resolveAttack(it) {
@@ -1346,17 +1386,17 @@ export class Game {
     if (it.negated) { this.log('The attack is cancelled; its MP stays spent.', 'combat'); return; }
     if (!att || this.doomed(att)) { it.failed = true; this.log('The attack fails: the attacker is gone.', 'combat'); return; }
     if (!def || this.doomed(def)) { it.failed = true; this.log('The attack fails: the target is gone.', 'combat'); this.emit({ t: 'miss', unit: att.iid }); return; }
-    if (cheb(att, def) > this.stat(att, 'rp')) {
+    if (cheb(att, def) > this.stat(att, 'rp') || (def.kind === 'unit' && !this.samePlane(att, def))) {
       it.failed = true;
-      this.log(`${this.cname(att)}'s attack misses: the target is out of Range.`, 'combat');
+      this.log(`${this.cname(att)}'s attack misses: the target is out of Range or no longer in the same Plane.`, 'combat');
       this.emit({ t: 'miss', unit: att.iid, target: refOf(def) });
       return;
     }
     const A = this.attackDamage(att, def, true);
     const splash = (it.splash || 0) + att.mods.filter((m) => m.k === 'nextAttack').reduce((n, m) => n + (m.splash || 0), 0);
     att.mods = att.mods.filter((m) => m.k !== 'nextAttack');
-    const retal = !!it.retaliate && def.kind === 'unit' && cheb(def, att) <= this.stat(def, 'rp') && !this.hasMod(def, 'stun');
-    const R = retal ? Math.max(0, this.stat(def, 'sp') + (att.mods || []).filter((m) => m.k === 'mark').reduce((n, m) => n + m.n, 0)) : 0;
+    const retal = !!it.retaliate && def.kind === 'unit' && cheb(def, att) <= this.stat(def, 'rp') && this.samePlane(def, att) && !this.hasMod(def, 'stun');
+    const R = retal ? Math.max(0, this.stat(def, 'sp') + this.retalBonus(def, att) + (att.mods || []).filter((m) => m.k === 'mark').reduce((n, m) => n + m.n, 0)) : 0;
     this.emit({ t: 'strike', unit: att.iid, target: refOf(def), amount: A, retaliation: retal ? R : null });
     if (def.kind === 'unit') { if (def.atkTurn !== this.s.turn) { def.atkTurn = this.s.turn; def.atkBy = []; } def.atkBy.push(att.iid); }
     // Simultaneous exchange: both outcomes computed above, applied together, defeat evaluated after.
@@ -1420,8 +1460,31 @@ export class Game {
     if ((play.targets || []).length && targets.every((t) => t == null)) { it.failed = true; this.toDiscard(it.card); this.log(`${d.name} fails: no legal targets remain.`); return; }
     const ctx = { p: it.p, self: null, targets, kind: d.type === 'Event' ? 'event' : 'action', name: d.name, cardId: d.id, iid: it.card, lane: targets[0] && targets[0].lane };
     this.emit({ t: 'cardFx', p: it.p, cardId: d.id, targets: it.targets, type: d.type });
+    if (play.object || play.sign) {
+      const at = targets[0];
+      const spec = play.object || { kind: 'sign' };
+      const why = at && !(play.sign && !this.isVoid(at.x, at.y)) ? OB.placementProblem(this, play.sign ? 'single' : spec.shape, at) : 'no legal tile';
+      if (why) { it.failed = true; this.toDiscard(it.card); this.log(`${d.name} fails: ${why}`); return; }
+      if (play.sign) OB.place(this, it.p, d.id, null, at, { kind: 'sign' });
+      else OB.place(this, it.p, d.id, it.card, at, spec);
+    }
+    if (play.threat) {
+      const at = targets[0];
+      const P = this.s.players[it.p];
+      if (!at || !this.isVoid(at.x, at.y) || this.occupied(at.x, at.y) || (P.signs || 0) < (play.threat.signs || 2)) { it.failed = true; this.toDiscard(it.card); this.log(`${d.name} fails: the Threat needs ${play.threat.signs || 2} retrieved Threat Signs and an empty tile in the Void.`); return; }
+      P.signs -= play.threat.signs || 2;
+      const iid = this.newInst(play.threat.id, it.p, 'field');
+      this.s.inst[iid].token = true;
+      this.makeUnit(iid, it.p, at.x, at.y, { token: true });
+      this.emit({ t: 'summon', unit: iid, cardId: play.threat.id, p: it.p, x: at.x, y: at.y, token: true });
+      this.log(`${this.def(play.threat.id).name} rises in the Void.`, 'event', { hl: 'event', p: it.p });
+      this.fire('summon', { unit: iid, p: it.p, token: true });
+    }
     FX.runOps(this, play.ops || [], ctx);
-    if (d.type === 'Event' && play.duration) {
+    if (play.object) {
+      this.setZone(it.card, 'field');
+      this.log(`${d.name} is placed on the battlefield.`, 'event', { hl: 'event', p: it.p, d: { card: d.id } });
+    } else if (d.type === 'Event' && play.duration) {
       this.s.events.push({ iid: it.card, cardId: d.id, owner: it.p, expire: FX.expiry(this, play.duration, ctx, null), since: this.s.turn });
       this.setZone(it.card, 'field');
       this.log(`${d.name} takes hold${FX.durText(play.duration)}.`, 'event', { hl: 'event', p: it.p, d: { card: d.id } });
@@ -2039,6 +2102,7 @@ export class Game {
     this.voidCrossing(p, from, route);
     this.dirty();
     this.emit({ t: 'move', unit: uid, from, path: route });
+    OB.entered(this, u, route);
     this.log(`${this.cname(u)} moves ${route.length} tile${route.length === 1 ? '' : 's'}.`, 'move', { d: { src: { u: uid }, card: u.cardId, from, to: { x: u.x, y: u.y }, cost: route.length, unit: 'AP', path: route.map((t) => ({ x: t.x, y: t.y })) } });
     const adj = this.adjacentUnits(u);
     this.fire('move', {
@@ -2075,6 +2139,7 @@ export class Game {
     this.voidCrossing(p, from, [to]);
     this.dirty();
     this.emit({ t: 'move', unit: uid, from, path: [to], free: true });
+    OB.entered(this, u, [to]);
     this.log(`${this.cname(u)} takes a free step.`, 'move', { d: { src: { u: uid }, card: u.cardId, from, to: { x: u.x, y: u.y }, cost: 0, unit: 'AP' } });
     this.fire('move', { unit: uid, from, to, steps: 1, free: true, adjEnemyAfter: this.adjacentUnits(u).some((x) => this.foes(x.owner, u.owner)) });
     this.flushTriggers();
@@ -2088,7 +2153,7 @@ export class Game {
     for (const e of [...this.allUnits(), ...this.allStructs()]) {
       if (!this.foes(e.owner, u.owner) || this.doomed(e)) continue;
       if (cheb(u, e) > R) continue;
-      if (e.kind === 'unit' && this.hasMod(e, 'untargetable')) continue;
+      if (e.kind === 'unit' && (this.hasMod(e, 'untargetable') || !this.samePlane(u, e))) continue;
       out.push(refOf(e));
     }
     return out;
@@ -2101,8 +2166,10 @@ export class Game {
     if (!this.foes(t.owner, u.owner)) return no('target', 'You can only attack opponents.');
     if (t.kind === 'unit' && this.hasMod(t, 'untargetable')) return no('target', `${this.cname(t)} cannot be targeted right now.`);
     const R = this.stat(u, 'rp');
+    if (t.kind === 'unit' && !this.samePlane(u, t)) return no('plane', `${this.cname(t)} is ${this.laneOf(t) ? 'in the ' + this.laneName(this.laneOf(t)) : 'in the Void'}: Identities attack only within the same Plane, or both in the Void.`);
     if (cheb(u, t) > R) return no('range', `Out of Range: ${cheb(u, t)} tiles away, ${this.cname(u)} has ${R} RP.`);
-    if (this.curMp(u) < C.ATTACK_COST) return no('mp', `Requires ${C.ATTACK_COST} MP; ${this.cname(u)} has ${this.curMp(u)}.`);
+    const cost = this.attackCost(u);
+    if (this.curMp(u) < cost) return no('mp', `Requires ${cost} MP; ${this.cname(u)} has ${this.curMp(u)}.`);
     return null;
   }
   cmdAttack(p, uid, tref) {
@@ -2117,12 +2184,13 @@ export class Game {
     if (bad2) return bad2;
     const t = this.entityRef(tref);
     u.combat = true; // attacking ends ordinary movement
-    this.spendMp(u, C.ATTACK_COST);
-    this.feat(p, 'mpAttack', C.ATTACK_COST);
+    const cost = this.attackCost(u);
+    this.spendMp(u, cost);
+    this.feat(p, 'mpAttack', cost);
     if (t.kind === 'unit') t.enemyTargeted = true;
     this.s.stats[p].attacks++;
-    const item = this.pushStack({ kind: 'attack', p, unit: u.iid, cardId: u.cardId, target: refOf(t), retaliate: false });
-    this.log(`${this.cname(u)} attacks ${this.cname(t)}.`, 'combat', { d: { src: refOf(u), card: u.cardId, tgt: refOf(t), cost: C.ATTACK_COST, unit: 'MP' } });
+    const item = this.pushStack({ kind: 'attack', p, unit: u.iid, cardId: u.cardId, target: refOf(t), retaliate: false, cost });
+    this.log(`${this.cname(u)} attacks ${this.cname(t)}.`, 'combat', { d: { src: refOf(u), card: u.cardId, tgt: refOf(t), cost, unit: 'MP' } });
     this.emit({ t: 'declare', unit: u.iid, target: refOf(t) });
     this.fire('attack', { unit: u.iid, target: t.iid, kind: 'attack' });
     if (t.kind === 'unit') this.fire('attacked', { unit: t.iid, source: u.iid, kind: 'attack' });
@@ -2238,6 +2306,8 @@ export class Game {
       if (this.s.phase === 'draw') return [null, no('phase', 'Not during the Draw Phase.')];
     }
     if (play.req && !this.reqOk(p, play.req)) return [null, no('condition', play.reqText || `${d.name}'s requirement is not met.`)];
+    // Phenomena (3.14): one copy of the same rule at a time; a second copy cannot be played while it holds.
+    if (d.cls === 'Phenomenon' && this.s.events.some((ev) => ev.cardId === d.id)) return [null, no('condition', `${d.name} is already in effect.`)];
     if (targets && !FX.checkTargets(this, play.targets, targets, { p })) return [null, no('targets', `Choose legal targets for ${d.name}.`)];
     return [d, null];
   }
@@ -2248,6 +2318,7 @@ export class Game {
     if (req.enemyUnits != null && this.allUnits().filter((u) => this.foes(u.owner, p)).length < req.enemyUnits) return false;
     if (req.faction && !this.unitsOf(p).some((u) => this.faction(u) === req.faction)) return false;
     if (req.vulnerable && !(this.unitsOf(p).length + this.structsOf(p).length <= req.vulnerable)) return false;
+    if (req.signs != null && (this.s.players[p].signs || 0) < req.signs) return false;
     return true;
   }
   cmdPlay(p, iid, targets, asResponse) {
@@ -2440,7 +2511,7 @@ export function viewFor(state, p, spectator = false) {
   const v = JSON.parse(JSON.stringify(state));
   const hidden = new Set();
   v.players.forEach((P, i) => {
-    if (spectator || i !== p) {
+    if ((spectator || i !== p) && !(!spectator && OB.revealedTo(P, p))) {
       for (const iid of P.hand) hidden.add(iid); P.hand = P.hand.map(() => null);
       // Which cards a player has drawn is private: it would reveal their hand (GDD 18.17).
       if (v.stats && v.stats[i]) v.stats[i] = { ...v.stats[i], drawnC: {} };

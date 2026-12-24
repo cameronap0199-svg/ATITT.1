@@ -10,13 +10,14 @@
 //   { timing:'main'|'response'|'any', targets:[spec], req?, ops:[op], duration?, abilities? }
 
 import { cheb } from './board.js';
+import { tilesOf as objTiles, placementProblem } from './objects.js';
 
 // ---------------------------------------------------------------------------
 // Durations -> expiry descriptors
 // ---------------------------------------------------------------------------
 export function expiry(E, dur, ctx, onUnit) {
   const s = E.s;
-  if (dur == null || dur === 'perm') return null;
+  if (dur == null || dur === 'perm' || dur === 'match') return null;
   if (dur === 'turn') return { at: 'turnEnd', turn: s.turn };
   if (dur === 'act') {
     // Until the end of the unit's current activation (if active) or its next one,
@@ -40,6 +41,7 @@ export function expiry(E, dur, ctx, onUnit) {
   return { at: 'turnEnd', turn: s.turn };
 }
 export function durText(dur) {
+  if (dur === 'match') return ' for the rest of the match';
   if (dur == null || dur === 'perm') return '';
   if (dur === 'turn') return ' this turn';
   if (dur === 'act') return ' until the end of its activation';
@@ -58,6 +60,9 @@ const isStruct = (x) => x && x.kind === 'struct';
 const truthy = (b, v) => (v === false ? !b : !!b);
 
 export const CONDS = {
+  // Event Objects: the Identity stands on, or within n tiles of, the Object that is the source.
+  onObject: (E, c, v) => truthy(!!c.obj && objTiles(c.obj).some((t) => t.x === c.subj.x && t.y === c.subj.y), v),
+  nearObject: (E, c, n) => !!c.obj && objTiles(c.obj).some((t) => cheb(t, c.subj) <= n),
   inOwnLane: (E, c, v) => truthy(E.inFriendlyLane(c.subj), v),
   inEnemyLane: (E, c, v) => truthy(E.inEnemyLane(c.subj), v),
   inVoid: (E, c, v) => truthy(E.inVoid(c.subj), v),
@@ -120,6 +125,7 @@ export const CONDS = {
   tgtFull: (E, c, v) => truthy(c.tgt && E.curBp(c.tgt) >= E.maxBp(c.tgt), v),
   tgtBpMax: (E, c, n) => c.tgt && E.curBp(c.tgt) <= n,
   tgtInOwnLane: (E, c, v) => truthy(c.tgt && E.laneTeam(E.laneOf(c.tgt)) != null && E.allied(E.laneTeamOwner(E.laneOf(c.tgt)), c.subj.owner), v),
+  tgtAdjAllies: (E, c, n) => !!c.tgt && E.adjacentUnits(c.tgt).filter((u) => u.iid !== c.subj.iid && E.allied(u.owner, c.subj.owner)).length >= n,
   tgtAdjAlly: (E, c, v) => truthy(c.tgt && E.adjacentUnits(c.tgt).some((u) => u.iid !== c.subj.iid && E.allied(u.owner, c.subj.owner)), v),
   tgtDamagedByAlly: (E, c, v) => truthy(isUnit(c.tgt) && c.tgt.hitTurn === E.s.turn && (c.tgt.hitBy || []).some((id) => id !== c.subj.iid && E.unitAllied(id, c.subj.owner)), v),
   tgtDamagedByAllyFaction: (E, c, v) => truthy(isUnit(c.tgt) && c.tgt.hitTurn === E.s.turn && (c.tgt.hitBy || []).some((id) => id !== c.subj.iid && E.unitAllied(id, c.subj.owner) && E.unitFaction(id) === E.faction(c.subj)), v),
@@ -341,6 +347,65 @@ export const OPS = {
   unanswerable(E, op, ctx) { each(E, op, ctx, (t) => isUnit(t) && E.addMod(t, { k: 'unanswerable', label: op.label || 'Unanswerable', src: ctx.cardId, expire: expiry(E, op.dur || 'turn', ctx, t) })); },
   noHeal(E, op, ctx) { each(E, op, ctx, (t) => isUnit(t) && E.addMod(t, { k: 'noHeal', label: op.label || 'Cannot heal', src: ctx.cardId, expire: expiry(E, op.dur || 'next', ctx, t), bad: true })); },
   revealHand(E, op, ctx) { E.log(`${E.pname(ctx.p)} peeks at the opposing hands.`); },
+  // Revelation (3.14): each opponent's hand is revealed to the player, for a duration.
+  reveal(E, op, ctx) {
+    for (const q of E.foesOf(ctx.p)) {
+      const Q = E.s.players[q];
+      Q.revealed = (Q.revealed || []).filter((r) => r.to !== ctx.p);
+      Q.revealed.push({ to: ctx.p, expire: expiry(E, op.dur || 'turn', ctx, null), card: ctx.cardId });
+      E.log(`${Q.name} reveals their hand (${Q.hand.length} card${Q.hand.length === 1 ? '' : 's'}) to ${E.pname(ctx.p)}.`, 'event', { p: ctx.p });
+    }
+    E.dirty();
+  },
+  // Reveal the top n cards of your deck; cards of `type` go to your hand, the rest to the bottom.
+  revealTop(E, op, ctx) {
+    const P = E.s.players[ctx.p];
+    const top = P.deck.splice(Math.max(0, P.deck.length - (op.n || 3)));
+    const keep = top.filter((i) => E.def(E.s.inst[i].cardId).type === op.type);
+    const rest = top.filter((i) => !keep.includes(i));
+    E.log(`${P.name} reveals ${top.map((i) => E.cname(E.s.inst[i].cardId)).join(', ') || 'nothing'} from the top of their deck.`, 'event');
+    for (const i of keep) { P.hand.push(i); E.setZone(i, 'hand'); }
+    P.deck.unshift(...rest.reverse());
+    E.dirty();
+  },
+  // Each opponent discards a random card of the given types from their (revealed) hand.
+  discardType(E, op, ctx) {
+    for (const q of E.foesOf(ctx.p)) {
+      const Q = E.s.players[q];
+      const pool = Q.hand.filter((i) => (op.types || []).includes(E.def(E.s.inst[i].cardId).type));
+      if (!pool.length) { E.log(`${Q.name} has no ${(op.types || []).join(' or ')} to discard.`); continue; }
+      const iid = pool[Math.floor(E.rand() * pool.length)];
+      Q.hand.splice(Q.hand.indexOf(iid), 1);
+      E.toDiscard(iid);
+      E.emit({ t: 'discard', p: q, cardId: E.s.inst[iid].cardId });
+      E.log(`${Q.name} discards ${E.cname(E.s.inst[iid].cardId)}.`);
+    }
+    E.dirty();
+  },
+  // Truth of the Tear: each opponent discards their n highest-rarity cards (ties: the earliest in
+  // hand) and draws that many; the replacement cards stay hidden.
+  truth(E, op, ctx) {
+    for (const q of E.foesOf(ctx.p)) {
+      const Q = E.s.players[q];
+      const rank = (i) => ['Base', 'Bronze', 'Silver', 'Gold', 'Crystal', 'Void', 'Infinite'].indexOf(E.def(E.s.inst[i].cardId).rarity);
+      const pick = Q.hand.map((i, k) => [i, k]).sort((a, b) => rank(b[0]) - rank(a[0]) || a[1] - b[1]).slice(0, op.n || 3).map((x) => x[0]);
+      for (const iid of pick) { Q.hand.splice(Q.hand.indexOf(iid), 1); E.toDiscard(iid); E.emit({ t: 'discard', p: q, cardId: E.s.inst[iid].cardId }); }
+      if (pick.length) E.log(`${Q.name} discards ${pick.map((i) => E.cname(E.s.inst[i].cardId)).join(', ')} and draws ${pick.length}.`);
+      E.draw(q, pick.length);
+    }
+    E.dirty();
+  },
+  // Shuffle your discard pile into your deck.
+  reshuffle(E, op, ctx) {
+    const P = E.s.players[ctx.p];
+    if (!P.discard.length) return;
+    P.deck = E.shuffled([...P.deck, ...P.discard]);
+    P.discard = [];
+    for (const x of P.deck) E.setZone(x, 'deck');
+    E.log(`${P.name} shuffles their discard pile into their deck.`);
+    E.emit({ t: 'reshuffle', p: ctx.p });
+    E.dirty();
+  },
   lose(E, op, ctx) { each(E, op, ctx, (t) => isUnit(t) && E.addMod(t, { k: 'stat', stat: op.stat || 'ap', n: -(op.n || 1), label: op.label || ctx.name, src: ctx.cardId, expire: expiry(E, op.dur || 'act', ctx, t), bad: true })); },
   if(E, op, ctx) {
     const subj = op.subj ? anchorOf(E, ctx, op.subj) : ctx.self;
@@ -430,6 +495,8 @@ export function candidates(E, sp, ctx, prior = []) {
       if (sp.laneOwn && !E.allied(E.laneTeamOwner(E.laneAt(t.x, t.y)), p)) continue;
       if (sp.adjEnemy && !E.allUnits().some((u) => E.foes(u.owner, p) && cheb(u, t) === 1)) continue;
       if (sp.noVoid && E.isVoid(t.x, t.y)) continue;
+      if (sp.voidOnly && !E.isVoid(t.x, t.y)) continue;
+      if (sp.footprint && placementProblem(E, sp.footprint, t)) continue;
       out.push({ x: t.x, y: t.y });
     }
   }

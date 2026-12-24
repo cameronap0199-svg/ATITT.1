@@ -295,3 +295,20 @@ The owner supplied GDD v0.65 later. These rows track what it adds to the v0.30 s
 | A.12 | Analytics: route entry and exit, navigation errors, retries, queue interruptions, reward delivery and claims, onboarding; consent-aware with stable event ids; internal dashboards apart from player menus | ✅ added in this pass: nothing was tracked. Consent toggle in Settings → General (off by default, with a view of what this device recorded); events carry a random install id and a sequence number, never names, codes, decks, cards or messages; the server counts each id once by day and type, and the counts are read only at `/internal/analytics` with `ANALYTICS_TOKEN` |
 | A.12 | QA coverage of routes, interruptions and input modes | ✅ automated tests plus browser walks per section |
 | A.12.2 | Final wireframes, labels, optional candidates | ➖ open design decisions in the GDD |
+
+## Official TCG rules (A Tear in the Trinity TCG, rules 0.32.0)
+
+| Section | Requirement | Status |
+|---|---|---|
+| 3.2 | Identity stats: R by rarity, Class weights, BP = w×5×R, SP = w×2×R, Class MP/AP/RP baselines, whole-step adjustments, limits | ✅ `identityStats` in `shared/cards/index.js`, constants in `shared/constants.js`; the Card Editor warns about stats off the baseline in whole steps |
+| 3.2 | Every card type has every rarity tier (Infinite for Identities only) | ✅ rarity plans per type and class; `packCoverageGaps()` is empty (`tests/packs.test.js`) |
+| 3.2 | Non-Identity scaling calibrated during card design | ✅ Structure BP baselines raised by the rise in average Identity SP (about 30%), so a Structure takes about 3.4 average hits as before |
+| Packs | Class affinity applies to Identities only | ✅ `shared/packs.js`, `tests/packs.test.js` |
+| Phase 2.2 | Attacks and retaliation only within the same Plane (one Lane, or the Void) | ✅ `samePlane` in `shared/engine.js`: attack checks, targets, retaliation and resolution (a target that leaves the Plane is missed) |
+| Shared abilities | The 75 official texts, SP shares worked out per card | ✅ `shared/cards/shared.js`. Ruling: Refuse stays automatic (it spends MP when the bearer has it) rather than a chosen reaction, and Shake Down keeps its displacement without the draw/discard rider |
+| 3.14 | Five Event Classes, five Events each | ✅ `shared/cards/events.js`, `shared/objects.js`, `tests/eventClasses.test.js` |
+| 3.14 | Objects: one entity on connected tiles, anywhere including the Void, not overlapping or next to a Structure or another Object; block movement or allow entry with effects | ✅ placement checks, blocking, entry effects, standing and nearby effects; drawn on the battlefield and listed in the Lane panel. Rulings: footprints are placed as printed (no rotation); Objects also keep clear of Ruins and Structure sites; Objects are not damaged |
+| 3.14 | Space-Time, Phenomenon (one copy at a time, every player, rest of the match), Revelation (hands revealed for a duration), Threat (Signs in the Void, a Threat Identity that cannot leave the Void) | ✅ engine ops `reveal`, `revealTop`, `discardType`, `truth`, `reshuffle`, the `attackCost` rule hook, Threat Signs and the Void-bound token; the Player Card shows a revealed hand |
+| Turn structure | Draw / Main / End with former card-type phases optional | ❓ not changed: the engine keeps its seven phases (Draw, Zone, Build, Summon, Equip, Movement & Combat, End) pending the owner's decision |
+| Phase 2.2 capture | Continuous occupation makes a Plane unclaimed (no automatic claim) | ❓ not changed: the Phase 2.3 automatic capture the owner asked for earlier stays, pending the owner's decision |
+

@@ -5,7 +5,7 @@
 // behaviour cannot be published.
 import * as C from './constants.js';
 import { OPS, CONDS } from './effects.js';
-import { allCards, getCard, publishedCard, TOKENS, sharedFor, TARGET_KINDS, ANCHORS, FX_KINDS, TRIGGER_EVENTS } from './cards/index.js';
+import { allCards, getCard, publishedCard, TOKENS, sharedFor, identityStats, TARGET_KINDS, ANCHORS, FX_KINDS, TRIGGER_EVENTS } from './cards/index.js';
 import { draftOf, applyDraft, RULE_FIELDS } from './cards/draft.js';
 
 export { draftOf, RULE_FIELDS };
@@ -29,7 +29,7 @@ export const ANIMATION_REFS = [...C.ATTACK_RECIPES, 'Blink', 'Channel'];
 export const DURATIONS = ['turn', 'act', 'nextAct', 'next', 'perm'];
 export const DURATION_TEXT = {
   turn: 'until the end of this turn', act: 'until the end of its current or next activation', nextAct: 'until the end of its next activation',
-  next: 'until the start of your next turn', perm: 'permanently',
+  next: 'until the start of your next turn', perm: 'permanently', match: 'for the rest of the match',
 };
 export function durationText(dur) {
   if (typeof dur === 'string' && DURATION_TEXT[dur]) return DURATION_TEXT[dur];
@@ -42,7 +42,7 @@ const TARGET_KEYS = {
   unit: ['t', 'side', 'range', 'notSelf', 'self', 'selfOnly', 'near', 'within', 'withinOf', 'when', 'label'],
   any: ['t', 'side', 'range', 'notSelf', 'self', 'selfOnly', 'near', 'within', 'withinOf', 'when', 'label'],
   struct: ['t', 'side', 'range', 'near', 'within', 'withinOf', 'when', 'label'],
-  tile: ['t', 'from', 'range', 'empty', 'laneOwn', 'adjEnemy', 'noVoid', 'label'],
+  tile: ['t', 'from', 'range', 'empty', 'laneOwn', 'adjEnemy', 'noVoid', 'voidOnly', 'footprint', 'label'],
   lane: ['t', 'side', 'occupied', 'zoned', 'label'],
   stack: ['t', 'kind', 'cardType', 'side', 'vsAlly', 'label'],
 };
@@ -91,14 +91,20 @@ export const OP_SCHEMA = {
   unanswerable: { keys: ['dur', 'to', 'label'], need: [], dur: true },
   noHeal: { keys: ['dur', 'to', 'label'], need: [], dur: true },
   revealHand: { keys: [], need: [], self: true },
+  // Revelations and Space-Time (official rules 3.14)
+  reveal: { keys: ['dur'], need: [], dur: true, self: true },
+  revealTop: { keys: ['n', 'type'], need: ['type'], self: true },
+  discardType: { keys: ['types'], need: ['types'], self: true },
+  truth: { keys: ['n'], need: [], self: true },
+  reshuffle: { keys: [], need: [], self: true },
   if: { keys: ['when', 'then', 'else', 'subj', 'tgt'], need: ['when', 'then'], self: true },
   repeat: { keys: ['n', 'ops'], need: ['n', 'ops'], self: true },
 };
 export const FX_SCHEMA = {
-  stat: ['stat', 'n', 'when', 'srcWhen', 'to', 'unique', 'min'], attack: ['n', 'when', 'srcWhen', 'to', 'vsStruct', 'first'],
+  stat: ['stat', 'n', 'spPct', 'when', 'srcWhen', 'to', 'unique', 'min'], attack: ['n', 'spPct', 'when', 'srcWhen', 'to', 'vsStruct', 'first'],
   defense: ['n', 'when', 'srcWhen', 'to', 'ranged', 'enemyOnly', 'first', 'attackOnly'], cost: ['n', 'when', 'srcWhen', 'to', 'first'],
   immune: ['what', 'when', 'srcWhen', 'to'], housing: ['n', 'when', 'srcWhen', 'to', 'unique'], rangeBonus: ['n', 'when', 'srcWhen', 'to'],
-  healBonus: ['n', 'mp', 'when', 'srcWhen', 'to', 'first'], retalCost: ['n', 'when', 'srcWhen', 'first'], lastStand: ['label', 'when', 'srcWhen'],
+  healBonus: ['n', 'mp', 'when', 'srcWhen', 'to', 'first'], retalCost: ['n', 'when', 'srcWhen', 'to', 'first'], attackCost: ['n', 'set', 'when', 'srcWhen', 'to'], retalBonus: ['n', 'spPct', 'when', 'srcWhen', 'to'], lastStand: ['label', 'keep', 'when', 'srcWhen'],
   refuse: ['mp', 'when', 'srcWhen'], noRetal: ['when', 'srcWhen', 'to'], forcedReduce: ['n', 'when', 'srcWhen', 'first'],
 };
 export const ABILITY_KEYS = {
@@ -166,7 +172,7 @@ export function diagnose(draft, { cards = allCards() } = {}) {
       const got = cards.filter((c) => c.type === type && c.id !== draft.id && c.cls === cls).map((c) => c.rarity);
       if (draft.cls === cls) got.push(draft.rarity);
       const count = (list) => Object.fromEntries(C.RARITIES.map((r) => [r, list.filter((x) => x === r).length]));
-      const have = count(got), plan = count(C.RARITY_PLAN[type]);
+      const have = count(got), plan = count(C.rarityPlan(type, cls));
       const off = C.RARITIES.filter((r) => have[r] !== plan[r]).map((r) => `${have[r]} ${r} (the plan has ${plan[r]})`);
       if (off.length) add('error', cls === draft.cls ? 'rarity' : 'cls', `The set plan fixes how many cards of each rarity ${type} / ${cls} has; this change would leave ${off.join(' and ')}.`);
     }
@@ -176,12 +182,13 @@ export function diagnose(draft, { cards = allCards() } = {}) {
     if (!C.ARCHETYPES.includes(draft.archetype)) add('error', 'archetype', `Unknown Archetype ${draft.archetype || '(none)'}.`);
     else if ((C.CLASSES.Identity || []).includes(draft.cls) && !sharedFor(draft.cls, draft.archetype)) add('error', 'archetype', `No shared ability exists for ${draft.cls} / ${draft.archetype}.`);
     const st = draft.stats || {};
+    const base = C.CLASS_WEIGHTS[draft.cls] && C.RARITY_R[draft.rarity] ? identityStats(draft.cls, draft.rarity, 1) : null;
     for (const k of C.STAT_KEYS) {
       const v = st[k];
       const [lo, hi] = C.STAT_LIMITS[k];
       if (!(typeof v === 'number' && Number.isFinite(v))) add('error', `stats.${k}`, `${k.toUpperCase()} is missing.`);
       else if (v < lo || v > hi) add('error', `stats.${k}`, `${k.toUpperCase()} ${v} is outside ${lo}–${hi}.`);
-      else if (v % C.STAT_ROUND[k]) add('warn', `stats.${k}`, `${k.toUpperCase()} is usually a multiple of ${C.STAT_ROUND[k]}.`);
+      else if (base && (v - base[k]) % C.STAT_STEP[k]) add('warn', `stats.${k}`, `${k.toUpperCase()} differs from the Class and rarity baseline (${base[k]}) by ${v - base[k]}; individual adjustments use steps of ${C.STAT_STEP[k]}.`);
     }
     const an = draft.anim || {};
     if (!C.ATTACK_RECIPES.includes(an.attack)) add('error', 'anim.attack', `Unknown attack animation ${an.attack}.`);
@@ -221,7 +228,7 @@ export function diagnose(draft, { cards = allCards() } = {}) {
       checkPlay(play, 'play', { add, response, hasSelf: false, draft, lasting });
       if (play.duration != null && !validDur(play.duration)) add('error', 'play.duration', `Unknown duration ${JSON.stringify(play.duration)}.`);
       if (play.duration != null && !lasting && !(play.ops || []).length) add('error', 'play.duration', 'A lasting Event needs abilities or operations.');
-      if (play.duration == null && type === 'Event' && abs.length) add('warn', 'play.duration', 'The Event has abilities but no duration, so they are never in play.');
+      if (play.duration == null && type === 'Event' && abs.length && !play.object) add('warn', 'play.duration', 'The Event has abilities but no duration, so they are never in play.');
       if (play.duration != null) add('info', 'play.duration', `The Event stays in play ${durationText(play.duration)}.`);
       (play.abilities || []).forEach((ab, i) => checkAbility(ab, `play.abilities.${i}`, { type, draft, add, owner: 'Event' }));
       responseText(draft.text, play.timing === 'response', 'play.timing', add);
@@ -315,7 +322,7 @@ function checkPlay(pl, P, { add, response, hasSelf, draft, ability, lasting = fa
     }
   });
   const ops = pl.ops || [];
-  if (!ops.length && !(pl.abilities || []).length && !lasting) add('error', `${P}.ops`, `${name} does nothing: it has no operations.`);
+  if (!ops.length && !(pl.abilities || []).length && !lasting && !pl.object && !pl.sign && !pl.threat) add('error', `${P}.ops`, `${name} does nothing: it has no operations.`);
   checkOps(ops, `${P}.ops`, { add, targets: targets.length, hasSelf, name, stack });
   // a target nobody uses
   const used = new Set();
@@ -334,7 +341,7 @@ function checkPlay(pl, P, { add, response, hasSelf, draft, ability, lasting = fa
   ops.forEach(note);
   if (!hasSelf && ops.some((o) => o.to && typeof o.to === 'object' && o.to.lane === 'this')) used.add(0);
   targets.forEach((t, j) => {
-    if (!used.has(j) && !(j === 0 && ops.some((o) => o.to && typeof o.to === 'object' && o.to.lane))) add('warn', `${P}.targets.${j}`, `${name}: target ${j + 1} is chosen but no operation uses it.`);
+    if (!used.has(j) && !(j === 0 && (pl.object || pl.sign || pl.threat)) && !(j === 0 && ops.some((o) => o.to && typeof o.to === 'object' && o.to.lane))) add('warn', `${P}.targets.${j}`, `${name}: target ${j + 1} is chosen but no operation uses it.`);
   });
 }
 

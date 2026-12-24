@@ -121,7 +121,7 @@ export const ZONES = [
   { n: 'Knot-Bot Scrapyard', c: 'Territory', r: 'Gold', t: 4, e: '🏭', biome: { ground: 'scrap', props: ['🏭', '⚙️', '🔩'] },
     ab: [S('Scrapyard', [fxStat('ap', -1, { to: ENEMIES, unique: 'scrapyardAp' }), fxStat('rp', -1, { to: ENEMIES, unique: 'scrapyardRp' })], 'Enemy Identities in this Lane have -1 AP and -1 RP.')],
     fl: 'Twisted metal, tangled wire and something that still twitches.' },
-  { n: "The Tear's Edge", c: 'Territory', r: 'Crystal', t: 5, e: '🌀', biome: { ground: 'tear', props: ['🌀', '✨', '🪨'] },
+  { n: "The Tear's Edge", c: 'Territory', r: 'Void', t: 6, e: '🌀', biome: { ground: 'tear', props: ['🌀', '✨', '🪨'] },
     ab: [T("The Tear's Edge", 'turnStart', [dmg(200, ENEMIES), heal(100, ALLIES)], 'At the start of your turn, deal 200 damage to each enemy Identity in this Lane and restore 100 BP to each friendly Identity in it.', { who: 'controller' })],
     fl: 'The ground ends. The light does not.' },
 ];

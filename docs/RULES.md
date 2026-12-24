@@ -1,6 +1,6 @@
 # A Tear in the Trinity: Rules Reference
 
-Rules version 0.31.0. This document describes the rules as the engine (`shared/engine.js`) enforces them. They follow Section 18 of the Master Game Design Document v0.30, with the Phase 2.3 Ruins and Zone Capture chapter (§7), which replaces the earlier capture and rebuilding rules. Numbers marked as provisional in the design document live in `shared/constants.js`, so they can be tuned in one place.
+Rules version 0.32.0. This document describes the rules as the engine (`shared/engine.js`) enforces them. They follow Section 18 of the Master Game Design Document v0.30, with the Phase 2.3 Ruins and Zone Capture chapter (§7), which replaces the earlier capture and rebuilding rules, and the official TCG rules (A Tear in the Trinity TCG): the Identity stat formula (§3), the same-Plane combat rule (§10), the official shared ability texts (§12) and the five Event Classes (§12). Numbers marked as provisional in the design document live in `shared/constants.js`, so they can be tuned in one place.
 
 The same engine runs every match:
 - offline matches
@@ -43,7 +43,7 @@ Distances use Chebyshev distance, the larger of the horizontal and vertical diff
 | **Equipment** | Attached to an Identity. Changes its numbers or abilities for as long as it stays in play. |
 | **Consumable** | Attached to an Identity, then used once, or triggered automatically. |
 | **Action** | A tactical effect played from your hand. Reactions are Actions played only as responses. |
-| **Event** | A special condition that bends the rules, often for a set number of turns. |
+| **Event** | A battlefield-wide occurrence, in one of five Event Classes: Object, Space-Time, Phenomenon, Revelation or Threat (§12). |
 
 ### Stats
 
@@ -51,11 +51,17 @@ Distances use Chebyshev distance, the larger of the horizontal and vertical diff
 |------|------|---------|
 | BP | Body | Health. Damage stays until healed. At 0 the card is defeated or destroyed. |
 | SP | Soul | Damage dealt by a basic attack or a retaliation. |
-| MP | Mind | Spent on attacks (2), retaliation (2) and abilities (their printed cost). Refills at the start of the controller's turn. |
-| AP | Agility | Tiles of movement per turn. Each step, straight or diagonal, costs 1. |
-| RP | Range | How far the Identity can attack or use abilities. |
+| MP | Mind | Spent on attacks (2), retaliation (2) and abilities (their printed cost). Refills at the start of the controller's turn. Between 2 and 9. |
+| AP | Agility | Tiles of movement per turn. Each step, straight or diagonal, costs 1. Between 1 and 9. |
+| RP | Range | How far the Identity can attack or use abilities. Between 1 and 6. |
 
-Structures have BP and Housing. Rarity never changes how a card plays. Factions, Classes and Archetypes matter only where a card's text refers to them.
+**Where an Identity's numbers come from.** Every Identity starts from its Class and its rarity:
+- **Rarity value R:** Base 10, Bronze 11, Silver 12, Gold 13, Crystal 15, Void 17, Infinite 20.
+- **Class weights** (BP, SP, MP, AP, RP): Silviculturist 30, 20, 18, 12, 20; Hydrologist 16, 16, 28, 24, 16; Understory 16, 18, 18, 30, 18; Poacher 15, 32, 15, 23, 15; Forager 21, 18, 25, 18, 18.
+- **BP** = BP weight × 5 × R, and **SP** = SP weight × 2 × R. MP, AP and RP start from the Class baselines: Silviculturist 4/2/3, Hydrologist 6/4/3, Understory 4/5/2, Poacher 3/4/2, Forager 5/3/3.
+- Each card then shifts these by whole steps (50 BP, 20 SP, 1 MP, AP or RP) to fit its creature, within the limits above.
+
+Structures have BP and Housing; their durability is calibrated against Identity damage. Rarity never changes how a card plays. Factions, Classes and Archetypes matter only where a card's text refers to them.
 
 ### Tokens
 
@@ -195,13 +201,13 @@ Example: Structure A houses 4 of 4 and Structure B houses 2 of 4. A is destroyed
 
 **Attacking:**
 - **Cost:** a basic attack costs **2 MP**.
-- **Targets:** an enemy Identity or Structure within the attacker's Range.
+- **Targets:** an enemy Identity or Structure within the attacker's Range. An Identity target must also be in the **same Plane**: the same Lane, or both in the Void. Range doesn't reach across a Lane boundary, so an Identity in your Lane can't be attacked from the Void next door. A Structure can be attacked from anywhere within Range.
 - **Line of sight:** nothing blocks it. Structures can be targeted even with defenders nearby.
 - **Paying:** the MP is paid when you declare the attack.
 - **Damage:** the attacker's SP, plus any bonuses from its cards and effects.
 
 **Retaliation.** When an enemy Identity attacks one of your Identities, you may choose to retaliate if your Identity:
-- has the attacker within its own Range,
+- has the attacker within its own Range and in the same Plane,
 - has at least **2 MP**, and
 - isn't stunned.
 
@@ -216,7 +222,7 @@ So a defender can strike back even when the attack is lethal. For example: an at
 
 **When an attack resolves:**
 - If the attacker or the target is gone, the attack fails.
-- If the target has moved out of Range, the attack misses.
+- If the target has moved out of Range or into another Plane, the attack misses.
 - If the attack is cancelled, the MP stays spent. Paid costs are never refunded.
 
 **Damage and defeat:**
@@ -244,11 +250,21 @@ Each Identity has **one Equipment slot** and **one Consumable slot**. A slot tha
 - **Requirements:** some cards need a condition to be met first, such as controlling a number of Lanes.
 - **Lasting Events:** an Event that lasts stays on the battlefield until its stated end, then goes to the discard pile. Some Events can keep their player in the match (§15).
 
+**The five Event Classes:**
+
+| Class | What it does |
+|-------|--------------|
+| **Object** | Physical terrain placed on one or more connected empty tiles anywhere on the battlefield, the Void included. It stays until a card removes it and is never damaged. It can't overlap, or stand next to (diagonals included), a Structure, another Object, Ruins or a Structure site. Some Objects block movement; others can be entered and give an effect on entry or while an Identity stands on them. Each Object shows its shape when you place it. |
+| **Space-Time** | Changes positions, deck order or discard piles: swapping places, returning cards, reshuffling, moving an Identity anywhere. |
+| **Phenomenon** | A rule for every player for the rest of the match, such as -1 RP or cheaper attacks. Only one copy of the same Phenomenon can be in effect: a second copy can't be played while it holds. |
+| **Revelation** | Hidden information: opponents reveal their hands to you (shown in their Player Card and marked 👁 beside their name), or you reveal and sort your deck. |
+| **Threat** | A buildup. Threat Events place a **Threat Sign** on an empty tile in the Void. Your Identity entering it retrieves it; an enemy Identity entering it scatters it. *The Unraveller Wakes* spends two retrieved Signs to summon **The Unraveller**, a Threat Identity token that can never leave the Void: no move, step, relocation or forced move takes it out. |
+
 **Identity abilities:**
 - **Active abilities** cost the MP printed on them and are used during the Identity's activation. Some can be used only once per activation or once per turn.
 - **Static abilities** apply all the time.
 - **Triggered abilities** happen when their condition occurs. Examples: on summon, on attack, on taking damage, on defeat, at the start or end of a turn.
-- **Shared abilities:** many Identities also have a shared ability that comes from their Class and Archetype.
+- **Shared abilities:** many Identities also have a shared ability that comes from their Class and Archetype, worded as in the official rules (for example "Passive — …" or "Reaction · 1 MP — …"). Amounts given as a share of printed SP are shown worked out on each card, such as "+25% of its printed SP (+170 SP)".
 
 An effect does only what its card says. Broad wording never overrides the fundamental restrictions in §16.
 

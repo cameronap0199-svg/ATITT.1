@@ -7,6 +7,7 @@ import { getCard } from '../../../shared/cards/index.js';
 import { topology, ARM_RECT, tileKey, keyXY, cheb } from '../../../shared/board.js';
 import { palette, rgba } from '../palette.js';
 import * as PR from '../../../shared/presentation.js';
+import * as OB from '../../../shared/objects.js';
 import { haptic } from '../haptics.js';
 
 const GROUND = {
@@ -781,6 +782,7 @@ export class BoardView {
     }
     this.drawHighlights(now);
     this.drawSites(now);
+    this.drawObjects(now);
     // soft shadows under Structures and Identities
     if (o.shadows && s >= 10) {
       g.fillStyle = 'rgba(0,0,0,.28)';
@@ -1193,6 +1195,49 @@ export class BoardView {
         g.font = `${Math.round(rr * 1.15)}px ${EMOJI_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
         g.fillText('🚩', tx, ty + 1);
       }
+      g.restore();
+    }
+  }
+  // Event Objects and Threat Signs (official rules 3.14). An Object fills each of its tiles with a
+  // rounded plate in its owner's colour, joined across the footprint, and shows its emoji on the
+  // anchor tile; blocking Objects get a solid border, passable ones a dashed one. A Threat Sign is a
+  // small pulsing glyph in the Void.
+  drawObjects(now) {
+    const g = this.g, s = this.cam.s, V = this.V;
+    const list = V.s.objects || [];
+    if (!list.length || s < 5) return;
+    for (const o of list) {
+      const d = getCard(o.cardId);
+      const col = this.colorOf(o.owner);
+      g.save();
+      if (o.kind === 'sign') {
+        const p = this.toScreen(o.x, o.y);
+        const pulse = this.o.reduced ? 0.6 : 0.6 + 0.4 * Math.sin(now / 380 + o.x);
+        g.globalAlpha = 0.25 + 0.2 * pulse; g.fillStyle = col;
+        g.beginPath(); g.arc(p.x + s / 2, p.y + s / 2, s * 0.36, 0, 7); g.fill();
+        g.globalAlpha = 0.9; g.strokeStyle = col; g.lineWidth = Math.max(1, s * 0.05);
+        g.setLineDash([Math.max(2, s * 0.1), Math.max(2, s * 0.08)]); g.stroke(); g.setLineDash([]);
+        g.font = `${Math.round(s * 0.42)}px ${EMOJI_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText('⚠️', p.x + s / 2, p.y + s / 2);
+        g.restore();
+        continue;
+      }
+      const tiles = OB.tilesOf(o);
+      for (const t of tiles) {
+        const p = this.toScreen(t.x, t.y);
+        g.globalAlpha = 0.8; g.fillStyle = o.block ? 'rgba(52,44,36,.85)' : 'rgba(36,44,52,.55)';
+        roundRect(g, p.x + s * 0.06, p.y + s * 0.06, s * 0.88, s * 0.88, s * 0.14); g.fill();
+        g.strokeStyle = col; g.lineWidth = Math.max(1, s * 0.05); g.globalAlpha = 0.85;
+        if (!o.block) g.setLineDash([Math.max(2, s * 0.12), Math.max(2, s * 0.08)]);
+        roundRect(g, p.x + s * 0.06, p.y + s * 0.06, s * 0.88, s * 0.88, s * 0.14); g.stroke();
+        g.setLineDash([]);
+      }
+      const a = this.toScreen(o.x, o.y);
+      if (!V.at(o.x, o.y)) {
+        g.globalAlpha = 1; g.font = `${Math.round(s * 0.55)}px ${EMOJI_FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText(d ? d.emoji : '📦', a.x + s / 2, a.y + s / 2);
+      }
+      if (s >= 34 && d) { g.globalAlpha = 0.85; g.font = `bold ${Math.round(s * 0.14)}px system-ui,sans-serif`; g.fillStyle = '#e8e2d4'; g.textAlign = 'center'; g.fillText(d.name.length > 14 ? d.name.slice(0, 13) + '…' : d.name, a.x + s / 2, a.y + s * 0.9); }
       g.restore();
     }
   }

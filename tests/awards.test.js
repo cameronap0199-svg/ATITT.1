@@ -69,9 +69,9 @@ test('a defeat through retaliation counts for the defender (GP02)', () => {
 });
 
 test('a basic attack from beyond the target\'s reach counts as Out of Reach (GP46)', () => {
-  const G = standoff(['Mistfox'], ['Grobbler']);
+  const G = standoff(['Mistfox'], ['Catarabbit']);
   const a = G.unitsOf(0)[0], b = G.unitsOf(1)[0];
-  a.x = 19; a.y = 21; b.x = 19; b.y = 19; G.dirty(); // distance 2: Mistfox reaches, Grobbler (RP 1) cannot answer
+  a.x = 19; a.y = 22; b.x = 19; b.y = 19; G.dirty(); // distance 3: Mistfox (RP 3) reaches, Catarabbit (RP 2) cannot answer
   b.dmg = G.maxBp(b) - 10;
   assert.ok(G.act(0, { t: 'attack', unit: a.iid, target: { u: b.iid } }).ok);
   passAll(G);

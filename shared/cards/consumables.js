@@ -111,7 +111,7 @@ export const CONSUMABLES = [
     use: { targets: [enemy(4)], ops: [dmg(400, 'T0'), dmg(200, { side: 'enemy', within: 1, of: 'T0', exceptOf: true })] },
     text: 'Deal 400 damage to an enemy Identity within 4 tiles of the bearer and 200 damage to each other enemy Identity adjacent to it.',
     fl: 'The fuse is short because the patience of whoever made it was shorter.' },
-  { n: 'Riftfire Core', c: 'Catalyst', r: 'Void', e: '☄️', faction: 'Unnatural',
+  { n: 'Riftfire Core', c: 'Catalyst', r: 'Crystal', e: '☄️', faction: 'Unnatural',
     use: { targets: [], ops: [dmg(400, { kind: 'any', side: 'enemy', within: 2 })] },
     text: 'Deal 400 damage to each enemy Identity and Structure within 2 tiles of the bearer.',
     fl: 'Fire from the other side of the Tear. It burns things that are not there yet.' },

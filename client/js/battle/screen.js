@@ -646,11 +646,11 @@ class Battle {
     const V = this.V, s = this.sel, u = V.unit(s.unit);
     const ent = V.at(t.x, t.y);
     if (!u || !ent || !V.foes(ent.owner, this.me) || !this.S.gameplay.damagePreview) return null;
-    const legal = V.curMp(u) >= C.ATTACK_COST && !V.combatReady(u) && V.attackTargets(u).some((r) => (r.u != null && r.u === ent.iid) || (r.s != null && r.s === ent.iid));
+    const legal = V.curMp(u) >= V.attackCost(u) && !V.combatReady(u) && V.attackTargets(u).some((r) => (r.u != null && r.u === ent.iid) || (r.s != null && r.s === ent.iid));
     if (!legal) { const chk = V.attackCheck(u, { [ent.kind === 'unit' ? 'u' : 's']: ent.iid }); return `${V.cname(ent)}: ${chk ? chk.msg : 'not a legal attack.'}`; }
     const dmg = V.attackDamage(u, ent), bp = V.curBp(ent), after = Math.max(0, bp - dmg);
     // Each sentence is translated on its own; the joined text is then left as it is.
-    const parts = [`Projection: ${V.cname(u)} attacks ${V.cname(ent)} for ${C.ATTACK_COST} MP, about ${fmt(dmg)} damage (BP ${fmt(bp)} → ${fmt(after)}${after <= 0 ? ', defeated' : ''}).`];
+    const parts = [`Projection: ${V.cname(u)} attacks ${V.cname(ent)} for ${V.attackCost(u)} MP, about ${fmt(dmg)} damage (BP ${fmt(bp)} → ${fmt(after)}${after <= 0 ? ', defeated' : ''}).`];
     if (ent.kind === 'unit') {
       if (V.canRetaliate(ent, u)) { const back = V.attackDamage(ent, u), mine = V.curBp(u), left = Math.max(0, mine - back); parts.push(`It may retaliate (${V.retaliationCost(ent)} MP) for about ${fmt(back)} at the same time (your BP ${fmt(mine)} → ${fmt(left)}${left <= 0 ? ', defeated' : ''}).`); }
       else parts.push('It cannot retaliate.');
@@ -817,7 +817,7 @@ class Battle {
       if (u) {
         h.selected = u.iid;
         h.reach = [...s.reach.keys()].map(keyXY).filter((t) => !(t.x === u.x && t.y === u.y));
-        h.attack = V.curMp(u) >= C.ATTACK_COST && !V.combatReady(u) ? V.attackTargets(u) : [];
+        h.attack = V.curMp(u) >= V.attackCost(u) && !V.combatReady(u) ? V.attackTargets(u) : [];
         if (u.steps > 0) h.tiles = V.tilesWithin(u, 1).filter((t) => !V.occupied(t.x, t.y));
       }
     }
@@ -851,7 +851,7 @@ class Battle {
       const lanes = V.lanesControlled(P.idx);
       return el('div.b-player' + (s.active === P.idx ? '.active' : '') + (P.alive ? '' : '.out') + (this.muted.has(P.idx) ? '.muted' : ''), { style: { '--pc': col }, 'data-p': P.idx, role: 'button', tabindex: 0, 'aria-label': `${P.name}: open Player Card`, onclick: () => this.showPlayer(P.idx), onkeydown: (e) => { if (e.key === 'Enter') this.showPlayer(P.idx); }, 'data-tip': `${P.name}${P.ai ? ' · computer-controlled' : ''} · ${C.SIDE_NAMES[P.side]} arm${s.format === '2v2' ? ' · team ' + (P.team + 1) : ''}<br><i>Select for the Player Card</i>` },
         el('div.avatar.sm', { style: { borderColor: col } }, portraitIcon(P.avatar) || '🙂'),
-        el('div.bp-meta', el('b', P.name + (isMe ? ' (you)' : '')), el('span.tiny', `✋${P.hand.length} · 🂠${P.deck.length} · 🗺️${lanes} · 🧍${V.unitsOf(P.idx).length}`)),
+        el('div.bp-meta', el('b', P.name + (isMe ? ' (you)' : '')), el('span.tiny', `✋${P.hand.length}${!isMe && P.hand.length && P.hand.every((x) => x != null) ? ' 👁' : ''} · 🂠${P.deck.length} · 🗺️${lanes} · 🧍${V.unitsOf(P.idx).length}${P.signs ? ' · ⚠️' + P.signs : ''}`)),
         P.ai ? el('span.pill.small', { 'data-tip': 'Computer-controlled participant' }, '🤖') : null,
         !P.alive ? el('span.pill.bad.small', P.place ? `#${P.place}` : 'Out') : null);
     });
@@ -921,7 +921,7 @@ class Battle {
       return;
     }
     if (sel && sel.mode === 'discard') {
-      const ready = V.unitsOf(p).filter((u) => u.actState === 'ready' && !V.hasMod(u, 'stun') && (V.curMp(u) >= C.ATTACK_COST || V.apLeft(u) > 0));
+      const ready = V.unitsOf(p).filter((u) => u.actState === 'ready' && !V.hasMod(u, 'stun') && (V.curMp(u) >= V.attackCost(u) || V.apLeft(u) > 0));
       const refill = V.custom.draw ? `Your next Draw Phase draws ${V.custom.draw === 1 ? 'one card' : 'two cards'}, up to ${V.handSize()}.` : `Your hand refills to ${V.handSize()} at your next Draw Phase.`;
       const hand = V.s.players[p].hand, allPicked = hand.length > 0 && hand.every((iid) => this.discard.has(iid));
       line(el('b', `End turn: keep your hand, or select cards to discard. ${refill}`),
@@ -977,7 +977,7 @@ class Battle {
         const bits = [];
         const mv = V.moveCheck(u);
         if (!mv && V.apLeft(u) > 0) bits.push(`move up to ${V.apLeft(u)} tiles (green)`);
-        if (V.curMp(u) >= C.ATTACK_COST && !V.combatReady(u)) bits.push(`attack within ${V.stat(u, 'rp')} tiles for ${C.ATTACK_COST} MP (red rings)`);
+        if (V.curMp(u) >= V.attackCost(u) && !V.combatReady(u)) bits.push(`attack within ${V.stat(u, 'rp')} tiles for ${V.attackCost(u)} MP (red rings)`);
         if (u.steps > 0) bits.push(`take ${u.steps} free step${u.steps > 1 ? 's' : ''} (blue)`);
         line(el('b', V.cname(u)), ': ', ...(bits.length ? [...bits.flatMap((b, i) => (i ? [', ', b] : [b])), '.'] : ['nothing more this turn.']), this.attackNote ? el('span.small.muted', ' ' + this.attackNote) : null);
         this.attackNote = null;
@@ -1017,7 +1017,7 @@ class Battle {
       el('summary', el('b', `${items.length} pending effect${items.length === 1 ? '' : 's'}`), holder ? ` · ${holder}` : '', pr ? el('span.tiny.muted', ` (${pr.passes}/${alive} passed)`) : null),
       el('ol.stack-items', items.map((it, i) => {
         const targets = [it.target, ...(it.targets || [])].map(tname).filter(Boolean);
-        const cost = it.kind === 'attack' ? `${C.ATTACK_COST} MP` : it.cost ? `${it.cost} MP` : null;
+        const cost = it.cost != null ? `${it.cost} MP` : it.kind === 'attack' ? `${C.ATTACK_COST} MP` : null;
         return el('li' + (it.negated ? '.negated' : ''), { 'data-stack': it.id != null ? it.id : i },
           el('span.pill.small', i === 0 ? 'Resolves first' : `#${i + 1}`), ' ',
           el('b', { style: { color: this.view.colorOf(it.p) } }, V.pname(it.p)), ': ', it.kind === 'card' && it.cardId ? `plays ${getCard(it.cardId).name}` : this.stackText(it),
@@ -1263,6 +1263,8 @@ class Battle {
     if (me != null && r.owner !== me && !(r.owner != null && V.allied(r.owner, me)) && !r.ruins) box.appendChild(el('div.small' + (r.ready ? '.good' : '.muted'), r.ready ? (r.capture ? '🚩 This Zone has no Structure: you can capture it with a Zone card now.' : '🚩 You can claim this Lane with a Zone now.') : `Not claimable by you now: ${r.why}`));
     if (me != null && r.replace) box.appendChild(el('div.small.good', '🔁 Just captured: keep this Zone, or replace it now with a Zone from your hand.'));
     box.appendChild(el('div.tiny.muted', `Identities here: ${r.mine} yours · ${r.others} others`));
+    const objs = (V.s.objects || []).filter((ob) => ob.kind !== 'sign' && V.topo.laneAt(ob.x, ob.y) === id);
+    for (const ob of objs) { const d = getCard(ob.cardId); box.appendChild(el('div.small', '📦 Object: ', el('b.linkish', { onclick: () => this.inspectCardId(d.id) }, `${d.emoji} ${d.name}`), ` (${ob.block ? 'blocks movement' : 'can be entered'}) · ${ob.owner === me ? 'yours' : V.pname(ob.owner)}`)); }
   }
   renderHoverTip() { /* tooltips come from the side panel; keep the board uncluttered */ }
   // Settings → Interface → Identity statistics: Expanded. Every statistic with its printed
@@ -1530,7 +1532,7 @@ class Battle {
     const V = this.V, v = this.view, s = this.sel;
     if (!this.assistOn() || !s || s.mode !== 'unit' || s.unit !== u.iid) return;
     const pts = [{ x: u.x, y: u.y }, ...[...s.reach.keys()].map(keyXY)];
-    if (V.curMp(u) >= C.ATTACK_COST && !V.combatReady(u)) for (const r of V.attackTargets(u)) { const e = V.entityRef(r); if (e) pts.push(e); }
+    if (V.curMp(u) >= V.attackCost(u) && !V.combatReady(u)) for (const r of V.attackTargets(u)) { const e = V.entityRef(r); if (e) pts.push(e); }
     if (pts.every((p) => v.onScreen(p.x, p.y, 30))) return;
     if (!this.assistBack) this.assistBack = { cam: v.camTarget(), manualAt: v.manualAt };
     const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);

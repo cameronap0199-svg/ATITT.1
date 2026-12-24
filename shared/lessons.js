@@ -25,7 +25,7 @@ function striker({ retaliate = false } = {}) {
     if (d.kind === 'response') return { t: 'pass' };
     if (last !== G.s.turn) {
       for (const u of G.unitsOf(p)) {
-        if (G.combatReady(u) || G.curMp(u) < C.ATTACK_COST) continue;
+        if (G.combatReady(u) || G.curMp(u) < G.attackCost(u)) continue;
         const t = G.attackTargets(u).find((r) => r.u != null);
         if (t) { last = G.s.turn; return { t: 'attack', unit: u.iid, target: t }; }
       }
@@ -168,20 +168,20 @@ export const LESSONS = [
   },
   {
     id: 'events', icon: '🌩️', title: 'Events', topic: 12, minutes: 3,
-    summary: 'Instant Events resolve and are gone; lasting Events stay in play and end on a set turn.',
+    summary: 'Five Event Classes: Revelations and Space-Time Events resolve once; Phenomena change a rule for the rest of the match; Objects stay on the battlefield as terrain.',
     scenario: (name, avatar) => base(name, avatar, {
-      players: [{ name, avatar, hand: ['Harvest Festival', 'Drizzle'] }, partnerSeat()],
+      players: [{ name, avatar, hand: ["Owl's Watch", 'Drizzle', 'Supply Crate'] }, partnerSeat()],
       units: [{ owner: 0, card: 'Hearth Wren', lane: 'S1', across: 1, depth: 2, dmg: 300 }, { owner: 0, card: 'Klik', lane: 'S1', across: 3, depth: 2, dmg: 200 }],
     }),
     partner: PASSIVE,
     steps: [
-      { icon: '🌾', title: 'An instant Event', glow: 'Event', text: 'Play <b>Harvest Festival</b>. It resolves once, restoring BP to your Identities, and goes to your discard pile.', on: (e, V, me) => e.t === 'cardDeclare' && mine(e, me) && e.cardId === cardId('Harvest Festival') },
-      { icon: '🌧️', title: 'A lasting Event', glow: 'Event', text: 'Now play <b>Drizzle</b>. It stays in play: every Identity has −1 RP until it ends.', when: (V) => V.s.events.some((x) => x.cardId === cardId('Drizzle')) },
-      { icon: '✨', title: 'Where Events stay', text: 'Lasting Events appear as chips under the phase track. Press <b>V</b> (or the ✨ tab) to open the list and see when Drizzle ends.', ui: (b) => b.util && b.util.tab === 'events' },
-      { icon: '⏹', title: 'End your turn', glowEnd: true, text: 'End your turn. Drizzle lasts “until your next turn”.', on: (e, V, me) => foeTurn(e, me) },
-      { icon: '🌤', title: 'It ends', text: 'Watch the chip: Drizzle ends as your next turn starts.', on: (e) => e.t === 'eventEnd' && e.cardId === cardId('Drizzle') },
+      { icon: '🦉', title: 'A Revelation', glow: 'Event', text: "Play <b>Owl's Watch</b>. It resolves once: your partner's hand is revealed to you until the end of your turn, and you draw a card.", on: (e, V, me) => e.t === 'cardDeclare' && mine(e, me) && e.cardId === cardId("Owl's Watch") },
+      { icon: '🌦️', title: 'A Phenomenon', glow: 'Event', text: 'Now play <b>Drizzle</b>. A Phenomenon changes a rule for every player for the rest of the match: every Identity has −1 RP.', when: (V) => V.s.events.some((x) => x.cardId === cardId('Drizzle')) },
+      { icon: '✨', title: 'Where Events stay', text: 'Lasting Events appear as chips under the phase track. Press <b>V</b> (or the ✨ tab) to open the list.', ui: (b) => b.util && b.util.tab === 'events' },
+      { icon: '📦', title: 'An Object', glow: 'Event', text: 'Play <b>Supply Crate</b> on an empty tile. Objects are terrain: the first Identity to enter the Crate restores 1 MP and you draw a card. An Object cannot stand next to a Structure or another Object.', when: (V) => (V.s.objects || []).some((o) => o.cardId === cardId('Supply Crate')) },
+      { icon: '⏹', title: 'End your turn', glowEnd: true, text: "End your turn. Your partner's hand is hidden again; Drizzle and the Crate stay.", on: (e, V, me) => foeTurn(e, me) },
     ],
-    outro: 'Read an Event before you play it: lasting Events affect everyone, including you. The Events list always says when each one ends.',
+    outro: 'Read an Event before you play it: a Phenomenon affects everyone, including you. Threat Events place Threat Signs in the Void; retrieve two and the Threat itself can be summoned.',
   },
   {
     id: 'capture', icon: '🚩', title: 'Ruins and capture', topic: 7, minutes: 4,

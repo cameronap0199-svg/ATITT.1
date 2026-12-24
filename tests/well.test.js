@@ -18,25 +18,18 @@ const fixed = (...xs) => { let i = 0; return () => xs[i++ % xs.length]; };
 test('WELL-102: rarity odds per route sum to 100%, unavailable tiers move down only', () => {
   assert.deepEqual(WL.oddsFor('Identity', 0), { Gold: 4000, Crystal: 3000, Void: 2000, Infinite: 1000 });
   assert.deepEqual(WL.oddsFor(WL.SURPRISE, 0), { Gold: 4000, Crystal: 3000, Void: 2000, Infinite: 1000 });
-  // No Infinite or Void Zones: their shares fall to Crystal, never upward.
-  assert.deepEqual(WL.oddsFor('Zone', 0), { Gold: 4000, Crystal: 6000, Void: 0, Infinite: 0 });
-  assert.deepEqual(WL.oddsFor('Structure', 0), { Gold: 4000, Crystal: 3000, Void: 3000, Infinite: 0 });
+  // Official rules 3.2: every card type has a Gold, a Crystal and a Void card; only Identities
+  // reach Infinite. A missing tier's share falls to the next tier down, never upward.
+  for (const t of ['Zone', 'Structure', 'Equipment', 'Consumable', 'Action', 'Event']) assert.deepEqual(WL.oddsFor(t, 0), { Gold: 4000, Crystal: 3000, Void: 3000, Infinite: 0 }, t);
   for (const r of WL.routes()) assert.equal(sum(WL.oddsFor(r.type, 0)), 10000, r.type);
   for (const r of WL.routes()) assert.equal(sum(WL.oddsFor(r.type, 10)), 10000, r.type);
-  // A route without a Crystal pool cannot keep the guarantee and is not offered.
-  for (const t of ['Consumable', 'Action']) {
-    const r = WL.routeOf(t);
-    assert.equal(r.ok, false);
-    assert.match(r.why, /Crystal/);
-    assert.equal(WL.quote(acct(), { type: t, now: T0 }).ok, false);
-  }
-  for (const t of ['Identity', 'Zone', 'Structure', 'Equipment', 'Event', WL.SURPRISE]) assert.ok(WL.routeOf(t).ok, t);
+  for (const t of ['Identity', 'Zone', 'Structure', 'Equipment', 'Consumable', 'Action', 'Event', WL.SURPRISE]) assert.ok(WL.routeOf(t).ok, t);
   assert.equal(WL.pct(3000), '30%');
 });
 
 test('WELL-103: ten committed Gold wishes protect the next; Crystal or higher resets', () => {
   assert.deepEqual(WL.oddsFor('Identity', 10), { Gold: 0, Crystal: 7000, Void: 2000, Infinite: 1000 });
-  assert.deepEqual(WL.oddsFor('Zone', 10), { Gold: 0, Crystal: 10000, Void: 0, Infinite: 0 });
+  assert.deepEqual(WL.oddsFor('Zone', 10), { Gold: 0, Crystal: 7000, Void: 3000, Infinite: 0 });
   const a = acct(20);
   let t = T0;
   // rand 0.1 always lands in the Gold band (first 40%).

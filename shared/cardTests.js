@@ -461,6 +461,7 @@ function runInner(draft, tc, check, skip, res) {
   } else if (act === 'play') {
     spec = draft.play; user = null;
     const iid = handIid(G, 0, id);
+    if (spec.req && spec.req.signs) G.s.players[0].signs = spec.req.signs; // a Threat: as if its Signs were retrieved
     cmd = (targets) => ({ t: 'play', card: iid, targets });
   } else if (act === 'use') {
     spec = draft.use; user = helper;

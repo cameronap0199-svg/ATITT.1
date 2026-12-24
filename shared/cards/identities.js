@@ -318,7 +318,7 @@ export const IDENTITIES = [
       T('Grows Hungrier', 'kill', [buff('sp', 150, 'perm', 'self')], 'Whenever this Identity defeats an enemy Identity, it permanently gains +150 SP.')],
     fl: 'A hole in the forest floor that is always slightly closer than it was.',
     hab: 'Moves. Nobody has agreed on where it started.', ana: 'A pit of dark with a lip of torn roots.', beh: 'Inches toward warmth and swallows whatever falls in.' },
-  { n: 'Sunscream', c: 'Poacher', f: 'Unnatural', a: 'Erosion', r: 'Infinite', t: 6, e: '☀️', loc: 'Amorphous', tmp: 'Unknown', atk: 'Scream', m: { sp: 1.15, rp: 1.8 },
+  { n: 'Sunscream', c: 'Poacher', f: 'Unnatural', a: 'Erosion', r: 'Infinite', t: 6, e: '☀️', loc: 'Amorphous', tmp: 'Unknown', atk: 'Scream', m: { sp: 1.15, rp: 1.8, mp: 1.34 },
     ab: [A('Sunscream', 4, [], [dmg(450, { side: 'enemy', within: 3 }), dmg(450, { kind: 'struct', side: 'enemy', within: 3 })], 'Deal 450 damage to each enemy Identity and each enemy Structure within 3 tiles.', { recipe: 'Scream' }),
       S('Blinding Light', fxStat('rp', -1, { to: { side: 'enemy', within: 3 }, unique: 'blindingLight' }), 'Enemy Identities within 3 tiles have -1 RP. This effect does not stack.')],
     fl: 'When the Tear opened, the first thing through was light. The second was the scream.',

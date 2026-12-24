@@ -54,7 +54,7 @@ export function unitStatus(V, u) {
 }
 // Could this Identity still do something this turn? (Its own legality is checked on use.)
 export function canStillAct(V, u) {
-  return V.s.active === u.owner && u.actState !== 'done' && !V.hasMod(u, 'stun') && (V.curMp(u) >= C.ATTACK_COST || V.apLeft(u) > 0 || u.steps > 0);
+  return V.s.active === u.owner && u.actState !== 'done' && !V.hasMod(u, 'stun') && (V.curMp(u) >= V.attackCost(u) || V.apLeft(u) > 0 || u.steps > 0);
 }
 // Rounds until a lasting effect ends, and the condition in words.
 export function expiryText(V, ex, owner) {
@@ -601,7 +601,9 @@ export function playerCard(B, idx) {
     el('div.roster-group', 'On the battlefield'),
     el('div.small', `🗺️ ${V.lanesControlled(idx)} Lane${V.lanesControlled(idx) === 1 ? '' : 's'} · 🏗️ ${structs.length} Structure${structs.length === 1 ? '' : 's'} · 🧍 ${units.length} Identit${units.length === 1 ? 'y' : 'ies'}`),
     el('div.small', `✋ ${P.hand.length} in hand · 🂠 ${P.deck.length} in deck · 🗑 ${P.discard.length} discarded`),
-    el('div.tiny.muted', 'Hands, decks and private details are never shown.'),
+    !isMe && P.hand.length && P.hand.every((x) => x != null) ? el('div', el('div.roster-group', '👁 Revealed hand'), el('div.small', P.hand.map((iid, i) => { const c = V.def(V.s.inst[iid].cardId); return el('span', i ? ' · ' : '', el('b.linkish', { onclick: () => B.inspectCardId(c.id) }, `${c.emoji} ${c.name}`)); }))) : null,
+    P.signs ? el('div.small', `⚠️ ${P.signs} Threat Sign${P.signs === 1 ? '' : 's'} retrieved`) : null,
+    el('div.tiny.muted', 'Hands, decks and private details are shown only when a Revelation reveals them.'),
     !isMe && human ? el('div.row', { style: { gap: '5px', flexWrap: 'wrap', marginTop: '8px' } },
       code && !friend && !blocked ? act('＋ Add Friend', async () => { try { await social.sendRequest(code); toast('Friend request sent'); } catch (e) { toast(e.message, 'bad', 4); } }, { disabled: !net.connected(), tip: net.connected() ? 'Send a friend request' : 'You are offline' }) : null,
       friend ? el('span.pill.small.good', '👥 Friend') : null,

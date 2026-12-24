@@ -31,4 +31,9 @@ export const TOKENS = [
     stats: { bp: 300, sp: 200, mp: 2, ap: 4, rp: 2 },
     ab: [A('Reverberate', 2, [], [heal(100, { side: 'ally', within: 1 })], 'Restore 100 BP to each friendly Identity adjacent to this token.', { recipe: 'Pulse' })],
     fl: 'It copies everything except the part that made the original real.' },
+  // Threat Identity (official rules 3.14): summoned by The Unraveller Wakes; it never leaves the Void.
+  { id: 'TK-unraveller', n: 'The Unraveller', f: 'Unnatural', e: '🕳️', loc: 'Amorphous', atk: 'Pulse', voidBound: true,
+    stats: { bp: 3400, sp: 1000, mp: 6, ap: 4, rp: 3 },
+    ab: [A('Unravel', 3, [], [dmg(400, { side: 'enemy', within: 2 })], 'Deal 400 damage to each enemy Identity within 2 tiles of The Unraveller.', { recipe: 'Pulse' })],
+    fl: 'A Threat Identity. It cannot leave the Void, and it does not need to.' },
 ];

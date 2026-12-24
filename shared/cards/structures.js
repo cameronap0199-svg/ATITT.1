@@ -99,7 +99,7 @@ export const STRUCTURES = [
   { n: 'Moonlit Shrine', c: 'Landmark', r: 'Crystal', t: 5, e: '⛩️',
     ab: [T('Moonlight', 'turnStart', [cleanse(OWN(3)), heal(150, OWN(3))], 'At the start of your turn, remove harmful effects from each Identity you control within 3 tiles and restore 150 BP to each.', { who: 'controller' })],
     fl: 'Leave an offering under the full moon and the shrine leaves one back.' },
-  { n: 'The Tear Monolith', c: 'Landmark', r: 'Void', t: 6, e: '🌀', faction: 'Unnatural',
+  { n: 'The Tear Monolith', c: 'Landmark', r: 'Crystal', t: 5, e: '🌀', faction: 'Unnatural',
     ab: [S('Resonance', [fxStat('ap', 1, { to: OWN(3) }), fxStat('rp', 1, { to: OWN(3) })], 'Identities you control within 3 tiles have +1 AP and +1 RP.')],
     fl: 'It hums at the exact pitch of the Tear. Stand close enough and so will you.' },
 

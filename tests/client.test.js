@@ -243,21 +243,24 @@ test('Spanish: deck analysis labels, observations and their reasons are translat
   // every key a rule can name has a label (a Card Type itself is only ever asked for through its label)
   for (const k of keys) if (!/^type:/.test(k) || D.WANT_LABELS[k]) texts.push(D.wantLabel(k));
   // observations from many decks, and from a deck short of territory
-  const idents = allCards().filter((c) => c.type === 'Identity' && !c.token && c.stats.rp === 1).slice(0, 18);
+  const idents = allCards().filter((c) => c.type === 'Identity' && !c.token && c.stats.ap <= 3).slice(0, 18);
   const poor = Object.fromEntries(idents.map((c) => [c.id, 3]));
   poor[allCards().find((c) => c.type === 'Zone').id] = 3;
   poor[allCards().find((c) => c.type === 'Structure').id] = 3;
   poor[allCards().find((c) => c.name === 'Sling').id] = 3;
   const seen = new Set();
-  for (const deck of [poor, ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => starterDeck(n))]) {
-    for (const o of D.observations(deck)) {
+  // Every Identity has RP 2 or more (official rules 3.2), so "works best with RP ..." appears
+  // when the deck's Identities are not yet discovered.
+  const runs = [[poor], [poor, (id) => allCards().find((c) => c.id === id).type !== 'Identity'], ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => [starterDeck(n)])];
+  for (const [deck, known] of runs) {
+    for (const o of D.observations(deck, known)) {
       seen.add(o.key.split(':')[0]);
       // an unsupported rule's title is a card and ability name, which stay in English
       if (!o.key.startsWith('unsupported:')) texts.push(o.text);
       texts.push(o.why);
     }
   }
-  for (const k of ['establish', 'spare-zones', 'spare-structures', 'housing', 'range', 'best', 'unsupported', 'repair', 'mobility', 'singles']) assert.ok(seen.has(k), k);
+  for (const k of ['establish', 'spare-zones', 'spare-structures', 'housing', 'best', 'unsupported', 'repair', 'mobility', 'singles']) assert.ok(seen.has(k), k);
   for (const s of texts) I.t(s);
   assert.ok(texts.length > 40);
   assert.deepEqual([...globalThis.__i18nMissing].filter((s) => !/^[A-Z][\w-]+$/.test(s)), []);

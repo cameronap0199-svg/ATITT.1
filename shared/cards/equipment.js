@@ -95,7 +95,7 @@ export const EQUIPMENT = [
   { n: 'Knotwood Cleaver', c: 'Weapon', r: 'Gold', e: '🪓',
     ab: [S('Cleave', [fxStat('sp', 150), fxAttack(150, { vsStruct: true })], 'The bearer has +150 SP and deals +150 damage when attacking Structures.')],
     fl: 'Forged to split ironbark. Walls are just slower trees.' },
-  { n: 'Sunscorch Blade', c: 'Weapon', r: 'Crystal', e: '🗡️',
+  { n: 'Sunscorch Blade', c: 'Weapon', r: 'Void', e: '🗡️',
     ab: [S('Sunsteel', fxStat('sp', 150), 'The bearer has +150 SP.'),
       T('Sunscorch', 'attackDone', [dmg(150, { side: 'enemy', within: 1, of: 'ev.target', exceptOf: true })], 'After the bearer attacks, deal 150 damage to each other enemy Identity adjacent to the target.')],
     fl: 'Quenched in the light of the first Sunscream. It has never cooled.' },

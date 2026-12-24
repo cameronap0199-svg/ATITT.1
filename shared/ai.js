@@ -311,7 +311,7 @@ export function evaluate(G, p, pol) {
       let incoming = 0;
       for (const e of foesU) {
         const reach = G.stat(e, 'ap') + G.stat(e, 'rp');
-        if (cheb(e, u) <= reach) incoming += G.stat(e, 'sp') * Math.min(2, Math.floor(G.stat(e, 'mp') / C.ATTACK_COST) || 1);
+        if (cheb(e, u) <= reach) incoming += G.stat(e, 'sp') * Math.min(2, Math.floor(G.stat(e, 'mp') / Math.max(1, G.attackCost(e))) || 1);
       }
       if (incoming > 0) {
         const lethal = incoming >= G.curBp(u);
@@ -364,7 +364,8 @@ function chooseZone(G, p, pol) {
   if (!zones.length) return null;
   const lanes = G.zoneLanes(p);
   if (!lanes.length) return null;
-  if (pol.rand() < pol.miss * 0.5) return null; // overlooked
+  // overlooked, but never the first claim: without a Lane the player is out after two turns
+  if (G.lanesControlled(p) > 0 && pol.rand() < pol.miss * 0.5) return null;
   const s = G.s;
   let best = null;
   for (const l of lanes) {
@@ -610,7 +611,7 @@ export function bestPlan(G, p, u, polIn, ctx, limit = polIn.budget) {
     if (to) { ctx.sims++; M = simulate(base, p, pre); if (!M) continue; mu = M.unit(u.iid); if (!mu) { plans.push({ cmds: pre, G: M }); continue; } }
     if (to) plans.push({ cmds: pre, G: M });
     // attacks
-    if (M.curMp(mu) >= C.ATTACK_COST && !M.hasMod(mu, 'stun')) {
+    if (M.curMp(mu) >= M.attackCost(mu) && !M.hasMod(mu, 'stun')) {
       for (const tr of M.attackTargets(mu)) {
         if (ctx.sims >= limit) break;
         if (pol.rand() < pol.miss * 0.5) continue;

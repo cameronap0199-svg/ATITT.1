@@ -56,7 +56,7 @@ export function affinityProfile(rand) {
 function selectCard(rand, candidates, profile, counts) {
   const weights = candidates.map((c) => {
     let w = 1;
-    if (profile.classes.includes(c.classIndex)) w *= CLASS_MULT;
+    if (c.type === 'Identity' && profile.classes.includes(c.classIndex)) w *= CLASS_MULT; // Identity Classes only
     if (profile.factions.includes(c.faction)) w *= FACTION_MULT;
     const n = counts[c.id] || 0;
     if (n === 1) w *= 0.5;
@@ -71,12 +71,15 @@ function selectCard(rand, candidates, profile, counts) {
   return candidates[candidates.length - 1];
 }
 
-// Roll a rarity from a profile table, rerolling rarities that have no card of `type`.
-function rollRarity(rand, table, type) {
-  const t = { ...table };
-  for (const r of Object.keys(t)) if (!pool(type, r).length) t[r] = 0;
-  return weighted(rand, t);
+// The set is validated before boosters are generated (Section 7): every Card Type has a card at
+// every rarity from Base through Void, so a rolled rarity is never rerolled.
+export function packCoverageGaps() {
+  const gaps = [];
+  for (const t of C.CARD_TYPES) for (const r of ['Base', 'Bronze', 'Silver', 'Gold', 'Crystal', 'Void']) if (!pool(t, r).length) gaps.push(`${t} ${r}`);
+  if (!pool('Identity', 'Infinite').length) gaps.push('Identity Infinite');
+  return gaps;
 }
+function rollRarity(rand, table) { return weighted(rand, table); }
 
 export function openBooster(rand, opts = {}) {
   const events = opts.events || [];
@@ -101,11 +104,7 @@ export function openBooster(rand, opts = {}) {
   const wr = weighted(rand, WILDCARD);
   let wtype;
   if (wr === 'Infinite') wtype = 'Identity';
-  else {
-    const w = { ...FLEX_WEIGHTS };
-    for (const t of Object.keys(w)) if (!pool(t, wr).length) w[t] = 0;
-    wtype = weighted(rand, w);
-  }
+  else wtype = weighted(rand, FLEX_WEIGHTS);
   const wc = selectCard(rand, pool(wtype, wr), profile, counts);
   out.push(makePull(rand, wc, 'Wildcard', events));
   return { cards: out, profile };

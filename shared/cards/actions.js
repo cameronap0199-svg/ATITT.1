@@ -142,7 +142,7 @@ export const ACTIONS = [
     play: play([own(), enemy(null, { within: 3, withinOf: 0, when: { bpHalf: true } })], [dmg({ of: 'sp', src: 'T0', x: 1.5 }, 'T1')]),
     text: 'Choose an Identity you control and an enemy Identity at half BP or less within 3 tiles of it. Deal damage to the enemy equal to 150% of your Identity\'s SP.',
     fl: 'Mercy is a luxury. So is a second swing.' },
-  { n: 'Trinity Strike', c: 'Technique', r: 'Void', e: '🔱',
+  { n: 'Trinity Strike', c: 'Technique', r: 'Crystal', e: '🔱',
     play: play([own()], [dmg({ of: 'sp', src: 'T0' }, { side: 'enemy', within: 2, of: 'T0' })]),
     text: 'Choose an Identity you control. Deal damage equal to its SP to each enemy Identity within 2 tiles of it.',
     fl: 'Past, present and future, all striking at once.' },

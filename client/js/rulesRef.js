@@ -27,10 +27,11 @@ export const QUICK = [
   ['Turn', 'Draw to seven → Zone → Build → Summon → Equip → Movement & Combat → End. Phases only move forward; playing a card of a later phase skips the ones before it.'],
   ['Territory', 'A Zone claims a Lane (your Home Lanes need no presence during your first two turns). Build one Structure per Lane you control; Structures house Identities, and Identities are summoned onto tiles in a Lane with your Structure that has free Housing.'],
   ['Activation', 'Each Identity activates once per turn: move up to its AP (diagonals count as one), then attack within its RP for 2 MP or use abilities. Attacking ends movement.'],
-  ['Combat', 'A basic attack deals the attacker’s SP. The defender may retaliate for 2 MP; both deal damage at the same time. BP damage persists; MP refreshes at the start of your turn.'],
+  ['Combat', 'A basic attack deals the attacker’s SP. An Identity can only be attacked from the same Plane: the same Lane, or both in the Void. The defender may retaliate for 2 MP; both deal damage at the same time. BP damage persists; MP refreshes at the start of your turn.'],
+  ['Events', 'Five Event Classes. Objects are terrain on the battlefield; Space-Time Events move things and reorder decks; a Phenomenon changes a rule for everyone for the rest of the match; Revelations reveal hidden cards; Threats place Threat Signs in the Void, and two retrieved Signs summon a Threat that never leaves the Void.'],
   ['Responses', 'Declaring an attack, ability or card opens a response window. Each player in turn may respond (response Actions, Consumables, response abilities) or pass; the newest effect resolves first.'],
   ['Capture', 'Destroy an enemy Structure to leave Ruins. Keep an Identity on or beside them (same Lane) through the defender’s next full turn, and the Lane and its Zone become yours at your next Zone Phase, with no Zone card needed. Defenders clear the Ruins and rebuild on the same site, in the End Phase if they cleared them late.'],
-  ['The Void', 'The 15 × 15 centre is neutral: Identities may cross it, but Zones and Structures can never be placed there.'],
+  ['The Void', 'The 15 × 15 centre is neutral and its own Plane: Identities may cross it, but Zones and Structures can never be placed there. Objects and Threat Signs can.'],
   ['Elimination', 'A player with no Identities and no Structures is eliminated (after the opening protection of two turns).'],
 ];
 

@@ -7,6 +7,7 @@ import { Game } from '../shared/engine.js';
 import { buildScenario, laneTile, cardId } from '../shared/scenario.js';
 import { LESSONS, lessonState, LessonTracker } from '../shared/lessons.js';
 import * as C from '../shared/constants.js';
+import { placementProblem } from '../shared/objects.js';
 
 const ME = 0;
 const handCard = (G, name) => G.s.players[ME].hand.find((iid) => G.s.inst[iid].cardId === cardId(name));
@@ -52,9 +53,12 @@ const LEARNER = {
     return { t: 'consume', unit: ids.wren, targets: [{ u: ids.imp }] };
   },
   events: (G, ids, ui) => {
-    if (handCard(G, 'Harvest Festival')) return { t: 'play', card: handCard(G, 'Harvest Festival'), targets: [] };
+    if (handCard(G, "Owl's Watch")) return { t: 'play', card: handCard(G, "Owl's Watch"), targets: [] };
     if (handCard(G, 'Drizzle')) return { t: 'play', card: handCard(G, 'Drizzle'), targets: [] };
     if (!ui.util) return { ui: { util: { tab: 'events' } } };
+    if (handCard(G, 'Supply Crate')) {
+      for (let y = 0; y < C.SIZE; y++) for (let x = 0; x < C.SIZE; x++) if (G.topo.onBoard(x, y) && !placementProblem(G, 'single', { x, y })) return { t: 'play', card: handCard(G, 'Supply Crate'), targets: [{ x, y }] };
+    }
     return { t: 'endTurn' };
   },
   capture: (G, ids) => {
@@ -119,7 +123,7 @@ test('scenarios place pieces on the engine’s own records', () => {
   assert.equal(G.housed(st).length, 2, 'Bramble Wall houses two; the third Identity waits for room');
   assert.equal(G.unitsOf(0).filter((u) => !u.house).length, 1);
   const wren = G.unitsOf(0).find((u) => u.cardId === cardId('Hearth Wren'));
-  assert.equal(G.stat(wren, 'sp'), 260 + 75, 'attached Equipment applies');
+  assert.equal(G.stat(wren, 'sp'), G.def(wren.cardId).stats.sp + 75, 'attached Equipment applies');
   assert.deepEqual({ x: wren.x, y: wren.y }, laneTile('S1', 0, 2));
   assert.equal(s.active, 0);
   assert.equal(s.phase, 'zone');

@@ -266,7 +266,7 @@ export class Tutor {
   }
   attacker() {
     const V = this.b.V;
-    return V.unitsOf(this.b.me).find((u) => !V.combatReady(u) && V.curMp(u) >= C.ATTACK_COST && V.attackTargets(u).length > 0) || null;
+    return V.unitsOf(this.b.me).find((u) => !V.combatReady(u) && V.curMp(u) >= V.attackCost(u) && V.attackTargets(u).length > 0) || null;
   }
 
   // what the HUD should glow

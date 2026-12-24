@@ -15,12 +15,12 @@ import { CONSUMABLES } from './consumables.js';
 import { ACTIONS } from './actions.js';
 import { EVENTS } from './events.js';
 import { TOKENS as TOKEN_DATA } from './tokens.js';
-import { sharedFor, allShared } from './shared.js';
+import { sharedFor, allShared, sharedPartsFor, sharedTextFor } from './shared.js';
 import { CARD_ART } from './art.js';
 import { applyDraft } from './draft.js';
 import { PATCHES } from './patches.js';
 
-export { sharedFor, allShared };
+export { sharedFor, allShared, sharedPartsFor, sharedTextFor };
 
 export const TIER_BY_RARITY = { Base: 1, Bronze: 2, Silver: 3, Gold: 4, Crystal: 5, Void: 6, Infinite: 6 };
 export const TYPE_COLORS = {
@@ -34,11 +34,19 @@ const SOURCES = [
 // ---- stats ------------------------------------------------------------------------
 const roundTo = (v, step) => Math.round(v / step) * step;
 const clamp = (v, [lo, hi]) => Math.max(lo, Math.min(hi, v));
+// Section 3.2: printed stats from Class weights and the rarity integer R. `m` holds the card's
+// individual adjustment as a ratio per stat; it is applied in whole steps (BP 50, SP 20, 1 point
+// for MP/AP/RP; a ratio 15% or more away from 1 always moves a tactical stat by at least 1).
 export function identityStats(cls, rarity, tier, m = {}) {
-  const isb = C.ISB_BASE + C.ISB_PER_TIER * tier + (C.RARITY_ISB_BONUS[rarity] || 0);
-  const w = C.CLASS_WEIGHTS[cls];
+  const w = C.CLASS_WEIGHTS[cls], R = C.RARITY_R[rarity] || 10, tb = C.TACTICAL_BASE[cls];
+  const base = { bp: w.bp * C.BP_FACTOR * R, sp: w.sp * C.SP_FACTOR * R, mp: tb.mp, ap: tb.ap, rp: tb.rp };
   const out = {};
-  for (const k of C.STAT_KEYS) out[k] = clamp(roundTo(isb * w[k] * C.STAT_SCALE[k] * (m[k] != null ? m[k] : 1), C.STAT_ROUND[k]), C.STAT_LIMITS[k]);
+  for (const k of C.STAT_KEYS) {
+    const f = m[k] != null ? m[k] : 1, step = C.STAT_STEP[k];
+    let d = Math.round(((f - 1) * base[k]) / step);
+    if (!d && step === 1 && Math.abs(f - 1) >= 0.15) d = f > 1 ? 1 : -1;
+    out[k] = clamp(base[k] + d * step, C.STAT_LIMITS[k]);
+  }
   return out;
 }
 export function structureBp(cls, tier) {
@@ -74,7 +82,7 @@ function normalize(type, raw, num) {
   if (type === 'Identity') {
     card.stats = raw.stats ? { ...raw.stats } : identityStats(raw.c, raw.r, tier, raw.m);
     const sh = sharedFor(raw.c, raw.a);
-    card.shared = sh ? { name: sh.name, text: sh.text } : null;
+    card.shared = sh ? { name: sh.name, text: sharedTextFor(sh, card.stats.sp), parts: sharedPartsFor(sh, card.stats.sp) } : null;
     card.lore = { habitat: raw.hab || '', anatomy: raw.ana || '', behavior: raw.beh || '' };
   }
   if (type === 'Structure') {
@@ -128,7 +136,7 @@ export const balanceChanges = (id) => PUBLISHED.filter((p) => p.id === id);
 export const TOKENS = TOKEN_DATA.map((t) => {
   const card = {
     id: t.id, num: 0, set: 'TK', name: t.n, type: 'Identity', cls: 'Understory', classIndex: 2, rarity: 'Base', tier: 0,
-    emoji: t.e, faction: t.f, archetype: null, abilities: t.ab || [], flavor: t.fl || '', text: '', token: true,
+    emoji: t.e, faction: t.f, archetype: null, abilities: t.ab || [], flavor: t.fl || '', text: '', token: true, ...(t.voidBound ? { voidBound: true, threat: true } : {}),
     stats: { ...t.stats }, shared: null, lore: { habitat: '', anatomy: '', behavior: '' },
     art: { emoji: t.e, palette: palette('Identity', t.f, 'Base'), locomotion: t.loc || 'Amorphous', temperament: 'Unknown', attack: t.atk || 'Strike', src: t.img || CARD_ART[t.id] || null },
   };
@@ -169,7 +177,7 @@ export function plainText(card) {
 // ---- validation -------------------------------------------------------------------
 export const TARGET_KINDS = new Set(['unit', 'struct', 'any', 'tile', 'lane', 'stack']);
 export const ANCHORS = new Set(['self', 'bearer', 'T0', 'T1', 'ev.unit', 'ev.source', 'ev.target', 'ev.killer', 'ev.targets', 'ev.enemyTargets', 'controller']);
-export const FX_KINDS = new Set(['stat', 'attack', 'defense', 'cost', 'immune', 'housing', 'rangeBonus', 'healBonus', 'retalCost', 'lastStand', 'refuse', 'noRetal', 'forcedReduce']);
+export const FX_KINDS = new Set(['stat', 'attack', 'defense', 'cost', 'immune', 'housing', 'rangeBonus', 'healBonus', 'retalCost', 'retalBonus', 'attackCost', 'lastStand', 'refuse', 'noRetal', 'forcedReduce']);
 export const TRIGGER_EVENTS = new Set(['turnStart', 'turnEnd', 'play', 'capture', 'zone', 'build', 'destroy', 'eliminate', 'actStart', 'actEnd', 'summon', 'move', 'forced', 'forcedEnemy',
   'attack', 'attacked', 'attackDone', 'damage', 'structDamage', 'dealt', 'kill', 'defeat', 'ability', 'mpSpent', 'mpZero', 'consume', 'heal', 'attach', 'detach']);
 
@@ -182,7 +190,7 @@ export function validateCards() {
     if (list.length !== C.TYPE_COUNTS[type]) err(null, `${type}: expected ${C.TYPE_COUNTS[type]}, found ${list.length}`);
     for (const cls of C.CLASSES[type]) {
       const got = list.filter((c) => c.cls === cls).map((c) => c.rarity).sort().join(',');
-      const want = [...C.RARITY_PLAN[type]].sort().join(',');
+      const want = [...C.rarityPlan(type, cls)].sort().join(',');
       if (got !== want) err(null, `${type}/${cls}: rarities ${got} do not match plan ${want}`);
     }
   }

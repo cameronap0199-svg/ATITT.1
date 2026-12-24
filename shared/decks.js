@@ -225,7 +225,7 @@ export const PERSONALITY_DECK = {
   Expansionist: { shape: { Identity: 20, Zone: 12, Structure: 11, Equipment: 5, Consumable: 4, Action: 5, Event: 3 }, cls: { Hydrologist: 1.8, Understory: 1.4 }, st: { Den: 2.2 }, zone: { Domain: 1.8, Territory: 1.8 } },
   Tactician: { shape: { Identity: 21, Zone: 9, Structure: 9, Equipment: 6, Consumable: 5, Action: 7, Event: 3 }, cls: { Hydrologist: 1.7, Understory: 1.5 }, act: { Maneuver: 2.2, Technique: 1.4 }, eq: { Tool: 2 } },
   Opportunist: { shape: { Identity: 22, Zone: 9, Structure: 8, Equipment: 6, Consumable: 5, Action: 7, Event: 3 }, cls: { Poacher: 2.2 }, act: { Interaction: 2, Technique: 1.6 }, cons: { Catalyst: 2.2 } },
-  Manipulator: { shape: { Identity: 19, Zone: 9, Structure: 9, Equipment: 4, Consumable: 5, Action: 9, Event: 5 }, cls: { Forager: 1.6, Hydrologist: 1.3 }, act: { Reaction: 1.8, Interaction: 1.8 }, ev: { Weather: 1.8, 'Space-Time': 1.8 } },
+  Manipulator: { shape: { Identity: 19, Zone: 9, Structure: 9, Equipment: 4, Consumable: 5, Action: 9, Event: 5 }, cls: { Forager: 1.6, Hydrologist: 1.3 }, act: { Reaction: 1.8, Interaction: 1.8 }, ev: { Phenomenon: 1.8, 'Space-Time': 1.8 } },
   Survivalist: { shape: { Identity: 20, Zone: 9, Structure: 10, Equipment: 6, Consumable: 7, Action: 5, Event: 3 }, cls: { Forager: 2.2, Silviculturist: 1.5 }, cons: { Recovery: 2.5, Provision: 1.6 }, st: { Shelter: 2.2 } },
   Generalist: { shape: { Identity: 21, Zone: 9, Structure: 9, Equipment: 6, Consumable: 5, Action: 6, Event: 4 } },
 };

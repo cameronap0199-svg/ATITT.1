@@ -229,13 +229,18 @@ test('18.20 duplicate command: processed once, the original result returned', ()
 });
 
 test('18.20 an Event keeps a player active without Structures or Identities', () => {
-  const G = duel(['Soft Loam', 'Thatch Hut', 'The Broken Clock'], ['Soft Loam', 'Thatch Hut', 'Mistfox']);
+  const G = duel(['Soft Loam', 'Thatch Hut', 'Mistfox', 'The Tear Widens'], ['Soft Loam', 'Thatch Hut', 'Mistfox']);
   const st = establish(G, 0);
-  const r = G.act(0, { t: 'play', card: handOf(G, 0, 'The Broken Clock'), targets: [] });
+  const fox = summon(G, 0, 'Mistfox');
+  let tile = null;
+  for (let y = 0; y < C.SIZE && !tile; y++) for (let x = 0; x < C.SIZE; x++) if (G.topo.onBoard(x, y) && G.isVoid(x, y) && !G.occupied(x, y)) { tile = { x, y }; break; }
+  const r = G.act(0, { t: 'play', card: handOf(G, 0, 'The Tear Widens'), targets: [{ u: fox.iid }, tile] });
   assert.ok(r.ok, 'event ' + JSON.stringify(r));
   passAll(G);
+  assert.ok(G.isVoid(fox.x, fox.y), 'the Identity moved into the Void');
+  G.damage(fox, 99999, { p: 1, kind: 'ability' });
   st.lastHitP = 1; G.destroyStruct(st);
-  G.checkElimination && G.checkElimination();
+  G.checkpoint();
   assert.ok(G.act(0, { t: 'endTurn' }).ok);
   establish(G, 1);
   assert.ok(G.act(1, { t: 'endTurn' }).ok);

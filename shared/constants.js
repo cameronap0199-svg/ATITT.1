@@ -4,7 +4,7 @@
 // be replaced by the design team.
 
 export const GAME_TITLE = 'A Tear in the Trinity';
-export const RULES_VERSION = '0.31.0';
+export const RULES_VERSION = '0.32.0';
 
 // ---------------------------------------------------------------------------
 // Set 1 — Knotwood Forest
@@ -91,6 +91,18 @@ export const RARITY_PLAN = {
   Action: ['Base', 'Base', 'Bronze', 'Bronze', 'Silver', 'Silver', 'Gold', 'Void'],
   Event: ['Base', 'Bronze', 'Silver', 'Gold', 'Crystal'],
 };
+// Section 7 coverage: every Card Type has at least one card at each rarity from Base through Void
+// (42 Card Type-rarity pools), so pack rarity rolls never need rerolls. These Classes move one card
+// from the plan above to the rarity a Card Type was missing.
+export const RARITY_PLAN_CLASS = {
+  'Zone/Territory': ['Base', 'Base', 'Bronze', 'Bronze', 'Silver', 'Gold', 'Void'],
+  'Equipment/Weapon': ['Base', 'Base', 'Bronze', 'Bronze', 'Silver', 'Gold', 'Void'],
+  'Consumable/Catalyst': ['Base', 'Bronze', 'Silver', 'Gold', 'Crystal'],
+  'Action/Technique': ['Base', 'Base', 'Bronze', 'Bronze', 'Silver', 'Silver', 'Gold', 'Crystal'],
+  'Event/Threat': ['Base', 'Bronze', 'Silver', 'Gold', 'Void'],
+  'Structure/Landmark': ['Base', 'Base', 'Bronze', 'Silver', 'Gold', 'Crystal', 'Crystal'],
+};
+export const rarityPlan = (type, cls) => RARITY_PLAN_CLASS[type + '/' + cls] || RARITY_PLAN[type];
 
 export const CLASSES = {
   Identity: ['Silviculturist', 'Hydrologist', 'Understory', 'Poacher', 'Forager'],
@@ -99,7 +111,7 @@ export const CLASSES = {
   Equipment: ['Tool', 'Accessory', 'Armor', 'Weapon', 'Trap'],
   Consumable: ['Trinket', 'Enchantment', 'Recovery', 'Provision', 'Catalyst'],
   Action: ['Interaction', 'Command', 'Maneuver', 'Technique', 'Reaction'],
-  Event: ['Object', 'Weather', 'Space-Time', 'Customs', 'Ecology'],
+  Event: ['Object', 'Space-Time', 'Phenomenon', 'Revelation', 'Threat'],
 };
 export const CLASS_BLURB = {
   Silviculturist: 'Durable keepers of home ground; strongest near Structures and in friendly Lanes.',
@@ -109,30 +121,42 @@ export const CLASS_BLURB = {
   Forager: 'Resourceful survivors who stretch MP and Consumables.',
 };
 
-// Phase 2 framework: Stat = Identity Stat Budget x Class Weight x Individual Modifier.
-// The ISB grows with power tier (1-6) and rarity; per-stat scales map it onto the
-// battlefield's numbers (BP in hundreds-thousands, SP in hundreds, MP/AP/RP small).
-export const ISB_BASE = 16;
-export const ISB_PER_TIER = 4;
-export const RARITY_ISB_BONUS = { Base: 0, Bronze: 0, Silver: 2, Gold: 2, Crystal: 4, Void: 4, Infinite: 6 };
+// Phase 2 framework, Section 3.2 (Integer Combat Scale): BP = Class BP weight x 5 x R and
+// SP = Class SP weight x 2 x R, with the weights as whole-number percentages and R the rarity
+// integer. MP, AP and RP are small tactical baselines per Class. Individual cards adjust in whole
+// steps: BP 50, SP 20, MP/AP/RP 1.
+export const RARITY_R = { Base: 10, Bronze: 11, Silver: 12, Gold: 13, Crystal: 15, Void: 17, Infinite: 20 };
 export const CLASS_WEIGHTS = {
-  Silviculturist: { bp: 0.30, sp: 0.20, mp: 0.18, ap: 0.12, rp: 0.20 },
-  Hydrologist: { bp: 0.16, sp: 0.16, mp: 0.28, ap: 0.24, rp: 0.16 },
-  Understory: { bp: 0.16, sp: 0.18, mp: 0.18, ap: 0.30, rp: 0.18 },
-  Poacher: { bp: 0.15, sp: 0.32, mp: 0.15, ap: 0.23, rp: 0.15 },
-  Forager: { bp: 0.21, sp: 0.18, mp: 0.25, ap: 0.18, rp: 0.18 },
+  Silviculturist: { bp: 30, sp: 20, mp: 18, ap: 12, rp: 20 },
+  Hydrologist: { bp: 16, sp: 16, mp: 28, ap: 24, rp: 16 },
+  Understory: { bp: 16, sp: 18, mp: 18, ap: 30, rp: 18 },
+  Poacher: { bp: 15, sp: 32, mp: 15, ap: 23, rp: 15 },
+  Forager: { bp: 21, sp: 18, mp: 25, ap: 18, rp: 18 },
 };
-// Calibrated against the GDD examples (BP ~800-1500, SP ~350-550, MP ~4). [placeholder]
-export const STAT_SCALE = { bp: 210, sp: 65, mp: 0.75, ap: 0.85, rp: 0.33 };
-export const STAT_ROUND = { bp: 50, sp: 10, mp: 1, ap: 1, rp: 1 };
-export const STAT_LIMITS = { mp: [3, 9], ap: [3, 9], rp: [1, 6], bp: [300, 99999], sp: [100, 9999] };
+export const BP_FACTOR = 5;
+export const SP_FACTOR = 2;
+export const TACTICAL_BASE = {
+  Silviculturist: { mp: 4, ap: 2, rp: 3 },
+  Hydrologist: { mp: 6, ap: 4, rp: 3 },
+  Understory: { mp: 4, ap: 5, rp: 2 },
+  Poacher: { mp: 3, ap: 4, rp: 2 },
+  Forager: { mp: 5, ap: 3, rp: 3 },
+};
+export const STAT_STEP = { bp: 50, sp: 20, mp: 1, ap: 1, rp: 1 };
+export const STAT_ROUND = STAT_STEP;
+export const STAT_LIMITS = { mp: [2, 9], ap: [1, 9], rp: [1, 6], bp: [300, 99999], sp: [100, 9999] };
+// Shared Ability SP modifiers: one standard unit is 25% of the Identity's printed SP.
+export const SP_UNIT_PCT = 25;
 export const STAT_KEYS = ['bp', 'sp', 'mp', 'ap', 'rp'];
 export const STAT_NAMES = { bp: 'Body', sp: 'Soul', mp: 'Mind', ap: 'Agility', rp: 'Range' };
 export const STAT_SHORT = { bp: 'BP', sp: 'SP', mp: 'MP', ap: 'AP', rp: 'RP' };
 
 // Structures: Housing Capacity by Class; BP grows with tier.
 export const HOUSING_BY_CLASS = { Shelter: 3, Bastion: 2, Den: 5, Landmark: 3, Facility: 3 };
-export const STRUCTURE_BP = { base: 600, perTier: 250, Bastion: 1.35, Den: 0.8, Shelter: 1, Landmark: 1.1, Facility: 0.95 };
+// Structure durability (official rules 3.2 leave non-Identity scaling to card design): calibrated
+// against the Identity formula so a Structure takes about as many average hits as before the
+// formula changed (average Identity SP rose by about 30%, so these baselines rose by the same).
+export const STRUCTURE_BP = { base: 800, perTier: 325, Bastion: 1.35, Den: 0.8, Shelter: 1, Landmark: 1.1, Facility: 0.95 };
 
 export const FACTIONS = ['Feathered', 'Pelted', 'Scaled', 'Artho', 'Ghoul', 'Knot-Bot', 'Unnatural', 'Character'];
 export const FACTION_INFO = {
@@ -161,7 +185,7 @@ export const CLASS_ICONS = {
   Tool: '🔧', Accessory: '💍', Armor: '🛡️', Weapon: '🗡️', Trap: '🪤',
   Trinket: '🎲', Enchantment: '✨', Recovery: '💚', Provision: '🍖', Catalyst: '⚡',
   Interaction: '🎯', Command: '📯', Maneuver: '💨', Technique: '🥋', Reaction: '❗',
-  Object: '📦', Weather: '🌧️', 'Space-Time': '⏳', Customs: '🎎', Ecology: '🍃',
+  Object: '📦', 'Space-Time': '⏳', Phenomenon: '🌧️', Revelation: '🔭', Threat: '🕳️',
 };
 export const TYPE_ICONS = {
   Identity: '👤', Zone: '🗺️', Structure: '🏛️', Equipment: '⚔️', Consumable: '🧪', Action: '⚡', Event: '🌠',

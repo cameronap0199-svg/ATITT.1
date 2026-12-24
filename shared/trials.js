@@ -72,7 +72,7 @@ const SCRIPTS = {
         const near = goals.slice().sort((a, b) => cheb(u, a) - cheb(u, b))[0];
         const tg = G.attackTargets(u);
         const hit = near && tg.find((r) => r.s === near.iid);
-        if (hit && G.curMp(u) >= C.ATTACK_COST) { spent.add(u.iid); return { t: 'attack', unit: u.iid, target: hit }; }
+        if (hit && G.curMp(u) >= G.attackCost(u)) { spent.add(u.iid); return { t: 'attack', unit: u.iid, target: hit }; }
         if (!u.moved && !u.combat && near) {
           let best = null;
           for (const [k, v] of G.reachFor(u)) {
@@ -84,7 +84,7 @@ const SCRIPTS = {
         }
         const foe = tg.find((r) => r.u != null);
         spent.add(u.iid);
-        if (foe && G.curMp(u) >= C.ATTACK_COST) return { t: 'attack', unit: u.iid, target: foe };
+        if (foe && G.curMp(u) >= G.attackCost(u)) return { t: 'attack', unit: u.iid, target: foe };
         if (u.actState === 'active') return { t: 'finish', unit: u.iid };
       }
       return { t: 'endTurn' };
@@ -194,11 +194,11 @@ function besideTile(G, u, target, { inLane = null, r = 1 } = {}) {
 // ---------------------------------------------------------------------------
 export const TRIALS = [
   {
-    id: 'sweep', kind: 'puzzle', icon: '🧹', title: 'Clean Sweep', stars: 1, sim: 'WLWWWWWW',
+    id: 'sweep', kind: 'puzzle', icon: '🧹', title: 'Clean Sweep', stars: 1, sim: 'WWWLWWWW',
     summary: 'The Warden is down to one Structure and two Identities. Finish all three this turn.',
     brief: 'Each of your Identities can attack once: an attack costs 2 MP and both have 3. Thrown Stone deals 200 damage. The Warden will not retaliate or respond.',
     hints: ['Elimination needs the last Structure and the last Identity gone, so every point of damage must land on the right target.',
-      'Snare-Bot deals +150 damage to Structures. Ratter Weasel adds +75 next to its target and another +100 inside an enemy Lane.',
+      'Snare-Bot gains +372 SP against Structures. Ratter Weasel gains +170 SP next to its target and deals another +100 inside an enemy Lane.',
       'Snare-Bot to the Thatch Hut, Ratter Weasel to the Nettle Shrike from inside the Lane, and Thrown Stone on the Twig Imp.'],
     exceptions: ['The Warden takes no actions.'],
     objective: { win: true, turns: 1 },
@@ -209,7 +209,7 @@ export const TRIALS = [
       zones: [{ lane: 'S1', owner: 0, card: 'Soft Loam' }, { lane: 'N1', owner: 1, card: 'Soft Loam' }],
       structs: [{ lane: 'S1', owner: 0, card: 'Thatch Hut' }, { lane: 'N1', owner: 1, card: 'Thatch Hut', depth: 7, dmg: 450 }],
       units: [
-        { owner: 1, card: 'Twig Imp', lane: 'N1', across: 1, depth: 5, dmg: 450 },
+        { owner: 1, card: 'Twig Imp', lane: 'N1', across: 1, depth: 5, dmg: 600 },
         { owner: 1, card: 'Nettle Shrike', lane: 'N1', across: 3, depth: 4, dmg: 50 },
         { owner: 0, card: 'Ratter Weasel', lane: 'N1', across: 3, depth: 2 },
         { owner: 0, card: 'Snare-Bot', lane: 'N1', across: 0, depth: 3 },
@@ -226,7 +226,7 @@ export const TRIALS = [
     } },
   },
   {
-    id: 'parry', kind: 'counterplay', icon: '🤺', title: 'Parry This', stars: 2, sim: 'WLLLWWLL',
+    id: 'parry', kind: 'counterplay', icon: '🤺', title: 'Parry This', stars: 2, sim: 'WWLLWWLL',
     summary: 'The Warden holds a Parry. Take its last Identity and Structure this turn anyway.',
     brief: 'The Warden’s hand is shown to you: one Parry, which cancels an enemy attack against an Identity on its side. It will use it on the first attack against one of its Identities.',
     hints: ['Parry cancels attacks. It cannot cancel abilities or Actions, and it cannot protect a Structure.',
@@ -241,7 +241,7 @@ export const TRIALS = [
       zones: [{ lane: 'S1', owner: 0, card: 'Soft Loam' }, { lane: 'N1', owner: 1, card: 'Soft Loam' }],
       structs: [{ lane: 'S1', owner: 0, card: 'Thatch Hut' }, { lane: 'N1', owner: 1, card: 'Bramble Wall', depth: 6, dmg: 900 }],
       units: [
-        { owner: 1, card: 'Pike Gar', lane: 'N1', across: 1, depth: 3, dmg: 250 },
+        { owner: 1, card: 'Pike Gar', lane: 'N1', across: 1, depth: 3, dmg: 350 },
         { owner: 0, card: 'Klik', ...VOID(18, 14) },
         { owner: 0, card: 'Hornet Lancer', lane: 'N1', across: 4, depth: 1 },
       ],
@@ -257,7 +257,7 @@ export const TRIALS = [
     } },
   },
   {
-    id: 'ridge', kind: 'survival', icon: '⛰️', title: 'Hold the Ridge', stars: 1, sim: 'WWWWWLLW',
+    id: 'ridge', kind: 'survival', icon: '⛰️', title: 'Hold the Ridge', stars: 1, sim: 'WWWWWWWW',
     summary: 'Six Poachers come over the ridge at once. Keep anything of yours standing for four rounds.',
     brief: 'The Warden moves first, with a computer opponent playing aggressively. You stay in the match while you control a Structure or an Identity.',
     hints: ['You do not have to win any fight: you only have to still be here when round 4 ends.',
@@ -270,7 +270,7 @@ export const TRIALS = [
       first: 1,
       players: [
         { name, avatar, hand: ['Hold the Line', 'Duck!', 'Quick Recovery', 'Brace'], draws: ['Regroup', 'Thrown Stone', 'Hex of Binding', 'Helping Hand', 'Bramblehog', 'Healing Moss', 'Acorn Jay', 'Sharpen'] },
-        foeSeat(['Rally', "Predator's Moon", 'Focus Fire', 'Sharpen', 'Thrown Stone'], { draws: ['Snare-Bot', 'Ratter Weasel', 'Pike Gar', 'Rally', 'Taunt', 'Sharpen', 'Bone Picker'] }),
+        foeSeat(['Rally', 'Drizzle', 'Focus Fire', 'Sharpen', 'Thrown Stone'], { draws: ['Snare-Bot', 'Ratter Weasel', 'Pike Gar', 'Rally', 'Taunt', 'Sharpen', 'Bone Picker'] }),
       ],
       zones: [{ lane: 'S1', owner: 0, card: 'Soft Loam' }, { lane: 'S0', owner: 0, card: 'Mossbed Hollow' }, { lane: 'N1', owner: 1, card: 'Soft Loam' }, { lane: 'N0', owner: 1, card: 'Soft Loam' }],
       structs: [{ lane: 'S1', owner: 0, card: 'Stone Cairn Fort' }, { lane: 'S0', owner: 0, card: 'Hollow Log' }, { lane: 'N1', owner: 1, card: 'Thatch Hut' }, { lane: 'N0', owner: 1, card: 'Fox Earth' }],
@@ -289,9 +289,9 @@ export const TRIALS = [
     witness: { sim: 0 },
   },
   {
-    id: 'hut', kind: 'defense', icon: '🛖', title: 'Keep the Hut', stars: 2, sim: 'LWWWWWLL',
+    id: 'hut', kind: 'defense', icon: '🛖', title: 'Keep the Hut', stars: 2, sim: 'LLWWLWWL',
     summary: 'Four Snare-Bots are coming to tear down your Thatch Hut. It must still stand when round 4 ends.',
-    brief: 'Every Snare-Bot marches on your nearest Structure and attacks it, dealing 670 damage to it a hit. They retaliate whenever they can. Your Thatch Hut has 850 BP.',
+    brief: 'Every Snare-Bot marches on your nearest Structure and attacks it, dealing 1116 damage to it a hit. They retaliate whenever they can. Your Thatch Hut has 1150 BP: a second hit destroys it.',
     hints: ['A rooted Identity cannot move and a stunned one cannot act. Snapjaw Turtle’s Clamp roots; Hex of Binding roots and stuns.',
       'Burl Beetle’s Patch Bark restores 250 BP to your Structure: repairs can outpace one Snare-Bot, not four.',
       'Meet them in the Void before they arrive: a Snare-Bot that is defeated or rooted two tiles away never reaches the Hut.'],
@@ -316,10 +316,10 @@ export const TRIALS = [
         { owner: 1, card: 'Snare-Bot', ...VOID(17, 14) },
       ],
     }),
-    witness: { sim: 1 },
+    witness: { sim: 2 },
   },
   {
-    id: 'ashes', kind: 'recovery', icon: '🔥', title: 'From the Ashes', stars: 3, sim: 'WLWLLWWL',
+    id: 'ashes', kind: 'recovery', icon: '🔥', title: 'From the Ashes', stars: 4, sim: 'LLWLLLLL',
     summary: 'You hold no Lane at all, and the Warden has taken one of your Home Lanes. Control three Lanes within seven turns.',
     brief: 'Two Identities are all you have left on the battlefield, and they are hurt. A computer opponent holds three Lanes, one of them your own South Right.',
     hints: ['Claiming an empty Lane needs a Zone card and one of your Identities standing in it.',
@@ -334,7 +334,7 @@ export const TRIALS = [
         foeSeat(['Soft Loam', 'Twig Imp', 'Thatch Hut', 'Helping Hand'], { draws: ['Hearth Wren', 'Bramble Thicket', 'Burl Beetle', 'Thrown Stone', 'Soft Loam', 'Fernfawn', 'Brace', 'Leafhopper', 'Rally', 'Hollow Log'] }),
       ],
       zones: [{ lane: 'S2', owner: 1, card: 'Bramble Thicket' }, { lane: 'N1', owner: 1, card: 'Soft Loam' }, { lane: 'N0', owner: 1, card: 'Soft Loam' }],
-      structs: [{ lane: 'S2', owner: 1, card: 'Thatch Hut', across: 2, depth: 6 }, { lane: 'N1', owner: 1, card: 'Thatch Hut' }, { lane: 'N0', owner: 1, card: 'Fox Earth' }],
+      structs: [{ lane: 'S2', owner: 1, card: 'Thatch Hut', across: 2, depth: 6, dmg: 650 }, { lane: 'N1', owner: 1, card: 'Thatch Hut' }, { lane: 'N0', owner: 1, card: 'Fox Earth' }],
       units: [
         { owner: 0, card: 'Catarabbit', lane: 'S1', across: 2, depth: 3, dmg: 250 },
         { owner: 0, card: 'Snapjaw Turtle', lane: 'S2', across: 0, depth: 2, dmg: 900 },
@@ -345,18 +345,18 @@ export const TRIALS = [
     witness: { sim: 2 },
   },
   {
-    id: 'landgrab', kind: 'territory', icon: '🚩', title: 'Land Grab', stars: 2, sim: 'WWWLLLWL',
-    summary: 'Six Lanes, most of them empty. Control four at once within four turns.',
+    id: 'landgrab', kind: 'territory', icon: '🚩', title: 'Land Grab', stars: 3, sim: 'LLLWLWLL',
+    summary: 'Six Lanes, most of them empty. Control four at once within five turns.',
     brief: 'You hold your South Centre. Three quick Identities and a hand of Zones are yours; a computer opponent wants the same open ground.',
     hints: ['A Zone goes down in the Zone Phase, which comes before Movement: walk an Identity into a Lane this turn, claim it next turn.',
       'Every open Lane counts, including the Warden’s empty Home Lanes.',
       'Spread out on the first turn: one Identity each to South Left, South Right and an open North Lane.'],
     exceptions: ['A computer opponent (Guardian, skill 50%) plays the Warden.', 'Both sides are past the opening turns: an empty Lane needs your Identity in it to be claimed.'],
-    objective: { lanes: 4, turns: 4 },
+    objective: { lanes: 4, turns: 5 },
     partner: { skill: 0.5, persona: 'Guardian', seed: 83 },
     scenario: (name, avatar) => home({
       players: [
-        { name, avatar, hand: ['Soft Loam', 'Soft Loam', 'Mossbed Hollow', 'Bramble Thicket', 'Sidestep', 'Forced March'], draws: ['Soft Loam', 'Migration', 'Thatch Hut', 'Hearth Wren', 'Morning Fog', 'Reposition', 'Fox Earth', 'Thrown Stone'] },
+        { name, avatar, hand: ['Soft Loam', 'Soft Loam', 'Mossbed Hollow', 'Bramble Thicket', 'Sidestep', 'Forced March'], draws: ['Soft Loam', 'Rewind', 'Thatch Hut', 'Hearth Wren', 'Morning Fog', 'Reposition', 'Fox Earth', 'Thrown Stone'] },
         foeSeat(['Soft Loam', 'Bramble Thicket', 'Thatch Hut', 'Burl Beetle'], { draws: ['Soft Loam', 'Hearth Wren', 'Distraction', 'Thrown Stone', 'Mossback Boar', 'Soft Loam', 'Hold the Line'] }),
       ],
       zones: [{ lane: 'S1', owner: 0, card: 'Soft Loam' }, { lane: 'N1', owner: 1, card: 'Soft Loam' }],
@@ -369,17 +369,17 @@ export const TRIALS = [
         { owner: 1, card: 'Fernfawn', lane: 'N1', across: 4, depth: 3 },
       ],
     }),
-    witness: { sim: 0 },
+    witness: { sim: 3 },
   },
   {
-    id: 'warden', kind: 'specialist', icon: '👑', title: 'The Burrow Warden', stars: 3, sim: 'LWLLWLLW',
-    summary: 'A Quartzback Mole in Wyrmscale armour guards the North. Defeat it within five turns.',
-    brief: 'The Mole reduces the first damage it takes each turn by 100 and every hit by another 125, burrows away when pressed, and cannot be pushed or pulled. A computer opponent plays it carefully.',
+    id: 'warden', kind: 'specialist', icon: '👑', title: 'The Burrow Warden', stars: 3, sim: 'LLWLLLLL',
+    summary: 'A wounded Quartzback Mole in Wyrmscale armour guards the North. Defeat it within six turns.',
+    brief: 'The Mole starts 700 BP down. It reduces the first damage it takes each turn by 100 and every hit by another 125, burrows away when pressed, and cannot be pushed or pulled. With 4 MP it attacks twice a turn, so keep your Identities out of its reach until you strike. A computer opponent plays it carefully.',
     hints: ['Small hits are wasted on it: each one loses 125, and the first each turn loses 225. Fewer, bigger hits win.',
       'Speyeder’s Web Line roots it, and Speyeder deals +150 to a rooted target. Focus Fire and Taunt add damage to every attack against the marked Identity this turn.',
       'Killing Blow deals 150% of your Identity’s SP to an enemy at half BP or less: save it for the finish.'],
     exceptions: ['A computer opponent (Survivalist, skill 60%) plays the Warden.', 'The Quartzback Mole wears Wyrmscale Hauberk from the start.'],
-    objective: { defeat: 'mole', turns: 5 },
+    objective: { defeat: 'mole', turns: 6 },
     pieces: { mole: ['foe', 'Quartzback Mole'] },
     partner: { skill: 0.6, persona: 'Survivalist', seed: 97 },
     scenario: (name, avatar) => home({
@@ -390,14 +390,14 @@ export const TRIALS = [
       zones: [{ lane: 'S1', owner: 0, card: 'Soft Loam' }, { lane: 'N1', owner: 1, card: 'Soft Loam' }, { lane: 'N0', owner: 1, card: 'Soft Loam' }, { lane: 'N2', owner: 1, card: 'Soft Loam' }],
       structs: [{ lane: 'S1', owner: 0, card: 'Thatch Hut' }, { lane: 'N1', owner: 1, card: 'Mosshollow Cottage' }, { lane: 'N0', owner: 1, card: 'Stone Cairn Fort' }, { lane: 'N2', owner: 1, card: 'Stone Cairn Fort' }],
       units: [
-        { owner: 1, card: 'Quartzback Mole', lane: 'N1', across: 2, depth: 4, eq: 'Wyrmscale Hauberk' },
+        { owner: 1, card: 'Quartzback Mole', lane: 'N1', across: 2, depth: 4, eq: 'Wyrmscale Hauberk', dmg: 700 },
         { owner: 1, card: 'Gearmouse', lane: 'N1', across: 1, depth: 6 },
-        { owner: 0, card: 'Speyeder', ...VOID(18, 15) },
-        { owner: 0, card: 'Hookjaw Pike', ...VOID(20, 15) },
-        { owner: 0, card: 'Old Man Haskett', ...VOID(19, 17) },
+        { owner: 0, card: 'Speyeder', ...VOID(18, 12) },
+        { owner: 0, card: 'Hookjaw Pike', ...VOID(20, 12) },
+        { owner: 0, card: 'Old Man Haskett', ...VOID(19, 13) },
       ],
     }),
-    witness: { sim: 1 },
+    witness: { sim: 2 },
   },
 ];
 export const trialById = (id) => TRIALS.find((t) => t.id === id) || null;

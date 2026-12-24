@@ -32,3 +32,22 @@ test('wildcard rarity rates are close to 50/30/17/3', () => {
   assert.ok(Math.abs(count.Void / n - 0.17) < 0.03);
   assert.ok(Math.abs((count.Infinite || 0) / n - 0.03) < 0.015);
 });
+
+test('official rules 3.2: every card type has a card of every rarity, so no pack slot ever comes up empty', async () => {
+  const { packCoverageGaps } = await import('../shared/packs.js');
+  assert.deepEqual(packCoverageGaps(), []);
+});
+
+test('official rules: Class affinity in a pack applies to Identities only', () => {
+  // A focus class raises its Identities; the other card types keep the same mix whatever the focus.
+  const count = (focus) => {
+    const by = {};
+    for (let i = 0; i < 400; i++) for (const id of openBooster(makeRng(9000 + i), { focusClass: focus }).cards.map((c) => c.id || c)) {
+      const c = getCard(id);
+      if (c.type === 'Identity') continue;
+      by[c.type + ':' + c.classIndex] = (by[c.type + ':' + c.classIndex] || 0) + 1;
+    }
+    return by;
+  };
+  assert.deepEqual(count(0), count(3), 'non-Identity cards do not follow the focus class');
+});

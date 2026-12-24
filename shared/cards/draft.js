@@ -2,6 +2,7 @@
 // draft is applied over the card at load (patches.js). Artwork, lore, flavor text and the
 // set position stay with the card: a draft holds only rules fields and animation references.
 import * as C from '../constants.js';
+import { sharedPartsFor, sharedTextFor } from './shared.js';
 
 // Fields a draft may change. Type and id are fixed: ids follow the set plan.
 export const RULE_FIELDS = ['name', 'cls', 'faction', 'archetype', 'rarity', 'tier', 'emoji', 'stats', 'housing', 'abilities', 'play', 'use', 'response', 'auto', 'autoPct', 'text'];
@@ -30,7 +31,8 @@ export function applyDraft(base, draft, sharedFor) {
   card.classIndex = (C.CLASSES[base.type] || []).indexOf(card.cls);
   if (base.type === 'Identity') {
     const sh = sharedFor(card.cls, card.archetype);
-    card.shared = sh ? { name: sh.name, text: sh.text } : null;
+    const sp = (card.stats && card.stats.sp) || 0;
+    card.shared = sh ? { name: sh.name, text: sharedTextFor(sh, sp), parts: sharedPartsFor(sh, sp) } : null;
   }
   if ((base.type === 'Action' || base.type === 'Event') && !card.play) card.play = { timing: 'main', targets: [], ops: [] };
   card.art = { ...clone(base.art), emoji: card.emoji };
