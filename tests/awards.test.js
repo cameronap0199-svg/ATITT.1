@@ -371,7 +371,7 @@ test('Award statuses: content caps, hidden Awards and Special event windows', ()
   assert.equal(award(a, 'SP01').tier, 1);
   assert.equal(S('SP01', later).state, 'complete');
   assert.equal(S('SP01', later).counts, true);
-  assert.equal(PG.awardDesc(PG.awardById('CP05'), 3), 'Reach the Diamond rank in any Competitive format.');
+  assert.equal(PG.awardDesc(PG.awardById('CP05'), 3), 'Reach the Crystal rank in any Competitive format.');
   assert.equal(PG.awardDesc(PG.awardById('CR03'), 2), 'Complete 100 matches.');
 });
 
@@ -404,15 +404,15 @@ test('competitive streaks, peak rank and finished seasons', () => {
   assert.equal(a.counters.compStreak, 3, 'the best streak is kept');
   for (let i = 0; i < 6; i++) PG.applyRating(a, '2v2', 0.5, a.rating['2v2'].r, t);
   assert.equal(PG.seasonRecords(a, t).compSeasons, 0, 'the season is still running');
-  assert.equal(PG.seasonRecords(a, Date.UTC(2026, 4, 1)).compSeasons, 1, 'ten ranked matches and the season ended');
+  assert.equal(PG.seasonRecords(a, Date.UTC(2026, 4, 1)).compSeasons, 1, 'its placement matches played and the season ended');
   PG.checkAwards(a, Date.UTC(2026, 4, 1));
   assert.equal(award(a, 'CP07').tier, 1);
-  a.rating['1v1'].r = 1720; // Diamond, already in the new season (no soft adjustment)
+  a.rating['1v1'].r = 1300; // Crystal, already in the new season (no soft adjustment)
   a.rating['1v1'].season = PG.seasonKey(Date.UTC(2026, 4, 1));
-  PG.applyRating(a, '1v1', 1, 1720, Date.UTC(2026, 4, 1));
-  assert.equal(PG.rankOf(a.rating['1v1'].r).rank, 'Diamond');
+  PG.applyRating(a, '1v1', 1, 1300, Date.UTC(2026, 4, 1));
+  assert.equal(PG.rankOf(a.rating['1v1'].r).rank, 'Crystal');
   assert.equal(a.counters.peakRank, PG.ADVANCED_RANK);
-  assert.equal(award(a, 'CP05').tier, 4, 'Silver, Gold, Platinum and Diamond');
+  assert.equal(award(a, 'CP05').tier, 4, 'Bronze, Silver, Gold and Crystal');
   assert.equal(award(a, 'CP06').tier, 0);
 });
 
@@ -442,7 +442,7 @@ test('seasons soften ratings toward the start; server results are mirrored, not 
   assert.deepEqual([R.r, R.peak, R.games, R.seasonGames], [1210, 1250, 40, 12]);
   assert.deepEqual(a.rating.ffa4, before, 'a format the server has not rated keeps this device’s values');
   assert.equal(PG.syncRatings(a, { '1v1': { r: 1210, peak: 1250, games: 40, season: '2026-S2', seasonPeak: 1250, seasonGames: 12, seasonWins: 7 } }, apr), false, 'nothing new');
-  assert.equal(PG.seasonRankReward(1096)[0], 'Silver');
+  assert.deepEqual(PG.rankOf(1096), { rank: 'Silver', div: 'I' });
 });
 
 test('deck compositions: wins with meaningfully different decks (GP41 / GP42)', () => {

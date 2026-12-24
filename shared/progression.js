@@ -152,6 +152,15 @@ export const UNLOCKABLES = [
   { id: 'banner-excellence', kind: 'banner', name: 'Consistent Excellence', css: 'linear-gradient(120deg,#0b1626,#1f4f7a 55%,#6fe3ff)', source: { type: 'award', award: 'CP08', tier: 1 } },
   { id: 'banner-forest-dweller', kind: 'banner', name: 'Forest Dweller', css: 'linear-gradient(120deg,#0c1a0e,#2f5a2c 55%,#9bc46a)', source: { type: 'award', award: 'MR09', tier: 2 } },
   { id: 'banner-aurora', kind: 'banner', name: 'Aurora of the Tear', css: 'linear-gradient(120deg,#05101e,#13506b 35%,#3fd1a0 60%,#9b59d0)', source: { type: 'quest' }, animated: true },
+  // Competitive season rewards (21.6.2): cumulative through the season's highest peak tier.
+  P('portrait-season-emblem', 'Season Participant', '🔰', { type: 'season', tier: 'Base' }),
+  P('portrait-season-icon', 'Ranked Contender', '🏅', { type: 'season', tier: 'Bronze' }),
+  { id: 'banner-season', kind: 'banner', name: 'Silver Ascent', css: 'linear-gradient(120deg,#151a22,#5c6878 55%,#d8e0ea)', source: { type: 'season', tier: 'Silver' } },
+  { id: 'frame-season', kind: 'frame', name: 'Gilded Ladder', css: '#ffd24d', source: { type: 'season', tier: 'Gold' } },
+  { id: 'back-season', kind: 'cardBack', name: 'Crystal Lattice', pattern: 'moon', colors: ['#0a1a24', '#8ae6ff'], source: { type: 'season', tier: 'Crystal' } },
+  { id: 'decor-season', kind: 'decor', name: 'Void Shards', icon: '🔮', icons: ['🔮', '✨', '🔮', '✨'], desc: 'Shards of the Void at the four corners.', source: { type: 'season', tier: 'Void' } },
+  { id: 'frame-season-infinite', kind: 'frame', name: 'Infinite Halo', css: '#e6c8ff', animated: true, source: { type: 'season', tier: 'Infinite' } },
+  { id: 'title-season-infinite', kind: 'title', name: 'Infinite', source: { type: 'season', tier: 'Infinite' } },
   // Card backs
   { id: 'back-knotwood', kind: 'cardBack', name: 'Knotwood', pattern: 'knot', colors: ['#2c1d12', '#8c5a2b'], source: { type: 'default' } },
   { id: 'back-ember', kind: 'cardBack', name: 'Ember', pattern: 'ember', colors: ['#2a0b06', '#e0682b'], source: { type: 'level', level: 8 } },
@@ -374,10 +383,10 @@ export const AWARDS = [
   A('CP02', 'Competitive', 'A Worthy Opponent', 'Win your first Competitive match.', 'compWins', [1], { primary: 20 }),
   A('CP03', 'Competitive', 'Proven', 'Win {n} Competitive matches.', 'compWins', [10, 50, 100, 500], { primary: 25 }),
   A('CP04', 'Competitive', 'Unbroken', 'Win {n} Competitive matches in a row in one format.', 'compStreak', [3, 5, 10], { primary: 25 }),
-  A('CP05', 'Competitive', 'The Ascendant', 'Reach the {label} rank in any Competitive format.', 'peakRank', [1, 2, 3, 4, 5, 6], { primary: 25 }, { labels: ['Silver', 'Gold', 'Platinum', 'Diamond', 'Master', 'Grandmaster'] }),
-  A('CP06', 'Competitive', 'Among the Greatest', 'Reach the Champion rank in any Competitive format.', 'peakRank', [7], { primary: 100 }),
+  A('CP05', 'Competitive', 'The Ascendant', 'Reach the {label} rank in any Competitive format.', 'peakRank', [1, 2, 3, 4, 5], { primary: 25 }, { labels: ['Bronze', 'Silver', 'Gold', 'Crystal', 'Void'] }),
+  A('CP06', 'Competitive', 'Among the Greatest', 'Reach the Infinite rank in any Competitive format.', 'peakRank', [6], { primary: 100 }),
   A('CP07', 'Competitive', 'Seasoned', 'Complete {n} Competitive seasons.', 'compSeasons', [1, 3, 5, 10], { primary: 30 }, { note: 'A season counts once it has ended, if you played at least ten ranked matches in it.' }),
-  A('CP08', 'Competitive', 'Consistent Excellence', 'Finish three Competitive seasons at Diamond rank or higher.', 'eliteSeasons', [3], { primary: 100 }),
+  A('CP08', 'Competitive', 'Consistent Excellence', 'Finish three Competitive seasons at Crystal rank or higher.', 'eliteSeasons', [3], { primary: 100 }),
   // Tournaments (GDD 6.3): exclusive accomplishments, earned only in tournaments a game server ran.
   A('CP09', 'Competitive', 'Into the Bracket', 'Play to the end of {n} tournaments.', 'tourneys', [1, 5, 25], { lesser: 150 }),
   A('CP10', 'Competitive', 'Crowned in the Grove', 'Win {n} tournaments.', 'tourneyWins', [1, 5, 10], { primary: 50 }),
@@ -722,10 +731,10 @@ export function collectionCounters(acct) {
     regionSets: ids.length >= CARD_IDS.length ? 1 : 0,
   };
 }
-// Competitive seasons (CP07 / CP08): a season counts once it has ended, with enough ranked
-// matches; it is "advanced" when any format finished at Diamond or above.
-export const SEASON_MIN_MATCHES = 10;
-export const ADVANCED_RANK = 4; // Diamond
+// Competitive seasons (CP07 / CP08): a season counts once it has ended, with the five placement
+// matches; it is "advanced" when any format finished at Crystal or above.
+export const SEASON_MIN_MATCHES = 5;
+export const ADVANCED_RANK = 4; // Crystal
 export function rankIndex(rating) { return RANKS.indexOf(rankOf(rating).rank); }
 export function seasonRecords(acct, now = Date.now()) {
   const cur = seasonKey(now);
@@ -1367,22 +1376,72 @@ export function syncRatings(acct, formats, now = Date.now()) {
   }
   return changed;
 }
-// Season rewards (6.3): the highest rank reached in a season decides the placeholder
-// cosmetic it earns; a season counts with at least SEASON_MIN_MATCHES ranked matches.
-export const SEASON_REWARDS = [['Bronze', '🥉 Season emblem'], ['Silver', '🖼 Silver banner trim'], ['Gold', '🃏 Gilded card back'], ['Platinum', '✨ Animated title'], ['Diamond', '💎 Diamond frame'], ['Master', '🔮 Seasonal portrait']];
-export function seasonRankReward(peakRating) {
-  const i = Math.min(rankIndex(peakRating), SEASON_REWARDS.length - 1);
-  return SEASON_REWARDS[i];
-}
-export const RANKS = ['Bronze', 'Silver', 'Gold', 'Platinum', 'Diamond', 'Master', 'Grandmaster', 'Champion'];
+// Ranks (B.4): seven tiers by public rating, divisions III–I below Infinite. Boundaries are
+// inclusive; Infinite has no divisions and no cap.
+export const RANKS = ['Base', 'Bronze', 'Silver', 'Gold', 'Crystal', 'Void', 'Infinite'];
+export const RANK_DIVS = {
+  Base: [0, 267, 534], Bronze: [800, 850, 900], Silver: [950, 1000, 1050], Gold: [1100, 1150, 1200],
+  Crystal: [1250, 1300, 1350], Void: [1400, 1434, 1467], Infinite: [1500],
+};
 export function rankOf(rating) {
-  const base = 800, step = 75; // divisions III-I for the first five ranks
-  if (rating >= base + step * 15 + 300) return { rank: 'Champion', div: '' };
-  if (rating >= base + step * 15 + 150) return { rank: 'Grandmaster', div: '' };
-  if (rating >= base + step * 15) return { rank: 'Master', div: '' };
-  const i = Math.max(0, Math.floor((rating - base) / step));
-  const r = Math.min(4, Math.floor(i / 3));
-  return { rank: RANKS[r], div: ['III', 'II', 'I'][Math.min(2, i % 3)] };
+  const r = Math.max(0, Math.round(+rating || 0));
+  for (let i = RANKS.length - 1; i >= 0; i--) {
+    const d = RANK_DIVS[RANKS[i]];
+    if (r < d[0]) continue;
+    if (d.length === 1) return { rank: RANKS[i], div: '' };
+    const k = r >= d[2] ? 2 : r >= d[1] ? 1 : 0;
+    return { rank: RANKS[i], div: ['III', 'II', 'I'][k] };
+  }
+  return { rank: 'Base', div: 'III' };
+}
+
+// Season rewards (21.6.2, G.4, E.98): once per account for each completed season, from the
+// formats where the player finished their five placement matches.
+//   cosmetics      cumulative through the highest seasonal PEAK tier
+//   Pieces of Godhead   once, by that peak tier
+//   All of Creation     once, by the highest FINAL tier
+// No stacking across formats; nothing for an unplaced account. Delivered through the Mailbox.
+export const PLACEMENTS = 5;
+export const SEASON_REWARDS = {
+  Base: { cosmetic: 'Participation emblem', godhead: 100, creation: 10, unlock: 'portrait-season-emblem' },
+  Bronze: { cosmetic: 'Profile icon', godhead: 150, creation: 20, unlock: 'portrait-season-icon' },
+  Silver: { cosmetic: 'Profile banner', godhead: 200, creation: 30, unlock: 'banner-season' },
+  Gold: { cosmetic: 'Profile frame', godhead: 250, creation: 40, unlock: 'frame-season' },
+  Crystal: { cosmetic: 'Card back', godhead: 350, creation: 50, unlock: 'back-season' },
+  Void: { cosmetic: 'Battlefield decoration', godhead: 450, creation: 60, unlock: 'decor-season' },
+  Infinite: { cosmetic: 'Animated frame and insignia', godhead: 750, creation: 70, unlock: 'frame-season-infinite', unlock2: 'title-season-infinite' },
+};
+export const seasonCosmetics = (tier) => RANKS.slice(0, RANKS.indexOf(tier) + 1).flatMap((t) => [SEASON_REWARDS[t].unlock, SEASON_REWARDS[t].unlock2].filter(Boolean));
+// What a season's record earns, or null when no format has its five placements.
+export function seasonRewardFor(S) {
+  if (!S) return null;
+  const formats = C.FORMAT_IDS.filter((f) => ((S.games && S.games[f]) || 0) >= PLACEMENTS && S.rating && S.rating[f] != null);
+  if (!formats.length) return null;
+  const best = (vals) => formats.reduce((b, f) => Math.max(b, rankIndex(vals(f))), 0);
+  const peak = RANKS[best((f) => Math.max((S.peak && S.peak[f]) || 0, S.rating[f]))];
+  const final = RANKS[best((f) => S.rating[f])];
+  return { formats, peak, final, godhead: SEASON_REWARDS[peak].godhead, creation: SEASON_REWARDS[final].creation, unlocks: seasonCosmetics(peak) };
+}
+const seasonText = (key) => { const m = /^(\d{4})-S(\d)$/.exec(key || ''); return m ? `Season ${m[2]}, ${m[1]}` : key; };
+// Settle every completed season not yet rewarded: one Mailbox message each, recorded so that
+// it is never sent twice. Returns the messages sent.
+export function grantSeasonRewards(acct, now = Date.now()) {
+  const comp = acct.comp || (acct.comp = { streak: {}, seasons: {} });
+  const done = comp.rewarded || (comp.rewarded = {});
+  const cur = seasonKey(now);
+  const sent = [];
+  for (const key of Object.keys(comp.seasons || {}).sort()) {
+    if (key >= cur || done[key]) continue;
+    const r = seasonRewardFor(comp.seasons[key]);
+    if (!r) { done[key] = { at: now, none: true }; continue; }
+    const body = `Your highest seasonal peak was ${r.peak} and your highest final rank was ${r.final} (${r.formats.map((f) => C.FORMATS[f].name).join(', ')}). `
+      + `The peak earns the season's cosmetics through ${r.peak} and ${r.godhead} Pieces of Godhead; the final rank earns ${r.creation} All of Creation tokens for the Wishing Well. Tokens never expire.`;
+    const m = mail(acct, { from: 'Competitive Seasons', subject: `${seasonText(key)} rewards: ${r.peak} peak, ${r.final} finish`, body, now,
+      rewards: [{ godhead: r.godhead, creation: r.creation, unlocks: r.unlocks, src: 'Season rewards' }] });
+    done[key] = { at: now, peak: r.peak, final: r.final, godhead: r.godhead, creation: r.creation, mail: m.id };
+    sent.push(m);
+  }
+  return sent;
 }
 
 // ---------------------------------------------------------------------------

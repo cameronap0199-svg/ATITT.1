@@ -106,6 +106,7 @@ export function earnedText(u, A) {
   if (s.type === 'default') return 'Free for everyone';
   if (s.type === 'level') return `Earned at player level ${s.level}`;
   if (s.type === 'quest') return 'Earned from quests';
+  if (s.type === 'season') return `Competitive season reward (${s.tier} peak)`;
   if (s.type === 'cardLevel') return `Earned at Level ${s.level} with ${(getCard(s.card) || {}).name || 'its card'}`;
   if (s.type === 'collection') return `Collection milestone: ${PG.collectionGoal(A, s).text.replace(/^Own/, 'own')}`;
   if (s.type === 'award') { const a = PG.awardById(s.award); return a && !(a.hidden && !(A.awards[a.id] && A.awards[a.id].tier)) ? `Earned with the ${a.name} Award` : 'Earned with an Award'; }

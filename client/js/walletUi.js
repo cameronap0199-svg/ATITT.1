@@ -80,7 +80,7 @@ export function walletDialog({ tab = 'balances' } = {}) {
           el('p.small.muted', `${fmt(W.TOKEN_PRICE.godhead)} Pieces of Godhead buy one token. A token makes one Wishing Well wish; it has no other use, never converts and never expires.`),
           el('div.row', { style: { gap: '8px' } },
             el('input.field', { type: 'number', min: 1, max: 20, value: st.tokens, 'data-token-n': '', 'aria-label': 'Tokens to buy', style: { width: '80px' }, onchange: (e) => { st.tokens = Math.max(1, Math.min(20, Math.floor(+e.target.value || 1))); render(); } }),
-            el('span.small', `for ${moneyText('godhead', tokenPrice)}`),
+            el('span.small', { 'data-token-preview': '' }, `for ${moneyText('godhead', tokenPrice)}. Afterwards: ${moneyText('godhead', W.available(a, 'godhead') - tokenPrice)} and ${moneyText('creation', W.available(a, 'creation') + st.tokens)}.`),
             el('button.btn', { 'data-act': 'buy-token', disabled: W.available(a, 'godhead') < tokenPrice, onclick: () => doTokens(tokenPrice) }, 'Buy'))));
     } else {
       const L = (a.ledger && a.ledger.entries) || [];
@@ -113,11 +113,41 @@ export function walletDialog({ tab = 'balances' } = {}) {
   };
   const doTokens = async (price) => {
     if (!(await spendGate({ godhead: price }))) return;
-    if (store.buyTokens(st.tokens)) { sfx('coin'); toast(`${st.tokens === 1 ? 'One All of Creation token' : `${st.tokens} All of Creation tokens`} added.`, 'good'); }
+    if (store.buyTokens(st.tokens, 'tk-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8))) { sfx('coin'); toast(`${st.tokens === 1 ? 'One All of Creation token' : `${st.tokens} All of Creation tokens`} added.`, 'good'); }
     else toast(store.spendProblem({ godhead: price }) || 'Not bought.', 'warn');
     render();
   };
   const p = modal({ title: '👛 Wallet', body: content(), actions: [{ label: 'Close', value: null, cls: 'ghost' }] });
   api = p.api;
   return p;
+}
+
+// Buy All of Creation tokens (G.4, G.7): the unit price, quantity, total debit, token credit and
+// both resulting balances, confirmed once under one transaction id. Resolves true if bought.
+export async function tokenDialog({ n = 1 } = {}) {
+  const st = { n: Math.max(1, Math.min(20, n | 0)) };
+  const tx = 'tk-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+  const summary = () => {
+    const a = A(), price = W.TOKEN_PRICE.godhead * st.n, g = W.available(a, 'godhead'), c = W.available(a, 'creation');
+    return el('div.col', { 'data-token-summary': '', style: { gap: '4px' } },
+      el('div.row.nowrap.small', el('span.grow', 'Unit price'), el('b', moneyText('godhead', W.TOKEN_PRICE.godhead))),
+      el('div.row.nowrap.small', el('span.grow', 'Total debit'), el('b', { 'data-token-debit': price }, moneyText('godhead', price))),
+      el('div.row.nowrap.small', el('span.grow', 'Tokens credited'), el('b', moneyText('creation', st.n))),
+      el('div.row.nowrap.small', el('span.grow', 'Pieces of Godhead afterwards'), el('b' + (g < price ? '.warn-text' : ''), fmt(g - price))),
+      el('div.row.nowrap.small', el('span.grow', 'All of Creation afterwards'), el('b', fmt(c + st.n))),
+      g < price ? el('p.small.warn-text', { 'data-token-short': '' }, `You have ${moneyText('godhead', g)}: not enough for this purchase.`) : null);
+  };
+  const box = el('div', summary());
+  const body = el('div.col', { 'data-token-dialog': '', style: { gap: '10px', minWidth: 'min(440px, 86vw)' } },
+    el('p.small.muted', `${fmt(W.TOKEN_PRICE.godhead)} Pieces of Godhead buy one All of Creation token, at the same price however many you buy. Tokens make Wishing Well wishes and nothing else: no fee, no expiry, no trading, gifting or conversion back.`),
+    el('label.row.small', { style: { gap: '8px' } }, 'Tokens',
+      el('input.field', { type: 'number', min: 1, max: 20, value: st.n, 'data-token-n': '', style: { width: '80px' }, oninput: (e) => { st.n = Math.max(1, Math.min(20, Math.floor(+e.target.value || 1))); box.replaceChildren(summary()); } })),
+    box);
+  const ok = await modal({ title: `${CUR.creation.icon} Buy All of Creation`, body, actions: [{ label: 'Cancel', value: false, cls: 'ghost' }, { label: 'Buy tokens', value: true, cls: 'gold' }] });
+  if (!ok) return false;
+  const price = { godhead: W.TOKEN_PRICE.godhead * st.n };
+  if (!(await spendGate(price))) return false;
+  if (store.buyTokens(st.n, tx)) { sfx('coin'); toast(`${st.n === 1 ? 'One All of Creation token' : `${st.n} All of Creation tokens`} added.`, 'good'); return true; }
+  toast(store.spendProblem(price) || 'Not bought.', 'warn');
+  return false;
 }

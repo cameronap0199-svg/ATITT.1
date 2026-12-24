@@ -1040,3 +1040,77 @@ body.dnd-pool .builder .b-right, body.dnd-deck .builder .b-pool { outline: 2px d
 .replenish { margin-bottom: 10px; }
 .replenish h4 { margin: 10px 0 4px; }
 @media (max-width: 640px) { .market-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } .trade-detail .row { flex-direction: column; } }
+
+/* ------------------------------------------------------------------------------------------
+   The Wishing Well (GDD Appendix G): its own identity inside the Shop — an ancient well under
+   pale cosmic fog, ivory, silver, lavender and charcoal. The fog takes on preferred colours;
+   it never shows a card, a rarity or a palette before the wish is made.
+   ------------------------------------------------------------------------------------------ */
+.well-screen { --w-ivory: #efe9dc; --w-silver: #c9ccd6; --w-lav: #b9a8dc; --w-char: #1d1c24; }
+.well-screen .panel { background: linear-gradient(180deg, rgba(42, 40, 54, .92), rgba(29, 28, 36, .94)); border-color: rgba(201, 204, 214, .28); }
+.well-screen .panel-title, .well-q { color: var(--w-ivory); }
+.well-q { font-family: var(--font-display, Georgia, serif); font-weight: 600; font-size: 1.3em; margin: 4px 0 10px; letter-spacing: .02em; }
+.well-layout { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(320px, 1.15fr); gap: 16px; margin-top: 12px; align-items: start; }
+@media (max-width: 860px) { .well-layout { grid-template-columns: 1fr; } .well-stage { min-height: 220px; } }
+.well-stage { position: relative; min-height: 380px; border-radius: 14px; overflow: hidden; border: 1px solid rgba(201, 204, 214, .25); background: var(--w-char); }
+.well-scene { position: absolute; inset: 0; }
+.well-sky { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 18%, #3a3550 0%, #1d1c24 62%), #1d1c24;
+  background-image: radial-gradient(1px 1px at 12% 20%, #fff8, transparent), radial-gradient(1px 1px at 72% 12%, #fff9, transparent), radial-gradient(1.5px 1.5px at 40% 30%, #e8e2ff, transparent), radial-gradient(1px 1px at 86% 38%, #fff7, transparent), radial-gradient(1px 1px at 24% 46%, #fff6, transparent), radial-gradient(ellipse at 50% 18%, #3a3550 0%, #1d1c24 62%); }
+.well-fog { position: absolute; left: -20%; right: -20%; height: 46%; border-radius: 50%; filter: blur(28px); opacity: .55; mix-blend-mode: screen; animation: wellFog 18s ease-in-out infinite alternate; }
+.well-fog.f1 { bottom: 24%; background: radial-gradient(ellipse, var(--fog1), transparent 68%); }
+.well-fog.f2 { bottom: 34%; background: radial-gradient(ellipse, var(--fog2), transparent 66%); animation-duration: 23s; animation-direction: alternate-reverse; opacity: .4; }
+.well-fog.f3 { bottom: 14%; background: radial-gradient(ellipse, var(--fog3), transparent 70%); animation-duration: 29s; opacity: .3; }
+@keyframes wellFog { from { transform: translateX(-6%) scale(1); } to { transform: translateX(6%) scale(1.08); } }
+.well-stone { position: absolute; left: 50%; bottom: 8%; width: 58%; height: 26%; transform: translateX(-50%); border-radius: 50% / 38%;
+  background: radial-gradient(ellipse at 50% 30%, #6c6a76 0%, #3c3a46 55%, #24232c 100%); box-shadow: inset 0 -10px 22px rgba(0,0,0,.6), 0 18px 40px rgba(0,0,0,.55); }
+.well-water { position: absolute; left: 12%; right: 12%; top: 12%; height: 52%; border-radius: 50%; overflow: hidden;
+  background: radial-gradient(ellipse at 50% 40%, color-mix(in srgb, var(--fog1) 45%, #1c2030) 0%, #11131c 80%); box-shadow: inset 0 4px 14px rgba(0,0,0,.8); }
+.well-water .ripple { position: absolute; left: 50%; top: 50%; width: 10%; height: 10%; border: 1px solid rgba(239, 233, 220, .5); border-radius: 50%; transform: translate(-50%, -50%); animation: wellRipple 4.5s ease-out infinite; }
+.well-water .ripple.r2 { animation-delay: 2.25s; }
+@keyframes wellRipple { from { width: 6%; height: 6%; opacity: .8; } to { width: 90%; height: 90%; opacity: 0; } }
+.well-drop { position: absolute; left: 50%; top: 10%; width: 5px; height: 8px; border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%; background: var(--w-ivory); opacity: 0; animation: wellDrop 4.5s ease-in infinite; }
+@keyframes wellDrop { 0% { top: 8%; opacity: 0; } 10% { opacity: .9; } 48% { top: 68%; opacity: .9; } 50%, 100% { top: 68%; opacity: 0; } }
+.phase-desire .well-fog { opacity: .65; }
+.phase-formation .well-fog { opacity: .8; filter: blur(22px); }
+.phase-reflection .well-fog { opacity: .95; animation-duration: 6s; }
+body.reduced-motion .well-fog, body.reduced-motion .well-water .ripple { animation: none !important; }
+body.reduced-motion .well-drop { display: none; }
+
+.well-counter { padding: 10px 12px; border-radius: 10px; background: rgba(29, 28, 36, .9); border: 1px solid rgba(185, 168, 220, .35); }
+.well-pips { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; margin: 6px 0; }
+.well-pips i { height: 8px; border-radius: 4px; background: rgba(201, 204, 214, .18); }
+.well-pips i.on { background: #ffd24d; box-shadow: 0 0 6px #ffd24d88; }
+.well-odds { width: 100%; border-collapse: collapse; font-size: .92em; }
+.well-odds th { text-align: left; font-weight: 600; color: var(--ink-mute); padding: 3px 4px; }
+.well-odds td { padding: 4px; vertical-align: middle; }
+.well-odds td:nth-child(2) { display: flex; align-items: center; gap: 8px; }
+.well-odds tr.muted td { opacity: .45; }
+.well-bar { flex: 1; height: 8px; border-radius: 4px; background: rgba(201, 204, 214, .14); overflow: hidden; min-width: 60px; }
+.well-bar i { display: block; height: 100%; }
+.well-bar i.r-Gold { background: #ffd24d; } .well-bar i.r-Crystal { background: #8ae6ff; } .well-bar i.r-Void { background: #a95cff; }
+.well-bar i.r-Infinite { background: linear-gradient(90deg, #ff9ad5, #ffe08a, #8affc1, #8ad8ff, #c49bff); }
+.well-cost { margin: 10px 0 6px; padding: 8px 10px; border-radius: 8px; background: rgba(239, 233, 220, .06); display: flex; flex-direction: column; gap: 3px; }
+
+.well-choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.well-choice { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; padding: 10px 12px; border-radius: 10px; cursor: pointer;
+  background: rgba(239, 233, 220, .05); border: 1px solid rgba(201, 204, 214, .25); color: var(--w-ivory); font: inherit; transition: border-color .15s, background .15s, transform .15s; }
+.well-choice:hover:not(:disabled), .well-choice:focus-visible { border-color: var(--w-lav); background: rgba(185, 168, 220, .12); transform: translateY(-1px); }
+.well-choice.on { border-color: var(--w-ivory); background: rgba(185, 168, 220, .2); box-shadow: 0 0 0 1px var(--w-ivory) inset; }
+.well-choice.off { opacity: .5; cursor: not-allowed; }
+.well-choice.surprise { border-style: dashed; }
+.wc-icon { font-size: 1.4em; }
+.well-swatch { width: 100%; height: 14px; border-radius: 4px; border: 1px solid rgba(0,0,0,.4); }
+.well-prefs { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 6px; }
+.well-pref { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 8px; border-radius: 8px; border: 1px solid rgba(201, 204, 214, .18); background: transparent; color: var(--w-ivory); cursor: pointer; font: inherit; text-align: left; }
+.well-pref.on, .well-pref:hover { border-color: var(--w-lav); }
+.well-outcome { padding: 4px 0 4px 14px; border-left: 2px solid rgba(185, 168, 220, .3); margin: 3px 0; }
+
+.well-reveal { position: relative; min-height: 460px; margin-top: 12px; border-radius: 14px; overflow: hidden; border: 1px solid rgba(201, 204, 214, .25); background: var(--w-char); }
+.well-reveal .well-fog { transition: opacity .8s, filter .8s; }
+.well-reveal.reflect .well-fog { opacity: 1; filter: blur(14px); }
+.well-reveal.clear .well-fog { opacity: 0; filter: blur(40px); }
+.well-whisper { position: absolute; left: 0; right: 0; bottom: 2%; text-align: center; color: var(--w-ivory); font-style: italic; letter-spacing: .05em; opacity: .85; }
+.well-skip { position: absolute; right: 12px; top: 12px; }
+.well-stage.emerged { display: flex; align-items: center; justify-content: center; padding: 24px; background: radial-gradient(ellipse at 50% 60%, #3a3550 0%, #1d1c24 70%); }
+.well-card.rise { animation: wellRise .9s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes wellRise { from { opacity: 0; transform: translateY(40px) scale(.92); filter: blur(6px); } to { opacity: 1; transform: none; filter: none; } }

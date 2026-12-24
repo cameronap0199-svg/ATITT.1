@@ -308,19 +308,32 @@ export function rankHistory(ctx, f = ctx.state.format) {
     past.length ? el('div', { style: { marginTop: '8px' } }, el('div.tiny.muted', 'Earlier seasons'),
       past.map(([k, S]) => {
         const peak = (S.peak && S.peak[f]) || S.rating[f];
-        const counted = (S.matches || 0) >= PG.SEASON_MIN_MATCHES;
-        const [rank, reward] = PG.seasonRankReward(peak);
+        const rw = PG.seasonRewardFor(S);
+        const sent = A.comp.rewarded && A.comp.rewarded[k];
         return el('div.row.small', { 'data-season': k }, el('b', { style: { minWidth: '130px' } }, LB.seasonName(k)),
-          el('span', `${fmt(S.rating[f])} · peak ${fmt(peak)} (${rank})`), el('span.grow'),
-          el('span.tiny' + (counted ? '' : '.muted'), counted ? reward : `${fmt(S.matches || 0)} of ${PG.SEASON_MIN_MATCHES} matches`));
+          el('span', `${fmt(S.rating[f])} (${PG.rankOf(S.rating[f]).rank}) · peak ${fmt(peak)} (${PG.rankOf(peak).rank})`), el('span.grow'),
+          el('span.tiny' + (rw ? '' : '.muted'), rw ? `${rw.peak} peak · ${rw.final} finish${sent && !sent.none ? ' · rewards sent to the Mailbox' : ''}` : `${fmt((S.games && S.games[f]) || 0)} of ${PG.PLACEMENTS} placement matches: no rewards`));
       })) : null);
 }
+// Season rewards (21.6.2): cosmetics and Pieces of Godhead by the highest seasonal peak, All of
+// Creation tokens by the highest final rank, across the formats with five placement matches.
 function seasonRewards(A, f) {
-  const R = A.rating[f];
-  const [rank] = PG.seasonRankReward(Math.max(...C.FORMAT_IDS.map((x) => A.rating[x].seasonPeak ?? A.rating[x].r)));
-  return el('div.panel', el('div.panel-title', '🎁 Season rewards'),
-    el('p.tiny.muted', `Placeholder cosmetic rewards for the highest rank reached this season in any format, with at least ${PG.SEASON_MIN_MATCHES} ranked matches.`),
-    PG.SEASON_REWARDS.map(([r, w]) => el('div.row.small' + (r === rank && R ? '.gold-text' : ''), el('b', { style: { width: '80px' } }, r === 'Master' ? 'Master+' : r), el('span', w), r === rank ? el('span.tiny', ' ◂ your season peak') : null)));
+  const placed = C.FORMAT_IDS.filter((x) => (A.rating[x].seasonGames || 0) >= PG.PLACEMENTS);
+  const best = (val) => placed.reduce((b, x) => Math.max(b, PG.rankIndex(val(A.rating[x]))), -1);
+  const peak = placed.length ? PG.RANKS[best((R) => R.seasonPeak ?? R.r)] : null;
+  const now = placed.length ? PG.RANKS[best((R) => R.r)] : null;
+  const left = PG.PLACEMENTS - (A.rating[f].seasonGames || 0);
+  return el('div.panel', { 'data-season-rewards': '' }, el('div.panel-title', '🎁 Season rewards'),
+    el('p.tiny.muted', `Sent to your Mailbox when the season ends, once per account. Your highest peak in any format earns every cosmetic up to that rank and its Pieces of Godhead; your highest final rank earns All of Creation tokens for the Wishing Well. A format counts after its ${PG.PLACEMENTS} placement matches.`),
+    el('table.list-table', { style: { width: '100%' } },
+      el('tr', el('th', 'Rank'), el('th', 'Cosmetic (peak)'), el('th', 'Godhead (peak)'), el('th', 'Tokens (final)')),
+      PG.RANKS.map((r) => el('tr' + (r === peak || r === now ? '.gold-text' : ''), { 'data-reward-tier': r },
+        el('td', el('b', `${LB.RANK_ICON[r]} ${r}`)), el('td.small', PG.SEASON_REWARDS[r].cosmetic),
+        el('td.small', `${fmt(PG.SEASON_REWARDS[r].godhead)}${r === peak ? ' ◂ peak' : ''}`),
+        el('td.small', `${fmt(PG.SEASON_REWARDS[r].creation)}${r === now ? ' ◂ now' : ''}`)))),
+    el('p.tiny', { 'data-season-standing': placed.length ? peak : 'unplaced' }, placed.length
+      ? `So far: ${peak} peak and ${now} now. If the season ended today: ${PG.SEASON_REWARDS[peak].godhead} Pieces of Godhead, ${PG.SEASON_REWARDS[now].creation} All of Creation and the cosmetics through ${peak}.`
+      : `No format placed yet${left > 0 ? `: ${left} more ${C.FORMATS[f].name} match${left === 1 ? '' : 'es'} to place` : ''}. Unplaced accounts receive no season rewards.`));
 }
 
 // ---------------------------------------------------------------------------

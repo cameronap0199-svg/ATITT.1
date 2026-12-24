@@ -5,6 +5,7 @@ import * as PG from '../../shared/progression.js';
 import * as W from '../../shared/wallet.js';
 import * as KN from '../../shared/knowledge.js';
 import * as MK from '../../shared/market.js';
+import * as WL from '../../shared/well.js';
 import * as QS from '../../shared/quests.js';
 import * as C from '../../shared/constants.js';
 import { starterDeck, deckSize, deckTypeCounts, practiceDeck, PRACTICE_DECKS, validateDeck } from '../../shared/decks.js';
@@ -86,6 +87,7 @@ export function loadAll() {
   if (!A || !A.v) A = PG.newAccount({ name: 'Wanderer' });
   migrate(A);
   PG.refreshQuests(A);
+  PG.grantSeasonRewards(A);
   applySettings();
   saveNow();
   return A;
@@ -536,15 +538,31 @@ export function buyKnowledge(quote, tx) {
   if (r.ok && !r.repeated) { A.purchases.unshift({ at: r.at, what: r.name.replace(/^the /, 'The '), price: r.price, product: 'knowledge:' + r.ids.join(',') }); save(); }
   return r;
 }
-export function buyTokens(n = 1) {
+// Each purchase carries its own transaction id: retrying one never buys twice (G.4).
+export function buyTokens(n = 1, tx = null) {
   n = Math.max(1, Math.min(20, n | 0));
+  const done = A.tokenTx || (A.tokenTx = []);
+  if (tx && done.includes(tx)) return true;
   const price = { godhead: W.TOKEN_PRICE.godhead * n };
   if (!PG.pay(A, price, n === 1 ? 'All of Creation token' : `${n} All of Creation tokens`)) return false;
-  W.credit(A, 'creation', n, 'Token purchase');
+  W.credit(A, 'creation', n, 'Token purchase', { ref: tx });
   A.purchases.unshift({ at: Date.now(), what: `${n} × All of Creation`, price, product: 'token:creation' });
+  if (tx) { done.unshift(tx); if (done.length > 50) done.length = 50; }
   save();
   return true;
 }
+// The Wishing Well (Appendix G): quotes, the draft, Make a Wish and the reveal record.
+export const wellQuote = (type, prefs) => WL.quote(A, { type, prefs });
+export function makeWish(quote, tx) {
+  const r = WL.commit(A, quote, { tx });
+  if (r.ok && !r.again) save();
+  return r;
+}
+// Drafts, reveal marks and analytics counters persist without redrawing the screen.
+const quietSave = () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 120); };
+export function saveWellDraft(draft) { WL.saveDraft(A, draft); quietSave(); }
+export function wellSeen(tx) { if (WL.markSeen(A, tx)) quietSave(); }
+export function wellTrack(ev) { WL.track(A, ev); quietSave(); }
 // Spending controls (GDD 8.6): see PG.setSpending.
 export const spendingState = () => ({ ...PG.spending(A), spent: PG.spentRecently(A) });
 export function setSpending(change) { const r = PG.setSpending(A, change); save(); return r; }
@@ -753,8 +771,11 @@ export function refreshQuests() {
   const S = A.quests || {};
   const keys = [S.dayKey, S.weekKey, S.seasonKey, (S.log || [])[0] && S.log[0].at, (S.log || []).length].join('|');
   PG.refreshQuests(A);
+  // A Competitive season that has ended sends its rewards once (21.6.2).
+  const seasons = PG.grantSeasonRewards(A);
   const T = A.quests;
-  if ([T.dayKey, T.weekKey, T.seasonKey, (T.log || [])[0] && T.log[0].at, (T.log || []).length].join('|') !== keys) save('quests');
+  if (seasons.length) save();
+  else if ([T.dayKey, T.weekKey, T.seasonKey, (T.log || [])[0] && T.log[0].at, (T.log || []).length].join('|') !== keys) save('quests');
 }
 // Quest templates the game server's operator has switched off (13.5.7: emergency disable).
 export function setQuestsOff(ids) { QS.setDisabledTemplates(Array.isArray(ids) ? ids : []); refreshQuests(); }

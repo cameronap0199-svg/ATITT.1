@@ -231,6 +231,7 @@ function requirement(u, A) {
   }
   if (s.type === 'award') { const a = PG.awardById(s.award); if (!a) return 'Award reward'; if (a.hidden && !(A.awards[a.id] && A.awards[a.id].tier)) return 'Earn a Secret Award'; const tn = PG.awardTierName(a, s.tier || 1); return `Award: ${a.name}${tn ? ' ' + tn : ''} — ${PG.awardDesc(a, (s.tier || 1) - 1)}`; }
   if (s.type === 'quest') return 'A quest reward, delivered by Mailbox';
+  if (s.type === 'season') return `Competitive season reward: reach ${s.tier} at a season's peak, after five placement matches`;
   if (s.type === 'cardLevel') { const L = CP.bestLevel(A, s.card); return `Reach Level ${s.level} with ${(getCard(s.card) || {}).name} (now Level ${L})`; }
   if (s.type === 'collection') { const g = PG.collectionGoal(A, s); return `${g.text} (${Math.min(g.have, g.need)} of ${g.need})`; }
   return s.type;

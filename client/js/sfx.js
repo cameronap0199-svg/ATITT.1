@@ -187,6 +187,9 @@ export function sfx(name, opts = {}) {
     case 'rv-Void': tone(out, { f: 220, f2: 55, type: 'sawtooth', dur: 1.1, gain: 0.1 * g, filter: 'lowpass', q: 900 }); tone(out, { f: 73, type: 'sine', dur: 1.3, gain: 0.25 * g }); hiss(out, { dur: 1.2, gain: 0.12 * g, freq: 400, sweep: 2400, type: 'lowpass' }); break; // distortion and impact
     case 'rv-Infinite': hiss(out, { dur: 0.6, gain: 0.26 * g, freq: 900, sweep: 7000 }); [262, 392, 523, 659, 784, 1047].forEach((f, i) => tone(out, { f, type: 'sawtooth', t0: 0.45 + i * 0.03, dur: 1.8, gain: 0.04 * g, filter: 'lowpass', q: 2600 })); tone(out, { f: 65, type: 'sine', t0: 0.45, dur: 2, gain: 0.3 * g }); hiss(out, { t0: 0.5, dur: 1.8, gain: 0.06, freq: 8000, type: 'highpass' }); break; // the tear and an orchestral sting
     // ---- battlefield ----
+    // The Wishing Well (G.1): a water droplet and a soft resonance as the fog forms.
+    case 'droplet': tone(out, { f: 1400, f2: 420, type: 'sine', dur: 0.14, gain: 0.12 * g }); tone(out, { f: 900, f2: 600, type: 'sine', t0: 0.12, dur: 0.22, gain: 0.04 * g }); break;
+    case 'resonance': [196, 294, 392].forEach((f, i) => tone(out, { f, type: 'sine', t0: i * 0.15, dur: 1.6, gain: 0.06 * g })); hiss(out, { dur: 1.6, gain: 0.03, freq: 5000, type: 'highpass' }); break;
     case 'select': tone(out, { f: 880, type: 'sine', dur: 0.05, gain: 0.08 * g }); break;
     case 'step': hiss(out, { dur: 0.05, gain: 0.06 * g, freq: 900 }); break;
     case 'move': hiss(out, { dur: 0.18, gain: 0.07 * g, freq: 700, sweep: 1400 }); break;

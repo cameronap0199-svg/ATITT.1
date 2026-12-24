@@ -14,7 +14,7 @@ import * as router from './router.js';
 import { regionName } from './region.js';
 
 export const SCOPES = [['global', '🌍 Global'], ['region', '🗺 Regional'], ['friends', '👥 Friends']];
-export const RANK_ICON = { Bronze: '🥉', Silver: '🥈', Gold: '🥇', Platinum: '💠', Diamond: '💎', Master: '🔮', Grandmaster: '👑', Champion: '🏆' };
+export const RANK_ICON = { Base: '🔰', Bronze: '🥉', Silver: '🥈', Gold: '🥇', Crystal: '💠', Void: '🔮', Infinite: '♾️' };
 export const rankText = (r) => { const k = PG.rankOf(r); return `${RANK_ICON[k.rank]} ${k.rank} ${k.div}`.trim(); };
 // "2026-S4" → "Season 4 · 2026"
 export function seasonName(key) {

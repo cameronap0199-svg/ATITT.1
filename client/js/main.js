@@ -30,6 +30,7 @@ import decks from './screens/decks.js';
 import builder from './screens/builder.js';
 import shop from './screens/shop.js';
 import tradingScreen from './screens/trading.js';
+import wellScreen from './screens/well.js';
 import codex from './screens/codex.js';
 import radioScreen from './screens/radio.js';
 import profile from './screens/profile.js';
@@ -64,7 +65,7 @@ import { playOpening } from './cinematic.js';
 import { initInput } from './input.js';
 import { initGamepad } from './gamepad.js';
 
-const SCREENS = { title, home, play, lobby, decks, builder, shop, trading: tradingScreen, codex, radio: radioScreen, profile, mailbox, friends, settings, battle, results, report, rules, lab, cardEditor, tournaments, tournament, 'decks-online': onlineDeck };
+const SCREENS = { title, home, play, lobby, decks, builder, shop, trading: tradingScreen, well: wellScreen, codex, radio: radioScreen, profile, mailbox, friends, settings, battle, results, report, rules, lab, cardEditor, tournaments, tournament, 'decks-online': onlineDeck };
 
 async function boot() {
   store.loadAll();

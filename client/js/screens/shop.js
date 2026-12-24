@@ -67,11 +67,12 @@ export default {
       { id: 'cosmetics', label: 'Cosmetics', icon: '🎨' },
       { id: 'archive', label: 'The Archive', icon: '🏛️' },
       { id: 'trading', label: 'Trading Hub', icon: '⚖️', tip: 'Buy, sell and trade exact copies for Ethereal Essence, and bid in the Auction Ring.' },
+      { id: 'well', label: 'The Wishing Well', icon: '🌌', tip: 'Redeem one All of Creation token for one card of Gold rarity or higher, guided by your wishes.' },
       { id: 'audio', label: 'Audio', icon: '🎧' },
       { id: 'wishlist', label: 'Wishlist', icon: '💜', sep: true },
       { id: 'redeem', label: 'Redeem Code', icon: '🎟️' },
       { id: 'history', label: 'Purchases', icon: '🧾' },
-    ], state.q ? null : state.tab, (id) => { if (id === 'trading') { router.go('trading'); return; } state.tab = id; state.q = ''; refresh(); });
+    ], state.q ? null : state.tab, (id) => { if (id === 'trading' || id === 'well') { router.go(id); return; } state.tab = id; state.q = ''; refresh(); });
     const bodyBox = el('div', { style: { marginTop: '14px' } });
     const drawBody = () => bodyBox.replaceChildren(state.q && state.q.trim() ? searchView(ctx) : VIEWS[state.tab](ctx));
     drawBody();

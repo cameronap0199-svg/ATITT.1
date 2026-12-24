@@ -235,6 +235,7 @@ function requirement(u, A) {
   if (s.type === 'shop') return { text: `Shop · ${priceText(s.price)}`, prog: null, link: 'shop' };
   if (s.type === 'award') { const aw = PG.awardById(s.award); if (!aw) return { text: 'Award reward', prog: null }; const tier = s.tier || 1; const need = aw.tiers[tier - 1]; const have = Math.min(need, PG.awardMeter(A)(aw)); const secret = aw.hidden && !(A.awards[aw.id] && A.awards[aw.id].tier); const tn = PG.awardTierName(aw, tier); return { text: secret ? 'Secret Award' : `Award: ${aw.name}${tn ? ` (${tn})` : ''}`, prog: secret ? null : [have, need], link: 'profile' }; }
   if (s.type === 'quest') return { text: 'Quest reward (Mailbox)', prog: null, link: 'mailbox' };
+  if (s.type === 'season') return { text: `Competitive season reward: ${s.tier} peak`, prog: null, link: 'play' };
   // collection milestones count lifetime acquisitions (9.8): recycling never takes progress away
   if (s.type === 'cardLevel') { const L = CP.bestLevel(A, s.card); return { text: `Reach Level ${s.level} with ${(getCard(s.card) || {}).name}`, prog: [L, s.level] }; }
   if (s.type === 'collection') { const g = PG.collectionGoal(A, s); return { text: g.text, prog: [Math.min(g.have, g.need), g.need] }; }
