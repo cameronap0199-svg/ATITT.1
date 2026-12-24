@@ -24,6 +24,7 @@ import * as W from './wallet.js';
 import * as CP from './copies.js';
 import * as M from './market.js';
 import { mail } from './progression.js';
+import * as K from './coloration.js';
 
 const H = 3600e3;
 export const COLLECTOR_VERSION = 1;
@@ -95,13 +96,15 @@ export function targets(acct) {
   }
   return out;
 }
-const wishSig = (w) => [w.id, (w.vids || []).slice().sort().join('+'), w.cat || '', w.lmin, w.lmax].join('|');
+const wishSig = (w) => [w.id, (w.vids || []).slice().sort().join('+'), w.cat || '', w.regions ? w.regions.map((r) => (r ? r.join('.') : '*')).join('/') : '', w.lmin, w.lmax].join('|');
 
 // The exact system copy for a wish: one of the named variants, a variant of the asked category,
 // or any obtainable variant; never an Event palette the System Collector cannot issue.
 function offeredCopy(w, rand) {
   const all = variantsOf(w.id).filter((v) => v.category !== 'Event');
-  const fit = w.vids && w.vids.length ? all.filter((v) => w.vids.includes(v.vid)) : w.cat ? all.filter((v) => v.category === w.cat) : all;
+  const fit = w.vids && w.vids.length ? all.filter((v) => w.vids.includes(v.vid))
+    : w.regions ? all.filter((v) => K.variantFits(w.regions, v.vid)) // an appearance preference: issued tuples that fit
+    : w.cat ? all.filter((v) => v.category === w.cat) : all;
   if (!fit.length) return null;
   const v = fit[Math.floor(rand() * fit.length)].vid;
   let L = M.rollLevel(rand);
@@ -153,7 +156,7 @@ function decideHour(acct, h, now) {
   bump(c, 'issued:' + rarity);
   const card = getCard(give.id);
   mail(acct, {
-    from: 'Trading Hub', subject: `${M.SYSTEM_NAME} offer: ${card.name} for your ${getCard(want.id).name}`, now: Math.max(at, now - 1),
+    from: 'Trading Hub', link: { route: 'trading', params: { tab: 'offers', xid: o.xid }, label: 'Open the offer' }, subject: `${M.SYSTEM_NAME} offer: ${card.name} for your ${getCard(want.id).name}`, now: Math.max(at, now - 1),
     body: `An AI collector, the ${M.SYSTEM_NAME}, offers ${card.name} (${(variantInfo(give.v) || {}).name || give.v}, Level ${give.level}) from your wishlist for your ${getCard(want.id).name} ${o.want.pid} (Level ${o.want.level}). `
       + 'Nothing has moved: your copy stays yours and free to use until you accept. Accept, decline or counter in Trading Hub → Offers within 48 hours.',
   });

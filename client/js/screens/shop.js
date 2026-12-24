@@ -39,6 +39,9 @@ import { priceEl, priceText, cosPreview, cosmeticDialog, collectionCard, collect
 import { availBadge, availText, dayText } from '../avail.js';
 import { balances, walletDialog, priceRank } from '../walletUi.js';
 import * as W from '../../../shared/wallet.js';
+import * as SH from '../../../shared/shopHistory.js';
+import { cardArt } from '../art.js';
+import { money } from '../walletUi.js';
 
 const TABS = ['featured', 'new', 'packs', 'cosmetics', 'archive', 'audio', 'wishlist', 'redeem', 'history'];
 const ALIAS = { starter: 'packs' }; // Starter Decks are a kind of pack product (GDD 8.2)
@@ -804,14 +807,51 @@ function redeemTab(ctx) {
 }
 function history(ctx) {
   const { state, params, refresh } = ctx;
-  const A = store.acct();
-  state.sub = state.sub || params.sub || 'purchases';
-  const subs = el('div.chipset', [['purchases', '🧾 Purchases'], ['sent', '🎁 Gifts sent'], ['received', '📬 Gifts received'], ['spending', '🛡️ Spending controls']].map(([id, label]) => el('button.chip' + (state.sub === id ? '.on' : ''), { 'data-sub': id, onclick: () => { state.sub = id; refresh(); } }, label)));
+  state.sub = state.sub || (params.sub === 'purchases' ? 'all' : params.sub) || 'all';
+  const subs = el('div.chipset', [['all', '🧾 Transactions'], ['sent', '🎁 Gifts sent'], ['received', '📬 Gifts received'], ['spending', '🛡️ Spending controls']].map(([id, label]) => el('button.chip' + (state.sub === id ? '.on' : ''), { 'data-hsub': id, onclick: () => { state.sub = id; refresh(); } }, label)));
   if (state.sub === 'spending') return el('div.col', subs, spendingPanel(refresh));
-  if (state.sub !== 'purchases') return el('div.col', subs, giftHistory(state.sub));
-  if (!A.purchases.length) return el('div.col', subs, el('div.empty', el('span.big', '🧾'), 'No purchases yet.'));
-  return el('div.col', subs, el('div.panel', el('table.list-table', el('tr', el('th', 'When'), el('th', 'Item'), el('th', 'Price')),
-    A.purchases.slice(0, 200).map((p) => el('tr', el('td.small.muted', timeAgo(p.at)), el('td', p.what), el('td', priceEl(p.price || {})))))));
+  if (state.sub !== 'all') return el('div.col', subs, giftHistory(state.sub));
+  return el('div.col', subs, transactions(ctx));
+}
+// Shop History (L.6–L.7): every committed transaction once, newest first, searchable by card
+// name, Card ID, reference, type or date, filtered by category and date range; a row expands
+// to its exact receipt. Private to this account; filters and the open row survive Back.
+function transactions(ctx) {
+  const { state, params } = ctx;
+  const H = state.hist || (state.hist = { cat: 'all', q: '', from: '', to: '', open: params.ref || null, shown: 60 });
+  const all = SH.entries(store.acct());
+  const N = SH.counts(all);
+  const list = el('div.col.sh-list', { style: { gap: '4px' } });
+  const dayStart = (d) => (d ? new Date(d + 'T00:00:00').getTime() : null);
+  const dayEnd = (d) => (d ? new Date(d + 'T23:59:59.999').getTime() : null);
+  const cname = (id) => (getCard(id) || {}).name || id;
+  const amounts = (parts, sign) => (parts || []).map((p) => el('span.sh-amt', sign, money(p.cur, p.n)));
+  const copyRowEl = (c) => el('div.row.nowrap.small.sh-copy', el('span.v-thumb', { html: cardArt(getCard(c.id), c.v) }), el('span.grow', el('b', cname(c.id)), ' ', el('span.muted', (variantInfo(c.v) || {}).name || '')), c.pid ? el('code.tiny', c.pid) : null, c.level ? el('span.tiny.muted', ` Lv ${c.level}`) : null);
+  const draw = () => {
+    const rows = SH.filter(all, { cat: H.cat, q: H.q, from: dayStart(H.from), to: dayEnd(H.to) });
+    list.replaceChildren();
+    if (!all.length) { list.appendChild(el('div.empty', el('span.big', '🧾'), 'No transactions yet. Purchases, redemptions, openings, wishes, trades, recycling and refunds appear here.')); return; }
+    if (!rows.length) { list.appendChild(el('p.small.muted', { 'data-sh-none': '' }, 'Nothing matches these filters.')); return; }
+    for (const e of rows.slice(0, H.shown)) {
+      const open = H.open === e.ref;
+      const head = el('button.sh-head.row.nowrap', { 'aria-expanded': String(open), onclick: () => { H.open = open ? null : e.ref; draw(); } },
+        el('span.tiny.muted.sh-when', fmtDateTime(e.at)), el('span.grow', e.title), amounts(e.spent, '−'), amounts(e.earned, '+'), el('span.pill.tiny', e.status));
+      const body = open ? el('div.sh-body.small',
+        e.detail.length ? el('div', e.detail.join(' · ')) : null,
+        e.gave && e.gave.length ? el('div', el('div.tiny.muted', e.cat === 'recycling' ? 'Copies recycled' : 'You gave'), e.gave.map(copyRowEl)) : null,
+        e.items.length ? el('div', el('div.tiny.muted', e.cat === 'openings' || e.cat === 'trading' ? 'You received' : 'Items'), e.items.map(copyRowEl)) : null,
+        el('div.row.nowrap.tiny', el('span.muted', 'Reference '), el('code', e.ref), el('button.btn.tiny.ghost', { 'aria-label': 'Copy the reference', onclick: () => { try { navigator.clipboard.writeText(e.ref); toast('Reference copied.'); } catch { /* no clipboard */ } } }, '⧉'),
+          e.link ? el('button.atlas-link.small', { 'data-sh-link': e.link, onclick: () => { H.open = e.link; H.cat = 'all'; H.q = ''; search.value = ''; draw(); const n = list.querySelector(`[data-sh-ref="${e.link}"]`); if (n && n.scrollIntoView) n.scrollIntoView({ block: 'center' }); } }, 'Linked receipt') : null),
+        el('p.tiny.muted', 'Keep this reference for support. Codes are shown masked; nothing here is visible to anyone else.')) : null;
+      list.appendChild(el('div.panel.sh-row' + (open ? '.open' : ''), { 'data-sh-ref': e.ref, 'data-sh-cat': e.cat }, head, body));
+    }
+    if (rows.length > H.shown) list.appendChild(el('button.atlas-link', { 'data-act': 'sh-more', onclick: () => { H.shown += 60; draw(); } }, `Show more (${rows.length - H.shown} left)`));
+  };
+  const search = el('input.field', { type: 'search', 'data-sh-search': '', value: H.q, placeholder: 'Search by card, Card ID, reference or type', oninput: (e) => { H.q = e.target.value; draw(); } });
+  const date = (k, label) => el('label.small', label, ' ', el('input.field', { type: 'date', value: H[k], 'data-sh-date': k, onchange: (e) => { H[k] = e.target.value; draw(); } }));
+  const cats = el('div.row.wrap.sh-cats', SH.CATEGORIES.map(([k, label]) => el('button.atlas-link' + (H.cat === k ? '.on' : ''), { 'data-sh-tab': k, onclick: () => { H.cat = k; for (const b of cats.children) b.classList.toggle('on', b.dataset.shTab === k); draw(); } }, `${label} ${N[k] ? `(${N[k]})` : ''}`.trim())));
+  draw();
+  return el('div.col', { 'data-shop-history': all.length, style: { gap: '10px' } }, cats, el('div.row.wrap', search, date('from', 'Since'), date('to', 'Until')), list);
 }
 
 // ---------------------------------------------------------------------------

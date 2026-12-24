@@ -630,8 +630,9 @@ export function newAccount({ name = 'Wanderer', id = null, now = Date.now() } = 
   return acct;
 }
 
-export function mail(acct, { from = 'The Knotwood Post', subject, body = '', rewards = [], pinned = false, now = Date.now() }) {
+export function mail(acct, { from = 'The Knotwood Post', subject, body = '', rewards = [], pinned = false, link = null, now = Date.now() }) {
   const m = { id: 'm' + (++acct.seq) + '-' + now.toString(36), from, subject, body, at: now, read: false, rewards, claimed: false, pinned };
+  if (link) m.link = link; // { route, params, label }: a deep link into the screen that holds the real item
   acct.mailbox.unshift(m);
   if (acct.mailbox.length > 120) acct.mailbox = acct.mailbox.filter((x, i) => i < 100 || !x.claimed);
   return m;

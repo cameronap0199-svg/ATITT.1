@@ -14,6 +14,7 @@ import * as M from '../../../shared/market.js';
 import * as AUC from '../../../shared/auction.js';
 import * as W from '../../../shared/wallet.js';
 import * as CP from '../../../shared/copies.js';
+import * as XC from '../../../shared/collector.js';
 import * as C from '../../../shared/constants.js';
 import { getCard, allCards } from '../../../shared/cards/index.js';
 import { variantInfo, variantsOf, copyPublicId, ORIGINS, parseId } from '../../../shared/cardVariants.js';
@@ -41,7 +42,7 @@ export default {
     const offNet = net.onStatus(() => refresh());
     ctx.cleanup(offNet);
     const m = M.ensureMarket(A());
-    const openOffers = m.offers.filter((o) => o.state === 'countered').length + T.live.offers.filter((o) => o.state === 'pending' && o.to === A().friendCode).length;
+    const openOffers = XC.pending(A()).length + m.offers.filter((o) => o.state === 'countered').length + T.live.offers.filter((o) => o.state === 'pending' && o.to === A().friendCode).length;
     const t = tabs([
       { id: 'market', label: 'Marketplace', icon: '⚖️' },
       { id: 'auction', label: 'Auction Ring', icon: '🔨' },
@@ -447,6 +448,7 @@ function offers(ctx) {
     o.state === 'pending' && mine ? el('button.btn.tiny.ghost', { 'data-act': 'withdraw-offer', onclick: async () => { try { await T.withdraw(o); toast('Offer withdrawn.'); } catch (e) { toast(e.message, 'bad', 4); } ctx.refresh(); } }, 'Withdraw') : null,
     o.why ? el('p.tiny.muted', o.why) : null);
   return el('div.col',
+    exchanges(ctx),
     el('h3.sec-title', 'With the System Collector'),
     sysOpen.length ? sysOpen.map(sysRow) : el('p.small.muted', 'No open offers. Use Make Offer on a System Collector listing.'),
     el('h3.sec-title', 'With players'),
@@ -549,6 +551,7 @@ function wishlist(ctx) {
           el('div.row.nowrap', thumb(w.id, (w.vids && w.vids[0]) || null), el('div.grow', el('b', M.wishText(w)), el('div.tiny.muted', `${p.have} / ${p.qty} owned · ${w.acq === 'either' ? 'buy or exchange' : w.acq === 'purchase' ? 'buy only' : 'exchange only'}${w.active ? '' : ' · paused'}`)), p.done ? el('span.pill.good.tiny', 'Fulfilled') : null),
           el('div.row', el('button.btn.tiny', { onclick: () => editWish(w, ctx) }, 'Edit'), el('button.btn.tiny.ghost', { onclick: () => { store.mutate((x) => M.updateWish(x, w.wid, { active: !w.active })); refresh(); } }, w.active ? 'Pause' : 'Resume'), el('button.btn.tiny.ghost', { onclick: () => { store.mutate((x) => M.removeWish(x, w.wid)); refresh(); } }, 'Remove')));
       }) : el('p.small.muted', 'Your wishlist is empty.')),
+      openToOffers(ctx),
     el('div.col', { style: { flex: '1 1 360px' } },
       el('h3.sec-title', 'Matches'),
       hits.length ? hits.map((h) => el('div.panel', { 'data-wish-match': h.wish.wid }, el('b.small', M.wishText(h.wish)), h.listings.slice(0, 6).map((r) => el('button.row.nowrap.small.match-row', { onclick: () => detail(r, ctx) }, thumb(r.id, r.v), el('span.grow', `Level ${r.level} · `, askEl(r.ask)), sellerEl(r))))) : el('p.small.muted', 'No current listing matches an unfinished wish.' + (T.online() ? '' : ' Connect to also match other players’ listings.'))));
@@ -572,5 +575,93 @@ async function editWish(w, ctx) {
   const r = store.mutate((x) => M.updateWish(x, w.wid, st));
   if (r.error) toast(r.error, 'bad');
   ctx.refresh();
+}
+// ---------------------------------------------------------------------------
+// Wishlist exchanges (I.2–I.3, I.5): the System Collector's hourly proposals
+// ---------------------------------------------------------------------------
+const XSTATE = { pending: 'Open', accepted: 'Accepted', declined: 'Declined', expired: 'Expired' };
+function offeredLine(g) {
+  const v = variantInfo(g.v);
+  return el('div.row.nowrap.small', thumb(g.id, g.v), el('span.grow', el('b', cardName(g.id)), ' ', categoryPill(v), el('div.tiny.muted', `${v ? v.name : g.v} · Level ${g.level} · newly issued to you`)));
+}
+function exchanges(ctx) {
+  const a = A();
+  const c = XC.ensureCollector(a);
+  const open = XC.pending(a);
+  const closed = c.offers.filter((o) => o.state !== 'pending').slice(0, 12);
+  const focus = ctx.params.xid || null;
+  const row = (o) => {
+    const cp = CP.copy(a, o.want.uid);
+    const bad = XC.check(a, o);
+    const warn = cp && !bad ? CP.recycleWarnings(a, [cp.uid], a.decks || []) : [];
+    const band = XC.BANDS[o.band];
+    const node = el('div.panel.offer-row.xc-row' + (o.xid === focus ? '.focus' : ''), { 'data-xc-offer': o.xid, 'data-state': o.state },
+      el('div.row.nowrap', el('span.pill.tiny.ai', '🤖 ', M.SYSTEM_NAME), el('b.grow', `Wishlist exchange: ${cardName(o.give.id)}`), el('span.tiny.muted', left(o.exp).replace(' left', ' to answer'))),
+      el('div.row.wrap.top',
+        el('div.grow', el('div.tiny.muted', 'They offer (from your wishlist)'), offeredLine(o.give), simText(o.give.sim), el('div.tiny.muted', 'Reference value ', ess(o.value))),
+        el('div.grow', el('div.tiny.muted', 'They ask for your copy'), copyLine(o.want), el('div.tiny.muted', 'Reference value ', ess(o.wantValue), ` · ${Math.round(o.ratio * 100)}% of theirs · `, el('span', { 'data-xc-band': o.band }, band ? band[3] : '')))),
+      el('p.tiny.muted', 'Only their copy is reserved for you. Your copy stays yours and free to use, list or recycle until you accept; if it changes, the offer can no longer be accepted.'),
+      bad ? el('p.tiny.warn', { 'data-xc-invalid': '' }, bad) : warnList(warn),
+      el('div.row',
+        el('button.btn.tiny.gold', { 'data-act': 'xc-accept', disabled: !!bad, onclick: async () => {
+          const ok = await confirmBox(el('div', el('p', `Give your ${cardName(o.want.id)} ${o.want.pid} (Level ${o.want.level}) for ${cardName(o.give.id)} (Level ${o.give.level})?`), warnList(warn), el('p.small.muted', 'Both copies change hands at once. Your copy\u2019s level and history go with it; the new copy arrives with its own.')), { title: 'Accept the exchange', yes: 'Accept' });
+          if (!ok) return;
+          const r = store.mutate((x) => XC.accept(x, o.xid));
+          if (r.error) toast(r.error, 'bad', 4); else toast(`${cardName(o.give.id)} is yours. Receipt ${r.tx || ''} is in your Mailbox.`, 'good', 4);
+          ctx.refresh();
+        } }, 'Accept'),
+        el('button.btn.tiny', { 'data-act': 'xc-counter', onclick: () => xcCounter(o, ctx) }, 'Counteroffer'),
+        el('button.btn.tiny.ghost', { 'data-act': 'xc-decline', onclick: () => { store.mutate((x) => XC.decline(x, o.xid)); toast('Declined. Nothing changed hands.'); ctx.refresh(); } }, 'Decline')));
+    return node;
+  };
+  const out = el('div.col', { 'data-xc': '' },
+    el('h3.sec-title', 'Wishlist exchanges'),
+    !c.on ? el('p.small.muted', 'Off. Turn on Open to Offers in Wishlist & Matches and the System Collector may propose exchanges for cards on your wishlist, at most one check each hour.')
+      : open.length ? open.map(row) : el('p.small.muted', 'No exchange offers right now. Each hour there is a chance the System Collector proposes one for a card on your wishlist; nothing is promised.'),
+    closed.length ? el('details.small', el('summary', 'Earlier exchange offers'), closed.map((o) => el('div.tiny', { 'data-xc-closed': o.xid }, `${cardName(o.give.id)} for your ${cardName(o.want.id)} ${o.want.pid} · ${XSTATE[o.state] || o.state} · ${timeAgo(o.closed || o.at)}`))) : null);
+  if (focus) requestAnimationFrame(() => { const n = out.querySelector(`[data-xc-offer="${focus}"]`); if (n && n.scrollIntoView) n.scrollIntoView({ block: 'center' }); });
+  return out;
+}
+async function xcCounter(o, ctx) {
+  const st = { uids: [], essence: 0 };
+  const box = el('div');
+  const draw = () => {
+    const value = XC.counterValue(A(), st);
+    fill(box,
+      el('p.small.muted', `Offer other copies, Ethereal Essence or both instead of your ${cardName(o.want.id)}. The ${M.SYSTEM_NAME} answers at once: it takes a counter worth at least ${Math.round(XC.COUNTER_ACCEPT * 100)}% of what it asked for; otherwise its original offer stays open.`),
+      el('div.small', 'It asked for a copy worth ', ess(o.wantValue), '.'),
+      st.uids.map((u) => CP.copy(A(), u) ? copyLine(CP.copy(A(), u)) : null),
+      el('button.btn.tiny', { onclick: async () => { const p = await pickCopies({ title: 'Copies you offer', multi: true }); if (p) { st.uids = p; draw(); } } }, '+ Choose copies'),
+      el('label.small', ' Essence ', el('input.field', { type: 'number', min: 0, value: st.essence, style: { width: '110px' }, oninput: (e) => { st.essence = Math.max(0, Math.floor(+e.target.value || 0)); vEl.replaceChildren('Your counter is worth ', ess(XC.counterValue(A(), st)), '.'); } })),
+      (vEl = el('div.small', { 'data-xc-value': '' }, 'Your counter is worth ', ess(value), '.')),
+      balanceNote(st.essence));
+  };
+  let vEl = null;
+  draw();
+  const go = await modal({ title: 'Counteroffer', body: box, actions: [{ label: 'Cancel', value: null, cls: 'ghost' }, { label: 'Send counteroffer', value: 'ok', cls: 'gold' }] });
+  if (go !== 'ok') return;
+  const r = store.mutate((x) => XC.counter(x, o.xid, st));
+  if (r.error) toast(r.error, 'bad', 4);
+  else if (r.accepted) toast(`Counteroffer accepted: ${cardName(o.give.id)} is yours.`, 'good', 4);
+  else toast(r.text, '', 5);
+  ctx.refresh();
+}
+// Open to Offers (I.2, I.5): account-wide opt-in and per-copy opt-outs.
+function openToOffers(ctx) {
+  const a = A();
+  const c = XC.ensureCollector(a);
+  const outs = Object.keys(c.optOut).map((u) => CP.copy(a, u)).filter(Boolean);
+  const targets = XC.targets(a).length;
+  return el('div.panel', { 'data-open-to-offers': String(c.on) },
+    el('div.row.nowrap', el('b.grow', 'Open to Offers'),
+      el('label.row.nowrap.small', el('input', { type: 'checkbox', 'data-act': 'xc-optin', checked: c.on, onchange: (e) => { store.mutate((x) => XC.setOptIn(x, e.target.checked)); toast(e.target.checked ? 'On. The first check is at the start of the next hour.' : 'Off. No more checks; open offers stay until they are answered or expire.'); ctx.refresh(); } }), ' System Collector exchanges')),
+    el('p.tiny.muted', `Once an hour there is a chance (15% for Base cards down to 5% for Infinite) that the ${M.SYSTEM_NAME}, an AI collector, proposes a card from your exchange wishes in return for one of your copies. Offers are never forced, cost nothing to decline and expire after 48 hours. Favourite and locked copies are never asked for.`),
+    c.on ? el('p.tiny', { 'data-xc-targets': targets }, targets ? `${targets} wish${targets === 1 ? '' : 'es'} can receive offers.` : 'No wish can receive offers: add an unfinished wish set to exchange or either.') : null,
+    el('div.small', { style: { marginTop: '6px' } }, el('b', 'Kept out of exchanges'), ' ', el('button.btn.tiny', { 'data-act': 'xc-optout', onclick: async () => {
+      const p = await pickCopies({ title: 'Keep copies out of exchanges', multi: true, filter: (cp) => !c.optOut[cp.uid], note: 'The System Collector will never ask for these copies.' });
+      if (p && p.length) { store.mutate((x) => { for (const u of p) XC.setCopyOptOut(x, u, true); }); ctx.refresh(); }
+    } }, '+ Choose copies')),
+    outs.length ? outs.map((cp) => el('div.row.nowrap', { 'data-xc-out': cp.uid }, copyLine(cp), el('button.btn.tiny.ghost', { 'aria-label': 'Allow in exchanges', onclick: () => { store.mutate((x) => XC.setCopyOptOut(x, cp.uid, false)); ctx.refresh(); } }, '✕')))
+      : el('p.tiny.muted', 'None. Every ordinary copy may be asked for.'));
 }
 export { newListing };

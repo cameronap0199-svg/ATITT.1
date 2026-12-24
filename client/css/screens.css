@@ -1114,3 +1114,5 @@ body.reduced-motion .well-drop { display: none; }
 .well-stage.emerged { display: flex; align-items: center; justify-content: center; padding: 24px; background: radial-gradient(ellipse at 50% 60%, #3a3550 0%, #1d1c24 70%); }
 .well-card.rise { animation: wellRise .9s cubic-bezier(.2, .8, .2, 1) both; }
 @keyframes wellRise { from { opacity: 0; transform: translateY(40px) scale(.92); filter: blur(6px); } to { opacity: 1; transform: none; filter: none; } }
+/* Wishlist exchanges (I.5): the offer a Mailbox link opened */
+.xc-row.focus { border-color: var(--gold, #e8c66a); box-shadow: 0 0 0 1px var(--gold, #e8c66a) inset; }

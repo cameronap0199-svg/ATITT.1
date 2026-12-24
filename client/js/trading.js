@@ -13,6 +13,7 @@ import * as M from '../../shared/market.js';
 import * as AUC from '../../shared/auction.js';
 import * as W from '../../shared/wallet.js';
 import * as CP from '../../shared/copies.js';
+import * as XC from '../../shared/collector.js';
 import { getCard } from '../../shared/cards/index.js';
 import { notify } from './notify.js';
 
@@ -39,13 +40,15 @@ function quietly(fn) {
   return r;
 }
 export function tick(now = Date.now()) {
-  const ev = quietly((a) => M.tick(a, now));
+  const ev = quietly((a) => [...M.tick(a, now), ...XC.tick(a, now)]);
   for (const e of ev) {
     if (e.kind === 'sold') notify('shop', `Sold: ${name(e.id)} to the ${e.with}. See your Mailbox for the receipt.`, { tone: 'good' });
     else if (e.kind === 'expired') notify('shop', `Your listing of ${name(e.id)} expired; the copy is free again.`);
     else if (e.kind === 'offer' && e.state === 'accepted') notify('shop', 'The System Collector accepted your offer.', { tone: 'good' });
     else if (e.kind === 'offer' && e.state === 'countered') notify('shop', 'The System Collector made a counteroffer. Trading Hub → Offers.');
     else if (e.kind === 'offer' && e.state === 'declined') notify('shop', 'The System Collector declined your offer.');
+    else if (e.kind === 'xoffer') notify('shop', `The System Collector offers ${name(e.id)} from your wishlist. Trading Hub → Offers.`, { tone: 'good' });
+    else if (e.kind === 'xexpired') notify('shop', 'A wishlist exchange offer from the System Collector expired.');
   }
   if (!online()) localRing(now);
   if (ev.length) changed();

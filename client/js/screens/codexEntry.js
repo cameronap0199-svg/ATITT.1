@@ -23,7 +23,7 @@ import { getCard, cardText } from '../../../shared/cards/index.js';
 import { variantInfo, publicCardId } from '../../../shared/cardVariants.js';
 import { regionOf } from '../../../shared/lore.js';
 import { cardEl, inspectCard, statRow, kwText } from '../cardView.js';
-import { copyRow, levelBar, stampBadge, SRC_LABEL } from '../copiesUi.js';
+import { copyRow, levelBar, stampBadge, SRC_LABEL, populationDialog } from '../copiesUi.js';
 import { acquisitionSources } from '../acquireUi.js';
 import { knowledgeDialog } from '../knowledgeUi.js';
 import { showcase } from '../showcase.js';
@@ -86,7 +86,8 @@ function overviewSec(ctx, c, acc, lab, list) {
   right.appendChild(el('div.cx-entry-nav',
     el('button.atlas-link', { 'data-act': 'entry-details', onclick: () => inspectCard(c.id, { mode: 'codex', list }) }, 'Full details'),
     el('button.atlas-link', { onclick: () => { ctx.state.esec = 'coloration'; ctx.refresh(); } }, 'Coloration'),
-    acc.mech ? el('button.atlas-link', { onclick: () => { ctx.state.esec = 'showcase'; ctx.refresh(); } }, 'Showcase') : null));
+    acc.mech ? el('button.atlas-link', { onclick: () => { ctx.state.esec = 'showcase'; ctx.refresh(); } }, 'Showcase') : null,
+    acc.state !== 'undiscovered' ? el('button.atlas-link', { 'data-act': 'entry-population', onclick: () => populationDialog(c.id) }, 'Population') : null));
   return el('div.cxe-split', left, right);
 }
 

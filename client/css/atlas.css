@@ -693,3 +693,18 @@ h3.atlas-sub { margin: 14px 0 6px; font-weight: 600; letter-spacing: .02em; }
 @media (prefers-reduced-motion: reduce) { .cx-para.speaking { transition: none; } }
 .cx-page > .atlas-back, .cxe-head > .atlas-back, .cx-read-head > .atlas-back { align-self: flex-start; }
 .sc-stage { max-width: min(100%, calc((100vh - 330px) * 16 / 9)); }
+
+/* Shop History (L.6–L.7) */
+.sh-row { padding: 0; }
+.sh-head { width: 100%; gap: 10px; padding: 8px 12px; background: none; border: 0; color: var(--ink); text-align: left; cursor: pointer; font: inherit; }
+.sh-head:hover, .sh-head:focus-visible { background: rgba(255,255,255,.03); }
+.sh-when { min-width: 150px; }
+.sh-amt { white-space: nowrap; }
+.sh-body { display: flex; flex-direction: column; gap: 6px; padding: 4px 12px 10px; border-top: 1px solid var(--edge); }
+.sh-copy .v-thumb { width: 22px; height: 30px; }
+.sh-cats .atlas-link.on { color: var(--gold); }
+/* Copy record (J.4–J.6) */
+.copy-hist { margin: 4px 0 0; padding-left: 18px; max-height: 220px; overflow: auto; }
+.copy-hist li { margin: 2px 0; }
+[data-population] tr.on td { color: var(--gold); }
+.xc-row { padding: 10px 14px; }

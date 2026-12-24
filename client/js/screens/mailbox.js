@@ -87,6 +87,7 @@ function mailTab(A, state, refresh, go) {
           el('button.btn.gold', { 'data-act': 'gift-open', disabled: !net.connected(), 'data-tip': net.connected() ? null : 'Gifts open while you are connected to the game server', onclick: () => openGift(m) }, '🎁 Open gift'),
           el('button.btn.ghost', { 'data-act': 'gift-return', disabled: !net.connected(), onclick: () => returnGift(m) }, '↩️ Send back'),
         ] : m.rewards.length && !m.claimed ? el('button.btn.gold', { 'data-claim': m.id, onclick: () => starter ? claimStarter(m, go) : claim(m, refresh) }, starter ? 'Claim starter deck' : 'Claim') : null,
+        m.link && m.link.route ? el('button.btn.small', { 'data-mail-link': m.link.route, onclick: () => go(m.link.route, m.link.params || {}) }, m.link.label || 'Open') : null,
         m.gift && m.gift.state !== 'open' && GIFT_STATE[m.gift.state] ? el('span.pill' + (GIFT_STATE[m.gift.state][0] ? '.' + GIFT_STATE[m.gift.state][0] : ''), GIFT_STATE[m.gift.state][1])
           : m.claimed && m.rewards.length ? el('span.pill.good', '✓ Claimed') : null,
         el('span.grow'),

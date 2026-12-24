@@ -11,6 +11,7 @@ import * as C from '../../shared/constants.js';
 import { starterDeck, deckSize, deckTypeCounts, practiceDeck, PRACTICE_DECKS, validateDeck } from '../../shared/decks.js';
 import { openProduct } from '../../shared/packs.js';
 import * as CP from '../../shared/copies.js';
+import { recordOpening } from '../../shared/shopHistory.js';
 import { originalVid, legacyVariant, variantInfo, isHolo } from '../../shared/cardVariants.js';
 import { productInfo } from '../../shared/redeem.js';
 import * as K from '../../shared/catalog.js';
@@ -673,6 +674,7 @@ export function openPack(key) {
   const got = grantCards(cards.map((c) => ({ id: c.id, n: 1, variant: c.variant })), [], { src: 'pack' }).copies;
   const pulls = cards.map((c, i) => ({ ...c, ...tags[i], uid: got[i] ? got[i].uid : null, sn: got[i] ? got[i].sn : null }));
   pulls.completed = completionsBetween(before, collectionMarks());
+  recordOpening(A, { product: key, label: packLabel(key), cards: got.map((cp) => (cp ? { id: cp.id, v: cp.v, uid: cp.uid, pid: CP.copyPublicId(cp) } : null)) });
   PG.bump(A, 'packsOpened', 1);
   PG.checkAwards(A);
   save();
@@ -705,6 +707,7 @@ export function grantExact(claim, product, cards) {
     A.decks.unshift(newDeckRecord(d ? d.name : info.name, comp, { cover: coverFor(comp) }));
   }
   book.granted[claim] = Date.now();
+  recordOpening(A, { product: info ? info.key : product, label: info ? info.name : String(product), claim, cards: got.map((cp) => (cp ? { id: cp.id, v: cp.v, uid: cp.uid, pid: CP.copyPublicId(cp) } : null)), now: book.granted[claim] });
   const r = book.receipts.find((x) => x.claim === claim);
   if (r) { r.opened = book.granted[claim]; r.cards = list; }
   drop();
