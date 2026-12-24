@@ -49,7 +49,7 @@ export default {
   render(ctx) {
     const { state, params, refresh } = ctx;
     if (!state.tab) {
-      state.tab = ALIAS[params.tab] || params.tab || 'featured';
+      state.tab = ALIAS[params.tab] || params.tab || 'packs';
       if (params.tab === 'starter') state.focus = 'starter';
       // A cosmetic to show (from Profile → Customize or the Codex): its kind, and its details.
       const u = params.item ? PG.unlockable(params.item) : null;
@@ -57,22 +57,23 @@ export default {
       // A collection (from the Codex's card, region and faction pages): Cosmetics, with its card open.
       if (params.collection && L.collection(params.collection)) { state.tab = 'cosmetics'; state.openCol = params.collection; }
     }
-    if (!TABS.includes(state.tab)) state.tab = 'featured';
+    if (!TABS.includes(state.tab)) state.tab = 'packs';
     const A = store.acct();
     const packsOwned = store.packCount();
+    // The six destinations lead (E.11); Featured, New Releases and Wishlist sit beside the
+    // search, and Redeem Code and History at the foot of every tab.
+    const toTab = (id) => { if (id === 'trading' || id === 'well') { router.go(id); return; } state.tab = id; state.q = ''; state.packsView = null; refresh(); };
     const t = tabs([
-      { id: 'featured', label: 'Featured', icon: '⭐' },
-      { id: 'new', label: 'New Releases', icon: '🆕' },
-      { id: 'packs', label: 'Packs', icon: '🎴', badge: packsOwned || null, sep: true },
+      { id: 'packs', label: 'Packs', icon: '🎴' },
       { id: 'cosmetics', label: 'Cosmetics', icon: '🎨' },
-      { id: 'archive', label: 'The Archive', icon: '🏛️' },
+      { id: 'archive', label: 'Archive', icon: '🏛️' },
       { id: 'trading', label: 'Trading Hub', icon: '⚖️', tip: 'Buy, sell and trade exact copies for Ethereal Essence, and bid in the Auction Ring.' },
-      { id: 'well', label: 'The Wishing Well', icon: '🌌', tip: 'Redeem one All of Creation token for one card of Gold rarity or higher, guided by your wishes.' },
       { id: 'audio', label: 'Audio', icon: '🎧' },
-      { id: 'wishlist', label: 'Wishlist', icon: '💜', sep: true },
-      { id: 'redeem', label: 'Redeem Code', icon: '🎟️' },
-      { id: 'history', label: 'Purchases', icon: '🧾' },
-    ], state.q ? null : state.tab, (id) => { if (id === 'trading' || id === 'well') { router.go(id); return; } state.tab = id; state.q = ''; refresh(); });
+      { id: 'well', label: 'Wishing Well', icon: '🌌', tip: 'Redeem one All of Creation token for one card of Gold rarity or higher, guided by your wishes.' },
+    ], state.q ? null : state.tab, toTab);
+    t.node.classList.add('shop-tabs');
+    const minor = el('div.shop-minor', [['featured', 'Featured'], ['new', 'New Releases'], ['wishlist', 'Wishlist']].map(([id, label]) =>
+      el('button.atlas-link' + (state.tab === id && !state.q ? '.on' : ''), { 'data-tab': id, onclick: () => toTab(id) }, label)));
     const bodyBox = el('div', { style: { marginTop: '14px' } });
     const drawBody = () => bodyBox.replaceChildren(state.q && state.q.trim() ? searchView(ctx) : VIEWS[state.tab](ctx));
     drawBody();
@@ -83,13 +84,19 @@ export default {
     if (state.open) { const id = state.open; state.open = null; setTimeout(() => cosmeticDialog(id, { refresh }), 0); }
     if (state.openCol) { const id = state.openCol; state.openCol = null; setTimeout(() => collectionDialog(id, { refresh }), 0); }
     if (state.focus) { const f = state.focus; state.focus = null; setTimeout(() => { const n = document.querySelector(`[data-section="${f}"]`); if (n) n.scrollIntoView({ block: 'start' }); }, 40); }
-    return el('div',
-      el('div.screen-head', el('h1', 'Shop'), el('span.crumb', 'Packs, cosmetics and audio'), el('span.grow'),
-        search,
+    const owned = packsOwned + redeem.exactPacks().length;
+    return el('div.shop-wrap',
+      el('h1.sr-only', 'Shop'),
+      el('div.shop-head', t.node, el('div.shop-tools', minor, search)),
+      bodyBox,
+      el('div.atlas-foot.shop-foot',
+        owned ? el('button.atlas-link.mint.strong', { 'data-act': 'owned-packs', onclick: () => { state.tab = 'packs'; state.q = ''; state.packsView = 'owned'; refresh(); } }, `Open owned packs (${owned})`) : el('button.atlas-back', { onclick: () => router.go('home') }, 'Main Menu'),
+        el('span.grow'),
+        balances(SHOP_BALANCES[state.tab] || PG.CURRENCIES),
+        el('button.atlas-link', { 'data-act': 'wallet', onclick: () => walletDialog() }, 'Wallet'),
         // Redeeming is a step away from every tab (GDD 8.11.1).
-        el('button.btn.small', { 'data-redeem-dialog': '', onclick: () => redeemDialog({ onOpen: (claim) => openExact(claim, refresh) }) }, '🎟️ Redeem Code'),
-        balances(SHOP_BALANCES[state.tab] || PG.CURRENCIES), el('button.btn.small.ghost', { 'data-act': 'wallet', onclick: () => walletDialog() }, '👛 Wallet')),
-      t.node, bodyBox);
+        el('button.atlas-link', { 'data-redeem-dialog': '', onclick: () => redeemDialog({ onOpen: (claim) => openExact(claim, refresh) }) }, 'Redeem Code'),
+        el('button.atlas-link' + (state.tab === 'history' ? '.on' : ''), { 'data-tab': 'history', onclick: () => toTab('history') }, 'History')));
   },
 };
 
@@ -215,13 +222,68 @@ function boosterTile(key, ctx) {
 }
 function packs(ctx) {
   const { state, refresh } = ctx;
+  if (state.packsView === 'owned') return ownedPacks(ctx);
+  if (state.packsView === 'starter') return el('div.col', el('div.atlas-foot.top', el('button.atlas-back', { onclick: () => { state.packsView = null; refresh(); } }, 'Packs')), starterSection(ctx));
   const A = store.acct();
   state.qty = state.qty || 1;
+  const sale = store.saleBoosters();
+  state.packIdx = Math.max(0, Math.min(state.packIdx || 0, sale.length - 1));
+  const b = sale[state.packIdx];
+  const [kind, theme] = b.key.split(':');
+  const P = b.P;
+  const name = store.packLabel(b.key);
+  const one = W.fromLegacy(P.price);
+  const price = Object.fromEntries(W.priceParts(P.price).map(([k, n]) => [k, n * state.qty]));
+  const afford = PG.canAfford(A, price);
+  const av = availability('pack:' + b.key);
+  const th = kind === 'event' ? EVENT_THEMES[theme] : null;
+  const curOf = Object.keys(price);
+  const abbr = (k, n) => `${fmt(n)} ${W.CURRENCY[k].abbr}`;
+  const sum = (p) => W.priceParts(p).map(([k, n]) => abbr(k, n)).join(' + ');
+  const step = (d) => { state.qty = Math.max(1, Math.min(10, state.qty + d)); sfx('toggle'); refresh(); };
+  const pick = (d) => { state.packIdx = (state.packIdx + d + sale.length) % sale.length; state.qty = 1; sfx('select'); refresh(); };
+  const buy = async () => {
+    if (!(await spendGate(price))) return;
+    if (!(await confirmBox(`Buy ${state.qty} × ${name} for ${priceText(price)}?`, { yes: 'Buy', title: 'Review purchase' }))) return;
+    if (store.buyPack(kind, theme, state.qty)) { sfx('coin'); toast(`${state.qty} × ${name} added to your packs.`, 'good'); const k = store.packKey(kind, theme); if (state.qty === 1 && await confirmBox('Open it now?', { yes: 'Open', no: 'Later', title: 'Pack purchased' })) openFlow(k, refresh); else refresh(); }
+    else toast(store.spendProblem(price) || 'Not enough currency.', 'bad');
+  };
+  const art = el('div.sh-art',
+    sale.length > 1 ? el('button.df-arrow', { 'aria-label': 'Previous product', onclick: () => pick(-1) }, '‹') : null,
+    el('div.sh-stack', el('div.sh-behind', { 'aria-hidden': 'true' }, packArt(kind, theme)), el('div.sh-front', packArt(kind, theme))),
+    sale.length > 1 ? el('button.df-arrow', { 'aria-label': 'Next product', onclick: () => pick(1) }, '›') : null);
+  const info = el('div.sh-info', { 'data-product': `pack:${b.key}` },
+    el('div.atlas-kicker.mint', th ? 'Event booster pack' : 'Booster pack'),
+    el('h2.sh-name', name.replace(/ Booster Pack$/, '')),
+    el('div.sh-line', '12 cards', el('span.df-sep', '/'), sum(one)),
+    el('div.sh-qty', el('span', 'Quantity'),
+      el('button.sh-step', { 'aria-label': 'One fewer', disabled: state.qty <= 1, onclick: () => step(-1) }, '−'),
+      el('b', { 'data-qty': state.qty }, state.qty),
+      el('button.sh-step', { 'aria-label': 'One more', disabled: state.qty >= 10, onclick: () => step(1) }, '+'),
+      el('button.atlas-link', { onclick: showOdds }, 'View odds'),
+      el('button.atlas-link', { 'data-act': 'pack-pool', 'data-tip': 'Every card this pack can contain, and how much of it you own', onclick: () => poolDialog(P, theme) }, 'Cards')),
+    el('div.sh-total', el('span', 'Total'), el('b', sum(price)), el('span.df-sep', '/'), el('span', 'Available'),
+      el('b', curOf.map((k) => abbr(k, W.available(A, k))).join(' + '))),
+    el('p.sh-desc', P.desc, th && av.until ? ` On sale until ${fmtDateTime(av.until - 1)}, then in the Archive for Pieces of Godhead.` : ''),
+    el('div.sh-actions',
+      av.onSale ? giftButton(`pack:${b.key}`, { label: 'Give as a gift', cls: '.ghost' }) : null,
+      el('button.atlas-link', { 'data-act': 'starters', onclick: () => { state.packsView = 'starter'; refresh(); } }, 'Starter decks'),
+      el('span.grow'),
+      el('button.atlas-go', { disabled: !afford || !av.onSale, 'data-buy': b.key, 'data-tip': !av.onSale ? 'Not on sale right now' : afford ? null : 'Not enough currency', onclick: buy }, 'Review purchase')));
+  return el('div.shop-hero', art, info);
+}
+// Owned packs (E.11 "Open owned packs"): every unopened pack, ordinary and from codes.
+function ownedPacks(ctx) {
+  const { state, refresh } = ctx;
+  const A = store.acct();
   const inv = Object.entries(A.inventory.packs).filter(([, n]) => n > 0);
   const exact = redeem.exactPacks();
   const common = inv.reduce((a, [, n]) => a + n, 0);
-  const invPanel = el('div.panel', el('div.panel-title', '📦 Your unopened packs', el('span.grow'), inv.length || exact.length ? el('span.small.muted', 'Opening is permanent and adds every card to your collection.') : null,
-    common > 1 ? el('button.btn.small.gold', { 'data-act': 'open-all', style: { marginLeft: '8px' }, onclick: () => openAll(refresh) }, `Open all (${common})`) : null),
+  return el('div.col', { 'data-view': 'owned' },
+    el('div.atlas-foot.top', el('button.atlas-back', { onclick: () => { state.packsView = null; refresh(); } }, 'Packs'), el('span.grow'),
+      common > 1 ? el('button.atlas-go', { 'data-act': 'open-all', onclick: () => openAll(refresh) }, `Open all (${common})`) : null),
+    el('h2.atlas-title', 'Your unopened packs'),
+    el('p.atlas-sub', 'Opening is permanent and adds every card to your collection.'),
     inv.length || exact.length ? el('div.inv-row',
       inv.map(([key, n]) => {
         const [kind, f] = key.split(':');
@@ -234,13 +296,7 @@ function packs(ctx) {
         return el('div.inv-pack', { 'data-exact': P.claim }, exactArt(info, 0.8),
           el('b.small', info.name), el('span.pill.small', { 'data-tip': `Redeemed ${fmtDateTime(P.at)} · code ${P.masked}` }, '🎟️ From a code'),
           el('button.btn.gold.small', { 'data-open-exact': P.claim, onclick: () => openExact(P.claim, refresh) }, P.state === 'opening' ? 'Finish opening' : 'Open'));
-      })) : el('p.small.muted', 'No unopened packs. Buy one below, earn them from quests and Awards, or redeem the code inside a physical pack.'));
-  return el('div.col',
-    invPanel,
-    el('div.row', el('b', 'Quantity'), [1, 3, 5, 10].map((n) => el('button.chip' + (state.qty === n ? '.on' : ''), { onclick: () => { state.qty = n; refresh(); } }, `×${n}`)), el('span.grow'),
-      el('button.btn.small.ghost', { onclick: showOdds }, '📊 Odds & contents')),
-    el('div.shop-grid', store.saleBoosters().map((b) => boosterTile(b.key, ctx))),
-    starterSection(ctx));
+      })) : el('p.small.muted', 'No unopened packs. Buy one, earn them from quests and Awards, or redeem the code inside a physical pack.'));
 }
 
 // A pack's full potential card pool (8.2): owned copies, unowned cards and completion, with

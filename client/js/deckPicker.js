@@ -132,3 +132,46 @@ export function deckSelector({ selected, onSelect, go, title = 'Deck', restrict 
   return wrap;
 }
 export { fmt };
+
+// The focused deck (GDD E.02): the chosen deck's cover centred between arrows, with the next
+// deck peeking behind it, plus its name, size and readiness for the column beside it. "All
+// decks" opens the full selector (search, folders, sorting) in a window.
+export function deckFocus({ selected, onSelect, go, restrict = null, custom = null }) {
+  const A = store.acct();
+  const list = A.decks.filter((d) => !d.archived).sort((a, b) => (b.favorite - a.favorite) || ((b.lastPlayed || b.updated) - (a.lastPlayed || a.updated)));
+  let i = Math.max(0, list.findIndex((d) => d.id === selected));
+  const cover = el('div.deck-focus');
+  const info = el('div.deck-focus-info');
+  const pick = (k) => { if (!list.length) return; i = (k + list.length) % list.length; sfx('select'); onSelect(list[i]); draw(); };
+  const draw = () => {
+    const d = list[i];
+    if (!d) {
+      cover.replaceChildren(el('button.df-card.df-empty', { onclick: () => go('builder', { fresh: true }) }, '＋'));
+      info.replaceChildren(el('div.df-name', 'No deck yet'), el('div.atlas-sub', 'Claim the starter deck in your Mailbox, buy a starter deck in the Shop, or build one.'));
+      return;
+    }
+    const r = readiness(d, restrict, custom);
+    const next = list.length > 1 ? list[(i + 1) % list.length] : null;
+    cover.replaceChildren(...[
+      el('button.df-arrow', { 'aria-label': 'Previous deck', 'data-act': 'deck-prev', disabled: list.length < 2, onclick: () => pick(i - 1) }, '‹'),
+      el('div.df-stack',
+        next ? el('div.df-card.df-behind', { 'aria-hidden': 'true', html: coverSvg(next) }) : null,
+        el('button.df-card', { 'data-deck': d.id, 'aria-label': `${d.name}: preview its cards`, onclick: () => deckPreview(d, { go, restrict, custom }), html: coverSvg(d) })),
+      el('button.df-arrow', { 'aria-label': 'Next deck', 'data-act': 'deck-next', disabled: list.length < 2, onclick: () => pick(i + 1) }, '›')].filter(Boolean));
+    info.replaceChildren(...[
+      el('div.df-name', d.favorite ? '★ ' : '', d.name),
+      el('div.atlas-sub', `${deckSize(d.cards)} cards`, el('span.df-sep', '/'), el('span.' + (r.ok ? 'df-ok' : 'df-bad'), { 'data-tip': r.ok ? 'Legal and fully owned.' : explain(r) }, r.ok ? 'Legal' : r.label)),
+      r.ok ? null : el('div.df-why', explainLines(r, 3).map((x) => el('div', x))),
+      el('div.df-links',
+        el('button.atlas-link', { 'data-act': 'deck-preview', onclick: () => deckPreview(d, { go, restrict, custom }) }, 'Cards'),
+        el('button.atlas-link', { onclick: () => go('builder', { deckId: d.id }) }, r.ok ? 'Edit' : 'Fix in Deck Builder'),
+        el('button.atlas-link', { 'data-act': 'all-decks', onclick: () => allDecks() }, `All decks (${list.length})`))].filter(Boolean));
+  };
+  const allDecks = () => {
+    let close;
+    const sel = deckSelector({ selected: list[i] && list[i].id, go: (...a) => { close(); go(...a); }, restrict, custom, onSelect: (d) => { const k = list.findIndex((x) => x.id === d.id); if (k >= 0) pick(k); close(); } });
+    modal({ title: 'Choose a deck', body: sel, cls: 'wide', actions: [{ label: 'Close', value: null, cls: 'ghost' }], onOpen: (box, cl) => { close = cl; } });
+  };
+  draw();
+  return { cover, info };
+}

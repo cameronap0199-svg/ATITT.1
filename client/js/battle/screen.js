@@ -1943,7 +1943,7 @@ class Battle {
           }
           return r;
         });
-        out.lines = res.lines; out.cardLines = res.cardLines; out.xp = res.xp; out.ratingDelta = res.ratingDelta; out.rating = res.rating; out.eligible = !!st.eligible; out.quests = res.quests; out.earn = res.earn || null;
+        out.lines = res.lines; out.cardLines = res.cardLines; out.xp = res.xp; out.xpAfter = store.acct().xp; out.ratingDelta = res.ratingDelta; out.rating = res.rating; out.eligible = !!st.eligible; out.quests = res.quests; out.earn = res.earn || null;
         if (st.quest) { out.quest = st.quest; out.loan = !!st.loan; }
         if (st.experiment) out.experiment = st.experiment;
       } else if (remoteSummary) {
@@ -1971,7 +1971,7 @@ class Battle {
           }
           return r;
         });
-        out.lines = res.lines; out.cardLines = res.cardLines; out.xp = res.xp; out.eligible = remoteSummary.eligible; out.ratingDelta = res.ratingDelta; out.rating = res.rating; out.ladder = res.ladder || null; out.quests = res.quests; out.earn = res.earn || null;
+        out.lines = res.lines; out.cardLines = res.cardLines; out.xp = res.xp; out.xpAfter = store.acct().xp; out.eligible = remoteSummary.eligible; out.ratingDelta = res.ratingDelta; out.rating = res.rating; out.ladder = res.ladder || null; out.quests = res.quests; out.earn = res.earn || null;
         if (remoteSummary.tourney) out.tourney = remoteSummary.tourney;
       }
     }

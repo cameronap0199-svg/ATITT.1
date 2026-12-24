@@ -137,6 +137,7 @@ Ruins are a terrain marker. They give no Housing, abilities or summons, and they
 - the Ruins marker is removed, and the site stays;
 - every surviving Identity stays where it is, keeping its controller and current BP;
 - the Lane is now **Unclaimed**. Nobody gets it automatically and there is no capture reward. Anyone may claim it later with a legal Zone card under the normal claim conditions (an Identity of theirs in the Lane), and the Zone's play effects resolve once.
+- the loss alone is not a capture. Capture credit (statistics, quests and match earnings) goes to an opponent of the former owner when they later claim the Lane with a Zone card. The former owner claiming it back counts as a reclaim.
 
 **A Zone with no Structure** (never fortified, or not rebuilt) has no Ruins to hold. An opponent takes it by playing their own Zone on it, which needs all of these:
 - its controller has had a Main Phase since it was placed;

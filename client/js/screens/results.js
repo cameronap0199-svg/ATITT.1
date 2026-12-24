@@ -21,6 +21,8 @@ import { playFinale } from '../finale.js';
 import { viewProfile } from '../ladder.js';
 import { money, moneyText } from '../walletUi.js';
 import * as E from '../../../shared/earnings.js';
+import { progression } from '../progressAnim.js';
+import * as W from '../../../shared/wallet.js';
 
 // Parts joined by dots, each translated on its own.
 const dots = (parts) => parts.filter(Boolean).flatMap((x, i) => (i ? [' · ', x] : [x]));
@@ -130,13 +132,8 @@ export default {
           : R.mode === 'experimental' ? 'Experiments grant no XP, card mastery or rating. They earn Condensed Context and count toward this week’s experiment quests.'
             : 'Custom Games grant no XP, card mastery or rating. Statistics are still recorded under Custom.'));
     } else {
-      const lv = PG.playerLevel(A.xp);
-      prog.append(
-        el('div.row', el('b', `+${fmt(R.xp || 0)} player XP`), el('span.grow'), el('span.small.muted', `Level ${lv.level} · ${lv.into}/${lv.need}`)),
-        el('div.bar', el('i', { style: { width: `${Math.round((lv.into / lv.need) * 100)}%` } })));
+      // Player and card XP animate above (M.10); the rating change heads the screen.
       if (R.ratingDelta != null) {
-        const rk = PG.rankOf(R.rating);
-        prog.append(el('div.row', { style: { marginTop: '8px' } }, el('b', 'Rating '), el('span' + (R.ratingDelta >= 0 ? '.good' : '.bad'), `${R.ratingDelta >= 0 ? '+' : ''}${R.ratingDelta}`), el('span.muted', ` → ${fmt(R.rating)}`), el('span.pill.gold', `${rk.rank} ${rk.div}`.trim())));
         // The server's standings (6.3): a position once placed, otherwise placement progress.
         const LD = R.ladder;
         if (LD) prog.append(el('div.small.muted', LD.pos ? `📊 #${fmt(LD.pos)} on the Global leaderboard this season` : LD.seasonGames < LD.placement ? `📊 Placement: ${LD.seasonGames} of ${LD.placement} ranked matches this season` : '📊 Your ratings are not shown on public standings (Settings → Account & Social → Ratings).'));
@@ -146,21 +143,9 @@ export default {
     const earned = earningsPanel(R, go);
     if (R.lines && R.lines.length) prog.append(el('div.res-lines', R.lines.map((l) => el('div', l))));
 
-    // card XP ----------------------------------------------------------------------
-    let cards = null;
-    if (R.cardLines && R.cardLines.length) {
-      const lines = [...R.cardLines].sort((a, b) => b.gain - a.gain);
-      cards = el('div.panel', el('div.panel-title', '🃏 Card mastery', el('span.grow'), el('span.small.muted', `${lines.length} cards gained XP`)),
-        el('div.res-cardxp', lines.slice(0, 24).map((l) => {
-          const c = getCard(l.id);
-          // Card XP belongs to the exact copy that played (13.2).
-          const vn = l.v && variantInfo(l.v) ? variantInfo(l.v).name : '';
-          return el('div.res-cx', { onclick: () => inspectCard(l.id, { mode: 'codex', variant: l.v || null }), role: 'button', tabindex: 0, 'data-copy': l.uid || '', 'data-tip': `${c.name}${vn ? ` (${vn})` : ''}: +${l.gain} XP${l.after > l.before ? ` · level ${l.before} → ${l.after}` : ''}` },
-            emoji(c.emoji), el('span.grow.small', c.name, vn ? el('span.tiny.muted', ` · ${vn}`) : null), el('span.tiny' + (l.after > l.before ? '.gold-text' : '.muted'), l.after > l.before ? `Lv ${l.after} ▲` : `Lv ${l.after}`), el('span.tiny.good', `+${l.gain}`));
-        })),
-        lines.length > 24 ? el('div.tiny.muted', `…and ${lines.length - 24} more.`) : null);
-    }
-
+    // Animated player and card progression (M.10), replayed from the recorded values.
+    const anim = R.eligible && !R.tutorial && !R.spectate && ((R.xp || 0) > 0 || (R.cardLines || []).length) ? progression(R) : null;
+    if (anim) ctx.cleanup(() => anim.settle());
     // Milestones (GDD 14.10): a card reaching level 25, 50, 75 or 100 gets its own stamp
     // reveal (100 is the final mastery), and the player's emblem advances every 25 levels.
     // They follow one another briefly and never hold up the rest of the results.
@@ -208,19 +193,44 @@ export default {
       el('span', waiting.length === 1 ? `📬 ${waiting[0].subject}: waiting in the Mailbox` : `📬 ${waiting.length} rewards from this match are waiting in the Mailbox`),
       el('button.btn.tiny.ghost', { onclick: () => go('mailbox', { tab: 'mail' }) }, 'Open Mailbox')));
     const deck = R.deckId && !R.tutorial && !R.spectate ? A2.decks.find((d) => d.id === R.deckId) : null;
-    const actions = el('div.row', { style: { justifyContent: 'center', marginTop: '6px' } },
-      found.length ? el('button.btn.tear', { onclick: () => go('codex', { tab: 'cards', highlight: found }) }, '📖 View in Codex') : null,
-      again,
-      R.archiveId ? el('button.btn', { 'data-act': 'match-report', onclick: () => go('report', { id: R.archiveId }) }, '📜 Match Report') : !R.tutorial && !R.spectate ? el('button.btn.ghost', { onclick: () => go('profile', { tab: 'history' }) }, '🗂 Match history') : null,
-      deck ? el('button.btn.ghost', { 'data-act': 'modify-deck', onclick: () => go('builder', { deckId: deck.id }), 'data-tip': `Open ${deck.name} in the Deck Builder` }, '🗂 Modify Deck') : null,
-      el('button.btn.gold', { 'data-act': 'main-menu', onclick: () => go('home', {}, { replace: true }) }, R.tutorial ? 'Continue to the Main Menu' : 'Main Menu'));
+    // E.24: the outcome as a headline, what changed under it, then progression and the details.
+    const kicker = [mode, C.FORMATS[R.format] ? C.FORMATS[R.format].name : R.format, R.duration ? fmtDuration(R.duration) : null, R.rounds ? `Round ${R.rounds}` : null].filter(Boolean);
+    let promo = null;
+    if (R.ratingDelta != null && R.rating != null) {
+      const now = PG.rankOf(R.rating), was = PG.rankOf(R.rating - R.ratingDelta);
+      const label = (k) => `${k.rank} ${k.div}`.trim();
+      if (label(now) !== label(was)) promo = R.ratingDelta > 0 ? `Promoted to ${label(now)}` : `Now ${label(now)}`;
+    }
+    const rewards = [];
+    if (R.earn) { const e = R.earn; rewards.push(el('span', { 'data-tip': W.CURRENCY[e.cur].name }, `+${fmt(e.amount + (e.firstClear || 0))} ${W.CURRENCY[e.cur].abbr}`)); if (e.spill && e.spill.amount) rewards.push(el('span', { 'data-tip': W.CURRENCY[e.spill.cur].name }, `+${fmt(e.spill.amount)} ${W.CURRENCY[e.spill.cur].abbr}`)); }
+    if (R.eligible && R.xp) rewards.push(el('span', `+${fmt(R.xp)} XP`));
+    if (anim && (R.cardLines || []).length) rewards.push(el('button.atlas-link.res-cardlink', { 'data-act': 'card-progress', onclick: () => { const n = document.querySelector('.pm-cards-head'); if (n) n.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, 'Card progress  ›'));
+    const hero = el('div.res-hero.atlas',
+      el('div.res-kicker', kicker.flatMap((x, i) => (i ? [el('span.res-sl', '/'), x] : [x]))),
+      el('h1.res-title.' + (o.cls || 'gold-text'), o.title),
+      promo ? el('div.res-promo', promo) : o.sub ? el('p.res-sub', o.sub) : null,
+      promo && o.sub ? el('p.res-sub', o.sub) : null,
+      R.ratingDelta != null && R.rating != null ? el('div.res-rating', el('span', fmt(R.rating - R.ratingDelta)), el('span.res-arrow', '→'), el('span', fmt(R.rating)), el('span.res-delta', `${R.ratingDelta >= 0 ? '+' : ''}${fmt(R.ratingDelta)} rating`)) : null,
+      rewards.length ? el('div.res-rewards', rewards) : null,
+      R.ruleLines && R.ruleLines.length ? el('span.pill.tear', { tabindex: 0, 'data-tip': R.ruleLines.join('<br>') }, '⚙ Custom rules') : null);
+    const playAgain = again ? (() => { again.className = 'atlas-go'; again.textContent = again.textContent.replace(/^[↻🏆📜]\s*/u, ''); return again; })() : null;
+    const foot = el('div.atlas-foot.res-foot',
+      el('button.atlas-link', { 'data-act': 'main-menu', onclick: () => go('home', {}, { replace: true }) }, R.tutorial ? 'Continue to the Main Menu' : 'Main Menu'),
+      R.archiveId ? el('button.atlas-link', { 'data-act': 'match-report', onclick: () => go('report', { id: R.archiveId }) }, 'Match Report') : !R.tutorial && !R.spectate ? el('button.atlas-link', { onclick: () => go('profile', { tab: 'history' }) }, 'Match history') : null,
+      deck ? el('button.atlas-link', { 'data-act': 'modify-deck', onclick: () => go('builder', { deckId: deck.id }), 'data-tip': `Open ${deck.name} in the Deck Builder` }, 'Modify Deck') : null,
+      R.archiveId ? el('button.atlas-link', { 'data-act': 'replay', onclick: () => go('report', { id: R.archiveId, replay: true }) }, 'Replay') : null,
+      found.length ? el('button.atlas-link.mint', { onclick: () => go('codex', { tab: 'cards', highlight: found }) }, 'View in Codex') : null,
+      el('span.grow'),
+      R.tutorial ? el('button.atlas-go', { onclick: () => go('home', {}, { replace: true }) }, 'Continue') : playAgain);
 
     // The equipped match conclusion effect (GDD 8.3), once, when the match has just ended.
     if (R.finale && !R.finalePlayed) { R.finalePlayed = true; setTimeout(() => playFinale(R.finale, document.body, { screen: true }), 120); }
-    return el('div.results',
-      el('div.res-hero', el('div.res-icon', o.icon), el('h1.' + (o.cls || 'gold-text'), o.title), o.sub ? el('p.muted', o.sub) : null, facts),
-      el('div.res-grid', el('div.col', players, prog, earned, miles, cards), el('div.col', questResults(R.quests, { go }), disc)),
-      actions);
+    if (anim) setTimeout(() => anim.run(), R.finale ? 900 : 350);
+    return el('div.results.atlas',
+      hero,
+      anim ? anim.node : null,
+      el('div.res-grid', el('div.col', players, prog, earned, miles), el('div.col', questResults(R.quests, { go }), disc)),
+      foot);
   },
 };
 // What a tournament match meant (GDD 6.3), as the server decided it.

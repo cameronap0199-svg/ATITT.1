@@ -9,6 +9,24 @@ real accounts and payments, balance tuning and new lore text).
 
 Status: ✅ done · 🟡 partial (what remains is named) · ⬜ open · ➖ out of scope
 
+## v0.72 additions (interface review and Appendix M)
+
+GDD v0.72 replaces the interface with the review atlas (Appendix E, 109 layouts; F.4a–F.4b) and adds Appendix M.9–M.12.
+
+| Section | Requirement | Status |
+|---|---|---|
+| E / F.4a | Design language: deep navy, serif display titles, plain-text tabs with a gold underline, gold primary action at the lower right ("Action →"), mint values and secondary links, ◆ lists, "‹ Back" at the lower left, no boxed panels | ✅ `client/css/atlas.css` (loaded last) and its helper classes; the top bar uses words for Profile, Friends, Mailbox and Settings and short currency codes |
+| E.01 | Main Menu: vertical ◆ list, Radio line, regional illustration | ✅ `client/js/screens/home.js`, `regionScene()` in `client/js/art.js` |
+| E.02–E.04 | Quick Play (formats as words incl. Any, the focused deck between arrows, Party column, AI fill), Competitive (rank, rating bar, Season rewards / Standings / History / Tournaments), Custom Game (Create Lobby, Browse Lobbies, Weekly Rotation, then Join by Code, Practice, Spectate, with a seat preview) | ✅ `client/js/screens/play.js`, `deckFocus()` in `client/js/deckPicker.js` |
+| E.11 | Shop: Packs, Cosmetics, Archive, Trading Hub, Audio, Wishing Well; a featured product with quantity, total, available and Review purchase; Open owned packs, Redeem Code and History at the foot | ✅ `client/js/screens/shop.js`; Featured, New Releases and Wishlist beside the search |
+| E.20 | Settings: one category at a time, values in mint, Restore defaults | ✅ `client/js/screens/settings.js` (the in-match overlay keeps every category in one list). Changes still apply at once, so there is no Apply step |
+| E.24 | Results: outcome headline, promotion, rating change, rewards line, then progression and details; Main Menu, Match Report, Modify Deck, Replay, Play Again | ✅ `client/js/screens/results.js`; Replay opens the report and starts the replay when it is playable |
+| M.9 | No capture credit for the territory loss alone; the later claim is the capture | ✅ `noteLoss` / `cmdZone` in `shared/engine.js`, `tests/ruins.test.js` |
+| M.10 | Animated player bar and per-copy card bars that cross every threshold, level counters, MAX at 100, batches, Skip, reduced motion, replay without grants; a legal Consumable attachment earns base XP | ✅ `client/js/progressAnim.js`; the attachment marks only that copy (`instUse`), not a play for statistics or quests |
+| E.05–E.109 (other screens) | Decks, Builder, Trading, Codex, Radio, Mailbox, Profile, Battlefield HUD layouts | 🟡 these screens use the new design language; their layouts are not yet rebuilt to the atlas |
+| M.11 | Spectator mode: friend-restricted and neutral views, Hand and Deck panels, zero grants | ⬜ |
+| M.12 | Codex redevelopment: Cards, Bestiary, Appearances, Records, Progress, Unlockables; five-section card entries; coloration lab; appearance wishlist | ⬜ |
+
 ## v0.65 additions
 
 The owner supplied GDD v0.65 later. These rows track what it adds to the v0.30 sections below.

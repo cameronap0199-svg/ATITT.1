@@ -39,6 +39,12 @@ The first launch plays a short opening; click or press any key to skip it. Setti
 
 ## What's in the game
 
+### The interface (GDD v0.72)
+
+The menus follow the v0.72 interface review (Appendix E): a deep navy backdrop, serif titles, plain-word tabs with a gold underline, the main action in gold at the lower right and "‹ Back" at the lower left. The Main Menu is a vertical list beside the regional illustration. Quick Play shows the formats as words (1v1, 2v2, FFA, Any), the chosen deck between arrows and a Party column. Competitive shows your rank and rating with Season rewards, Standings, History and Tournaments. Custom Game lists Create Lobby, Browse Lobbies, the Weekly Rotation, Join by Code, Practice and Spectate. The Shop opens on one featured pack with quantity, total and what you can spend. Settings shows one category at a time.
+
+After a match, the results lead with the outcome, any promotion and the rating change. Your player bar then fills, the level steps up at each threshold and the XP carries over. Every copy that earned XP has its own bar, XP count and level, animated in batches (MAX at Level 100). Skip settles everything at once, reduced motion shows the final values, and Replay progression plays it again without granting anything. A Consumable you legally attach earns its copy base card XP even if it never triggers. A Lane made unclaimed by Ruins is not a capture; capture credit comes when an opponent of its former owner claims it with a Zone card.
+
 ### Matches
 
 - **Three formats:** 1v1, 2v2 (teammates sit on opposite arms) and four-player Free-for-All.

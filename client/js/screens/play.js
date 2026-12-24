@@ -10,7 +10,7 @@ import { PRACTICE_DECKS, buildDeck, deckToList } from '../../../shared/decks.js'
 import { PRACTICE_DIFFICULTY, makeProfile } from '../../../shared/opponents.js';
 import { PERSONALITY_NAMES } from '../../../shared/ai.js';
 import { makeRng, randomSeed } from '../../../shared/rng.js';
-import { deckSelector, readiness, explain } from '../deckPicker.js';
+import { deckSelector, deckFocus, readiness, explain } from '../deckPicker.js';
 import { startQueue, cancelQueue, queueState, onQueue, buildAiSetup, widenOptions, widenDialog } from '../matchmaking.js';
 import { startTutorial, resumeTutorial } from '../battle/tutorial.js';
 import { skipIntro } from '../shell.js';
@@ -33,6 +33,8 @@ import { sfx } from '../sfx.js';
 import * as Q from '../../../shared/quests.js';
 import { questBattleView, experimentView, experimentTeaser, questTracker } from '../questUi.js';
 
+// An open seat: a plain silhouette (E.04).
+const SEAT = '<svg viewBox="0 0 48 48" width="60%" height="60%"><circle cx="24" cy="17" r="8" fill="currentColor"/><ellipse cx="24" cy="37" rx="15" ry="8" fill="currentColor"/></svg>';
 const FORMAT_INFO = {
   '1v1': { icon: '⚔️', blurb: 'Two players on opposite arms. Eliminate your opponent.' },
   '2v2': { icon: '🤝', blurb: 'Teammates sit on opposite arms; adjacent arms are opponents. A team wins together.' },
@@ -57,11 +59,11 @@ export default {
     const unq = onQueue(() => { if (ctx.entry === undefined) return; });
     ctx.cleanup(unq);
     ctx.cleanup(party.onParty(() => refresh()));
+    // The three modes are the screen's own heading (E.02): Quick Play, Competitive, Custom Game.
     const t = tabs([{ id: 'quick', label: 'Quick Play', icon: '⚡' }, { id: 'competitive', label: 'Competitive', icon: '🏆' }, { id: 'custom', label: 'Custom Game', icon: '🛠️' }], state.tab, (id) => { state.tab = id; refresh(); });
+    t.node.classList.add('mode-tabs');
     const body = state.tab === 'competitive' ? competitive(ctx) : state.tab === 'custom' ? custom(ctx) : quick(ctx, onboarding);
-    return el('div.play-wrap',
-      el('div.screen-head', el('h1', 'Play'), el('span.crumb', 'Quick Play · Competitive · Custom Game')),
-      t.node, body);
+    return el('div.play-wrap', el('h1.sr-only', 'Play'), t.node, body);
   },
 };
 
@@ -121,7 +123,17 @@ function quick(ctx, onboarding) {
   if (state.experiment) return experimentView(ctx);
   const deck = store.getDeck(state.deckId);
   const r = deck ? readiness(deck) : null;
-  const find = el('button.btn.gold.big', { 'data-act': 'find', disabled: !r || !r.ok || !!q, 'data-tip': !deck ? 'Select a deck' : !r.ok ? explain(r) : null, onclick: async () => {
+  formatPicker(state, { multi: true }); // settles state.formats / state.format from preferences
+  // Formats as words (E.02): 1v1, 2v2, FFA, or Any for every format at once.
+  const all = C.FORMAT_IDS.length === state.formats.length;
+  const fmtTabs = el('div.tabs.subtabs.qp-formats', { role: 'radiogroup', 'aria-label': 'Format' },
+    ...C.FORMAT_IDS.map((f) => {
+      const on = !all && state.formats.length === 1 && state.formats[0] === f;
+      return el('button.tab' + (on ? '.on' : ''), { 'data-format': f, role: 'radio', 'aria-checked': on ? 'true' : 'false', 'data-tip': `${C.FORMATS[f].name}: ${C.FORMATS[f].players} players. ${FORMAT_INFO[f].blurb}`, onclick: () => { sfx('toggle'); state.formats = [f]; state.format = f; refresh(); } }, f === 'ffa4' ? 'FFA' : C.FORMATS[f].name);
+    }),
+    el('button.tab' + (all ? '.on' : ''), { 'data-format': 'any', role: 'radio', 'aria-checked': all ? 'true' : 'false', 'data-tip': 'Search every format at once; the match tells you which one it is.', onclick: () => { sfx('toggle'); state.formats = [...C.FORMAT_IDS]; refresh(); } }, 'Any'));
+  const focus = deckFocus({ selected: state.deckId, go, onSelect: (d) => { state.deckId = d.id; store.setActiveDeck(d.id); refresh(); } });
+  const find = el('button.atlas-go', { 'data-act': 'find', disabled: !r || !r.ok || !!q, 'data-tip': !deck ? 'Select a deck' : !r.ok ? explain(r) : null, onclick: async () => {
     if (!(await ensureConsent())) return;
     store.mutate((a) => { a.preferredFormats = [...state.formats]; a.lastFormat = state.formats[0]; a.activeDeck = deck.id; });
     const human = store.settings().social.humanOnly;
@@ -130,19 +142,36 @@ function quick(ctx, onboarding) {
     startQueue({ mode: 'quick', formats: [...state.formats], deckId: deck.id, net: conn, humanOnly: human });
     sfx('confirm');
     refresh();
-  } }, q ? 'Searching…' : '⚡ Find Match');
-  return el('div.col', { style: { gap: '14px' } },
-    partyBar(ctx, 'quick'),
-    el('div.panel', el('div.panel-title', 'Formats', el('span.grow'), el('span.small.muted', 'Select one or more — the search covers every selected format and never switches silently')), formatPicker(state, { multi: true, onChange: refresh })),
-    el('div.panel', deckSelector({ selected: state.deckId, onSelect: (d) => { state.deckId = d.id; store.setActiveDeck(d.id); }, go })),
-    el('div.panel.row', { style: { alignItems: 'center' } },
-      el('div.col', { style: { gap: '4px', flex: 1 } },
-        el('label.check', el('input', { type: 'checkbox', checked: S.social.aiFill !== false && !S.social.humanOnly, onchange: (e) => { store.setSetting('social', 'aiFill', e.target.checked); store.setSetting('social', 'humanOnly', !e.target.checked); } }), ' Allow disclosed computer-controlled fill when humans are unavailable'),
-        el('div.small.muted', net.connected() ? `Connected to ${net.serverName()}: human players are matched first.` : 'Offline: computer-controlled opponents complete the match after a short search. Connect to a server in Settings → Account & Social to meet people.'),
-        el('div.small.muted', 'Quick Play grants player XP, card XP, quest progress and ordinary Awards. No rating changes.')),
+  } }, 'Find Match');
+  const right = partyColumn(ctx, 'quick');
+  return el('div.qp',
+    el('div.qp-grid',
+      el('div.qp-left', fmtTabs, focus.info, el('div.qp-note', 'Quick Play grants player XP, card XP, quest progress and ordinary Awards. No rating changes.')),
+      el('div.qp-center', focus.cover),
+      right),
+    el('div.atlas-foot',
+      el('button.atlas-back', { onclick: () => go('home') }, 'Main Menu'),
+      el('span.grow'),
       q ? searchBox(q, refresh) : find),
-    questTracker({ go, max: 4, title: 'Quests', include: playable, empty: 'No quest needs a match right now. New daily quests arrive at 00:00 UTC.' }),
     experimentTeaser(ctx));
+}
+// The party column shared by Quick Play and Competitive (E.02 / E.03): who is searching,
+// an invitation, the party's own search, and the disclosed computer-fill preference.
+function partyColumn(ctx, mode) {
+  const { go, refresh } = ctx;
+  const A = store.acct();
+  const S = store.settings();
+  const aiOn = S.social.aiFill !== false && !S.social.humanOnly;
+  const P = party.size() >= 2 ? party.current() : null;
+  const right = el('div.qp-right',
+    el('div.atlas-kicker', 'Party'),
+    P ? el('div.qp-members', P.members.map((m) => el('div.qp-member', el('span.qp-av', portraitIcon(m.avatar || m.portrait)), el('span', m.name))))
+      : el('div.qp-member', el('span.qp-av', portraitIcon(A.equipped.portrait)), el('span', 'Solo')),
+    el('button.atlas-link.gold-link', { 'data-act': 'invite', onclick: () => go('friends') }, '+  Invite friend'),
+    partyBar(ctx, mode),
+    el('button.atlas-link.mint.qp-ai', { 'data-act': 'ai-fill', 'aria-pressed': aiOn ? 'true' : 'false', 'data-tip': 'Disclosed computer-controlled participants may complete a match when humans are unavailable. Human players always come first.', onclick: () => { store.setSetting('social', 'aiFill', !aiOn); store.setSetting('social', 'humanOnly', aiOn); refresh(); } }, aiOn ? 'AI fill allowed' : 'Human players only'),
+    el('div.qp-note', net.connected() ? `Connected to ${net.serverName()}: human players are matched first.` : 'Offline: computer-controlled opponents complete the match after a short search.'));
+  return right;
 }
 // A party searches together (GDD 5.5 / 6.8): a pair queues for 2v2 as one team after a ready
 // check; larger parties play Custom Games together. Solo searches stay available.
@@ -208,25 +237,47 @@ function competitive(ctx) {
   const deck = store.getDeck(state.deckId);
   const r = deck ? readiness(deck) : null;
   const q = queueState();
-  const rankIcon = LB.RANK_ICON;
-  const left = el('div.col', { style: { gap: '14px' } },
-    familiar ? partyBar(ctx, 'competitive') : null,
-    el('div.panel', el('div.panel-title', 'Ranked format'), formatPicker(state, { multi: false, onChange: refresh })),
-    el('div.panel', deckSelector({ selected: state.deckId, onSelect: (d) => { state.deckId = d.id; store.setActiveDeck(d.id); }, go })),
-    el('div.panel.row',
-      el('div.rank-badge', emoji(rankIcon[rk.rank]), el('b', `${rk.rank} ${rk.div}`), el('span.small.muted', `${R.games} ranked games`)),
-      el('div.col', { style: { flex: 1, gap: '4px' } },
-        el('div', `Rating ${fmt(R.r)} · Season peak ${fmt(R.seasonPeak ?? R.r)} · Career peak ${fmt(R.peak)}`),
-        el('div.small.muted', `${LB.seasonName(PG.seasonKey())} · each format has its own rating, rank and leaderboard. Ratings reflect outcomes (and placement in Free-for-All) only.`),
-        !familiar ? el('div.small.warn', 'Competitive unlocks after the guided introduction or three Quick Play matches — familiarity, never a purchase.') : null),
-      q ? searchBox(q, refresh)
-        : el('button.btn.gold.big', { disabled: !familiar || !r || !r.ok, 'data-tip': !familiar ? 'Complete the introduction or three Quick Play matches' : r && !r.ok ? explain(r) : null, onclick: async () => {
-          if (!(await ensureConsent())) return;
-          startQueue({ mode: 'competitive', formats: [state.format], deckId: deck.id, net: net.connected() ? net : null, humanOnly: store.settings().social.humanOnly });
-          refresh();
-        } }, '🏆 Find Ranked Match')),
-    competitivePanel(ctx));
-  return el('div.two-col', left, el('div.col', { style: { gap: '14px' } }, ladderPanel(ctx), rankHistory(ctx), seasonRewards(A, state.format)));
+  // Season rewards, standings, rating history and tournaments open in place (E.03 links).
+  if (state.csub) {
+    const panes = { rewards: () => seasonRewards(A, state.format), standings: () => ladderPanel(ctx), history: () => rankHistory(ctx), tournaments: () => competitivePanel(ctx) };
+    const pane = (panes[state.csub] || panes.rewards)();
+    return el('div.comp-sub',
+      el('div.atlas-foot.top', el('button.atlas-back', { 'data-act': 'comp-back', onclick: () => { state.csub = null; refresh(); } }, 'Competitive')),
+      pane);
+  }
+  const fmtTabs = el('div.tabs.subtabs.qp-formats', { role: 'radiogroup', 'aria-label': 'Ranked format' }, C.FORMAT_IDS.map((f) => el('button.tab' + (state.format === f ? '.on' : ''), { 'data-format': f, role: 'radio', 'aria-checked': state.format === f ? 'true' : 'false', 'data-tip': `${C.FORMATS[f].name}: ${C.FORMATS[f].players} players. ${FORMAT_INFO[f].blurb}`, onclick: () => { sfx('toggle'); state.format = f; refresh(); } }, f === 'ffa4' ? 'FFA' : C.FORMATS[f].name)));
+  // Progress to the next division: from this division's floor to the next floor up.
+  const floors = PG.RANKS.flatMap((k) => PG.RANK_DIVS[k]).sort((a, b) => a - b);
+  const lo = [...floors].reverse().find((x) => R.r >= x) ?? 0, hi = floors.find((x) => x > R.r);
+  const into = hi == null ? 1 : Math.max(0, Math.min(1, (R.r - lo) / Math.max(1, hi - lo)));
+  const focus = deckFocus({ selected: state.deckId, go, onSelect: (d) => { state.deckId = d.id; store.setActiveDeck(d.id); refresh(); } });
+  const left = el('div.qp-left',
+    fmtTabs,
+    el('div.comp-rank', { 'data-tip': `${R.games} ranked games · season peak ${fmt(R.seasonPeak ?? R.r)} · career peak ${fmt(R.peak)}` }, `${rk.rank} ${rk.div}`),
+    el('div.comp-rating', `${fmt(R.r)} rating`),
+    el('div.bar.comp-bar', el('i', { style: { width: (into * 100).toFixed(1) + '%' } })),
+    el('div.comp-links',
+      el('button.atlas-link.comp-big', { 'data-act': 'season-rewards', onclick: () => { state.csub = 'rewards'; refresh(); } }, 'Season rewards'),
+      el('div.row', { style: { gap: '34px' } },
+        el('button.atlas-link.comp-big', { 'data-act': 'standings', onclick: () => { state.csub = 'standings'; refresh(); } }, 'Standings'),
+        el('button.atlas-link.comp-big', { 'data-act': 'history', onclick: () => { state.csub = 'history'; refresh(); } }, 'History'),
+        el('button.atlas-link.comp-big', { 'data-act': 'tournaments', onclick: () => { state.csub = 'tournaments'; refresh(); } }, 'Tournaments'))),
+    el('div.qp-note', el('div', LB.seasonName(PG.seasonKey())), el('div', 'Each format has its own rating, rank and leaderboard. Ratings reflect outcomes (and placement in Free-for-All) only.')),
+    !familiar ? el('div.qp-note.warn', 'Competitive unlocks after the guided introduction or three Quick Play matches — familiarity, never a purchase.') : null);
+  const find = el('button.atlas-go', { 'data-act': 'find-ranked', disabled: !familiar || !r || !r.ok, 'data-tip': !familiar ? 'Complete the introduction or three Quick Play matches' : r && !r.ok ? explain(r) : null, onclick: async () => {
+    if (!(await ensureConsent())) return;
+    startQueue({ mode: 'competitive', formats: [state.format], deckId: deck.id, net: net.connected() ? net : null, humanOnly: store.settings().social.humanOnly });
+    refresh();
+  } }, 'Find Match');
+  return el('div.qp',
+    el('div.qp-grid',
+      left,
+      el('div.qp-center', focus.cover, el('div.comp-deck', focus.info)),
+      familiar ? partyColumn(ctx, 'competitive') : el('div')),
+    el('div.atlas-foot',
+      el('button.atlas-back', { onclick: () => go('home') }, 'Main Menu'),
+      el('span.grow'),
+      q ? searchBox(q, refresh) : find));
 }
 // Leaderboards (6.3): the game server's standings for the selected format, in Global,
 // regional and Friends scopes, this season or an earlier one. Selecting a player opens the
@@ -343,15 +394,36 @@ function custom(ctx) {
   if (state.sub === 'practice') return practice(ctx);
   if (state.sub === 'spectate') return spectate(ctx);
   if (state.sub === 'browse') return browse(ctx);
-  const tile = (icon, title, text, fn, attrs = {}) => el('button.choice', { onclick: fn, ...attrs }, el('span.ch-icon', icon), el('b', title), el('small', text));
-  return el('div.col', { style: { gap: '14px' } },
-    el('div.tile-grid',
-      tile('🏗️', 'Create Game', 'Choose a format and rules, fill seats with friends or computer opponents, then start.', () => go('lobby', { create: true }), { 'data-custom': 'create' }),
-      tile('🔎', 'Browse Games', 'Find public lobbies by format, open slots and rules.', () => { state.sub = 'browse'; refresh(); }),
-      tile('🔑', 'Join by Code', 'Enter an invitation code from a host.', () => joinByCode(go)),
-      tile('🧪', 'Practice', 'Train against computer opponents, test decks, take the standalone lessons and read the rules. No rewards or ownership.', () => { state.sub = 'practice'; refresh(); }, { 'data-custom': 'practice' }),
-      tile('👁️', 'Spectate', 'Watch friends’ matches and Custom Games in progress, or computer players, with every hand hidden.', () => { state.sub = 'spectate'; refresh(); }, { 'data-custom': 'spectate' })),
-    el('p.small.muted', 'Custom Games keep their own statistics and history. They grant no competitive rating and, by default, no ordinary mastery or gameplay Awards.'));
+  // Create, Browse and the Weekly Rotation lead (E.04); Join by Code, Practice and Spectate
+  // follow. The preview on the right answers the focused choice; its action sits below it.
+  const CHOICES = [
+    { id: 'create', label: 'Create Lobby', go: 'Choose mode', text: 'Choose a format and rules, fill seats with friends or computer opponents, then start.', run: () => go('lobby', { create: true }) },
+    { id: 'browse', label: 'Browse Lobbies', go: 'Browse', text: 'Find public lobbies by format, open seats and rules, and games in progress you may watch.', run: () => { state.sub = 'browse'; refresh(); } },
+    { id: 'weekly', label: 'Weekly Rotation', go: 'Open', text: 'This week’s official mode: published scenario rules and rewards in Condensed Context.', run: () => { state.experiment = true; state.tab = 'quick'; refresh(); } },
+    { id: 'code', label: 'Join by Code', go: 'Enter code', text: 'Enter an invitation code from a host.', run: () => joinByCode(go) },
+    { id: 'practice', label: 'Practice', go: 'Practice', text: 'Computer opponents, deck testing, the standalone lessons, Tactical Trials and the rules. No rewards or ownership.', run: () => { state.sub = 'practice'; refresh(); } },
+    { id: 'spectate', label: 'Spectate', go: 'Spectate', text: 'Watch friends’ matches and Custom Games in progress, read-only and for entertainment only.', run: () => { state.sub = 'spectate'; refresh(); } },
+  ];
+  state.cfocus = state.cfocus || 'create';
+  const cur = CHOICES.find((c) => c.id === state.cfocus) || CHOICES[0];
+  const preview = el('div.cg-preview');
+  const action = el('button.atlas-go', { 'data-act': 'custom-go' });
+  const show = (c) => {
+    state.cfocus = c.id;
+    list.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.custom === c.id));
+    const seats = c.id === 'create' || c.id === 'browse' || c.id === 'code';
+    preview.replaceChildren(...[
+      seats ? el('div.cg-seats', { 'aria-hidden': 'true' }, el('span.qp-av.seat', { html: SEAT }), el('span.qp-av.seat', { html: SEAT }), el('span.cg-vs', 'vs'), el('span.qp-av.seat', { html: SEAT }), el('span.qp-av.seat', { html: SEAT })) : null,
+      el('div.cg-text', c.text)].filter(Boolean));
+    action.textContent = c.go;
+    action.onclick = c.run;
+  };
+  const list = el('nav.atlas-list.cg-list', { 'aria-label': 'Custom Game' }, CHOICES.map((c) => el('button', { 'data-custom': c.id, onclick: () => c.run(), onmouseenter: () => show(c), onfocus: () => show(c) }, c.label)));
+  show(cur);
+  return el('div.qp',
+    el('div.cg-grid', list, preview),
+    el('p.qp-note', 'Custom Games keep their own statistics and history. They grant no competitive rating and, by default, no ordinary mastery or gameplay Awards.'),
+    el('div.atlas-foot', el('button.atlas-back', { onclick: () => go('home') }, 'Main Menu'), el('span.grow'), action));
 }
 async function joinByCode(go) {
   const code = await promptBox('Lobby code', { title: 'Join by Code', placeholder: 'e.g. KW7Q2', max: 12 });

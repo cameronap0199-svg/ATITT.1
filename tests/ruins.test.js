@@ -124,7 +124,8 @@ test('2.2: Ruins held through the defender’s full turn make the Plane unclaime
   assert.deepEqual(L.site, site, 'the site is kept');
   assert.equal(L.contest, null);
   assert.ok(G.unit(b[0].iid) && G.unit(b[0].iid).owner === 1, 'surviving Identities stay');
-  assert.equal(G.s.stats[0].captures, 1, 'taking the Plane counts as taking an opposing Lane');
+  // M.9: the loss is not a capture; the attacker earns no credit until a Zone claims the Plane.
+  assert.equal(G.s.stats[0].captures, 0, 'no capture credit on the territory loss alone');
   // The unclaim happened before the draw: the capture entry comes before this turn's draw.
   const capAt = G.s.log.findIndex((l) => l.hl === 'capture');
   assert.ok(capAt >= 0);
@@ -321,4 +322,31 @@ test('2.2 2v2: teammates maintain an occupation together', () => {
   assert.ok(G.s.lanes[lane].contest, 'the teammate keeps the occupation going');
   assert.equal(G.s.lanes[lane].contest.need, c.need, 'the same attempt, not a new one');
   assert.equal(G.s.lanes[lane].contest.multi, undefined);
+});
+
+test('M.9: capture credit comes with the later claim by an opponent, never with the loss alone', () => {
+  const { G, a, lane, site } = ruins({ hand0: ['Root Maze'] });
+  const t = nextTo(G, lane, site);
+  place(G, a[0], t.x, t.y);
+  endTurn(G, 0);
+  endTurn(G, 1);
+  assert.equal(G.s.lanes[lane].zone, null, 'unclaimed');
+  assert.equal(G.s.stats[0].captures, 0, 'nothing yet');
+  const r = G.act(0, { t: 'zone', card: handOf(G, 0, 'Root Maze'), lane });
+  assert.ok(r.ok, 'claim ' + JSON.stringify(r));
+  assert.equal(G.s.stats[0].captures, 1, 'the claim after the loss is the capture');
+  assert.equal(G.s.lanes[lane].lostFrom, null, 'credited once');
+});
+
+test('M.10: a legally attached Consumable marks its copy as used without counting as a play', () => {
+  const cons = cardsOfType('Consumable').find((c) => !c.attachTo);
+  const G = duel(['Soft Loam', 'Thatch Hut', 'Mistfox', cons.name], []);
+  establish(G, 0, 'Soft Loam');
+  const u = summon(G, 0, 'Mistfox');
+  const iid = handOf(G, 0, cons.name);
+  const r = G.act(0, { t: 'attach', card: iid, unit: u.iid });
+  assert.ok(r.ok, 'attach ' + JSON.stringify(r));
+  assert.ok(G.s.stats[0].instUse[iid] > 0, 'the attached copy qualifies for base card XP');
+  assert.equal(G.s.stats[0].cardsUsed[cons.id] || 0, 0, 'not a play for statistics or quests');
+  assert.equal(G.s.stats[0].consumables, 0, 'not counted as a Consumable used');
 });

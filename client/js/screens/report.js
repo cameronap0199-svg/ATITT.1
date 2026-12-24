@@ -93,7 +93,9 @@ function draw(ctx, root, got, hist) {
   let canWatch = false;
   const params = (step, autoplay = false) => ({ replay: { id, format: R.format, seat: R.seat, mine: R.seat, step, autoplay, matchId: meta && meta.remote ? meta.remote.matchId : null } });
   const watch = (step, autoplay = false) => { if (canWatch) go('battle', params(step, autoplay)); };
-  const setReplay = (ok, text, cls = 'muted') => { canWatch = ok; watchBtn.disabled = !ok; append(clear(replay), [el('span.' + cls, text)]); };
+  // Replay from the results (E.24) starts watching as soon as the replay is known to be playable.
+  const autoWatch = ctx.params.replay === true && !state.autoWatched;
+  const setReplay = (ok, text, cls = 'muted') => { canWatch = ok; watchBtn.disabled = !ok; append(clear(replay), [el('span.' + cls, text)]); if (ok && autoWatch && !state.autoWatched) { state.autoWatched = true; setTimeout(() => watch(0), 0); } };
   if (!meta) setReplay(false, R.summaryOnly ? 'The full report and replay of this match have expired. Its summary is kept in History.' : 'No replay was kept for this match.');
   else if (meta.remote) {
     if (net.connected()) setReplay(true, '🛰 Kept on the game server that ran this match, for about a day (a week when bookmarked). Only your own hand is ever shown.', 'good-text');

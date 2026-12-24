@@ -308,23 +308,28 @@ function renderPage(ctx, { inMatch }) {
   const set = store.settings();
   state.q = state.q || '';
   state.open = state.open || Object.fromEntries(GROUPS.map((g) => [g.id, true]));
-  if (params.group && !state.jumped) { state.jumped = true; requestAnimationFrame(() => { const n = document.getElementById('set-' + params.group); if (n) n.scrollIntoView({ block: 'start' }); }); }
+  // The Settings page shows one category at a time, chosen on the left (E.20); a search, and
+  // the in-match overlay, list every category that has a match.
+  state.group = state.group || (params.group && GROUPS.some((g) => g.id === params.group) ? params.group : GROUPS[0].id);
+  if (inMatch && params.group && !state.jumped) { state.jumped = true; requestAnimationFrame(() => { const n = document.getElementById('set-' + params.group); if (n) n.scrollIntoView({ block: 'start' }); }); }
   const q = state.q.trim().toLowerCase();
+  const single = !inMatch && !q;
   const isRow = (r) => !r.head && !r.custom;
   const modified = (g, r) => isRow(r) && JSON.stringify(getv(g, r)) !== JSON.stringify(defv(g, r));
   const visible = (r) => !q || (!r.head && (r.label + ' ' + (r.desc || '')).toLowerCase().includes(q));
   const keyHits = q ? K.KEY_ACTIONS.filter((a) => a.label.toLowerCase().includes(q) || 'key binding keyboard shortcut'.includes(q)) : [];
   const search = el('input.field', { type: 'search', placeholder: 'Search settings…', value: state.q, 'aria-label': 'Search settings', style: { width: '100%' }, oninput: (e) => { state.q = e.target.value; refresh(); requestAnimationFrame(() => { const s = document.querySelector('.set-search input'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }); } });
-  const nav = el('div.set-nav', el('div.set-search', search),
-    GROUPS.map((g) => { const n = g.rows.filter((r) => modified(g, r)).length + (g.keys ? Object.keys(set.controls.keys || {}).length : 0); return el('button', { onclick: () => { state.open[g.id] = true; refresh(); requestAnimationFrame(() => { const t = document.getElementById('set-' + g.id); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }); } }, `${g.icon} ${g.title}`, n ? el('span.pill.gold.small', { style: { marginLeft: '6px' } }, n) : null); }),
-    el('button', { style: { marginTop: '10px', color: 'var(--bad)' }, onclick: async () => { if (await confirmBox('Restore every setting to its default? Your account, collection and progress are not affected.', { yes: 'Restore Defaults', danger: true })) { const L = set.general.lang; store.resetSettings(); if (L !== 'auto') await changeLanguage('auto'); toast('Settings restored'); refresh(); } } }, '↺ Restore Defaults'));
+  const nav = el('div.set-nav' + (inMatch ? '' : '.atlas-menu'), el('div.set-search', search),
+    GROUPS.map((g) => { const n = g.rows.filter((r) => modified(g, r)).length + (g.keys ? Object.keys(set.controls.keys || {}).length : 0); return el('button' + (single && state.group === g.id ? '.on' : ''), { 'data-group': g.id, 'aria-current': single && state.group === g.id ? 'true' : null, onclick: () => { state.group = g.id; state.open[g.id] = true; if (!inMatch) { state.q = ''; } refresh(); if (inMatch) requestAnimationFrame(() => { const t = document.getElementById('set-' + g.id); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }); else requestAnimationFrame(() => { const m = document.querySelector('.set-main'); if (m) m.scrollTop = 0; }); } }, inMatch ? `${g.icon} ${g.title}` : g.title, n ? el('span.set-count', { 'data-tip': `${n} changed from the default` }, n) : null); }),
+    el('button.set-restore', { style: { marginTop: '10px', color: 'var(--bad)' }, onclick: async () => { if (await confirmBox('Restore every setting to its default? Your account, collection and progress are not affected.', { yes: 'Restore Defaults', danger: true })) { const L = set.general.lang; store.resetSettings(); if (L !== 'auto') await changeLanguage('auto'); toast('Settings restored'); refresh(); } } }, inMatch ? '↺ Restore Defaults' : 'Restore all defaults'));
   const sections = GROUPS.map((g) => {
+    if (single && g.id !== state.group) return null;
     const rows = g.rows.filter(visible);
     const keyRows = g.keys && keyHits.length;
     const extra = (g.social || g.keys || g.preset || g.help || g.display) && !q;
     if (!rows.length && !extra && !keyRows) return null;
     const n = g.rows.filter((r) => modified(g, r)).length;
-    const open = state.open[g.id] || q;
+    const open = state.open[g.id] || q || single;
     return el('section.panel', { id: 'set-' + g.id, style: { scrollMarginTop: '12px' } },
       el('div.panel-title', { role: 'button', tabindex: 0, style: { cursor: 'pointer' }, 'aria-expanded': String(!!open), onclick: () => { state.open[g.id] = !state.open[g.id]; refresh(); }, onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); state.open[g.id] = !state.open[g.id]; refresh(); } } },
         `${open ? '▾' : '▸'} ${g.icon} ${g.title}`, el('span.grow'), n ? el('span.pill.gold.small', `${n} changed`) : null,
@@ -340,8 +345,19 @@ function renderPage(ctx, { inMatch }) {
       ] : null);
   });
   const shown = sections.filter(Boolean);
+  if (!inMatch) {
+    const g = GROUPS.find((x) => x.id === state.group);
+    return el('div.settings-page',
+      el('h1.atlas-title', 'Settings'),
+      el('div.settings-layout.atlas', el('div.set-side', nav),
+        el('div.set-main', { 'data-scroll-keep': '' }, shown.length ? shown : el('div.empty', `No settings match “${state.q}”.`))),
+      el('div.atlas-foot',
+        el('button.atlas-back', { onclick: () => ctx.back ? ctx.back() : ctx.go('home') }, 'Back'),
+        single && g ? el('button.atlas-link', { 'data-act': 'group-defaults', onclick: async () => { if (await confirmBox(`Restore ${g.title} settings to their defaults?`, { yes: 'Restore defaults' })) { for (const r of g.rows) if (isRow(r)) store.setSetting(groupOf(g, r), r.k, structuredClone(defv(g, r))); if (g.id === 'general') await changeLanguage('auto'); toast(`${g.title} restored`); refresh(); } } }, 'Restore defaults') : null,
+        el('span.grow'),
+        el('span.set-saved', 'Changes apply and save at once')));
+  }
   return el('div',
-    inMatch ? null : el('div.screen-head', el('h1', 'Settings'), el('span.crumb', 'Saved automatically'), el('span.grow')),
     inMatch ? el('p.tiny.muted', { style: { margin: '0 0 8px' } }, 'The match continues while Settings is open. Changes apply at once.') : null,
     el('div.settings-layout', el('div', { style: { position: 'sticky', top: '8px', alignSelf: 'start' } }, nav), el('div.col', { style: { gap: '12px' }, 'data-scroll-keep': '' }, shown.length ? shown : el('div.empty', `No settings match “${state.q}”.`))));
 }

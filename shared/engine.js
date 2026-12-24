@@ -1252,7 +1252,8 @@ export class Game {
     lane.razed = null;
     lane.protect = null;
     lane.unclaimedTurn = this.s.turn;
-    this.noteCapture(lane, p, from);
+    // Losing a Plane is not a capture (M.9): no credit until someone claims it with a Zone.
+    this.noteLoss(lane, from);
     this.dirty();
     this.log(`${this.pname(p)} held the Ruins: the ${this.laneName(lane.id)} is taken from ${this.pname(from)} and is now unclaimed. ${name} goes to the discard pile.`, 'territory', { hl: 'capture', p, d: { card: z.cardId, lane: lane.id, at: lane.site ? { x: lane.site.x, y: lane.site.y } : null } });
     this.emit({ t: 'capture', lane: lane.id, p, from, cardId: z.cardId, auto: true, unclaimed: true });
@@ -1265,9 +1266,20 @@ export class Game {
     const s = this.s;
     s.stats[p].captures++;
     if (from !== p) this.feat(from, 'lanesLost');
-    // GP10: a Lane this player held before and lost to an opponent comes back.
-    if (lane.lostBy && lane.lostBy.includes(p)) { this.feat(p, 'reclaims'); lane.lostBy = lane.lostBy.filter((q) => q !== p); }
+    this.noteReclaim(lane, p);
     if (from != null && !(lane.lostBy || []).includes(from)) (lane.lostBy || (lane.lostBy = [])).push(from);
+  }
+  // GP10: a Lane this player held before and lost to an opponent comes back.
+  noteReclaim(lane, p) {
+    if (lane.lostBy && lane.lostBy.includes(p)) { this.feat(p, 'reclaims'); lane.lostBy = lane.lostBy.filter((q) => q !== p); }
+  }
+  // A Plane made unclaimed by occupation (M.9): a loss for its former owner, remembered so the
+  // later claim, by an opponent of that owner, is the capture.
+  noteLoss(lane, from) {
+    if (from == null) return;
+    this.feat(from, 'lanesLost');
+    if (!(lane.lostBy || []).includes(from)) (lane.lostBy || (lane.lostBy = [])).push(from);
+    lane.lostFrom = from;
   }
 
   // ---- housing (GDD 18.9 / 18.26): fully automatic --------------------------------------------------
@@ -1916,6 +1928,13 @@ export class Game {
     this.removeFromHand(p, iid);
     let from = null;
     if (lane.zone) { from = lane.zone.owner; this.toDiscard(lane.zone.iid); this.noteCapture(lane, p, from); }
+    else if (lane.lostFrom != null) {
+      // The claim after a territory loss (M.9): capture credit for an opponent of the former
+      // owner; the former owner taking it back is a reclaim.
+      if (lane.lostFrom !== p && this.foes(p, lane.lostFrom)) s.stats[p].captures++;
+      this.noteReclaim(lane, p);
+    }
+    lane.lostFrom = null;
     lane.zone = { iid, cardId: d.id, owner: p, placedTurn: s.turn, buildOpp: false };
     lane.everStruct = false;
     lane.protect = null;
@@ -2046,6 +2065,9 @@ export class Game {
     u[chk.slot] = iid;
     this.setZone(iid, 'attached');
     if (d.type === 'Equipment') { this.s.stats[p].equips++; this.useCard(p, d.id, iid); }
+    // A legal Consumable attachment earns its copy base card XP even if it never triggers
+    // (M.10). It marks only that copy: it is not a play for statistics or quests.
+    else { const st = this.s.stats[p]; const m = st.instUse || (st.instUse = {}); m[iid] = (m[iid] || 0) + 1; }
     this.dirty();
     this.log(`${this.pname(p)} attaches ${d.name} to ${this.cname(u)}.`, 'card', { d: { card: d.id, tgt: refOf(u) } });
     this.emit({ t: 'attach', unit: uid, cardId: d.id, p, slot: chk.slot });
