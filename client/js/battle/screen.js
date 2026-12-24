@@ -77,6 +77,7 @@ function mainFaction(st) {
 // The rating change a ranked match made, kept on its history entry (rank history, 6.3).
 function noteRating(a, id, delta) { const h = a.history.find((x) => x.id === id); if (h) h.rated = { delta, r: a.rating[h.format] ? a.rating[h.format].r : null }; }
 
+const NARROW_HUD = typeof matchMedia === 'function' ? matchMedia('(max-height: 560px) and (orientation: landscape), (max-width: 640px)') : { matches: false };
 export default {
   chrome: false,
   onEscape() { if (live) live.escape(); },
@@ -155,7 +156,8 @@ class Battle {
     this.bubbles = el('div.b-bubbles');
     this.handBox = el('div.b-hand');
     this.actions = el('div.b-actions');
-    this.bottom = el('div.b-bottom', this.handBox, this.actions);
+    this.unitBar = el('div.b-unitbar', { role: 'region', 'aria-label': 'Selected Identity' });
+    this.bottom = el('div.b-bottom', this.unitBar, this.handBox, this.actions);
     const tool = (icon, label, tip, onclick, extra = {}) => el('button.icon-btn', { onclick, 'aria-label': label, 'data-tip': tip, ...extra }, icon);
     this.pingBtn = tool('📍', 'Team ping', K.tip('Ping a tile for your teammate', 'ping'), () => this.pingMenu(), { hidden: true });
     this.emoteBtn = tool('😊', 'Emotes', K.tip('Emotes', 'emote'), () => this.emoteMenu());
@@ -166,8 +168,7 @@ class Battle {
       tool('⌂', 'Home Lanes', K.tip('Go to your Home Lanes', 'home'), () => this.goHome()),
       this.ovBtn = tool('◫', 'Tactical overlays', 'Tactical overlays: movement, range, housing links and territory', () => this.overlayMenu()),
       this.pingBtn, this.emoteBtn,
-      tool('📻', 'Radio', 'Radio player', () => { document.body.classList.toggle('dock-open'); import('../radio/dock.js').then((m) => m.renderDock()); }),
-      tool('☰', 'Match menu', 'Menu <span class=kbd>Esc</span>', () => this.menu()));
+      tool('📻', 'Radio', 'Radio player', () => { document.body.classList.toggle('dock-open'); import('../radio/dock.js').then((m) => m.renderDock()); }));
     this.view = new BoardView(this.canvas, {
       format: this.setup.format || (this.host.V && this.host.V.format) || '1v1', me: this.me, spectator: this.spectator, theme: (PG.unlockable(this.cos.board) || {}).theme || 'forest', decor: this.spectator ? [] : (PG.unlockable(this.cos.decor) || {}).icons || [], prefs: () => store.settings().controls, settings: () => store.settings(),
       onTile: (t, e) => this.clickTile(t, e), onHover: (t) => this.hoverTile(t), onContext: (t) => this.contextTile(t),
@@ -830,6 +831,7 @@ class Battle {
     this.renderHand();
     this.renderActions();
     this.renderSide();
+    this.renderUnitBar();
     this.renderUtil();
     this.pingBtn.hidden = !this.canPing();
     this.emoteBtn.hidden = !this.canEmote();
@@ -848,17 +850,25 @@ class Battle {
         P.ai ? el('span.pill.small', { 'data-tip': 'Computer-controlled participant' }, '🤖') : null,
         !P.alive ? el('span.pill.bad.small', P.place ? `#${P.place}` : 'Out') : null);
     });
-    const phases = el('div.b-phases', C.PHASES.map((ph) => {
-      const idx = C.PHASES.indexOf(ph), cur = C.PHASES.indexOf(s.phase);
-      return el('span.ph' + (ph === s.phase ? '.on' : idx < cur ? '.past' : ''), { 'data-tip': `<b>${C.PHASE_NAMES[ph]}</b><br>${PHASE_TIP[ph]}` }, PHASE_ICON[ph], ' ', C.PHASE_NAMES[ph]);
-    }));
+    // E.21: whose turn, the phase and the round on the left of the upper edge; the named timer
+    // and Menu on the right. The players sit just below the turn line.
     const lim = V.custom.rounds;
-    const who = s.over ? 'Match over' : `${s.active === this.me ? 'Your turn' : s.players[s.active].name + '’s turn'} · Round ${s.round}${lim ? ` of ${lim}` : ''} · Turn ${s.turn}`;
+    const mine = !s.over && s.active === this.me;
+    const turnWord = s.over ? 'Match over' : mine ? 'Your turn' : `${s.players[s.active].name}’s turn`;
     const custom = s.rules && (s.rules.custom || s.rules.restrict) ? ruleLines(s.rules.custom, s.rules.restrict, s.format) : [];
     this.timerEl = el('span.b-timer');
-    append(clear(this.top), [el('div.b-players', players), el('div.b-center', el('div.b-turn', who, this.modePill(), this.setup.tutorial ? el('span.pill.tear.small', '🎓 Introduction') : null, this.replay ? el('span.pill.tear.small', '🎬 Replay') : this.spectator ? el('span.pill.small', { tabindex: 0, 'data-tip': this.host.watching ? (this.host.delay >= 1000 ? `Hands and decks are hidden. You see the match about ${Math.round(this.host.delay / 1000)} s after the players.` : 'Hands and decks are hidden.') : null }, '👁 Spectating') : this.watchPill(),
-        custom.length ? el('button.pill.tear.small.b-custom', { 'data-tip': custom.join('<br>'), 'aria-label': 'Custom rules', onclick: () => modal({ title: 'Custom rules', body: el('div', el('p.small.muted', 'This match differs from the standard rules:'), el('ul.rule-lines', custom.map((l) => el('li', l)))) }) }, '⚙ Custom rules') : null, this.timerEl), phases, eventChips(this)),
-      this.spectator && !this.replay && this.host.local ? el('div.row.small', 'Speed', [0.5, 1, 2, 4].map((x) => el('button.btn.tiny' + (this.speed === x ? '.gold' : '.ghost'), { onclick: () => { this.speed = x; this.view.speed = x; this.renderTop(); } }, x + '×')), el('button.btn.tiny.ghost', { onclick: () => { this.host.paused = !this.host.paused; this.renderTop(); } }, this.host.paused ? '▶' : '⏸')) : null]);
+    const pills = [this.modePill(), this.setup.tutorial ? el('span.pill.tear.small', '🎓 Introduction') : null, this.replay ? el('span.pill.tear.small', '🎬 Replay') : this.spectator ? el('span.pill.small', { tabindex: 0, 'data-tip': this.host.watching ? (this.host.delay >= 1000 ? `Hands and decks are hidden. You see the match about ${Math.round(this.host.delay / 1000)} s after the players.` : 'Hands and decks are hidden.') : null }, '👁 Spectating') : this.watchPill(),
+      custom.length ? el('button.pill.tear.small.b-custom', { 'data-tip': custom.join('<br>'), 'aria-label': 'Custom rules', onclick: () => modal({ title: 'Custom rules', body: el('div', el('p.small.muted', 'This match differs from the standard rules:'), el('ul.rule-lines', custom.map((l) => el('li', l)))) }) }, '⚙ Custom rules') : null].filter(Boolean);
+    const turnLine = el('div.b-turnline', { 'data-turn': mine ? 'mine' : s.over ? 'over' : 'theirs', style: { '--pc': s.over ? null : this.view.colorOf(s.active) } },
+      el('span.b-turnword', turnWord),
+      s.over ? null : el('span.b-phase', { tabindex: 0, 'data-phase': s.phase, 'data-tip': `<b>${C.PHASE_NAMES[s.phase]}</b><br>${PHASE_TIP[s.phase]}<br><span class=muted>Draw → Main → End</span>` }, C.PHASE_NAMES[s.phase].replace(' Phase', '')),
+      s.over ? null : el('span.b-slash', { 'aria-hidden': 'true' }, '/'),
+      el('span.b-roundno', { 'data-tip': `Turn ${s.turn}` }, `Round ${s.round}${lim ? ` of ${lim}` : ''}`),
+      pills.length ? el('span.b-pills', pills) : null);
+    const speed = this.spectator && !this.replay && this.host.local ? el('div.row.small', 'Speed', [0.5, 1, 2, 4].map((x) => el('button.btn.tiny' + (this.speed === x ? '.gold' : '.ghost'), { onclick: () => { this.speed = x; this.view.speed = x; this.renderTop(); } }, x + '×')), el('button.btn.tiny.ghost', { onclick: () => { this.host.paused = !this.host.paused; this.renderTop(); } }, this.host.paused ? '▶' : '⏸')) : null;
+    append(clear(this.top), [
+      el('div.b-topleft', turnLine, el('div.b-players', players), eventChips(this), speed),
+      el('div.b-topright', this.timerEl, el('button.b-menu', { 'data-act': 'match-menu', 'aria-label': 'Match menu', 'data-tip': 'Menu <span class=kbd>Esc</span>', onclick: () => this.menu() }, 'Menu'))]);
     this.renderTimer();
   }
   // Whose decision is pending and its countdown (17.11). A turn timer paused while another
@@ -866,18 +876,18 @@ class Battle {
   renderTimer() {
     if (!this.timerEl) return;
     const d = this.host.deadline, P = this.host.turnPause, V = this.V;
-    const mm = (sec) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
-    const whose = (p) => (p == null || p === this.me ? '' : V && V.s.players[p] ? V.s.players[p].name + ' ' : '');
+    const mm = (sec) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+    const whose = (p) => (p == null || p === this.me ? '' : V && V.s.players[p] ? V.s.players[p].name + ' · ' : '');
     let text = '', tip = null, urgent = false;
     if (d && (this.S.gameplay.responseTimer || d.kind === 'turn')) {
       const left = Math.max(0, Math.ceil((d.at - Date.now()) / 1000));
-      text = ` ⏱ ${whose(d.p)}${mm(left)}`;
+      text = tx(`${d.kind === 'turn' ? 'Inactivity' : 'Response'} ${whose(d.p)}${mm(left)}`);
       urgent = left <= 10 && (d.p == null || d.p === this.me);
       tip = d.kind === 'turn' ? 'Turn timer: 120 seconds without a legal action. Each action you take resets it.' : 'Response timer: when it runs out, the window is passed.';
     }
     if (P && V && V.s.active === P.p && !(d && d.kind === 'turn')) {
       const sec = Math.ceil(P.ms / 1000);
-      text += ` ⏸ ${whose(P.p)}${mm(sec)}`;
+      text += `${text ? '  ' : ''}${tx(`⏸ Inactivity ${whose(P.p)}${mm(sec)}`)}`;
       tip = (tip ? tip + '<br>' : '') + (P.p === this.me ? 'Your turn timer is paused while another player responds. It resumes when control returns to you.' : 'Their turn timer is paused while a response is pending.');
     }
     if (this.timerEl.textContent !== text) this.timerEl.textContent = text;
@@ -1132,6 +1142,45 @@ class Battle {
       addEventListener('pointercancel', D.end);
     });
   }
+  // E.21: the selected Identity's name and statistics with its permitted commands beside the
+  // hand, and Map / Log below. The full details stay in the side panel.
+  renderUnitBar() {
+    const V = this.V, box = clear(this.unitBar);
+    if (!V) return;
+    // E.22: on a phone the commands join the End Turn column, so the hand keeps its width.
+    const narrow = NARROW_HUD.matches;
+    const home = narrow ? this.actions : this.bottom;
+    if (this.unitBar.parentNode !== home || home.firstChild !== this.unitBar) home.prepend(this.unitBar);
+    const ref = this.sel && this.sel.unit ? { u: this.sel.unit } : this.inspect && this.inspect.u != null ? this.inspect : null;
+    const e = ref ? V.entityRef(ref) : null;
+    const minor = el('div.bu-minor',
+      el('button.bu-link', { 'data-act': 'bu-map', 'aria-pressed': String(!!this.S.interface.minimap), onclick: () => this.toggleMinimap() }, 'Map'),
+      el('button.bu-link', { 'data-act': 'bu-log', 'aria-pressed': String(this.util.tab === 'log'), onclick: () => this.openUtil(this.util.tab === 'log' ? null : 'log') }, 'Log'));
+    if (!e || e.kind !== 'unit') { box.append(minor); return; }
+    const d = getCard(e.cardId);
+    const mine = e.owner === this.me;
+    box.append(el('div.bu-stats', { style: { '--pc': this.view.colorOf(e.owner) } },
+      el('b.bu-name', d.name),
+      el('span', `BP ${fmt(V.curBp(e))}`),
+      el('span', { 'data-tip': `MP ${V.curMp(e)} of ${V.stat(e, 'mp')} · AP ${V.apLeft(e)} of ${V.stat(e, 'ap')}` }, `MP ${V.curMp(e)}`),
+      mine ? null : el('span.bu-owner', V.s.players[e.owner].name)));
+    const my = mine && !this.spectator && !this.replay && this.host.myDecision();
+    if (my && my.kind === 'turn' && this.sel && this.sel.mode === 'unit' && this.sel.unit === e.iid) {
+      const reach = this.sel.reach ? this.sel.reach.size - 1 : 0;
+      const targets = V.curMp(e) >= V.attackCost(e) && !V.combatReady(e) ? V.attackTargets(e).length : 0;
+      const usable = V.abilityList(e).filter((a) => !V.abilityCheck(e, a.key, null, false)[1]);
+      const acts = [
+        el('button.bu-act' + (reach > 0 ? '' : '.off'), { 'data-act': 'bu-move', disabled: reach <= 0, 'data-tip': reach > 0 ? 'Choose a highlighted tile to move there' : 'No tile in reach' }, 'Move'),
+        targets ? el('button.bu-act', { 'data-act': 'bu-attack', 'data-tip': `${targets} target${targets === 1 ? '' : 's'} in range: choose one on the battlefield` }, 'Attack') : null,
+        ...usable.slice(0, 2).map((a) => el('button.bu-act', { 'data-act': 'bu-ability', 'data-tip': a.ab.text || a.ab.name, onclick: () => { const b = this.side.querySelector(`[data-ability="${CSS.escape(String(a.key))}"]`); if (b) b.click(); } }, usable.length === 1 ? 'Ability' : a.ab.name)),
+        e.actState !== 'done' ? el('button.bu-act.quiet', { 'data-act': 'bu-finish', onclick: () => this.finishUnit(e.iid), 'data-tip': K.tip('Complete this Identity’s activation', 'finish') }, 'Finish') : null,
+      ].filter(Boolean);
+      // Move and Attack happen on the battlefield itself; their words point there.
+      for (const b of acts) if (b.dataset.act === 'bu-move' || b.dataset.act === 'bu-attack') b.onclick = () => toast(b.dataset.act === 'bu-move' ? 'Choose a highlighted tile.' : 'Choose a highlighted target.');
+      box.append(el('div.bu-acts', acts));
+    }
+    box.append(minor);
+  }
   renderActions() {
     const V = this.V, s = V.s;
     const box = clear(this.actions);
@@ -1140,13 +1189,22 @@ class Battle {
     const cur = C.PHASES.indexOf(s.phase);
     const next = C.PHASES[cur + 1];
     const ready = turn ? V.unitsOf(this.me).filter((u) => canStillAct(V, u)).length : 0;
+    const expanded = this.root.classList.contains('hand-expanded');
     append(box, [
-      el('div.small.muted.row.nowrap', { style: { gap: '6px' } }, el('span.cardback.mini', { html: cardBack(this.cos.cardBack), 'aria-hidden': 'true' }), `Deck ${s.players[this.me].deck.length} · Discard ${s.players[this.me].discard.length}`),
-      !turn && this.canPlan() ? el('button.btn.small' + (this.planMode ? '.gold' : '.ghost'), { 'data-act': 'plan', 'aria-pressed': String(this.planMode), onclick: () => this.togglePlan(), 'data-tip': 'Plan your next turn while you wait: mark moves, attacks and card placements. Plans are never sent or played for you.' }, '📝 Plan') : null,
-      this.plans.length ? el('button.btn.small.ghost', { 'data-act': 'clear-plans', onclick: () => this.clearPlans(), 'data-tip': 'Remove every 📝 plan mark' }, `Clear plans (${this.plans.length})`) : null,
-      turn && ready ? el('button.btn.small.ghost', { 'data-act': 'next-identity', onclick: () => this.nextReady(1), 'data-tip': K.tip('Select the next Identity that can still act. Selecting never activates it.', 'next') }, `🧍 Next Identity (${ready})`) : null,
-      turn && next && next !== 'end' ? el('button.btn.small', { 'data-act': 'advance', onclick: () => this.act({ t: 'advance' }), 'data-tip': 'Skip to the next phase. Earlier phases cannot be revisited this turn.' }, `▸ ${C.PHASE_NAMES[next].replace(' Phase', '')}`) : null,
-      el('button.btn.gold' + (turn ? '' : '.disabled') + (turn && (this.tutor || this.lesson) && (this.tutor || this.lesson).glowEnd() ? '.coach-glow' : ''), { 'data-act': 'end-turn', disabled: !turn, onclick: () => this.endTurnFlow() }, '⏹ End Turn')]);
+      el('button.bu-link.b-expand', { 'data-act': 'expand-hand', 'aria-pressed': String(expanded), onclick: () => this.toggleHand() }, expanded ? 'Collapse hand' : 'Expand hand'),
+      !turn && this.canPlan() ? el('button.bu-link' + (this.planMode ? '.on' : ''), { 'data-act': 'plan', 'aria-pressed': String(this.planMode), onclick: () => this.togglePlan(), 'data-tip': 'Plan your next turn while you wait: mark moves, attacks and card placements. Plans are never sent and are checked again on your turn.' }, this.planMode ? 'Planning…' : 'Plan next turn') : null,
+      this.plans.length ? el('button.bu-link', { 'data-act': 'clear-plans', onclick: () => this.clearPlans(), 'data-tip': 'Remove every 📝 plan mark' }, `Clear plans (${this.plans.length})`) : null,
+      turn && ready ? el('button.bu-link', { 'data-act': 'next-identity', onclick: () => this.nextReady(1), 'data-tip': K.tip('Select the next Identity that can still act. Selecting never activates it.', 'next') }, `Next Identity (${ready})`) : null,
+      turn && next && next !== 'end' ? el('button.bu-link', { 'data-act': 'advance', onclick: () => this.act({ t: 'advance' }), 'data-tip': 'Skip to the next phase. Earlier phases cannot be revisited this turn.' }, `${C.PHASE_NAMES[next].replace(' Phase', '')} Phase`) : null,
+      el('div.b-deckline', el('span.cardback.mini', { html: cardBack(this.cos.cardBack), 'aria-hidden': 'true' }), `Deck ${s.players[this.me].deck.length} · Discard ${s.players[this.me].discard.length}`),
+      el('button.b-endturn' + (turn ? '' : '.disabled') + (turn && (this.tutor || this.lesson) && (this.tutor || this.lesson).glowEnd() ? '.coach-glow' : ''), { 'data-act': 'end-turn', disabled: !turn, onclick: () => this.endTurnFlow() }, 'End Turn')]);
+  }
+  // Expand hand (E.21): larger cards to read; the camera stays where it was.
+  toggleHand(on = !this.root.classList.contains('hand-expanded')) {
+    this.root.classList.toggle('hand-expanded', on);
+    this.renderActions();
+    this.renderUnitBar();
+    this.layoutHud && this.layoutHud();
   }
   endTurnFlow() {
     const P = this.V.s.players[this.me];
@@ -1194,7 +1252,7 @@ class Battle {
         if (abil.length) box.appendChild(el('div.col', { style: { gap: '4px', marginTop: '6px' } }, abil.map((a) => {
           const cost = V.abilityCost(e, a.ab);
           const chk = my && my.kind === 'turn' ? V.abilityCheck(e, a.key, null, false)[1] : { msg: 'Use on your turn' };
-          return el('button.btn.small' + (chk ? '.ghost' : '.tear'), { disabled: !!chk || !my, 'data-tip': `<b>${a.ab.name}</b> · ${cost} MP${a.ab.response ? ' · Response' : ''}<br>${a.ab.text || ''}${chk ? '<br><i>' + chk.msg + '</i>' : ''}`, onclick: () => this.beginTargets({ unit: e.iid, specs: a.ab.targets, ctx: { p: this.me, self: e }, label: a.ab.name, done: (t) => this.act({ t: 'ability', unit: e.iid, key: a.key, targets: t }), confirm: !(a.ab.targets && a.ab.targets.length) }) }, `✦ ${a.ab.name} · ${cost} MP`);
+          return el('button.btn.small' + (chk ? '.ghost' : '.tear'), { 'data-ability': a.key, disabled: !!chk || !my, 'data-tip': `<b>${a.ab.name}</b> · ${cost} MP${a.ab.response ? ' · Response' : ''}<br>${a.ab.text || ''}${chk ? '<br><i>' + chk.msg + '</i>' : ''}`, onclick: () => this.beginTargets({ unit: e.iid, specs: a.ab.targets, ctx: { p: this.me, self: e }, label: a.ab.name, done: (t) => this.act({ t: 'ability', unit: e.iid, key: a.key, targets: t }), confirm: !(a.ab.targets && a.ab.targets.length) }) }, `✦ ${a.ab.name} · ${cost} MP`);
         })));
         if (my && my.kind === 'turn') {
           const consD = e.cons && V.s.inst[e.cons] ? getCard(V.s.inst[e.cons].cardId) : null;
@@ -1492,6 +1550,7 @@ class Battle {
     const on = !!store.settings().interface.minimap;
     this.minimap.cv.hidden = !on;
     this.mapToggle.classList.toggle('on', on);
+    this.root.classList.toggle('minimap-on', on);
     if (on) this.minimap.request();
   }
   toggleMinimap() { store.setSetting('interface', 'minimap', !store.settings().interface.minimap); this.applyMinimap(); }

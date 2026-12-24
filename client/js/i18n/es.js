@@ -9,6 +9,18 @@ const TYPE_ES = { Identity: 'Identidad', Zone: 'Zona', Structure: 'Estructura', 
 const RARITY_TYPES = Object.entries(RARITY_ES).flatMap(([r, rs]) => Object.entries(TYPE_ES).map(([ty, ts]) => [`${r} ${ty}`, `${ts} (${rs})`]));
 
 const exact = {
+  // v0.72 battlefield (E.21)
+  "Expand hand": "Ampliar la mano",
+  "Collapse hand": "Reducir la mano",
+  "Plan next turn": "Planear el siguiente turno",
+  "Planning…": "Planeando…",
+  "Map": "Mapa",
+  "Choose a highlighted target.": "Elige un objetivo resaltado.",
+  "Choose a highlighted tile to move there": "Elige una casilla resaltada para moverte allí",
+  "No tile in reach": "Ninguna casilla al alcance",
+  "Selected Identity": "Identidad seleccionada",
+  "Draw → Main → End": "Robar → Principal → Final",
+  "End Phase": "Fase Final",
   // v0.72 Manage collection and recycling (E.48, E.49)
   "Manage collection": "Gestionar la colección",
   "Select exact copies, then Recycle. Nothing is ever recycled automatically, and favourites (★) are protected.": "Selecciona copias exactas y luego Reciclar. Nunca se recicla nada automáticamente, y las favoritas (★) están protegidas.",
@@ -4430,6 +4442,16 @@ const exact = {
 // Patterns: {name} is copied as it is, {~name} is translated too and {#n} matches only a
 // number. Earlier patterns win.
 const patterns = [
+  // v0.72 battlefield (E.21)
+  ["Inactivity {#m}:{#s}", "Inactividad {m}:{s}"],
+  ["Response {#m}:{#s}", "Respuesta {m}:{s}"],
+  ["Inactivity {who} · {#m}:{#s}", "Inactividad {who} · {m}:{s}"],
+  ["Response {who} · {#m}:{#s}", "Respuesta {who} · {m}:{s}"],
+  ["⏸ Inactivity {#m}:{#s}", "⏸ Inactividad {m}:{s}"],
+  ["⏸ Inactivity {who} · {#m}:{#s}", "⏸ Inactividad {who} · {m}:{s}"],
+  ["{#n} targets in range: choose one on the battlefield", "{n} objetivos al alcance: elige uno en el campo de batalla"],
+  ["1 target in range: choose one on the battlefield", "1 objetivo al alcance: elige uno en el campo de batalla"],
+  ["MP {#a} of {#b} · AP {#c} of {#d}", "MP {a} de {b} · AP {c} de {d}"],
   // v0.72 Manage collection and recycling (E.48, E.49)
   ["Recycle {#n} copies", "Reciclar {n} copias"],
   ["{x} · Copy {#n}", "{x} · Copia {n}"],
