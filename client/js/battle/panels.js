@@ -185,13 +185,12 @@ export function laneStatus(V, id, me) {
     ruins: !!(L.ruins && L.site && !st), contest: L.ruins && !st ? L.contest || null : null,
     occupiers: L.ruins && !st && V.occupiers ? V.occupiers(id) : [],
     due: !!(L.ruins && L.contest && V.s.players[L.contest.defender] && V.s.players[L.contest.defender].turnsCompleted >= L.contest.need),
-    replace: !!(chk && chk.ok && chk.replace),
     housed: st ? V.housed(st).length : 0, cap: st ? V.capacity(st) : 0,
     ready: !!(chk && chk.ok), capture: !!(chk && chk.ok && chk.capture), why: chk && !chk.ok ? chk.msg : null, whyCode: chk && !chk.ok ? chk.code : null,
     mine: V.unitsInLane(id).filter((u) => u.owner === me).length, others: V.unitsInLane(id).filter((u) => u.owner !== me).length,
   };
 }
-// What the Ruins of a Lane mean for this player right now (Phase 2.3), as panel lines.
+// What the Ruins of a Lane mean for this player right now (Phase 2.2), as panel lines.
 export function ruinsLines(V, r, me) {
   if (!r.ruins) return [];
   const out = [], c = r.contest;
@@ -199,13 +198,14 @@ export function ruinsLines(V, r, me) {
   if (c) {
     out.push(el('div.small.warn', c.p === me ? `⚔ Contested since turn ${c.since}: you occupy the Ruins.` : `⚔ Contested since turn ${c.since}: ${V.pname(c.p)} occupies the Ruins.`));
     out.push(el('div.tiny.muted', 'Nobody can build in this Lane while it is Contested.'));
-    if (r.due) out.push(el('div.small.bad', c.p === me ? 'The defender’s full turn is over: if you still hold the Ruins when your next Zone Phase starts, the Lane and its Zone become yours.'
-      : c.defender === me ? 'Your full turn to clear them is over: if they are still held when the attacker’s next Zone Phase starts, the Lane and its Zone change hands.'
-        : 'The defender’s full turn is over: if the Ruins are still held when the attacker’s next Zone Phase starts, the Lane and its Zone change hands.'));
+    if (c.multi) out.push(el('div.small', 'Several rivals occupy the Ruins: nothing expires and nobody rebuilds until only one attacker is left, who then starts a fresh attempt.'));
+    else if (r.due) out.push(el('div.small.bad', c.p === me ? 'The defender’s full turn is over: if you still hold the Ruins when your next turn starts, the Lane becomes unclaimed and its Zone is discarded. Claim it with a Zone card.'
+      : c.defender === me ? 'Your full turn to clear them is over: if they are still held when the attacker’s next turn starts, the Lane becomes unclaimed and your Zone is discarded.'
+        : 'The defender’s full turn is over: if the Ruins are still held when the attacker’s next turn starts, the Lane becomes unclaimed.'));
     else out.push(el('div.small', c.defender === me ? 'You have until the end of your next full turn to clear every occupier.' : `${V.pname(c.defender)} has until the end of their next full turn to clear every occupier.`));
-    if (mineDef) out.push(el('div.tiny.muted', 'Defeat every occupier, push it away or force it to retreat. Standing beside one does not cancel the occupation. Ruins cleared after your Build Phase can still be rebuilt in your End Phase.'));
-  } else if (mineDef) out.push(el('div.small', 'The Ruins are clear: rebuild on the site in your Build Phase. If you leave them, an enemy Identity on or beside them starts an attempt to capture.'));
-  else if (me != null && r.owner != null) out.push(el('div.small', '🚩 Stand an Identity on the Ruins or one tile from them, in this Lane, and keep one there through the defender’s next full turn: the Lane becomes yours at your next Zone Phase. No Zone card is needed.'));
+    if (mineDef) out.push(el('div.tiny.muted', 'Defeat every occupier, push it away or force it to retreat. Standing beside one does not cancel the occupation. Once they are clear, rebuild on the site in your Main Phase.'));
+  } else if (mineDef) out.push(el('div.small', 'The Ruins are clear: rebuild on the site in your Main Phase. If you leave them, an enemy Identity on or beside them starts an occupation.'));
+  else if (me != null && r.owner != null) out.push(el('div.small', '🚩 Stand an Identity on the Ruins or one tile from them, in this Lane, and keep one there through the defender’s next full turn: when your next turn starts the Lane becomes unclaimed and its Zone is discarded. Then claim it with a Zone card.'));
   return out;
 }
 export function makeTerritory(B) {
@@ -249,8 +249,7 @@ function terrRow(B, r, me) {
   if (r.protect) pills.push(el('span.pill.small.tear', { 'data-tip': 'The defender gets a full turn to rebuild before this Lane can be captured.' }, '🛡 Rebuilding protection'));
   if (r.ruins) pills.push(el('span.pill.small.bad', { 'data-tip': `Its Structure was destroyed on turn ${r.destroyed}. An enemy Identity on or beside the Ruins occupies them.` }, '🏚️ Ruins'));
   else if (r.destroyed != null) pills.push(el('span.pill.small.bad', { 'data-tip': `Its Structure was destroyed on turn ${r.destroyed}.` }, '💥 Structure destroyed'));
-  if (r.contest) pills.push(el('span.pill.small.warn', { 'data-tip': r.due ? 'The defender’s full turn is over: if the Ruins are still held, the Lane is captured at the start of the attacker’s next Zone Phase.' : 'The defender has until the end of their next full turn to clear the Ruins.' }, r.contest.p === me ? (r.due ? '🚩 Captured at your Zone Phase' : '🚩 You hold the Ruins') : r.contest.defender === me ? (r.due ? '⚠ Falls at their Zone Phase' : '⚠ Your Ruins are occupied') : `⚔ Contested by ${V.pname(r.contest.p)}`));
-  if (r.replace) pills.push(el('span.pill.small.gold', '🔁 You may replace its Zone'));
+  if (r.contest) pills.push(el('span.pill.small.warn', { 'data-tip': r.due ? 'The defender’s full turn is over: if the Ruins are still held, the Lane becomes unclaimed at the start of the attacker’s next turn.' : 'The defender has until the end of their next full turn to clear the Ruins.' }, r.contest.p === me ? (r.due ? '🚩 Unclaimed at your next turn' : '🚩 You hold the Ruins') : r.contest.defender === me ? (r.due ? '⚠ Lost at their next turn' : '⚠ Your Ruins are occupied') : `⚔ Contested by ${V.pname(r.contest.p)}`));
   else if (r.ready && r.owner !== me) pills.push(el('span.pill.small.gold', r.capture ? '🚩 You can capture' : '🚩 You can claim'));
   else if (r.why && r.owner !== me && !(me != null && r.owner != null && V.allied(r.owner, me))) pills.push(el('span.pill.small', { 'data-tip': r.why }, r.whyCode === 'presence' ? 'Needs your Identity here' : r.whyCode === 'structure' ? 'Structure standing' : r.whyCode === 'rebuilding' ? 'Protected' : 'Not capturable now'));
   const home = r.home != null && r.home !== r.owner ? (r.home === me ? 'Your Home Lane' : `${V.pname(r.home)}’s Home Lane`) : r.home != null ? 'Home Lane' : null;

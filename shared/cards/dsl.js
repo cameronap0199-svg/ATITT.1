@@ -2,7 +2,7 @@
 // return is plain JSON understood by shared/effects.js and shared/engine.js.
 
 // ---- abilities --------------------------------------------------------------
-// Active: used during the owner's Movement & Combat (or as a response if x.response).
+// Active: used during the owner's Main Phase (or as a response if x.response).
 export const A = (name, cost, targets, ops, text, x = {}) => ({ kind: 'active', name, cost, targets, ops, text, ...x });
 // Trigger: resolves automatically when its event happens (no response window).
 export const T = (name, on, ops, text, x = {}) => ({ kind: 'trigger', name, on, ops, text, ...x });

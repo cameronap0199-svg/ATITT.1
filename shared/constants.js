@@ -4,7 +4,7 @@
 // be replaced by the design team.
 
 export const GAME_TITLE = 'A Tear in the Trinity';
-export const RULES_VERSION = '0.32.0';
+export const RULES_VERSION = '0.33.0';
 
 // ---------------------------------------------------------------------------
 // Set 1 — Knotwood Forest
@@ -42,13 +42,14 @@ export const LADDER_REGIONS = { americas: 'Americas', europe: 'Europe', africa: 
 export const LADDER_REGION_IDS = Object.keys(LADDER_REGIONS);
 
 // ---------------------------------------------------------------------------
-// Turn structure (GDD 18.6) — eight rule phases. Movement and Combat are
-// presented together as individual Identity activation ('combat').
+// Turn structure (official TCG rules, Phase 2.2): Draw, Main, End. In the Main Phase a player
+// claims, builds, summons, equips, moves, attacks and plays cards in any legal order. The former
+// card-type phases are not gates; their names are kept as aliases of Main for old commands.
 // ---------------------------------------------------------------------------
-export const PHASES = ['draw', 'zone', 'build', 'summon', 'equip', 'combat', 'end'];
-export const PHASE_NAMES = {
-  draw: 'Draw', zone: 'Zone', build: 'Build', summon: 'Summon', equip: 'Equipment', combat: 'Movement & Combat', end: 'End',
-};
+export const PHASES = ['draw', 'main', 'end'];
+export const PHASE_NAMES = { draw: 'Draw', main: 'Main', end: 'End' };
+export const LEGACY_PHASES = ['zone', 'build', 'summon', 'equip', 'combat'];
+export const BUILDS_PER_TURN = 1; // Phase 2.2: one Structure construction per turn
 
 export const HAND_SIZE = 7;
 export const ATTACK_COST = 2;        // MP cost of a basic attack

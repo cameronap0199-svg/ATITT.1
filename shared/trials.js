@@ -65,7 +65,7 @@ const SCRIPTS = {
       if (d.kind === 'retaliate') return { t: 'retaliate', yes: true };
       if (d.kind === 'response') return { t: 'pass' };
       if (turn !== G.s.turn) { turn = G.s.turn; spent = new Set(); }
-      if (G.s.phase !== 'combat') return { t: 'advance', to: 'combat' };
+      if (G.s.phase !== 'main') return { t: 'endTurn' };
       const goals = G.allStructs().filter((s) => G.foes(s.owner, p));
       for (const u of G.unitsOf(p)) {
         if (spent.has(u.iid) || G.combatReady(u)) continue;
@@ -194,7 +194,7 @@ function besideTile(G, u, target, { inLane = null, r = 1 } = {}) {
 // ---------------------------------------------------------------------------
 export const TRIALS = [
   {
-    id: 'sweep', kind: 'puzzle', icon: '🧹', title: 'Clean Sweep', stars: 1, sim: 'WWWLWWWW',
+    id: 'sweep', kind: 'puzzle', icon: '🧹', title: 'Clean Sweep', stars: 1, sim: 'WWWWWWWW',
     summary: 'The Warden is down to one Structure and two Identities. Finish all three this turn.',
     brief: 'Each of your Identities can attack once: an attack costs 2 MP and both have 3. Thrown Stone deals 200 damage. The Warden will not retaliate or respond.',
     hints: ['Elimination needs the last Structure and the last Identity gone, so every point of damage must land on the right target.',
@@ -226,7 +226,7 @@ export const TRIALS = [
     } },
   },
   {
-    id: 'parry', kind: 'counterplay', icon: '🤺', title: 'Parry This', stars: 2, sim: 'WWLLWWLL',
+    id: 'parry', kind: 'counterplay', icon: '🤺', title: 'Parry This', stars: 2, sim: 'WLWWWLLL',
     summary: 'The Warden holds a Parry. Take its last Identity and Structure this turn anyway.',
     brief: 'The Warden’s hand is shown to you: one Parry, which cancels an enemy attack against an Identity on its side. It will use it on the first attack against one of its Identities.',
     hints: ['Parry cancels attacks. It cannot cancel abilities or Actions, and it cannot protect a Structure.',
@@ -289,7 +289,7 @@ export const TRIALS = [
     witness: { sim: 0 },
   },
   {
-    id: 'hut', kind: 'defense', icon: '🛖', title: 'Keep the Hut', stars: 2, sim: 'LLWWLWWL',
+    id: 'hut', kind: 'defense', icon: '🛖', title: 'Keep the Hut', stars: 2, sim: 'LLWLWWLW',
     summary: 'Four Snare-Bots are coming to tear down your Thatch Hut. It must still stand when round 4 ends.',
     brief: 'Every Snare-Bot marches on your nearest Structure and attacks it, dealing 1116 damage to it a hit. They retaliate whenever they can. Your Thatch Hut has 1150 BP: a second hit destroys it.',
     hints: ['A rooted Identity cannot move and a stunned one cannot act. Snapjaw Turtle’s Clamp roots; Hex of Binding roots and stuns.',
@@ -319,19 +319,19 @@ export const TRIALS = [
     witness: { sim: 2 },
   },
   {
-    id: 'ashes', kind: 'recovery', icon: '🔥', title: 'From the Ashes', stars: 4, sim: 'LLWLLLLL',
+    id: 'ashes', kind: 'recovery', icon: '🔥', title: 'From the Ashes', stars: 3, sim: 'LWWLLWLL',
     summary: 'You hold no Lane at all, and the Warden has taken one of your Home Lanes. Control three Lanes within seven turns.',
     brief: 'Two Identities are all you have left on the battlefield, and they are hurt. A computer opponent holds three Lanes, one of them your own South Right.',
     hints: ['Claiming an empty Lane needs a Zone card and one of your Identities standing in it.',
       'Catarabbit already stands in your South Centre: claim it now, then build there to make room for more Identities.',
-      'To take back South Right, destroy the Warden’s Structure there, then keep an Identity on or beside its Ruins through the Warden’s next turn: the Lane becomes yours at the start of your next Zone Phase, with no Zone card.'],
+      'To take back South Right, destroy the Warden’s Structure there, then keep an Identity on or beside its Ruins through the Warden’s next turn: when your next turn starts the Lane is unclaimed, and a Zone card claims it.'],
     exceptions: ['A computer opponent (Expansionist, skill 35%) plays the Warden.', 'Both sides are past the opening turns.'],
     objective: { lanes: 3, turns: 7 },
     partner: { skill: 0.35, persona: 'Expansionist', seed: 57 },
     scenario: (name, avatar) => home({
       players: [
         { name, avatar, hand: ['Soft Loam', 'Mossbed Hollow', 'Thatch Hut', 'Hearth Wren', 'Mossback Boar', 'Thrown Stone', 'Sharpen'], draws: ['Soft Loam', 'Fox Earth', 'Ratter Weasel', 'Bramble Thicket', 'Snare-Bot', 'Rally', 'Hollow Log', 'Twig Imp', 'Soft Loam', 'Focus Fire', 'Mossbed Hollow', 'Klik'] },
-        foeSeat(['Soft Loam', 'Twig Imp', 'Thatch Hut', 'Helping Hand'], { draws: ['Hearth Wren', 'Bramble Thicket', 'Burl Beetle', 'Thrown Stone', 'Soft Loam', 'Fernfawn', 'Brace', 'Leafhopper', 'Rally', 'Hollow Log'] }),
+        foeSeat(['Soft Loam', 'Twig Imp', 'Rally', 'Helping Hand'], { draws: ['Hearth Wren', 'Bramble Thicket', 'Burl Beetle', 'Thrown Stone', 'Soft Loam', 'Fernfawn', 'Brace', 'Leafhopper', 'Thatch Hut', 'Hollow Log'] }),
       ],
       zones: [{ lane: 'S2', owner: 1, card: 'Bramble Thicket' }, { lane: 'N1', owner: 1, card: 'Soft Loam' }, { lane: 'N0', owner: 1, card: 'Soft Loam' }],
       structs: [{ lane: 'S2', owner: 1, card: 'Thatch Hut', across: 2, depth: 6, dmg: 650 }, { lane: 'N1', owner: 1, card: 'Thatch Hut' }, { lane: 'N0', owner: 1, card: 'Fox Earth' }],
@@ -345,10 +345,10 @@ export const TRIALS = [
     witness: { sim: 2 },
   },
   {
-    id: 'landgrab', kind: 'territory', icon: '🚩', title: 'Land Grab', stars: 3, sim: 'LLLWLWLL',
+    id: 'landgrab', kind: 'territory', icon: '🚩', title: 'Land Grab', stars: 3, sim: 'LWLLLWLL',
     summary: 'Six Lanes, most of them empty. Control four at once within five turns.',
     brief: 'You hold your South Centre. Three quick Identities and a hand of Zones are yours; a computer opponent wants the same open ground.',
-    hints: ['A Zone goes down in the Zone Phase, which comes before Movement: walk an Identity into a Lane this turn, claim it next turn.',
+    hints: ['Everything happens in the Main Phase, in any order: walk an Identity into an empty Lane, then claim it with a Zone card on the same turn.',
       'Every open Lane counts, including the Warden’s empty Home Lanes.',
       'Spread out on the first turn: one Identity each to South Left, South Right and an open North Lane.'],
     exceptions: ['A computer opponent (Guardian, skill 50%) plays the Warden.', 'Both sides are past the opening turns: an empty Lane needs your Identity in it to be claimed.'],
@@ -369,10 +369,10 @@ export const TRIALS = [
         { owner: 1, card: 'Fernfawn', lane: 'N1', across: 4, depth: 3 },
       ],
     }),
-    witness: { sim: 3 },
+    witness: { sim: 1 },
   },
   {
-    id: 'warden', kind: 'specialist', icon: '👑', title: 'The Burrow Warden', stars: 3, sim: 'LLWLLLLL',
+    id: 'warden', kind: 'specialist', icon: '👑', title: 'The Burrow Warden', stars: 3, sim: 'LLLLLLWW',
     summary: 'A wounded Quartzback Mole in Wyrmscale armour guards the North. Defeat it within six turns.',
     brief: 'The Mole starts 700 BP down. It reduces the first damage it takes each turn by 100 and every hit by another 125, burrows away when pressed, and cannot be pushed or pulled. With 4 MP it attacks twice a turn, so keep your Identities out of its reach until you strike. A computer opponent plays it carefully.',
     hints: ['Small hits are wasted on it: each one loses 125, and the first each turn loses 225. Fewer, bigger hits win.',
@@ -397,7 +397,7 @@ export const TRIALS = [
         { owner: 0, card: 'Old Man Haskett', ...VOID(19, 13) },
       ],
     }),
-    witness: { sim: 2 },
+    witness: { sim: 6 },
   },
 ];
 export const trialById = (id) => TRIALS.find((t) => t.id === id) || null;
@@ -452,23 +452,22 @@ export function witnessPlayer(trial) {
   return null;
 }
 // A player for simulations: the ordinary AI, steered toward Lane objectives. The AI weighs
-// Lanes but does not plan walks into empty ones, so this player claims or captures whatever it
-// can in the Zone Phase, and in Movement sends Identities that stand idle toward the nearest
-// Lane it could claim next, before the AI plays the rest of the turn.
-const PH = Object.fromEntries(C.PHASES.map((p, i) => [p, i]));
+// Lanes but does not plan walks into empty ones, so this player claims whatever it can, sends
+// Identities that stand idle toward the nearest Lane it could claim next, and claims again once
+// they arrive (all in the Main Phase), before the AI plays the rest of the turn.
 export function goalPlayer(trial, cfg) {
   const O = trial.objective;
   let turn = -1, sent = new Set();
   return (G, d, me) => {
     if (d.kind !== 'turn' || !O.lanes) return aiCommand(G.s, me, cfg);
     if (turn !== G.s.turn) { turn = G.s.turn; sent = new Set(); }
-    if (PH[G.s.phase] <= PH.zone) {
+    if (G.s.phase === 'main') {
       const zones = G.s.players[me].hand.filter((iid) => G.def(G.s.inst[iid].cardId).type === 'Zone');
       for (const card of zones) for (const lane of G.laneIds()) if (G.zoneCheck(me, lane).ok) return { t: 'zone', card, lane };
     }
-    if (G.s.phase === 'combat' && G.lanesControlled(me) < O.lanes) {
+    if (G.s.phase === 'main' && G.lanesControlled(me) < O.lanes) {
       // Lanes worth walking to: empty ones, and enemy ones without a Structure. Enemy Ruins
-      // are taken by standing on or beside the site (Phase 2.3), anywhere else in a Lane will do.
+      // are emptied by standing on or beside the site (Phase 2.2), anywhere else in a Lane will do.
       const want = G.laneIds().filter((id) => { const l = G.s.lanes[id]; return !l.zone || (G.foes(l.zone.owner, me) && !l.struct); });
       const ruins = (id) => { const l = G.s.lanes[id]; return l.ruins && l.site && l.zone && G.foes(l.zone.owner, me); };
       const there = (u, id) => (ruins(id) ? G.occupies(u, id) : G.laneOf(u) === id);

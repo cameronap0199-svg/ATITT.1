@@ -1,6 +1,6 @@
 # A Tear in the Trinity: Rules Reference
 
-Rules version 0.32.0. This document describes the rules as the engine (`shared/engine.js`) enforces them. They follow Section 18 of the Master Game Design Document v0.30, with the Phase 2.3 Ruins and Zone Capture chapter (§7), which replaces the earlier capture and rebuilding rules, and the official TCG rules (A Tear in the Trinity TCG): the Identity stat formula (§3), the same-Plane combat rule (§10), the official shared ability texts (§12) and the five Event Classes (§12). Numbers marked as provisional in the design document live in `shared/constants.js`, so they can be tuned in one place.
+Rules version 0.33.0. This document describes the rules as the engine (`shared/engine.js`) enforces them. They follow Section 18 of the Master Game Design Document v0.30, and the official TCG rules (A Tear in the Trinity TCG), whose unified tabletop rules (Phase 2.2) replace conflicting earlier ones: the Draw, Main and End turn (§6), Ruins and unclaimed Lanes (§7), the Identity stat formula (§3), the same-Plane combat rule (§10), the official shared ability texts (§12) and the five Event Classes (§12). Numbers marked as provisional in the design document live in `shared/constants.js`, so they can be tuned in one place.
 
 The same engine runs every match:
 - offline matches
@@ -93,25 +93,22 @@ Nobody gets free Structures, extra resources or a mulligan. The guided introduct
 
 ## 6. The turn
 
+Official TCG rules, Phase 2.2: a turn has three phases.
+
 | Phase | What happens |
 |-------|--------------|
-| **Draw** | Draw until you hold 7 cards. If your deck is empty, shuffle your discard pile to form a new deck and keep drawing. If both are empty, draw what you can. Running out of cards never makes you lose. |
-| **Zone** | Ruins you have held through the defender's full turn are captured as this phase starts (§7). Claim open Lanes with Zone cards, and replace a Zone you just captured if you like. |
-| **Build** | Build Structures on Lanes where you control the Zone, on the Lane's site once it has one (§8). |
-| **Summon** | Summon Identities through Structures with free Housing (§9). |
-| **Equipment** | Attach Equipment and Consumables to your Identities (§11). |
-| **Movement & Combat** | Activate your Identities one at a time: move, then attack or use abilities (§9 and §10). |
-| **End** | You may rebuild on Ruins you cleared after your Build Phase (§7). End-of-turn effects resolve. You may discard any cards you choose from your hand and keep the rest. Play passes to the next player still in the match. |
+| **Draw** | Ruins you have held through the defender's full turn leave that Lane unclaimed first (§7). Then draw until you hold 7 cards. If your deck is empty, shuffle your discard pile to form a new deck and keep drawing. If both are empty, draw what you can. Running out of cards never makes you lose. Your Identities' MP refreshes. |
+| **Main** | In any legal order: claim Lanes with Zone cards (§7), build a Structure (§8), summon Identities (§9), attach Equipment and Consumables (§11), activate Identities to move, attack and use abilities (§9 and §10), and play Actions and Events. Each action and its responses resolve before the next. |
+| **End** | End-of-turn effects resolve. You may discard any cards you choose from your hand and keep the rest. Play passes to the next player still in the match. |
 
-The design document counts eight phases, with Movement and Combat counted separately. The game shows them together, because each Identity moves and then fights during its own activation.
+- **The former phases are gone.** Zone, Build, Summon, Equipment and Movement & Combat are no longer separate gates: nothing forces an order inside the Main Phase. Costs, placement, Housing, activation and movement limits and every card's own timing still apply.
+- **One construction per turn:** you may build one Structure each turn.
+- **Actions and Events** may be played in the Main and End Phases of your own turn, unless the card says otherwise.
+- **Consumables** may be used in the Main and End Phases of your own turn.
 
-- **Order of phases:** phases only go forward. You may skip any phase; playing a card that belongs to a later phase moves you to that phase.
-- **Actions and Events** may be played in any phase of your own turn except Draw, unless the card says otherwise.
-- **Consumables** may be used in any phase of your own turn except Draw.
+## 7. Territory: Zones, Ruins and unclaimed Lanes
 
-## 7. Territory: Zones, Ruins and capture
-
-**Claiming.** You may claim an Unclaimed Lane by playing a Zone card on it during your Zone Phase.
+**Claiming.** You may claim an Unclaimed Lane by playing a Zone card on it during your Main Phase.
 - Each Lane holds one Zone.
 - You need one of your Identities in that Lane. The Home Lane exception (§5) lets you skip this early on.
 - You can't voluntarily replace your own Zone.
@@ -126,35 +123,34 @@ The design document counts eight phases, with Movement and Combat counted separa
 Ruins are a terrain marker. They give no Housing, abilities or summons, and they don't count as a Structure for elimination (§15). Identities may cross or stand on them under the normal movement rules, and no attack can target them.
 
 **Occupying Ruins.** An Identity **occupies** the Ruins when it stands on the site or one tile away in the same Lane, diagonals included. An Identity elsewhere in the Lane can still invade and attack, but it doesn't occupy.
-- **Contested:** a Lane is Contested while at least one enemy of the Zone's controller occupies its Ruins. The controller is the **defender**: they keep the Zone, and its effects still apply, until capture.
+- **Contested:** a Lane is Contested while at least one enemy of the Zone's controller occupies its Ruins. The controller is the **defender**: they keep the Zone, and its effects still apply.
 - **No building:** nobody may build in a Contested Lane.
-- **The control token:** when occupation begins, the attacking player's control token goes beside the Ruins. The attacker may rotate Identities through the site. After every move and every resolved effect, the game checks that at least one of the attacker's Identities still occupies the Ruins. When the last one leaves or is defeated, the token is removed. Coming back later starts a new attempt.
+- **The control token:** when occupation begins, the attacking side's control token goes beside the Ruins. The attacker may rotate Identities through the site. After every move and every resolved effect, the game checks that at least one Identity of the attacking side still occupies the Ruins. When the last one leaves or is defeated, the token is removed. Coming back later starts a new attempt.
 
 **The defender's full turn.** The defender gets one full turn, starting with their next Draw Phase. If occupation began during the defender's own turn, they get the following full turn instead.
-- **Clearing the Ruins:** to stop the capture, the defender must remove every enemy occupier by defeating it, pushing it away or making it retreat. Standing beside an occupier doesn't cancel the occupation. Enemies elsewhere in the Lane may stay.
-- **Rebuilding:** if the Ruins are clear during your Build Phase, you may build a legal Structure from your hand on the site. If you clear them after your Build Phase, you may rebuild there in your End Phase instead, before you discard. Playing it moves your turn to the End Phase, and no Summon Phase follows. Either way the site tile itself must be empty. An Identity standing on it has to move off first.
-- **Rebuilding removes the Ruins marker.** If you can't rebuild or choose not to, you keep the Zone, and the marker stays so the site can be occupied again.
+- **Clearing the Ruins:** the defender must remove every enemy occupier by defeating it, pushing it away or making it retreat. Standing beside an occupier doesn't cancel the occupation. Enemies elsewhere in the Lane may stay.
+- **Rebuilding:** once the Ruins are clear, the defender may build a legal Structure from hand on the site during their Main Phase, under the normal limits (one construction a turn). The site tile itself must be empty: an Identity standing on it has to move off first. Rebuilding removes the Ruins marker and gives no extra summon.
+- **Not rebuilt:** if you clear the Ruins but don't rebuild, you keep the Zone and the marker stays, so the site can be occupied again. There is no rebuilding in the End Phase.
 
-**Capture.** As the attacker's first Zone Phase after the defender's full turn begins, the game checks the token. If the attacker has held the Ruins without a break, the Lane and its Zone become theirs at once. **No Zone card is needed.**
-- **Capture effects:** they resolve once.
-- **The former defender's Identities:** they may stay in the Lane, keeping their controller, position and current BP.
-- **The contest ends:** the Ruins marker is removed. The site stays for future construction.
-- **Keep the Zone:** it stays in play and applies its friendly and enemy effects, Faction requirements included, from the new controller's side. Taking control doesn't count as playing a Zone.
-- **Or replace it:** in that same Zone Phase, the new controller may play a legal Zone from hand in its place. The old Zone goes to its original owner's discard pile, and the new one resolves its play effects normally. Replacing it doesn't trigger a second capture.
-- **Building there:** the new controller may build on the empty site in the Build Phase that follows, and summon as usual. An Identity standing on the site must move off first. Holding a tile next to it leaves the site open.
+**The Lane becomes unclaimed.** At the beginning of the attacker's next turn after the defender's full turn, before the attacker draws, the game checks the token. If the attacking side has held the Ruins without a break:
+- the former Zone goes to its owner's discard pile and its effects end;
+- the Ruins marker is removed, and the site stays;
+- every surviving Identity stays where it is, keeping its controller and current BP;
+- the Lane is now **Unclaimed**. Nobody gets it automatically and there is no capture reward. Anyone may claim it later with a legal Zone card under the normal claim conditions (an Identity of theirs in the Lane), and the Zone's play effects resolve once.
 
-**A Zone with no Structure** (never fortified, or not rebuilt since it was captured) has no Ruins to hold. An opponent takes it by playing their own Zone on it, which needs all of these:
-- its controller has had a Build Phase since it was placed or captured;
+**A Zone with no Structure** (never fortified, or not rebuilt) has no Ruins to hold. An opponent takes it by playing their own Zone on it, which needs all of these:
+- its controller has had a Main Phase since it was placed;
 - the opponent has one of their Identities in the Lane.
 
 The old Zone goes to its owner's discard pile.
 
-- **Several attackers:** when Identities of more than one opponent occupy the same Ruins, the token belongs to the first of them in turn order from the active player. If it is removed while another opponent still occupies the Ruins, that opponent's attempt starts at once.
+- **2v2:** teammates may maintain an occupation together: the attempt continues while either of them still occupies. The defender's window follows the Zone's current controller.
+- **Free-for-All:** rival attackers hold independently. While Identities of more than one rival occupy the same Ruins, nobody may rebuild and the Lane doesn't become unclaimed. Once only one attacker remains, a fresh defender window begins.
 - **Your own Structures:** you can never damage, destroy or sacrifice them, and no effect can make you. Opponents may destroy them by any legal means.
 
 ## 8. Structures and Housing
 
-- **Building:** you may build a Structure in a Lane where you control the Zone and which isn't Contested (§7). The first Structure in a Lane may go on any vacant tile, and that tile becomes the Lane's site; every later Structure there goes on the site. Each Lane holds one Structure. There is no other limit on how many Structures you have.
+- **Building:** you may build a Structure in a Lane where you control the Zone and which isn't Contested (§7). The first Structure in a Lane may go on any vacant tile, and that tile becomes the Lane's site; every later Structure there goes on the site. Each Lane holds one Structure, and you may build one Structure each turn.
 - **Tiles:** a Structure occupies one tile and blocks movement through it.
 - **Housing** is how many of your Identities a Structure supports at once. Default by Structure Class:
 
@@ -181,9 +177,9 @@ Example: Structure A houses 4 of 4 and Structure B houses 2 of 4. A is destroyed
 
 ## 9. Identities: summoning, activation and movement
 
-**Summoning.** During your Summon Phase, play an Identity through one of your Structures that has free Housing. Place it on any vacant tile in that Structure's Lane. There is no other limit on summons per turn.
+**Summoning.** During your Main Phase, play an Identity through one of your Structures that has free Housing. Place it on any vacant tile in that Structure's Lane. There is no other limit on summons per turn.
 
-**Activation.** During Movement & Combat, you activate your Identities one at a time.
+**Activation.** During your Main Phase, you activate your Identities one at a time.
 - **Moving:** an Identity may move once, up to its remaining AP, or not move at all.
 - **Fighting:** then it may attack and use abilities for as long as it has the MP. There is no limit on attacks per turn.
 - **Movement ends at the first attack:** attacking or using an ability ends that Identity's movement for the turn. It may attack without moving.
@@ -236,7 +232,7 @@ Each Identity has **one Equipment slot** and **one Consumable slot**. A slot tha
 
 | | Equipment | Consumable |
 |---|---|---|
-| **Attaching** | In your Equipment Phase, to one of your Identities with a free Equipment slot. Some cards limit which Identities they fit. | In your Equipment Phase, the same way. |
+| **Attaching** | In your Main Phase, to one of your Identities with a free Equipment slot. Some cards limit which Identities they fit. | In your Main Phase, the same way. |
 | **While attached** | Its effect lasts as long as both stay in play. | Waits until used. |
 | **Using** | Not used; it works continuously. | Used once on your turn, in any phase except Draw. Some can also be used as a response. A few trigger automatically, such as saving their bearer from a lethal hit. |
 | **Afterwards** | Removed with its bearer. | A used or cancelled Consumable is discarded. |

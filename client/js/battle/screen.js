@@ -49,7 +49,9 @@ import { updatePrompts } from '../gamepad.js';
 // Card types in a match-time deck list (ids), for the deck-construction competency.
 const deckTypeCount = (ids) => (ids && ids.length ? new Set(ids.map((id) => (getCard(id) || {}).type).filter(Boolean)).size : null);
 
-const PHASE_ICON = { draw: '🂠', zone: '🗺️', build: '🏗️', summon: '✨', equip: '🛡️', combat: '⚔️', end: '⏹' };
+const PHASE_ICON = { draw: '🂠', main: '⚔️', end: '⏹' };
+// Phase 2.2: what the Main Phase allows, for the phase track's tooltip.
+const PHASE_TIP = { draw: 'Draw to your hand size; MP refreshes.', main: 'Claim Lanes, build (one Structure a turn), summon, equip, move, attack, use abilities and play cards, in any order.', end: 'End effects and hand management.' };
 const REVEAL = new Set(['summon', 'zone', 'capture', 'build', 'attach', 'cardDeclare', 'consumeDeclare', 'trigger']);
 
 let live = null; // the running battle (one at a time)
@@ -59,15 +61,11 @@ const STAT_HELP = { bp: 'Body: current and maximum', sp: 'Soul: basic attack dam
 // Utility panels whose keys can be held to peek (Settings → Controls → Utility panel keys).
 const HOLDABLE = new Set(['roster', 'territory', 'events', 'log', 'activity', 'reference']);
 const PHASE_HINTS = {
-  draw: 'Draw Phase: your hand refills to seven cards.',
-  zone: 'Zone Phase: play a Zone card to claim an open Lane. Ruins you held through the defender’s turn are captured as this phase starts, and you may replace that Zone from hand. Skipping ahead is always allowed.',
-  build: 'Build Phase: build a Structure on a Lane where you control the Zone, one per Lane. Structures house your Identities.',
-  summon: 'Summon Phase: summon Identities onto vacant tiles in a Lane with your Structure that has free Housing.',
-  equip: 'Equipment Phase: attach Equipment and Consumables to your Identities.',
-  combat: 'Movement & Combat: select an Identity, move it, then attack for 2 MP each. Attacking ends its movement.',
+  draw: 'Draw Phase: your hand refills to seven cards. Ruins you held through the defender’s turn leave that Lane unclaimed first.',
+  main: 'Main Phase: in any order, claim Lanes with Zone cards, build one Structure, summon Identities into Lanes with free Housing, equip, move and attack (2 MP each), use abilities and play cards.',
   end: 'End Phase: discard any cards you choose, then play passes on.',
 };
-const PHASE_REF = { draw: 'turn', zone: 'capture', build: 'housing', summon: 'housing', equip: 'attachments', combat: 'combat', end: 'turn' };
+const PHASE_REF = { draw: 'turn', main: 'turn', end: 'turn' };
 // An opponent's main faction for matchup statistics (7.2.3): from the cards they played,
 // which everyone at the table saw, never from their hidden deck.
 function mainFaction(st) {
@@ -515,12 +513,7 @@ class Battle {
       if (s.mode === 'zone') { if (lane && s.lanes.includes(lane)) return this.confirmPlay(s.card, () => this.act({ t: 'zone', card: s.card, lane })); return this.miss(lane ? `${V.laneName(lane)}: ${V.zoneCheck(this.me, lane).msg || 'not eligible.'}` : 'The Void cannot be claimed. Choose a highlighted Lane.'); }
       if (s.mode === 'build') {
         if (!s.tiles.some((x) => x.x === t.x && x.y === t.y)) return this.miss(V.buildCheck(this.me, t).msg || 'Choose a highlighted tile.');
-        const go = () => this.act({ t: 'build', card: s.card, tile: t });
-        // An End Phase rebuild on cleared Ruins (Phase 2.3 §3.2) ends Movement & Combat.
-        if (V.s.phase === 'combat' || V.s.phase === 'equip' || V.s.phase === 'summon') {
-          return confirmBox('Rebuilding on these Ruins now moves your turn to the End Phase: no Identity can act after it, and no Summon Phase follows.', { yes: 'Rebuild', title: 'Rebuild in the End Phase?' }).then((yes) => { if (yes) go(); else { this.sel = null; this.render(); } });
-        }
-        return this.confirmPlay(s.card, go);
+        return this.confirmPlay(s.card, () => this.act({ t: 'build', card: s.card, tile: t }));
       }
       if (s.mode === 'summon') { const o = s.opts.find((x) => x.tiles.some((y) => y.x === t.x && y.y === t.y)); if (o) return this.confirmPlay(s.card, () => this.act({ t: 'summon', card: s.card, struct: o.struct, tile: t })); return this.miss('Summon onto a vacant tile in a Lane with your Structure that has free Housing.'); }
       if (s.mode === 'attach') { if (ent && ent.kind === 'unit' && s.units.includes(ent.iid)) return this.confirmPlay(s.card, () => this.act({ t: 'attach', card: s.card, unit: ent.iid })); return this.miss('Choose one of your highlighted Identities.'); }
@@ -857,7 +850,7 @@ class Battle {
     });
     const phases = el('div.b-phases', C.PHASES.map((ph) => {
       const idx = C.PHASES.indexOf(ph), cur = C.PHASES.indexOf(s.phase);
-      return el('span.ph' + (ph === s.phase ? '.on' : idx < cur ? '.past' : ''), { 'data-tip': `<b>${C.PHASE_NAMES[ph]}</b>` }, PHASE_ICON[ph], ' ', C.PHASE_NAMES[ph].replace(' Phase', '').replace('Movement & ', ''));
+      return el('span.ph' + (ph === s.phase ? '.on' : idx < cur ? '.past' : ''), { 'data-tip': `<b>${C.PHASE_NAMES[ph]}</b><br>${PHASE_TIP[ph]}` }, PHASE_ICON[ph], ' ', C.PHASE_NAMES[ph]);
     }));
     const lim = V.custom.rounds;
     const who = s.over ? 'Match over' : `${s.active === this.me ? 'Your turn' : s.players[s.active].name + '’s turn'} · Round ${s.round}${lim ? ` of ${lim}` : ''} · Turn ${s.turn}`;
@@ -1234,7 +1227,7 @@ class Battle {
       else if (waiting) why = `${waiting} unhoused Identit${waiting === 1 ? 'y is' : 'ies are'} rehoused first.`;
       else if (!open) why = 'No vacant tile in its Lane.';
       else if (!dec || dec.kind !== 'turn') why = 'Summon on your turn.';
-      else if (C.PHASES.indexOf(V.s.phase) > C.PHASES.indexOf('summon')) why = 'The Summon Phase has passed this turn.';
+      else if (V.s.phase !== 'main') why = 'The Main Phase has passed this turn.';
       box.appendChild(el('div.small' + (why ? '.muted' : '.good'), why ? `Summon here: ${why}` : `Summon here: ${open} vacant tile${open === 1 ? '' : 's'} in its Lane.`));
     }
     const on = !!this.overlay('housing');
@@ -1261,7 +1254,6 @@ class Battle {
     else if (L.site) box.appendChild(el('div.tiny.muted', 'The marked site is empty: this Lane’s next Structure goes there.'));
     for (const line of ruinsLines(V, r, me)) box.appendChild(line);
     if (me != null && r.owner !== me && !(r.owner != null && V.allied(r.owner, me)) && !r.ruins) box.appendChild(el('div.small' + (r.ready ? '.good' : '.muted'), r.ready ? (r.capture ? '🚩 This Zone has no Structure: you can capture it with a Zone card now.' : '🚩 You can claim this Lane with a Zone now.') : `Not claimable by you now: ${r.why}`));
-    if (me != null && r.replace) box.appendChild(el('div.small.good', '🔁 Just captured: keep this Zone, or replace it now with a Zone from your hand.'));
     box.appendChild(el('div.tiny.muted', `Identities here: ${r.mine} yours · ${r.others} others`));
     const objs = (V.s.objects || []).filter((ob) => ob.kind !== 'sign' && V.topo.laneAt(ob.x, ob.y) === id);
     for (const ob of objs) { const d = getCard(ob.cardId); box.appendChild(el('div.small', '📦 Object: ', el('b.linkish', { onclick: () => this.inspectCardId(d.id) }, `${d.emoji} ${d.name}`), ` (${ob.block ? 'blocks movement' : 'can be entered'}) · ${ob.owner === me ? 'yours' : V.pname(ob.owner)}`)); }

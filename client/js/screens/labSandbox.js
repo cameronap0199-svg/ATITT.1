@@ -309,13 +309,13 @@ export function abilityTab(ctx, deck) {
   const build = () => SB.labSandbox(A.id, { foeCard: B ? B.id : null, myDeck, foeDeck: SB.foeDeckList(SB.blankSandbox(), myDeck) });
   const describe = (c) => (locked(c.id) ? el('p.small.muted', '🔒 Undiscovered: its mechanics are not shown here. In the test match you can inspect it as in any match.') : el('p.small', plainText(c)));
   const setupText = !A ? null : {
-    Identity: `${A.name} stands in the Void, ready in the Combat Phase; an opposing Identity waits three tiles ahead.`,
-    Action: `You hold ${A.name} in the Combat Phase, with one of your Identities in the Void and an opposing Identity three tiles ahead.`,
-    Event: `You hold ${A.name} in the Combat Phase, with one of your Identities and an opposing Identity nearby.`,
-    Equipment: `You hold ${A.name} in the Equipment Phase, with one of your Identities to attach it to.`,
-    Consumable: `You hold ${A.name} in the Equipment Phase, with one of your Identities to attach it to.`,
-    Zone: `You hold ${A.name} in the Zone Phase, with Lanes free to claim.`,
-    Structure: `You hold ${A.name} in the Build Phase, with a Zone of yours that has no Structure yet.`,
+    Identity: `${A.name} stands in the Void, ready in the Main Phase; an opposing Identity waits three tiles ahead.`,
+    Action: `You hold ${A.name} in the Main Phase, with one of your Identities in the Void and an opposing Identity three tiles ahead.`,
+    Event: `You hold ${A.name} in the Main Phase, with one of your Identities and an opposing Identity nearby.`,
+    Equipment: `You hold ${A.name} in the Main Phase, with one of your Identities to attach it to.`,
+    Consumable: `You hold ${A.name} in the Main Phase, with one of your Identities to attach it to.`,
+    Zone: `You hold ${A.name} in the Main Phase, with Lanes free to claim.`,
+    Structure: `You hold ${A.name} in the Main Phase, with a Zone of yours that has no Structure yet.`,
   }[A.type];
   return el('div.col', { style: { gap: '12px' } },
     el('p.small.muted', { style: { margin: 0 } }, 'Isolate one card: the laboratory sets a small board around it so you can try its effects at once, optionally against one opposing card. Any released card can be tried, owned or not.'),

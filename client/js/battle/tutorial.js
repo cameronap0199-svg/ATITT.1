@@ -86,13 +86,13 @@ const L = {
   },
   zone: {
     icon: '🗺️', title: 'Claim a Lane', glow: 'Zone',
-    text: 'Territory comes first. Your arm of the battlefield has three Home Lanes. Play a <b>Zone</b> (glowing) and click one of the gold Lanes to claim it. On your first two turns, your Home Lanes need no Identity standing in them.',
+    text: 'Your turn is in three phases: Draw, <b>Main</b> and End. Everything happens in the Main Phase, in any order. Territory comes first. Your arm of the battlefield has three Home Lanes. Play a <b>Zone</b> (glowing) and click one of the gold Lanes to claim it. On your first two turns, your Home Lanes need no Identity standing in them.',
     short: 'Play a Zone onto a gold Lane.',
     hint: 'Click the glowing Zone card in your hand. The Lanes you can claim light up in gold; click one of them.',
   },
   build: {
     icon: '🏗️', title: 'Build a Structure', glow: 'Structure',
-    text: 'Now the <b>Build Phase</b>. A Structure stands on a tile in a Lane you control, one per Lane. Structures provide <b>Housing</b>: every Identity you summon lives in one.',
+    text: 'Next, build. A Structure stands on a tile in a Lane you control, one per Lane, and you may build one Structure each turn. Structures provide <b>Housing</b>: every Identity you summon lives in one.',
     short: 'Build a Structure in your Lane.',
     hint: 'Click the glowing Structure card, then any blue tile inside the Lane you just claimed.',
   },
@@ -104,7 +104,7 @@ const L = {
   },
   equip: {
     icon: '🛡️', title: 'Equip an Identity', glow: 'Equipment',
-    text: 'In the <b>Equip Phase</b>, attach Equipment to one of your Identities. Each Identity carries one Equipment and one Consumable; Equipment changes stats or grants abilities for as long as it stays attached.',
+    text: 'Attach Equipment to one of your Identities. Each Identity carries one Equipment and one Consumable; Equipment changes stats or grants abilities for as long as it stays attached.',
     short: 'Attach Equipment to your Identity.',
     hint: 'Click the glowing Equipment card, then your Identity (ringed in gold).',
   },
@@ -116,7 +116,7 @@ const L = {
   },
   end: {
     icon: '⏹', title: 'End your turn', glowEnd: true,
-    text: 'When you are done, press <b>End Turn</b>. You may discard cards first (optional); your hand refills to seven at your next Draw Phase. Phases only move forward, so anything you skipped waits until your next turn.',
+    text: 'When you are done, press <b>End Turn</b>. You may discard cards first (optional); your hand refills to seven at your next Draw Phase. Anything you did not get to waits until your next turn.',
     short: 'Press End Turn when you are done.',
     hint: 'The End Turn button is glowing in the lower right. Then confirm, with or without discarding.',
   },

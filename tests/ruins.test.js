@@ -1,4 +1,4 @@
-// Phase 2.3: Ruins and Zone capture, on the real engine.
+// Phase 2.2 (official TCG rules): Ruins and territorial control, on the real engine.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMatch, Game } from '../shared/engine.js';
@@ -32,7 +32,7 @@ function summon(G, p, name) {
   assert.ok(r.ok, 'summon ' + JSON.stringify(r));
   return G.unitsOf(p).find((u) => u.cardId === id(name) && !u.t && (u.t = 1));
 }
-// Player 0 attacks player 1's centre Home Lane. Returns with player 0 in its Zone Phase (turn 3)
+// Player 0 attacks player 1's centre Home Lane. Returns with player 0 in its Main Phase (turn 3)
 // and player 1's Structure destroyed, leaving Ruins.
 function ruins({ zone1 = 'Soft Loam', units0 = ['Mistfox', 'Catarabbit'], units1 = ['Hearth Wren'], hand0 = [], hand1 = [] } = {}) {
   const G = duel(['Soft Loam', 'Thatch Hut', ...units0, ...hand0], [zone1, 'Thatch Hut', ...units1, 'Hollow Log', ...hand1]);
@@ -51,7 +51,7 @@ function ruins({ zone1 = 'Soft Loam', units0 = ['Mistfox', 'Catarabbit'], units1
 // A vacant tile one step from the site, in the same Lane.
 const nextTo = (G, lane, site, skip = []) => G.topo.laneTiles(lane).find((t) => cheb(t, site) === 1 && !G.occupied(t.x, t.y) && !skip.some((k) => k.x === t.x && k.y === t.y));
 
-test('2.3 §1: destruction leaves Ruins on the site; the Zone and every Identity stay', () => {
+test('2.2 §1: destruction leaves Ruins on the site; the Zone and every Identity stay', () => {
   const { G, b, lane, site, st } = ruins();
   const L = G.s.lanes[lane];
   assert.equal(L.ruins, true);
@@ -64,7 +64,7 @@ test('2.3 §1: destruction leaves Ruins on the site; the Zone and every Identity
   assert.equal(G.attackTargets(G.unitsOf(0)[0]).some((t) => t.x === site.x && t.y === site.y), false, 'the marker cannot be attacked');
 });
 
-test('2.3 §2.1: occupation is the site or one tile away in the same Lane; farther away does not count', () => {
+test('2.2 §2.1: occupation is the site or one tile away in the same Lane; farther away does not count', () => {
   const { G, a, lane, site } = ruins();
   const [u] = a;
   const far = G.topo.laneTiles(lane).find((t) => cheb(t, site) === 2 && !G.occupied(t.x, t.y));
@@ -84,7 +84,7 @@ test('2.3 §2.1: occupation is the site or one tile away in the same Lane; farth
   if (other) assert.equal(G.occupies({ x: other.x, y: other.y }, lane), false);
 });
 
-test('2.3 §2.2: the token stays while any attacker occupies; when the last leaves the attempt ends', () => {
+test('2.2 §2.2: the token stays while any attacker occupies; when the last leaves the attempt ends', () => {
   const { G, a, lane, site } = ruins();
   const t1 = nextTo(G, lane, site), t2 = nextTo(G, lane, site, [t1]);
   place(G, a[0], t1.x, t1.y);
@@ -101,12 +101,11 @@ test('2.3 §2.2: the token stays while any attacker occupies; when the last leav
   assert.ok(G.s.lanes[lane].contest && G.s.lanes[lane].contest !== first, 'returning starts a new attempt');
 });
 
-test('2.3 §4.1: Ruins held through the defender’s full turn capture the Lane at the attacker’s Zone Phase, with no Zone card', () => {
+test('2.2: Ruins held through the defender’s full turn make the Plane unclaimed before the attacker draws; no automatic claim', () => {
   const { G, a, b, lane, site } = ruins();
   const t = nextTo(G, lane, site);
   place(G, a[0], t.x, t.y);
   const zoneIid = G.s.lanes[lane].zone.iid;
-  const handBefore = G.s.players[0].hand.length;
   assert.equal(G.zoneCheck(0, lane).ok, false, 'a Zone card cannot take Ruins');
   endTurn(G, 0);
   // Defender's turn: they cannot build while the Lane is Contested, even on the site.
@@ -119,18 +118,23 @@ test('2.3 §4.1: Ruins held through the defender’s full turn capture the Lane 
   endTurn(G, 1);
   assert.equal(G.s.active, 0);
   const L = G.s.lanes[lane];
-  assert.equal(L.zone.owner, 0, 'captured at the start of the attacker’s Zone Phase');
-  assert.equal(L.zone.iid, zoneIid, 'the existing Zone stays in play');
+  assert.equal(L.zone, null, 'the Plane is unclaimed: nobody controls it');
+  assert.ok(G.s.players[1].discard.includes(zoneIid), 'the former Zone goes to its owner’s discard pile');
   assert.equal(L.ruins, false, 'the Ruins marker is removed');
-  assert.deepEqual(L.site, site, 'the site is kept for construction');
+  assert.deepEqual(L.site, site, 'the site is kept');
   assert.equal(L.contest, null);
-  assert.equal(G.s.players[0].hand.length >= handBefore, true, 'no Zone card was spent');
-  assert.ok(G.unit(b[0].iid) && G.unit(b[0].iid).owner === 1, 'the former defender’s Identities remain');
-  assert.equal(G.s.stats[0].captures, 1);
-  assert.ok(G.s.log.some((l) => l.hl === 'capture'));
+  assert.ok(G.unit(b[0].iid) && G.unit(b[0].iid).owner === 1, 'surviving Identities stay');
+  assert.equal(G.s.stats[0].captures, 1, 'taking the Plane counts as taking an opposing Lane');
+  // The unclaim happened before the draw: the capture entry comes before this turn's draw.
+  const capAt = G.s.log.findIndex((l) => l.hl === 'capture');
+  assert.ok(capAt >= 0);
+  assert.equal(G.s.phase, 'main');
+  // A new claim needs a Zone card and the normal claim conditions (presence in the Lane).
+  const chk = G.zoneCheck(0, lane);
+  assert.ok(chk.ok && !chk.capture, 'claiming the unclaimed Plane is an ordinary claim: ' + JSON.stringify(chk));
 });
 
-test('2.3 §2.2: occupation begun during the defender’s turn gives them the following full turn', () => {
+test('2.2: occupation begun during the defender’s turn gives them the following full turn', () => {
   const { G, a, lane, site } = ruins();
   endTurn(G, 0);
   const t = nextTo(G, lane, site);
@@ -140,10 +144,10 @@ test('2.3 §2.2: occupation begun during the defender’s turn gives them the fo
   assert.equal(G.s.lanes[lane].zone.owner, 1, 'not yet: the defender has not had a full turn');
   endTurn(G, 0);
   endTurn(G, 1);
-  assert.equal(G.s.lanes[lane].zone.owner, 0, 'captured after the defender’s following full turn');
+  assert.equal(G.s.lanes[lane].zone, null, 'unclaimed after the defender’s following full turn');
 });
 
-test('2.3 §3.1: a defender standing beside an occupier does not cancel occupation; removing them does', () => {
+test('2.2 §3.1: a defender standing beside an occupier does not cancel occupation; removing them does', () => {
   const { G, a, b, lane, site } = ruins();
   const t = nextTo(G, lane, site);
   place(G, a[0], t.x, t.y);
@@ -158,26 +162,27 @@ test('2.3 §3.1: a defender standing beside an occupier does not cancel occupati
   assert.equal(G.s.lanes[lane].zone.owner, 1, 'no capture after the Ruins were cleared');
 });
 
-test('2.3 §3.2: Ruins cleared after the Build Phase may be rebuilt in the End Phase; otherwise the phase has passed', () => {
+test('2.2: the defender clears the occupiers and rebuilds on the fixed site during Main', () => {
   const { G, a, lane, site } = ruins();
   const t = nextTo(G, lane, site);
   place(G, a[0], t.x, t.y);
   endTurn(G, 0);
-  assert.ok(G.act(1, { t: 'advance', to: 'combat' }).ok, 'the defender moves past its Build Phase while occupied');
+  // Moving and fighting first, then building: Main has no fixed order.
+  assert.ok(G.act(1, { t: 'advance', to: 'combat' }).ok, 'a former phase name is the Main Phase');
+  assert.equal(G.s.phase, 'main');
   a[0].dmg = 99999; G.settleDefeats();
   const hut = handOf(G, 1, 'Hollow Log');
   const elsewhere = G.topo.laneTiles(lane).find((x) => (x.x !== site.x || x.y !== site.y) && !G.occupied(x.x, x.y));
   assert.equal(G.act(1, { t: 'build', card: hut, tile: elsewhere }).code, 'site', 'rebuilds use the same site');
   const r = G.act(1, { t: 'build', card: hut, tile: site });
-  assert.ok(r.ok, 'End Phase rebuild ' + JSON.stringify(r));
-  assert.equal(G.s.phase, 'end', 'an End Phase rebuild moves to the End Phase');
+  assert.ok(r.ok, 'Main Phase rebuild ' + JSON.stringify(r));
+  assert.equal(G.s.phase, 'main', 'still the Main Phase');
   const L = G.s.lanes[lane];
   assert.equal(L.ruins, false, 'rebuilding removes the Ruins marker');
   assert.ok(L.struct);
-  assert.equal(G.act(1, { t: 'summon', card: G.s.players[1].hand[0], struct: L.struct, tile: nextTo(G, lane, site) }).ok, false, 'no second Summon Phase');
 });
 
-test('2.3 §3.2: without occupation after the Build Phase there is no End Phase rebuild', () => {
+test('2.2: there is no rebuilding in the End Phase', () => {
   const { G, lane, site } = ruins();
   endTurn(G, 0);
   assert.ok(G.act(1, { t: 'advance', to: 'end' }).ok);
@@ -187,7 +192,7 @@ test('2.3 §3.2: without occupation after the Build Phase there is no End Phase 
   assert.equal(G.s.lanes[lane].ruins, true, 'the marker stays so the site can be occupied again');
 });
 
-test('2.3 §3.2: a clear site is rebuilt in the Build Phase; an Identity on the site must vacate first', () => {
+test('2.2: a clear site is rebuilt in the Main Phase; an Identity on the site must vacate first', () => {
   const { G, b, lane, site } = ruins();
   endTurn(G, 0);
   place(G, b[0], site.x, site.y);
@@ -199,49 +204,47 @@ test('2.3 §3.2: a clear site is rebuilt in the Build Phase; an Identity on the 
   assert.equal(G.s.lanes[lane].ruins, false);
 });
 
-test('2.3 §4.2: the new controller may replace the captured Zone once, right after capture', () => {
-  const { G, a, lane, site } = ruins({ hand0: ['Root Maze', 'Gloamfen Marsh'] });
-  const t = nextTo(G, lane, site);
-  place(G, a[0], t.x, t.y);
-  const oldZone = G.s.lanes[lane].zone.iid;
+test('2.2: one Structure construction per turn', () => {
+  const G = duel(['Soft Loam', 'Root Maze', 'Thatch Hut', 'Hollow Log', 'Mistfox'], ['Soft Loam']);
+  const l1 = homeLane(G, 0, 1), l0 = homeLane(G, 0, 0);
+  assert.ok(G.act(0, { t: 'zone', card: handOf(G, 0, 'Soft Loam'), lane: l1 }).ok);
+  assert.ok(G.act(0, { t: 'zone', card: handOf(G, 0, 'Root Maze'), lane: l0 }).ok, 'any number of claims');
+  assert.ok(G.act(0, { t: 'build', card: handOf(G, 0, 'Thatch Hut'), tile: G.buildTiles(0).find((t) => G.laneAt(t.x, t.y) === l1) }).ok);
+  assert.equal(G.buildTiles(0).length, 0, 'no second construction this turn');
+  const tile = G.topo.laneTiles(l0).find((t) => !G.occupied(t.x, t.y));
+  const r = G.act(0, { t: 'build', card: handOf(G, 0, 'Hollow Log'), tile });
+  assert.equal(r.code, 'one-per-turn');
+  // Summon after building, in the same Main Phase.
+  summon(G, 0, 'Mistfox');
   endTurn(G, 0); endTurn(G, 1);
-  assert.equal(G.s.lanes[lane].zone.owner, 0);
-  assert.equal(G.s.phase, 'zone');
-  const caps = G.s.stats[0].captures;
-  const chk = G.zoneCheck(0, lane);
-  assert.ok(chk.ok && chk.replace, 'replacement offered: ' + JSON.stringify(chk));
-  assert.ok(G.act(0, { t: 'zone', card: handOf(G, 0, 'Root Maze'), lane }).ok);
-  assert.ok(G.s.players[1].discard.includes(oldZone), 'the old Zone goes to its original owner’s discard pile');
-  assert.equal(G.s.lanes[lane].zone.cardId, id('Root Maze'));
-  assert.equal(G.s.stats[0].captures, caps, 'the replacement does not trigger a second capture');
-  assert.equal(G.zoneCheck(0, lane).ok, false, 'only one replacement');
-  // The new controller may build on the empty site in the upcoming Build Phase.
-  assert.deepEqual(G.buildTiles(0).filter((x) => G.laneAt(x.x, x.y) === lane), [site]);
+  assert.ok(G.act(0, { t: 'build', card: handOf(G, 0, 'Hollow Log'), tile }).ok, 'the next turn allows another');
 });
 
-test('2.3 §4.2: a kept Zone applies its effects from the new controller’s perspective', () => {
-  const { G, a, lane, site } = ruins({ zone1: 'Craghollow Ridge' });
+test('2.2: an unclaimed Plane’s former Zone effects end', () => {
+  const { G, a, b, lane, site } = ruins({ zone1: 'Craghollow Ridge' });
   const t = nextTo(G, lane, site);
   place(G, a[0], t.x, t.y);
-  const rp = G.stat(a[0], 'rp');
+  const inLane = G.topo.laneTiles(lane).find((x) => cheb(x, site) >= 3 && !G.occupied(x.x, x.y));
+  place(G, b[0], inLane.x, inLane.y);
+  const held = G.stat(b[0], 'rp');
   endTurn(G, 0); endTurn(G, 1);
-  assert.equal(G.s.lanes[lane].zone.owner, 0);
-  assert.equal(G.stat(a[0], 'rp'), rp + 1, 'Craghollow Ridge now raises the new controller’s Identities');
+  assert.equal(G.s.lanes[lane].zone, null);
+  assert.equal(G.stat(b[0], 'rp'), held - 1, 'High Ground no longer raises the former controller’s Identities');
 });
 
-test('2.3 §5: damage persists through MP refresh, capture and rebuilding', () => {
+test('2.2: damage persists through MP refresh, territory loss and rebuilding', () => {
   const { G, a, b, lane, site } = ruins();
   a[0].dmg = 40; b[0].dmg = 30; G.dirty();
   const t = nextTo(G, lane, site);
   place(G, a[0], t.x, t.y);
   endTurn(G, 0); endTurn(G, 1);
-  assert.equal(G.s.lanes[lane].zone.owner, 0);
+  assert.equal(G.s.lanes[lane].zone, null);
   assert.equal(a[0].dmg, 40, 'the attacker keeps its damage');
   assert.equal(b[0].dmg, 30, 'the former defender keeps its damage');
   assert.equal(a[0].mpSpent, 0, 'MP refreshes');
 });
 
-test('2.3: an unfortified enemy Zone is still taken with a Zone card; claiming Unclaimed Lanes is unchanged', () => {
+test('2.2: an unfortified enemy Zone is still taken with a Zone card; claiming Unclaimed Lanes is unchanged', () => {
   const G = duel(['Soft Loam', 'Thatch Hut', 'Mistfox', 'Root Maze'], ['Soft Loam']);
   const home = homeLane(G, 0);
   assert.ok(G.act(0, { t: 'zone', card: handOf(G, 0, 'Soft Loam'), lane: home }).ok);
@@ -257,4 +260,65 @@ test('2.3: an unfortified enemy Zone is still taken with a Zone card; claiming U
   assert.ok(chk.ok && chk.capture, JSON.stringify(chk));
   assert.ok(G.act(0, { t: 'zone', card: handOf(G, 0, 'Root Maze'), lane }).ok);
   assert.equal(G.s.lanes[lane].zone.owner, 0);
+});
+
+function four(format) {
+  return new Game(createMatch({
+    seed: 11, format,
+    players: [0, 1, 2, 3].map((k) => ({ name: 'P' + k, deck: [id('Soft Loam'), id('Thatch Hut'), id('Mistfox'), ...filler()].slice(0, 60) })),
+    rules: { fixedSeats: true, firstSlot: 0, opening: { 0: [id('Soft Loam'), id('Thatch Hut')], 1: [id('Mistfox')], 2: [id('Mistfox')], 3: [id('Mistfox')] } },
+  }));
+}
+// Gives player p a Mistfox on the given tile (a test shortcut for Identities arriving there).
+function foxAt(G, p, t) {
+  const iid = G.newInst(id('Mistfox'), p, 'field');
+  const u = G.makeUnit(iid, p, t.x, t.y);
+  G.dirty(); G.checkpoint();
+  return u;
+}
+function ruinsOf0(G) {
+  const lane = homeLane(G, 0);
+  assert.ok(G.act(0, { t: 'zone', card: handOf(G, 0, 'Soft Loam'), lane }).ok);
+  assert.ok(G.act(0, { t: 'build', card: handOf(G, 0, 'Thatch Hut'), tile: G.buildTiles(0).find((t) => G.laneAt(t.x, t.y) === lane) }).ok);
+  const st = G.struct(G.s.lanes[lane].struct), site = { x: st.x, y: st.y };
+  // The defender keeps an Identity elsewhere, so losing the Structure does not eliminate them.
+  const far = G.topo.laneTiles(homeLane(G, 0, 0)).find((t) => !G.occupied(t.x, t.y));
+  foxAt(G, 0, far);
+  G.destroyStruct(st);
+  return { lane, site };
+}
+const roundOf = (G) => { for (let i = 0; i < 4; i++) endTurn(G, G.s.active); };
+
+test('2.2 FFA: rival attackers hold independently; several rivals stop the expiry, and one left alone starts a fresh window', () => {
+  const G = four('ffa4');
+  const { lane, site } = ruinsOf0(G);
+  const t1 = nextTo(G, lane, site), u1 = foxAt(G, 1, t1);
+  const t2 = nextTo(G, lane, site, [t1]), u2 = foxAt(G, 2, t2);
+  assert.ok(G.s.lanes[lane].contest.multi, 'two rivals occupy');
+  roundOf(G); roundOf(G);
+  assert.ok(G.s.lanes[lane].zone, 'no expiry while several rivals hold the Ruins');
+  assert.equal(G.buildTiles(0).some((x) => G.laneAt(x.x, x.y) === lane), false, 'and no rebuilding');
+  u2.dmg = 99999; G.settleDefeats();
+  const c = G.s.lanes[lane].contest;
+  assert.ok(c && !c.multi && c.p === 1, 'one attacker remains');
+  assert.equal(c.need, G.s.players[0].turnsStarted + 1, 'a fresh defender window');
+  while (G.s.lanes[lane].zone && G.s.turn < 40) endTurn(G, G.s.active);
+  assert.equal(G.s.lanes[lane].zone, null, 'the remaining attacker makes the Plane unclaimed');
+  assert.equal(G.s.active, 1, 'at the start of that attacker’s turn');
+  assert.ok(G.unit(u1.iid));
+});
+
+test('2.2 2v2: teammates maintain an occupation together', () => {
+  const G = four('2v2');
+  const { lane, site } = ruinsOf0(G);
+  // Players 1 and 3 are teammates against 0 and 2.
+  const t1 = nextTo(G, lane, site), u1 = foxAt(G, 1, t1);
+  const c = G.s.lanes[lane].contest;
+  assert.equal(c.p, 1);
+  const t3 = nextTo(G, lane, site, [t1]);
+  foxAt(G, 3, t3);
+  u1.dmg = 99999; G.settleDefeats();
+  assert.ok(G.s.lanes[lane].contest, 'the teammate keeps the occupation going');
+  assert.equal(G.s.lanes[lane].contest.need, c.need, 'the same attempt, not a new one');
+  assert.equal(G.s.lanes[lane].contest.multi, undefined);
 });

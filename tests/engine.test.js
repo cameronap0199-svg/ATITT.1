@@ -32,13 +32,13 @@ function establish(G, p, zone = 'Soft Loam', struct = 'Thatch Hut', i = 1) {
   return G.struct(G.s.lanes[lane].struct);
 }
 
-test('match initialisation: seven cards, seats, first player in Zone phase', () => {
+test('match initialisation: seven cards, seats, first player in the Main Phase', () => {
   const G = duel();
   const s = G.s;
   assert.equal(s.players.length, 2);
   for (const P of s.players) assert.equal(P.hand.length, C.HAND_SIZE);
   assert.equal(s.active, 0);
-  assert.equal(s.phase, 'zone');
+  assert.equal(s.phase, 'main');
   assert.equal(s.players[0].side, 'S');
   assert.equal(G.topo.lanes.length, 6);
 });

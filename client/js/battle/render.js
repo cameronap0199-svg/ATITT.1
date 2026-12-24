@@ -1136,7 +1136,7 @@ export class BoardView {
   // dashed outline in the Zone controller's colour and the occupation area (the site and the
   // tiles around it in its Lane). When an enemy occupies them, the area takes the attacker's
   // colour and the attacker's token stands at the site's corner; it pulses once the defender's
-  // full turn is over (capture at the attacker's next Zone Phase). An empty site, where the
+  // full turn is over (the Lane becomes unclaimed as the attacker's next turn starts). An empty site, where the
   // Lane's next Structure must go, gets corner brackets.
   drawSites(now) {
     const g = this.g, s = this.cam.s, V = this.V;

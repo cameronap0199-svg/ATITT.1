@@ -87,7 +87,7 @@ test('18.20 / 2.3 no Zone-card capture on Ruins; a defender who rebuilds on a cl
   assert.equal(G.zoneCheck(0, lane).ok, false, 'a standing Structure protects the Zone');
 });
 
-test('18.20 / 2.3 an undefended destroyed Structure: holding its Ruins through the defender’s turn captures the Lane', () => {
+test('18.20 / 2.2 an undefended destroyed Structure: holding its Ruins through the defender’s turn leaves the Lane unclaimed', () => {
   const { G, a } = board(['Mistfox'], ['Mistfox'], ['Soft Loam']);
   const lane = homeLane(G, 1);
   const st = G.struct(G.s.lanes[lane].struct);
@@ -98,8 +98,10 @@ test('18.20 / 2.3 an undefended destroyed Structure: holding its Ruins through t
   assert.equal(G.zoneCheck(0, lane).ok, false, 'no Zone card is needed or accepted on Ruins');
   assert.ok(G.act(0, { t: 'endTurn' }).ok);
   assert.ok(G.act(1, { t: 'endTurn' }).ok); // the defender does not clear the Ruins
-  assert.equal(G.s.lanes[lane].zone.owner, 0, 'captured automatically at the attacker’s Zone Phase');
-  assert.ok(handOf(G, 0, 'Soft Loam'), 'the Zone card stays in hand');
+  assert.equal(G.s.lanes[lane].zone, null, 'unclaimed at the start of the attacker’s turn');
+  assert.ok(G.zoneCheck(0, lane).ok, 'a Zone card claims it now');
+  assert.ok(G.act(0, { t: 'zone', card: handOf(G, 0, 'Soft Loam'), lane }).ok);
+  assert.equal(G.s.lanes[lane].zone.owner, 0);
 });
 
 test('18.20 own Structure damage is prevented, including area effects', () => {

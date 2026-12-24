@@ -16,7 +16,7 @@ import { PRACTICE_DECKS, practiceDeck, deckToList } from './decks.js';
 
 export const SANDBOX_VERSION = 1;
 export const SANDBOX_FOE = { name: 'Sandbox Opponent', avatar: '🎯', title: 'Sandbox' };
-export const SANDBOX_PHASES = ['zone', 'build', 'summon', 'equip', 'combat'];
+export const SANDBOX_PHASES = ['main'];
 export const MAX_HAND = 10;   // a sandbox may start above the usual seven
 export const MAX_PIECES = 40;
 const TOPO = topology('1v1');

@@ -63,7 +63,7 @@ const LEARNER = {
   },
   capture: (G, ids) => {
     if (G.struct(ids.hut)) return { t: 'attack', unit: ids.bot, target: { s: ids.hut } };
-    if (G.s.lanes.N1.zone.owner === ME && G.s.phase === 'zone') return { t: 'zone', card: handCard(G, 'Root Maze'), lane: 'N1' };
+    if (!G.s.lanes.N1.zone && G.s.active === ME && G.s.phase === 'main') return { t: 'zone', card: handCard(G, 'Root Maze'), lane: 'N1' };
     return { t: 'endTurn' };
   },
   elimination: (G, ids) => {
@@ -126,7 +126,7 @@ test('scenarios place pieces on the engine’s own records', () => {
   assert.equal(G.stat(wren, 'sp'), G.def(wren.cardId).stats.sp + 75, 'attached Equipment applies');
   assert.deepEqual({ x: wren.x, y: wren.y }, laneTile('S1', 0, 2));
   assert.equal(s.active, 0);
-  assert.equal(s.phase, 'zone');
+  assert.equal(s.phase, 'main');
   assert.equal(s.ev.length, 0);
   assert.throws(() => buildScenario({ players: [{ name: 'A' }, { name: 'B' }], structs: [{ lane: 'S1', owner: 0, card: 'Thatch Hut' }] }), /Zone/);
   // Lane tiles are counted from each seat's own left, depth 0 at the Void edge.

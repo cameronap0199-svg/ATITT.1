@@ -181,7 +181,7 @@ export function strategy(G, p, pol) {
       if (k < best) { best = k; target = { iid: st.iid, x: st.x, y: st.y }; }
     }
   }
-  // Ruins (Phase 2.3): enemy Ruins are captured by occupying them; our own must be cleared.
+  // Ruins (Phase 2.2): occupying enemy Ruins takes their Plane; our own must be cleared.
   const foeRuins = [], myRuins = [];
   for (const l of Object.values(s.lanes)) {
     if (!l.ruins || !l.site || !l.zone || l.struct) continue;
@@ -249,7 +249,7 @@ export function evaluate(G, p, pol) {
     if (!l.zone) continue;
     const v = 330 * w.lane;
     score += G.allied(l.zone.owner, p) ? v : -v;
-    // Ruins (Phase 2.3): holding enemy Ruins is most of a capture; enemies on our own Ruins
+    // Ruins (Phase 2.2): holding enemy Ruins is most of a capture; enemies on our own Ruins
     // will take the Lane unless they are removed, and a cleared site is open for a rebuild.
     if (!l.ruins || !l.site || l.struct) continue;
     const site = l.site;
@@ -333,16 +333,16 @@ function noisy(pol, v) { return v + (pol.rand() + pol.rand() + pol.rand() - 1.5)
 // ---------------------------------------------------------------------------
 // Turn decisions
 // ---------------------------------------------------------------------------
-const PHASE_IX = Object.fromEntries(C.PHASES.map((ph, i) => [ph, i]));
-
+// Phase 2.2: everything happens in the Main Phase, in any legal order. Each decision is one
+// command, so after a move the planner looks again: an Identity that walked into an unclaimed
+// Lane lets a Zone be claimed there, and clearing Ruins lets a Structure go back on the site.
 function decideTurn(G, p, pol) {
   const s = G.s;
-  const ph = PHASE_IX[s.phase];
-  if (ph <= PHASE_IX.zone) { const c = chooseZone(G, p, area(pol, 'territory')); if (c) return c; }
-  if (ph <= PHASE_IX.build) { const c = chooseBuild(G, p, area(pol, 'infrastructure')); if (c) return c; }
-  if (ph <= PHASE_IX.summon) { const c = chooseSummon(G, p, area(pol, 'housing')); if (c) return c; }
-  if (ph <= PHASE_IX.equip) { const c = chooseAttach(G, p, area(pol, 'synergy')); if (c) return c; }
-  if (ph <= PHASE_IX.combat) {
+  if (s.phase === 'main') {
+    { const c = chooseZone(G, p, area(pol, 'territory')); if (c) return c; }
+    { const c = chooseBuild(G, p, area(pol, 'infrastructure')); if (c) return c; }
+    { const c = chooseSummon(G, p, area(pol, 'housing')); if (c) return c; }
+    { const c = chooseAttach(G, p, area(pol, 'synergy')); if (c) return c; }
     const base = sanitized(G, p, pol);
     const ctx = { base, sims: 0 };
     const card = chooseCardPlay(G, p, area(pol, 'synergy'), ctx);
@@ -350,8 +350,6 @@ function decideTurn(G, p, pol) {
     const act = chooseUnitAction(G, p, pol, ctx);
     if (act) return act;
   }
-  // Ruins cleared after the Build Phase can still be rebuilt in the End Phase (Phase 2.3 §3.2).
-  if (ph > PHASE_IX.build) { const c = chooseBuild(G, p, area(pol, 'infrastructure')); if (c) return c; }
   return { t: 'endTurn', discard: chooseDiscards(G, p, area(pol, 'resources')) };
 }
 
@@ -371,18 +369,8 @@ function chooseZone(G, p, pol) {
   for (const l of lanes) {
     const lane = s.lanes[l];
     let v = 1;
-    if (lane.zone && lane.zone.owner === p) {
-      // Just captured: keep the Zone unless a better one is in hand (Phase 2.3 §4.2).
-      const cur = G.def(lane.zone.cardId).tier;
-      for (const iid of zones) {
-        const d = cardOf(G, iid);
-        if (d.tier <= cur) continue;
-        const score = noisy(pol, (d.tier - cur) * 60);
-        if (!best || score > best.score) best = { score, cmd: { t: 'zone', card: iid, lane: l } };
-      }
-      continue;
-    }
     if (lane.zone) v += 4 * pol.w.lane;                       // capture
+    else if (lane.unclaimedTurn != null) v += 3 * pol.w.lane;   // a Plane taken from a rival
     else if (lane.homeOf === p) v += 2.5;                      // home lane
     else v += 1.2 * pol.w.lane;
     const mineIn = G.unitsInLane(l).filter((u) => G.allied(u.owner, p)).length;
@@ -578,7 +566,7 @@ export function bestPlan(G, p, u, polIn, ctx, limit = polIn.budget) {
     const reach = [...B.reachFor(bu).keys()].map(keyXY).filter((t) => !(t.x === bu.x && t.y === bu.y));
     const rp = B.stat(bu, 'rp');
     const foeS = foes.filter((e) => e.kind === 'struct');
-    // Enemy Ruins sites (Phase 2.3): a tile beside one, in its Lane, occupies it.
+    // Enemy Ruins sites (Phase 2.2): a tile beside one, in its Lane, occupies it.
     const ruins = Object.values(B.s.lanes).filter((l) => l.ruins && l.site && l.zone && !l.struct && B.foes(l.zone.owner, p));
     const scored = reach.map((t) => {
       let d = 60, inRange = 0, ds = 60, dr = 60;

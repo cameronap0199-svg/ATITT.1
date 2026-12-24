@@ -12,6 +12,9 @@ import * as OB from './objects.js';
 import { territoryGoal, cleanRules, cleanRestrict } from './variants.js';
 
 const PHASE_INDEX = Object.fromEntries(C.PHASES.map((p, i) => [p, i]));
+// The former card-type phases name the Main Phase now (Phase 2.2), so old commands still work.
+for (const ph of C.LEGACY_PHASES) PHASE_INDEX[ph] = PHASE_INDEX.main;
+const mainName = (ph) => (C.LEGACY_PHASES.includes(ph) ? 'main' : ph);
 const NO_CUSTOM = Object.freeze({});
 const roundHalfAway = (v) => (v < 0 ? -Math.round(-v) : Math.round(v));
 const ok = (extra = {}) => ({ ok: true, ...extra });
@@ -1151,7 +1154,7 @@ export class Game {
     this.updateContests();
   }
 
-  // ---- Ruins and Zone capture (Phase 2.3) -----------------------------------------------------------
+  // ---- Ruins and territorial control (Phase 2.2) -----------------------------------------------------
   // An Identity occupies Ruins when it stands on the site or one tile away (diagonals count) in
   // the same Lane. Only enemies of the Zone's controller contest it.
   occupies(u, laneId) {
@@ -1165,24 +1168,44 @@ export class Game {
     return this.allUnits().filter((u) => this.foes(u.owner, def) && (of == null || u.owner === of) && this.occupies(u, laneId));
   }
   contested(laneId) { return this.occupiers(laneId).length > 0; }
+  // The side an occupier holds for: in 2v2 teammates hold together, in Free-for-All each rival alone.
+  sideOf(p) { return 't' + this.s.players[p].team; }
   // Run after each move and each resolved effect: the attacker's control token stays only while
-  // one of that player's Identities still occupies the Ruins; when the last leaves or falls the
-  // attempt ends, and returning later starts a new one (§2.2).
+  // an Identity of that side still occupies the Ruins (occupiers may rotate); when the last one
+  // leaves or falls the attempt ends, and returning later starts a new one. In Free-for-All,
+  // rival attackers hold independently: while more than one side occupies, nothing expires, and
+  // once only one side remains it starts a fresh defender window.
   updateContests() {
     const s = this.s;
     if (s.over) return;
     for (const lane of Object.values(s.lanes)) {
       const c = lane.contest;
       if (!lane.ruins || !lane.zone || lane.struct) { if (c) this.endContest(lane); continue; }
-      if (c && (c.defender !== lane.zone.owner || !s.players[c.p] || !s.players[c.p].alive || !this.occupiers(lane.id, c.p).length)) this.endContest(lane);
       const occ = this.occupiers(lane.id);
-      if (!lane.contest && occ.length) {
-        const n = s.players.length, from = s.active == null ? 0 : s.active, pos = (q) => (q - from + n) % n;
-        const who = [...new Set(occ.map((u) => u.owner))].sort((a, b) => pos(a) - pos(b))[0];
-        this.startContest(lane, who);
+      const sides = [...new Set(occ.map((u) => this.sideOf(u.owner)))];
+      if (c && (c.defender !== lane.zone.owner || !sides.includes(this.sideOf(c.p)))) this.endContest(lane);
+      if (!occ.length) continue;
+      const n = s.players.length, from = s.active == null ? 0 : s.active, pos = (q) => (q - from + n) % n;
+      if (!lane.contest) {
+        const who = [...new Set(occ.map((u) => u.owner))].filter((q) => s.players[q].alive).sort((a, b) => pos(a) - pos(b))[0];
+        if (who != null) this.startContest(lane, who);
+        if (lane.contest && sides.length > 1) lane.contest.multi = true;
+        continue;
       }
-      // §3.2: Ruins still occupied after the defender's Build Phase may be rebuilt in the End Phase once cleared.
-      if (occ.length && s.active === lane.zone.owner && PHASE_INDEX[s.phase] > PHASE_INDEX.build && lane.lateRebuild !== s.turn) { lane.lateRebuild = s.turn; this.dirty(); }
+      const cc = lane.contest;
+      // Keep the token with a living member of the holding side.
+      if (!s.players[cc.p].alive || !occ.some((u) => u.owner === cc.p)) {
+        const mate = occ.find((u) => this.sideOf(u.owner) === this.sideOf(cc.p) && s.players[u.owner].alive);
+        if (mate) { cc.p = mate.owner; this.dirty(); }
+      }
+      if (sides.length > 1 && !cc.multi) { cc.multi = true; this.dirty(); }
+      else if (sides.length === 1 && cc.multi) {
+        // One attacker remains: a fresh defender response window begins.
+        const D = s.players[cc.defender];
+        cc.multi = false; cc.p = occ[0].owner; cc.since = s.turn; cc.need = D.turnsStarted + 1;
+        this.dirty();
+        this.log(`${this.pname(cc.p)} alone holds the Ruins in the ${this.laneName(lane.id)}. ${D.name} has until the end of their next full turn to clear them.`, 'territory', { hl: 'contest', p: cc.p, d: { at: { x: lane.site.x, y: lane.site.y }, lane: lane.id } });
+      }
     }
   }
   startContest(lane, p) {
@@ -1192,7 +1215,7 @@ export class Game {
     // after the one they have started so far.
     lane.contest = { p, defender: D.idx, x: lane.site.x, y: lane.site.y, since: s.turn, need: D.turnsStarted + 1 };
     this.dirty();
-    this.log(`${this.pname(p)} occupies the Ruins in the ${this.laneName(lane.id)}. ${D.name} has until the end of their next full turn to clear them, or the Lane is captured.`, 'territory', { hl: 'contest', p, d: { at: { x: lane.site.x, y: lane.site.y }, lane: lane.id } });
+    this.log(`${this.pname(p)} occupies the Ruins in the ${this.laneName(lane.id)}. ${D.name} has until the end of their next full turn to clear them, or the Lane becomes unclaimed.`, 'territory', { hl: 'contest', p, d: { at: { x: lane.site.x, y: lane.site.y }, lane: lane.id } });
     this.emit({ t: 'contest', lane: lane.id, p, defender: D.idx, x: lane.site.x, y: lane.site.y });
   }
   endContest(lane, quiet = false) {
@@ -1204,14 +1227,16 @@ export class Game {
     this.log(`${this.pname(c.p)} no longer holds the Ruins in the ${this.laneName(lane.id)}.`, 'territory', { d: { at: { x: c.x, y: c.y }, lane: lane.id } });
     this.emit({ t: 'contestEnd', lane: lane.id, p: c.p, defender: c.defender, x: c.x, y: c.y });
   }
-  // §4.1: at the start of the attacker's first Zone Phase after the defender's full turn, Ruins
-  // held continuously since then transfer the Lane and its Zone. No Zone card is needed.
+  // Phase 2.2: at the beginning of the attacker's next qualifying turn, before drawing, Ruins
+  // held continuously through the defender's full turn make the Plane unclaimed. The former Zone
+  // goes to its owner's discard pile and its effects end; the Ruins go, the site and every
+  // surviving Identity stay. There is no automatic claim: a new claim needs a Zone card.
   autoCaptures(p) {
     const s = this.s;
     this.updateContests();
     for (const lane of Object.values(s.lanes)) {
       const c = lane.contest;
-      if (!c || c.p !== p || !lane.zone) continue;
+      if (!c || c.multi || !lane.zone || this.sideOf(c.p) !== this.sideOf(p)) continue;
       const D = s.players[c.defender];
       if (D.alive && D.turnsCompleted < c.need) continue;
       this.captureLane(lane, p);
@@ -1219,21 +1244,21 @@ export class Game {
     }
   }
   captureLane(lane, p) {
-    const s = this.s, z = lane.zone, from = z.owner;
-    z.owner = p;
-    z.capturedTurn = s.turn;
-    z.buildOpp = false;
-    z.replaced = false;
+    const z = lane.zone, from = z.owner, name = this.def(z.cardId).name;
     this.endContest(lane, true);
-    lane.ruins = false; // the contest is over; the site stays for construction
+    this.toDiscard(z.iid);
+    lane.zone = null;
+    lane.ruins = false; // the site stays for whoever claims the Plane next
     lane.razed = null;
     lane.protect = null;
+    lane.unclaimedTurn = this.s.turn;
     this.noteCapture(lane, p, from);
     this.dirty();
-    this.log(`${this.pname(p)} held the Ruins and captures the ${this.laneName(lane.id)} from ${this.pname(from)}! ${this.def(z.cardId).name} now works for them.`, 'territory', { hl: 'capture', p, d: { card: z.cardId, lane: lane.id, at: lane.site ? { x: lane.site.x, y: lane.site.y } : null } });
-    this.emit({ t: 'capture', lane: lane.id, p, from, cardId: z.cardId, auto: true });
+    this.log(`${this.pname(p)} held the Ruins: the ${this.laneName(lane.id)} is taken from ${this.pname(from)} and is now unclaimed. ${name} goes to the discard pile.`, 'territory', { hl: 'capture', p, d: { card: z.cardId, lane: lane.id, at: lane.site ? { x: lane.site.x, y: lane.site.y } : null } });
+    this.emit({ t: 'capture', lane: lane.id, p, from, cardId: z.cardId, auto: true, unclaimed: true });
     this.fire('capture', { p, lane: lane.id, from });
     this.flushTriggers();
+    this.settleDefeats();
     this.checkpoint();
   }
   noteCapture(lane, p, from) {
@@ -1573,17 +1598,22 @@ export class Game {
     if (s.over) return;
     if (!P.alive) { this.startTurn(this.nextAlive(p)); return; }
     if (this.territoryWin(p)) return;
+    // Phase 2.2: at the start of the attacker's qualifying turn, before drawing, Ruins held
+    // continuously through the defender's full turn leave that Plane unclaimed.
+    this.autoCaptures(p);
+    if (s.over) return;
     const need = Math.min(this.handSize() - P.hand.length, this.custom.draw || Infinity);
     if (need > 0) this.draw(p, need);
-    s.phase = 'zone';
-    this.emit({ t: 'phase', phase: 'zone', p });
-    this.autoCaptures(p);
+    P.builtThisTurn = 0;
+    s.phase = 'main';
+    this.emit({ t: 'phase', phase: 'main', p });
   }
   setPhase(ph) {
     const s = this.s;
+    ph = mainName(ph);
     if (PHASE_INDEX[ph] <= PHASE_INDEX[s.phase]) return;
-    if (PHASE_INDEX[s.phase] <= PHASE_INDEX.build && PHASE_INDEX[ph] > PHASE_INDEX.build) {
-      // The player has now had a Build Phase opportunity for every Zone they control.
+    if (PHASE_INDEX[s.phase] <= PHASE_INDEX.main && PHASE_INDEX[ph] > PHASE_INDEX.main) {
+      // The player has now had a Main Phase to fortify every Zone they control.
       for (const l of Object.values(s.lanes)) if (l.zone && l.zone.owner === s.active) l.zone.buildOpp = true;
     }
     s.phase = ph;
@@ -1835,6 +1865,7 @@ export class Game {
     return [d, null];
   }
   phaseOk(ph) {
+    ph = mainName(ph);
     if (PHASE_INDEX[this.s.phase] > PHASE_INDEX[ph]) return no('phase', `The ${C.PHASE_NAMES[ph]} Phase has passed this turn.`);
     return null;
   }
@@ -1842,7 +1873,9 @@ export class Game {
 
   cmdAdvance(to) {
     const cur = PHASE_INDEX[this.s.phase];
-    const target = to && PHASE_INDEX[to] != null ? to : C.PHASES[cur + 1];
+    // A former card-type phase names the Main Phase: asking for it during Main changes nothing.
+    if (to && mainName(to) === 'main' && this.s.phase === 'main') return ok();
+    const target = to && PHASE_INDEX[to] != null ? mainName(to) : C.PHASES[cur + 1];
     if (!target || PHASE_INDEX[target] <= cur) return no('phase', 'You cannot return to an earlier phase.');
     if (target === 'end') { const u = this.s.activeUnit && this.unit(this.s.activeUnit); if (u) this.finishActivation(u); }
     this.setPhase(target);
@@ -1861,17 +1894,13 @@ export class Game {
       if (!presence) return no('presence', 'You need one of your Identities in this Lane to claim it.');
       return ok();
     }
-    if (lane.zone.owner === p) {
-      // §4.2: right after capturing a Lane, its new controller may replace the Zone from hand.
-      if (lane.zone.capturedTurn === s.turn && !lane.zone.replaced) return ok({ replace: true });
-      return no('own', 'You already control this Lane; your own Zone cannot be voluntarily replaced.');
-    }
+    if (lane.zone.owner === p) return no('own', 'You already control this Lane; your own Zone cannot be voluntarily replaced.');
     if (this.allied(lane.zone.owner, p)) return no('ally', 'That Lane belongs to your teammate.');
-    if (lane.struct) return no('structure', 'Destroy the enemy Structure first, then hold its Ruins through the defender’s next full turn to capture this Lane.');
-    if (lane.ruins) return no('ruins', 'This Lane is captured by holding its Ruins, not with a Zone card: occupy them and keep them through the defender’s next full turn.');
+    if (lane.struct) return no('structure', 'Destroy the enemy Structure first, then hold its Ruins through the defender’s next full turn to make this Lane unclaimed.');
+    if (lane.ruins) return no('ruins', 'Hold its Ruins through the defender’s next full turn to make this Lane unclaimed; then claim it with a Zone card.');
     // A Zone with no Structure standing and no Ruins (never fortified, or not rebuilt since its
-    // capture) is taken with a Zone card once its controller has had a Build Phase.
-    if (!lane.zone.buildOpp) return no('build-opportunity', 'Its controller has not yet had a Build Phase to fortify this Zone.');
+    // capture) is taken with a Zone card once its controller has had a Main Phase to fortify it.
+    if (!lane.zone.buildOpp) return no('build-opportunity', 'Its controller has not yet had a Main Phase to fortify this Zone.');
     if (!presence) return no('presence', 'You need one of your Identities in this Lane to capture it.');
     return ok({ capture: true });
   }
@@ -1885,23 +1914,6 @@ export class Game {
     const s = this.s;
     const lane = s.lanes[laneId];
     this.removeFromHand(p, iid);
-    if (chk.replace) {
-      // §4.2 Replace it: the old Zone goes to its original owner's discard pile; the new one
-      // resolves its play effects normally and does not trigger a second capture.
-      const old = lane.zone;
-      this.toDiscard(old.iid);
-      lane.zone = { iid, cardId: d.id, owner: p, placedTurn: s.turn, buildOpp: false, capturedTurn: s.turn, replaced: true };
-      this.setZone(iid, 'field');
-      s.stats[p].zones++;
-      this.useCard(p, d.id, iid);
-      this.dirty();
-      this.log(`${this.pname(p)} replaces ${this.def(old.cardId).name} with ${d.name} in the ${this.laneName(laneId)}.`, 'territory', { hl: 'claim', p, d: { card: d.id, lane: laneId } });
-      this.emit({ t: 'zone', lane: laneId, p, cardId: d.id, replace: true });
-      this.fire('zone', { p, lane: laneId, iid });
-      this.flushTriggers();
-      this.checkpoint();
-      return ok();
-    }
     let from = null;
     if (lane.zone) { from = lane.zone.owner; this.toDiscard(lane.zone.iid); this.noteCapture(lane, p, from); }
     lane.zone = { iid, cardId: d.id, owner: p, placedTurn: s.turn, buildOpp: false };
@@ -1927,9 +1939,8 @@ export class Game {
   }
 
   // ---- Build ----
-  // late: after the Build Phase, a Structure may only go back onto Ruins its controller cleared
-  // after that Build Phase, during the End Phase (Phase 2.3 §3.2).
-  buildCheck(p, tile, late = PHASE_INDEX[this.s.phase] > PHASE_INDEX.build) {
+  // Phase 2.2: Structures are built during the Main Phase, one construction per turn.
+  buildCheck(p, tile) {
     if (!tile || !this.topo.onBoard(tile.x, tile.y)) return no('tile', 'That tile is not on the battlefield.');
     const laneId = this.laneAt(tile.x, tile.y);
     if (!laneId) return no('void', 'Structures cannot be built in the Void.');
@@ -1937,24 +1948,20 @@ export class Game {
     if (!lane.zone || lane.zone.owner !== p) return no('zone', 'Build on a Lane where you control the Zone.');
     if (lane.struct) return no('one-per-lane', 'Each Lane holds only one Structure.');
     if (this.contested(laneId)) return no('contested', 'Enemy Identities occupy the Ruins. No one may build in a Contested Lane until they are cleared.');
-    if (late && !(lane.ruins && lane.lateRebuild === this.s.turn)) return no('phase', 'The Build Phase has passed this turn. Only Ruins you cleared after your Build Phase can be rebuilt now, in the End Phase.');
+    if (this.s.phase === 'end') return no('phase', 'The Main Phase has passed this turn.');
+    if ((this.s.players[p].builtThisTurn || 0) >= C.BUILDS_PER_TURN) return no('one-per-turn', 'You have already built a Structure this turn: one construction per turn.');
     const site = lane.site;
     if (site && (tile.x !== site.x || tile.y !== site.y)) return no('site', 'Structures in this Lane go on its marked site.');
     if (this.occupied(tile.x, tile.y)) return no('occupied', site ? 'An Identity stands on the site. It must move off before anything is built there.' : 'That tile is occupied.');
-    return ok({ lane: laneId, late });
+    return ok({ lane: laneId });
   }
   cmdBuild(p, iid, tile) {
     const [d, err] = this.handCard(p, iid, 'Structure');
     if (err) return err;
     const chk = this.buildCheck(p, tile);
     if (!chk.ok) return chk;
-    if (chk.late) {
-      // An End Phase rebuild: playing it moves the turn to the End Phase. No Summon Phase follows.
-      const cur = this.s.activeUnit && this.unit(this.s.activeUnit);
-      if (cur) this.finishActivation(cur);
-      this.setPhase('end');
-    } else this.setPhase('build');
     this.removeFromHand(p, iid);
+    this.s.players[p].builtThisTurn = (this.s.players[p].builtThisTurn || 0) + 1;
     const lane = this.s.lanes[chk.lane];
     const onRuins = !!lane.ruins;
     const st = { kind: 'struct', iid, cardId: d.id, owner: p, x: tile.x, y: tile.y, lane: chk.lane, dmg: 0, mods: [], builtSeq: ++this.s.seq, builtTurn: this.s.turn };
@@ -1973,7 +1980,7 @@ export class Game {
     this.s.stats[p].builds++;
     this.useCard(p, d.id, iid);
     this.dirty();
-    this.log(onRuins ? `${this.pname(p)} rebuilds on the Ruins in the ${this.laneName(chk.lane)}: ${d.name}${chk.late ? ' (End Phase)' : ''}.` : `${this.pname(p)} builds ${d.name} in the ${this.laneName(chk.lane)}.`, 'territory', { hl: 'build', p, d: { src: { s: iid }, card: d.id, at: { x: tile.x, y: tile.y }, lane: chk.lane } });
+    this.log(onRuins ? `${this.pname(p)} rebuilds on the Ruins in the ${this.laneName(chk.lane)}: ${d.name}.` : `${this.pname(p)} builds ${d.name} in the ${this.laneName(chk.lane)}.`, 'territory', { hl: 'build', p, d: { src: { s: iid }, card: d.id, at: { x: tile.x, y: tile.y }, lane: chk.lane } });
     this.emit({ t: 'build', struct: iid, cardId: d.id, p, x: tile.x, y: tile.y, lane: chk.lane, rebuild: onRuins });
     this.fire('build', { p, struct: iid, iid });
     this.rehouse();
@@ -2055,7 +2062,7 @@ export class Game {
     return [u, null];
   }
   combatReady(u) {
-    if (PHASE_INDEX[this.s.phase] > PHASE_INDEX.combat) return no('phase', 'Movement & Combat has ended this turn.');
+    if (PHASE_INDEX[this.s.phase] > PHASE_INDEX.main) return no('phase', 'The Main Phase has ended this turn.');
     if (u.actState === 'done') return no('finished', `${this.cname(u)} has completed its activation.`);
     if (this.hasMod(u, 'stun')) return no('stunned', `${this.cname(u)} is stunned.`);
     return null;
@@ -2393,12 +2400,11 @@ export class Game {
   zoneLanes(p) { return this.laneIds().filter((l) => this.zoneCheck(p, l).ok); }
   buildTiles(p) {
     const out = [];
-    const late = PHASE_INDEX[this.s.phase] > PHASE_INDEX.build;
     for (const l of this.laneIds()) {
       const lane = this.s.lanes[l];
       if (!lane.zone || lane.zone.owner !== p || lane.struct) continue;
-      if (lane.site) { if (this.buildCheck(p, lane.site, late).ok) out.push({ x: lane.site.x, y: lane.site.y }); continue; }
-      if (late || this.contested(l)) continue;
+      if (lane.site) { if (this.buildCheck(p, lane.site).ok) out.push({ x: lane.site.x, y: lane.site.y }); continue; }
+      if (this.contested(l) || this.s.phase === 'end' || (this.s.players[p].builtThisTurn || 0) >= C.BUILDS_PER_TURN) continue;
       for (const t of this.topo.laneTiles(l)) if (!this.occupied(t.x, t.y)) out.push(t);
     }
     return out;
@@ -2411,7 +2417,7 @@ export class Game {
     const D = c ? s.players[c.defender] : null;
     return {
       site: lane.site, occupiers: this.occupiers(laneId).map((u) => u.iid), contest: c || null,
-      // The defender's deciding turn has finished: capture happens at the attacker's next Zone Phase.
+      // The defender's deciding turn has finished: the Lane becomes unclaimed as the attacker's next turn starts.
       due: !!(c && D && D.turnsCompleted >= c.need),
       defenderTurnLeft: !!(c && D && D.turnsCompleted < c.need),
     };
@@ -2451,8 +2457,9 @@ export class Game {
         if (this.buildTiles(p).length) return null;
         const mine = this.laneIds().map((l) => s.lanes[l]).filter((l) => l.zone && l.zone.owner === p && !l.struct);
         if (mine.some((l) => this.contested(l.id))) return 'Enemy Identities occupy your Ruins. Clear them before you rebuild.';
-        const e = this.phaseOk('build');
-        if (e) return mine.some((l) => l.ruins && l.lateRebuild === s.turn) ? 'Move off the site to rebuild on your Ruins.' : e.msg;
+        const e = this.phaseOk('main');
+        if (e) return e.msg;
+        if ((s.players[p].builtThisTurn || 0) >= C.BUILDS_PER_TURN) return 'You have already built a Structure this turn: one construction per turn.';
         if (mine.some((l) => l.site && this.occupied(l.site.x, l.site.y))) return 'An Identity stands on your Structure site. Move it off to build there.';
         return 'You need a Lane with your Zone and no Structure.';
       }

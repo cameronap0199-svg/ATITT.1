@@ -350,7 +350,7 @@ test('controllers and touch (16): settings defaults, and every controller label 
   await I.setLanguage('en');
 });
 
-test('Spanish: Ruins, occupation, capture and rebuild messages are translated (Phase 2.3)', async () => {
+test('Spanish: Ruins, occupation, unclaiming and rebuild messages are translated (Phase 2.2)', async () => {
   localStorage.setItem('atitt.i18n.collect', '1');
   await I.setLanguage('es');
   globalThis.__i18nMissing.clear();
@@ -379,14 +379,23 @@ test('Spanish: Ruins, occupation, capture and rebuild messages are translated (P
   G.act(0, { t: 'endTurn' });
   msgs.push(G.buildCheck(1, { x: st.x, y: st.y }).msg, G.whyNot(1, hand(1, 'Hollow Log')));
   G.act(1, { t: 'endTurn' });
-  assert.equal(G.s.lanes[lane1].zone.owner, 0, 'captured');
-  G.act(0, { t: 'zone', card: hand(0, 'Root Maze'), lane: lane1 });
-  const texts = [...G.s.log.filter((l) => /Ruins|replaces/.test(l.text)).map((l) => l.text), ...msgs.filter(Boolean)];
+  assert.equal(G.s.lanes[lane1].zone, null, 'unclaimed');
+  msgs.push(G.zoneCheck(1, lane1).msg);
+  assert.ok(G.act(0, { t: 'zone', card: hand(0, 'Root Maze'), lane: lane1 }).ok, 'claimed with a Zone card');
+  msgs.push(G.buildCheck(0, { x: st.x, y: st.y }).msg);
+  const texts = [...G.s.log.filter((l) => /Ruins|unclaimed|claims/.test(l.text)).map((l) => l.text), ...msgs.filter(Boolean)];
   assert.ok(texts.length >= 6, texts.join(' | '));
   for (const s of texts) I.t(s);
-  for (const s of ['Ruins occupied', 'Your Ruins are occupied', 'Rebuild in the End Phase?', 'Ruins & capture', '🏚️ Ruins on the site since turn 4. They give no Housing, are not a Structure and cannot be attacked.', '⚔ Contested since turn 3: Ana occupies the Ruins.']) I.t(s);
+  for (const s of ['Ruins occupied', 'Your Ruins are occupied', '🚩 Unclaimed at your next turn', '⚠ Lost at their next turn', 'Ruins & capture', '🏚️ Ruins on the site since turn 4. They give no Housing, are not a Structure and cannot be attacked.', '⚔ Contested since turn 3: Ana occupies the Ruins.']) I.t(s);
   assert.deepEqual([...globalThis.__i18nMissing], []);
   assert.match(I.t(G.s.log.find((l) => /held the Ruins/.test(l.text)).text), /mantuvo las Ruinas/);
+  for (const k of ['Main', 'Main Phase: in any order, claim Lanes with Zone cards, build one Structure, summon Identities into Lanes with free Housing, equip, move and attack (2 MP each), use abilities and play cards.',
+    'Draw Phase: your hand refills to seven cards. Ruins you held through the defender’s turn leave that Lane unclaimed first.',
+    'Claim Lanes, build (one Structure a turn), summon, equip, move, attack, use abilities and play cards, in any order.', 'Draw to your hand size; MP refreshes.', 'End effects and hand management.',
+    'Several rivals occupy the Ruins: nothing expires and nobody rebuilds until only one attacker is left, who then starts a fresh attempt.',
+    'The Ruins are clear: rebuild on the site in your Main Phase. If you leave them, an enemy Identity on or beside them starts an occupation.',
+    'Summon here: The Main Phase has passed this turn.']) I.t(k);
+  assert.deepEqual([...globalThis.__i18nMissing], []);
   localStorage.removeItem('atitt.i18n.collect');
   await I.setLanguage('en');
 });

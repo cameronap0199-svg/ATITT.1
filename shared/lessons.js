@@ -69,13 +69,13 @@ export const LESSONS = [
     }),
     partner: PASSIVE,
     steps: [
-      { icon: '🗺️', title: 'Claim a Lane', glow: 'Zone', text: 'Territory comes first. Play <b>Soft Loam</b> and choose one of your gold Home Lanes. Early on, your Home Lanes need no Identity standing in them.', on: (e, V, me) => e.t === 'zone' && mine(e, me) },
-      { icon: '🏗️', title: 'Build a Structure', glow: 'Structure', text: 'Phases only move forward: this is the <b>Build Phase</b>. Build <b>Thatch Hut</b> on a blue tile in the Lane you claimed. One Structure per Lane, and only where you hold the Zone.', on: (e, V, me) => e.t === 'build' && mine(e, me) },
+      { icon: '🗺️', title: 'Claim a Lane', glow: 'Zone', text: 'Your turn has three phases: Draw, <b>Main</b> and End. In the Main Phase you do everything, in any order. Territory comes first. Play <b>Soft Loam</b> and choose one of your gold Home Lanes. Early on, your Home Lanes need no Identity standing in them.', on: (e, V, me) => e.t === 'zone' && mine(e, me) },
+      { icon: '🏗️', title: 'Build a Structure', glow: 'Structure', text: 'Build <b>Thatch Hut</b> on a blue tile in the Lane you claimed. You may build one Structure each turn, one per Lane, and only where you hold the Zone.', on: (e, V, me) => e.t === 'build' && mine(e, me) },
       { icon: '✨', title: 'Summon an Identity', glow: 'Identity', text: 'Identities live in a Structure’s <b>Housing</b>. Thatch Hut houses three. Summon one onto a vacant tile in its Lane.', on: (e, V, me) => e.t === 'summon' && mine(e, me) && !e.token },
       { icon: '✨', title: 'And another', glow: 'Identity', text: 'Summon your second Identity. Each card shows <b>BP</b> (health), <b>SP</b> (attack damage), <b>MP</b> (for attacks and abilities), <b>AP</b> (movement) and <b>RP</b> (range).', when: (V, me) => V.unitsOf(me).filter((u) => !u.token).length >= 2 },
       { icon: '⏹', title: 'End your turn', glowEnd: true, text: 'That is the opening loop. Press <b>End Turn</b>: your hand refills to seven at your next Draw Phase.', on: (e, V, me) => foeTurn(e, me) },
     ],
-    outro: 'Territory, then Structures, then Identities: every turn starts from that loop. A Lane with your Structure standing in it can’t be captured.',
+    outro: 'Territory, then Structures, then Identities: most turns start from that loop, though the Main Phase lets you do things in any order. A Lane with your Structure standing in it can’t be taken.',
   },
   {
     id: 'housing', icon: '🏠', title: 'Housing', topic: 8, minutes: 3,
@@ -185,7 +185,7 @@ export const LESSONS = [
   },
   {
     id: 'capture', icon: '🚩', title: 'Ruins and capture', topic: 7, minutes: 4,
-    summary: 'Destroy an enemy Structure, hold its Ruins through the defender’s next turn, and the Lane becomes yours. No Zone card needed.',
+    summary: 'Destroy an enemy Structure and hold its Ruins through the defender’s next turn: the Lane becomes unclaimed, and you claim it with a Zone card.',
     scenario: (name, avatar) => base(name, avatar, {
       players: [{ name, avatar, hand: ['Root Maze'] }, partnerSeat()],
       zones: [{ lane: 'S1', owner: 0, card: 'Soft Loam' }, { lane: 'N1', owner: 1, card: 'Soft Loam' }, { lane: 'N0', owner: 1, card: 'Soft Loam' }],
@@ -199,10 +199,10 @@ export const LESSONS = [
       { icon: '💥', title: 'Destroy the Structure', text: 'Your <b>Snare-Bot</b> stands in an enemy Lane beside a damaged <b>Thatch Hut</b>. Attack it: Snare-Bot deals +150 damage to Structures.', board: (V, me, ids) => (ids.bot ? { targets: [{ u: ids.bot }], attack: ids.hut ? [{ s: ids.hut }] : [], pulse: true } : null), on: (e, V, me) => e.t === 'destroy' && e.p !== me },
       { icon: '🏚️', title: 'Hold the Ruins', text: 'A <b>Ruins</b> marker now sits on the site, and their Zone stays in play. Your Snare-Bot stands beside the Ruins, so it <b>occupies</b> them: your control token is down and the Lane is <b>Contested</b>. Nobody can build there now.', on: (e, V, me) => e.t === 'contest' && mine(e, me) },
       { icon: '⏹', title: 'Their full turn', glowEnd: true, text: 'The defender gets one full turn to clear the Ruins by defeating, pushing or driving off every occupier. End your turn and keep your Snare-Bot where it is.', on: (e, V, me) => foeTurn(e, me) },
-      { icon: '🚩', title: 'Captured', text: 'They couldn’t clear the Ruins. At the start of your Zone Phase the Lane and its Zone become yours automatically. You didn’t need a Zone card.', on: (e, V, me) => e.t === 'capture' && mine(e, me) },
-      { icon: '🔁', title: 'Keep or replace', glow: 'Zone', text: 'Their <b>Soft Loam</b> now works for you. You may keep it, or replace it right away with a Zone from your hand. Play <b>Root Maze</b> on the Lane to replace it.', on: (e, V, me) => e.t === 'zone' && e.replace && mine(e, me) },
+      { icon: '🚩', title: 'Unclaimed', text: 'They couldn’t clear the Ruins. As your turn began, before your draw, their <b>Soft Loam</b> went to their discard pile and the Lane became <b>unclaimed</b>. Nobody controls it now; the site stays.', on: (e, V, me) => e.t === 'capture' && mine(e, me) },
+      { icon: '🗺️', title: 'Claim it', glow: 'Zone', text: 'Claiming the Lane takes a Zone card and an Identity in the Lane, as with any unclaimed Lane. Your Snare-Bot is there: play <b>Root Maze</b> on the Lane.', on: (e, V, me) => e.t === 'zone' && mine(e, me) },
     ],
-    outro: 'Holding Ruins captures the Lane, but only if every occupier survives the defender’s whole turn. Defenders clear Ruins and rebuild on the same site; Ruins cleared after the Build Phase can still be rebuilt in the End Phase. Damage stays between turns.',
+    outro: 'Holding Ruins takes a Lane away from its controller, but only if an occupier stays through the defender’s whole turn. Then the Lane is unclaimed and anyone with a Zone card and an Identity there may claim it. Defenders clear Ruins and rebuild on the same site during their Main Phase. Damage stays between turns.',
   },
   {
     id: 'elimination', icon: '🏁', title: 'Elimination', topic: 15, minutes: 2,

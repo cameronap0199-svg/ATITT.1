@@ -1,5 +1,5 @@
 // Knotwood Forest — 35 Equipment (5 Classes x 7). Attached to an Identity's
-// Equipment slot during the Equip Phase; stays until removed or the bearer leaves play.
+// Equipment slot during the Main Phase; stays until removed or the bearer leaves play.
 // Statics default to the bearer; triggers default to events about the bearer.
 
 import { A, T, S, dmg, heal, repair, draw, teleport, pull, root, stun, lose, drain, noHeal, detach, tile, ownStruct, fxStat, fxAttack, fxDefense, fxImmune } from './dsl.js';
