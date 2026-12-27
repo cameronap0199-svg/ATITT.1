@@ -13,6 +13,7 @@ import { normalizeCode, productInfo, CODE_LEN, CODE_ALPHA } from '../../shared/r
 import { getCard } from '../../shared/cards/index.js';
 import { inspectCard } from './cardView.js';
 import { sfx } from './sfx.js';
+import { reveal, dur } from './motion.js';
 import { t as tx } from './i18n.js';
 
 const group = (n) => (n.match(/.{1,4}/g) || []).join('-');
@@ -151,10 +152,16 @@ export function redeemPanel({ code = '', onOpen = null } = {}) {
       const r = st.result.receipt;
       const info = productInfo(r.product) || { icon: '📦', name: r.product };
       const waiting = redeem.exactPacks().some((x) => x.claim === r.claim);
+      // The product materializes, then its contents and receipt lines come into focus in turn.
+      if (!st.result.again && st.shown !== r.claim) {
+        st.shown = r.claim;
+        sfx('summon', { gain: 0.5 });
+        requestAnimationFrame(() => { const lines = box.querySelector('.rr-lines'); if (lines) reveal(lines, { gap: 120, delay: dur(520) }); });
+      }
       return el('div.col', { style: { gap: '10px' } },
         el('div.redeem-receipt', { role: 'status', 'data-redeem-receipt': r.claim },
           el('div.rr-head', '✓ ', st.result.again ? 'You redeemed this code before: here is your receipt' : 'Code redeemed'),
-          el('div.redeem-product', emoji(info.icon), el('div.grow', el('b', info.name), el('div.small.muted', cardCount(r.count)))),
+          el('div.redeem-product' + (st.result.again || st.shown === r.claim ? '' : '.materialize'), emoji(info.icon), el('div.grow', el('b', info.name), el('div.small.muted', cardCount(r.count)))),
           el('dl.rr-lines',
             el('dt', 'Code'), el('dd', raw(r.masked)),
             el('dt', 'Receipt'), el('dd', raw(r.claim)),

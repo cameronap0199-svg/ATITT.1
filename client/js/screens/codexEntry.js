@@ -11,6 +11,7 @@
 // a card, mints a copy or a Variant ID, or changes any probability: a coloration is a preview and
 // a wish, never an issuance.
 import { el, fmt, toast } from '../ui.js';
+import { sfx } from '../sfx.js';
 import * as store from '../store.js';
 import * as router from '../router.js';
 import * as C from '../../../shared/constants.js';
@@ -27,6 +28,7 @@ import { copyRow, levelBar, stampBadge, SRC_LABEL, populationDialog } from '../c
 import { acquisitionSources } from '../acquireUi.js';
 import { knowledgeDialog } from '../knowledgeUi.js';
 import { showcase } from '../showcase.js';
+import { wash, wipe, reveal, inscribe, stamp, dur as motionDur } from '../motion.js';
 
 export const SECTIONS = [['overview', 'Overview'], ['showcase', 'Showcase'], ['coloration', 'Coloration'], ['mastery', 'Mastery'], ['lore', 'Lore']];
 
@@ -36,7 +38,7 @@ export function accessOf(id) {
   return { state: s, mech: s !== 'undiscovered', full: s === 'obtained' };
 }
 
-export function cardEntry(ctx, id, { list = null, onClose } = {}) {
+export function cardEntry(ctx, id, { list = null, onClose, fresh = false } = {}) {
   const { state } = ctx;
   const c = getCard(id);
   if (!c || c.token) return el('p.muted', 'That card is not in the Codex.');
@@ -59,7 +61,7 @@ export function cardEntry(ctx, id, { list = null, onClose } = {}) {
   const nav = el('div.cx-texttabs.cxe-tabs', { role: 'tablist', 'aria-label': 'Entry sections' }, SECTIONS.map(([k, label]) =>
     el('button.cx-tt', { role: 'tab', 'aria-selected': String(sec === k), 'data-esec': k, onclick: () => { state.esec = k; ctx.refresh(); } }, label)));
   const body = sec === 'showcase' ? showcaseSec(ctx, c, acc, lab) : sec === 'coloration' ? colorSec(ctx, c, acc, lab) : sec === 'mastery' ? masterySec(ctx, c, acc) : sec === 'lore' ? loreSec(ctx, c, acc) : overviewSec(ctx, c, acc, lab, list);
-  return el('div.cxe', { 'data-entry': id, 'data-section': sec, tabindex: -1,
+  const root = el('div.cxe', { 'data-entry': id, 'data-section': sec, tabindex: -1,
     onkeydown: (e) => {
       if (e.target.closest('input,select,textarea')) return;
       // Shoulder-style section switching ([ and ], or a controller's bumpers via the same keys).
@@ -67,6 +69,9 @@ export function cardEntry(ctx, id, { list = null, onClose } = {}) {
       if (e.key === ']' || e.key === 'PageDown') { state.esec = SECTIONS[(j + 1) % SECTIONS.length][0]; ctx.refresh(); }
       else if (e.key === '[' || e.key === 'PageUp') { state.esec = SECTIONS[(j + SECTIONS.length - 1) % SECTIONS.length][0]; ctx.refresh(); }
     } }, head, title, nav, el('div.cxe-body', body));
+  // A fresh discovery: what was hidden comes into focus a piece at a time.
+  if (fresh && sec === 'overview') requestAnimationFrame(() => { const ov = root.querySelector('.cxe-ov'); const art = root.querySelector('.cxe-art'); if (art) inscribe(art, 'page'); if (ov) reveal(ov, { gap: 140 }); });
+  return root;
 }
 
 // ---- Overview --------------------------------------------------------------------------------
@@ -95,10 +100,54 @@ function overviewSec(ctx, c, acc, lab, list) {
 function showcaseSec(ctx, c, acc, lab) {
   if (!acc.mech) return el('div.cx-locked', el('b', 'Locked'), el('p.small.muted', 'Encounter this card in a match or obtain it to preview it in motion.'));
   const changed = lab.t.some((x) => x);
+  // Manifestation preview: the first time the Showcase opens for a card, its illustration
+  // dissolves into the stage, the battlefield sprite is summoned, then settles into idle.
+  const first = ctx.state.scShown !== c.id;
+  ctx.state.scShown = c.id;
+  const sc = showcase(c.id, { tuple: acc.full && changed ? lab.t : null, full: acc.full, settle: true });
+  if (first) manifestInto(sc, c, acc.full && changed ? lab.t : null);
   return el('div.cxe-show',
-    showcase(c.id, { tuple: acc.full && changed ? lab.t : null, full: acc.full }),
+    sc,
     acc.full && changed ? el('p.tiny.muted', `Shown in your coloration: ${K.describeTuple(c.id, lab.t)}.`) : null,
     el('p.tiny.muted', 'A demonstration against a neutral target, not a match: it records nothing and earns nothing.'));
+}
+
+function manifestInto(sc, c, tuple) {
+  const d = motionDur(1100);
+  if (!d) return;
+  const stage = sc.querySelector('.sc-stage');
+  if (!stage) return;
+  const card = cardEl(c, { size: 'large', state: 'full', tuple, showState: false });
+  const veil = el('div.sc-manifest', { 'aria-hidden': 'true' }, el('div.sc-manifest-inner', card));
+  stage.appendChild(veil);
+  const canvas = stage.querySelector('canvas');
+  canvas.style.opacity = '0';
+  requestAnimationFrame(() => {
+    if (!veil.isConnected) return;
+    // Fit the card inside the stage.
+    const k = Math.min(1, (stage.clientHeight * 0.9) / Math.max(1, card.offsetHeight));
+    veil.firstChild.style.transform = `scale(${k})`;
+    sfx('summon', { gain: 0.6 });
+    card.animate([
+      { transform: 'translateY(0) scale(1)', filter: 'brightness(1)', opacity: 1 },
+      { transform: 'translateY(-4%) scale(1.04)', filter: 'brightness(1.5) saturate(1.3)', opacity: 1, offset: 0.3 },
+      { transform: 'translateY(18%) scale(.32)', filter: 'brightness(2.4) blur(6px)', opacity: 0 },
+    ], { duration: d, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards' });
+    canvas.animate([{ opacity: 0, filter: 'blur(10px) brightness(1.8)' }, { opacity: 0, offset: 0.35 }, { opacity: 1, filter: 'blur(0) brightness(1)' }], { duration: d, easing: 'ease-out', fill: 'forwards' })
+      .finished.catch(() => {}).then(() => { canvas.style.opacity = ''; veil.remove(); });
+    setTimeout(() => sc.restart && sc.restart(), d * 0.45);
+  });
+}
+
+// Mastery: a stamp earned since this card's mastery was last shown presses in with weight.
+function pressStamp(id, level, badge) {
+  if (!badge) return badge;
+  let seen = {};
+  try { seen = JSON.parse(localStorage.getItem('atitt.stampSeen') || '{}'); } catch { /* none yet */ }
+  const st = CP.stampOf ? CP.stampOf(level) : level;
+  if (st > (seen[id] || 0)) requestAnimationFrame(() => { if (badge.isConnected) stamp(badge); });
+  if (seen[id] !== st) { seen[id] = st; try { localStorage.setItem('atitt.stampSeen', JSON.stringify(seen)); } catch { /* storage full */ } }
+  return badge;
 }
 
 // ---- Coloration laboratory -----------------------------------------------------------------
@@ -115,11 +164,28 @@ function colorSec(ctx, c, acc, lab) {
   const wished = wishes.some((w) => K.prefsMatch(w.regions, t));
   // Encountered cards preview one region at a time, statically; acquired cards combine all four.
   const pick = (r, i) => {
+    const before = lab.t.slice();
     lab.prev = null;
     if (!acc.full) lab.t = K.DEFAULT.map((x, k) => (k === r ? i : 0));
     else lab.t[r] = i;
+    const sw = S[r].find((x) => x.i === i);
+    lab.fx = { r, hex: sw && sw.hex, before };
     refresh();
   };
+  // A changed swatch washes its pigment over the region; while comparing, a wipe shows before
+  // and after.
+  if (lab.fx) {
+    const fx = lab.fx;
+    lab.fx = null;
+    requestAnimationFrame(() => {
+      const host = document.querySelector(`.cxe-lab[data-lab="${c.id}"] .cxe-lab-preview .cxe-fig`);
+      const cardNode = host && host.querySelector('.card');
+      if (!cardNode) return;
+      if (fx.hex) wash(cardNode, fx.hex, { region: { x: 0.5, y: [0.3, 0.5, 0.68, 0.84][fx.r] || 0.5 } });
+      if (lab.cmp) wipe(cardNode, cardEl(c, { size: 'large', state: 'full', tuple: fx.before, showState: false }));
+      sfx('thread', { f: 520 + fx.r * 110, gain: 0.7 });
+    });
+  }
   const previewCard = (tuple, label) => el('figure.cxe-fig', cardEl(c, { size: 'large', state: 'full', tuple, highlight: lab.hl ? lab.r : null, showState: false }), el('figcaption.tiny.muted', label));
   const cmpTuple = lab.cmp === 'default' ? K.DEFAULT : lab.cmp ? K.tupleOfVariant(lab.cmp) : null;
   const preview = el('div.cxe-lab-preview', previewCard(t, `Preview ${key}`), cmpTuple ? previewCard(cmpTuple, lab.cmp === 'default' ? 'Default 0000' : `${(variantInfo(lab.cmp) || {}).name || lab.cmp} · ${K.tupleKey(cmpTuple)}`) : null);
@@ -225,7 +291,7 @@ function masterySec(ctx, c, acc) {
     el('div.cxe-art', cardEl(c, { size: 'large', state: 'full', variant: cp.v, showState: false })),
     el('div.cxe-mastery', { 'data-copy': cp.uid },
       el('div.row', el('span.small.muted', `Copy (${list.length})`), sel),
-      el('div.cxe-level', el('span.cxe-lv', `Level ${L.level}`), stampBadge(L.level), el('span.small.muted', L.max ? 'Mastered' : `${fmt(L.into)} / ${fmt(L.need)} XP`)),
+      el('div.cxe-level', el('span.cxe-lv', `Level ${L.level}`), pressStamp(c.id, L.level, stampBadge(L.level)), el('span.small.muted', L.max ? 'Mastered' : `${fmt(L.into)} / ${fmt(L.need)} XP`)),
       levelBar(cp),
       el('div.meta-grid.small',
         el('span.muted', 'Total XP'), el('span', fmt(cp.xp || 0)),

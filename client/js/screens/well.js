@@ -18,6 +18,7 @@ import { cardEl, inspectCard } from '../cardView.js';
 import { categoryPill, swatches } from '../copiesUi.js';
 import { balances, money, tokenDialog } from '../walletUi.js';
 import { sfx, RARITY_CUE } from '../sfx.js';
+import { dur as motionDur } from '../motion.js';
 
 const A = () => store.acct();
 const CUR = W.CURRENCY;
@@ -65,6 +66,78 @@ function scene(prefs = {}, { phase = 'idle' } = {}) {
   el('div.well-sky'), el('div.well-fog.f1'), el('div.well-fog.f2'), el('div.well-fog.f3'),
   el('div.well-stone', el('div.well-water', el('i.ripple'), el('i.ripple.r2'))), el('div.well-drop'));
 }
+
+// ---------------------------------------------------------------------------
+// Thread Weaving: the wish woven in light above the water while you answer. The card type sets
+// the base composition, the faction adds a motif, each colour preference adds a thread of that
+// colour and the pattern sets its weave. Changing an answer re-spins its thread. The threads
+// picture your preferences, never a prediction: they show no rarity, card or palette.
+// ---------------------------------------------------------------------------
+const SVGNS = 'http://www.w3.org/2000/svg';
+const sv = (tag, attrs = {}) => { const n = document.createElementNS(SVGNS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n; };
+const hashOf = (str) => { let h = 2166136261; for (const ch of String(str)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+let lastWeave = {};
+// Base compositions by card type, as paths in a 200×200 box (centre 100,100).
+const BASE = {
+  Identity: () => [circlePath(100, 100, 62), circlePath(100, 100, 38)],
+  Zone: () => [0, 1, 2, 3].map((i) => `M20 ${62 + i * 26} C70 ${50 + i * 26} 130 ${74 + i * 26} 180 ${62 + i * 26}`),
+  Structure: () => [...[0, 1, 2, 3].map((i) => `M${55 + i * 30} 40 L${55 + i * 30} 160`), 'M40 70 L160 70', 'M40 130 L160 130'],
+  Equipment: () => ['M100 30 L160 100 L100 170 L40 100 Z', 'M100 62 L128 100 L100 138 L72 100 Z'],
+  Consumable: () => ['M100 34 C138 84 150 112 150 128 A50 50 0 0 1 50 128 C50 112 62 84 100 34 Z'],
+  Action: () => [0, 1, 2, 3, 4].map((i) => `M${30 + i * 28} 170 L${70 + i * 28} 30`),
+  Event: () => [spiral(100, 100, 70, 2.6)],
+  [WL.SURPRISE]: () => [circlePath(100, 100, 56)],
+};
+function circlePath(cx, cy, r) { return `M${cx - r} ${cy} A${r} ${r} 0 1 0 ${cx + r} ${cy} A${r} ${r} 0 1 0 ${cx - r} ${cy}`; }
+function spiral(cx, cy, r, turns) { let d = ''; for (let i = 0; i <= 80; i++) { const t = i / 80, a = t * turns * Math.PI * 2, rr = r * t; d += (i ? ' L' : 'M') + (cx + Math.cos(a) * rr).toFixed(1) + ' ' + (cy + Math.sin(a) * rr).toFixed(1); } return d; }
+// A faction motif: a small star whose points and turn come from the faction's name.
+function motifPath(faction) {
+  const h = hashOf(faction), n = 3 + (h % 5), rot = (h >> 4) % 360 * Math.PI / 180, R = 22, r = 10;
+  let d = '';
+  for (let i = 0; i < n * 2; i++) { const a = rot + (i / (n * 2)) * Math.PI * 2, rr = i % 2 ? r : R; d += (i ? ' L' : 'M') + (100 + Math.cos(a) * rr).toFixed(1) + ' ' + (100 + Math.sin(a) * rr).toFixed(1); }
+  return d + ' Z';
+}
+// Colour threads: one loose loop per colour preference, each through the composition.
+const THREAD = { primary: [0, 70], secondary: [120, 54], accent: [240, 84] };
+function threadPath(key, pattern) {
+  const [deg, r] = THREAD[key], h = hashOf(key + (pattern || '')), waves = pattern && pattern !== WL.SURPRISE ? 3 + (h % 4) : 2;
+  let d = '';
+  for (let i = 0; i <= 96; i++) { const t = (i / 96) * Math.PI * 2, rr = r + Math.sin(t * waves + deg) * 9; d += (i ? ' L' : 'M') + (100 + Math.cos(t + deg * Math.PI / 180) * rr).toFixed(1) + ' ' + (100 + Math.sin(t + deg * Math.PI / 180) * rr * 0.78).toFixed(1); }
+  return d;
+}
+export function loom(type, prefs = {}, { phase = 'weave' } = {}) {
+  const svg = sv('svg', { viewBox: '0 0 200 200', class: 'well-loom phase-' + phase, 'aria-hidden': 'true' });
+  const now = { type: type || null, faction: prefs.faction, primary: prefs.primary, secondary: prefs.secondary, accent: prefs.accent, pattern: prefs.pattern };
+  const changed = (k) => now[k] !== lastWeave[k];
+  const spin = (path, key) => {
+    // A thread whose answer just changed is spun in: drawn along its length.
+    if (!changed(key) || phase !== 'weave' || !motionDur(600)) return;
+    path.classList.add('spin');
+    requestAnimationFrame(() => { if (!path.isConnected) return; const L = path.getTotalLength(); path.style.strokeDasharray = L; path.style.strokeDashoffset = L; path.getBoundingClientRect(); path.style.transition = `stroke-dashoffset ${motionDur(900)}ms cubic-bezier(.3,.7,.2,1), stroke ${motionDur(600)}ms`; path.style.strokeDashoffset = '0'; });
+  };
+  if (type) {
+    const g = sv('g', { class: 'loom-base' });
+    for (const d of (BASE[type] || BASE[WL.SURPRISE])()) { const p = sv('path', { d }); g.appendChild(p); spin(p, 'type'); }
+    svg.appendChild(g);
+  }
+  const fac = prefs.faction && prefs.faction !== WL.SURPRISE ? prefs.faction : null;
+  if (fac) { const p = sv('path', { d: motifPath(fac), class: 'loom-motif' }); svg.appendChild(p); spin(p, 'faction'); }
+  for (const key of ['primary', 'secondary', 'accent']) {
+    const v = prefs[key];
+    if (!v || v === WL.SURPRISE) continue;
+    const p = sv('path', { d: threadPath(key, prefs.pattern), class: 'loom-thread', 'data-thread': key });
+    const was = COLORS[lastWeave[key]];
+    // A changed colour shifts from the old shade to the new one along its thread.
+    p.style.stroke = was && was !== COLORS[v] ? was : COLORS[v] || '#ddd';
+    if (was && was !== COLORS[v]) requestAnimationFrame(() => { p.style.transition = `stroke ${motionDur(700)}ms`; p.style.stroke = COLORS[v] || '#ddd'; });
+    svg.appendChild(p);
+    if (!was) spin(p, key);
+    if (changed(key) && phase === 'weave') sfx('thread', { f: { primary: 523, secondary: 659, accent: 784 }[key], gain: 0.6 });
+  }
+  if (phase === 'weave') lastWeave = now;
+  return svg;
+}
+const motionNote = () => el('p.tiny.muted.loom-note', 'The threads picture your preferences, not a prediction.');
 
 function counterBox(a) {
   const n = WL.counterOf(a);
@@ -191,7 +264,7 @@ function ask(ctx) {
       q.look ? el('p.tiny.muted', 'Only colours and patterns that real authored palettes of these cards use are offered. No card is recoloured.') : null);
   }
   return el('div.well-layout',
-    el('div.well-stage', scene(d.prefs, { phase: 'desire' })),
+    el('div.well-stage', scene(d.prefs, { phase: 'desire' }), loom(d.type, d.prefs), d.type ? motionNote() : null),
     el('div.col.well-panel', { style: { gap: '12px' } },
       el('div.panel.tight',
         el('div.row.nowrap.small.muted', el('span.grow', q.label), el('span', { 'data-well-step': d.step + 1 }, d.type ? `Question ${d.step + 1} of ${qs.length}` : 'Question 1')),
@@ -252,12 +325,19 @@ function confirm(ctx) {
     state.notice = null;
     state.quote = null;
     state.showOutcomes = false;
-    // The draft stays for revision; the answers are remembered.
-    state.view = 'reveal';
-    refresh();
+    // The draft stays for revision; the answers are remembered. The wish is already settled:
+    // the woven energy descends into the water, then the reveal plays the saved result back.
+    const go = () => { if (state.view !== 'confirm') return; state.view = 'reveal'; refresh(); };
+    const L = document.querySelector('.well-loom');
+    const ms = motionDur(1000);
+    if (!L || !ms) { go(); return; }
+    sfx('descend');
+    L.classList.add('descend');
+    L.style.animationDuration = ms + 'ms';
+    setTimeout(go, ms);
   };
   return el('div.well-layout',
-    el('div.well-stage', scene(q.prefs, { phase: 'formation' })),
+    el('div.well-stage', scene(q.prefs, { phase: 'formation' }), loom(q.type, q.prefs), motionNote()),
     el('div.col.well-panel', { style: { gap: '12px' } },
       el('div.panel.tight', { 'data-well-quote': q.key },
         el('h2.well-q', 'Shall your wish be granted?'),

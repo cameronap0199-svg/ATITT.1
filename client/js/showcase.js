@@ -50,11 +50,13 @@ export function clipsFor(d) {
 const svgImage = (svg) => { const im = new Image(); im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg); return im; };
 
 // opts: { tuple, variant, sounds (default on), full (all clips; false: a basic preview) }
-export function showcase(cardId, { tuple = null, variant = null, full = true } = {}) {
+// settle: play the first clip once (summoning, the Plane's reveal, construction), then settle into
+// the idle or ambience loop, as after a manifestation preview.
+export function showcase(cardId, { tuple = null, variant = null, full = true, settle = false } = {}) {
   const d = getCard(cardId);
   const clips = clipsFor(d);
   const allowed = full ? clips : clips.slice(0, 2);
-  const S = { clip: allowed[0] ? allowed[0].id : null, t0: performance.now(), playing: true, loop: true, speed: 1, zoom: 1, sound: true, raf: 0, paused: 0, dead: false };
+  const S = { clip: allowed[0] ? allowed[0].id : null, t0: performance.now(), playing: true, loop: true, speed: 1, zoom: 1, sound: true, raf: 0, paused: 0, dead: false, settle };
   const reduced = () => store.settings().accessibility.motion !== 'standard';
   const canvas = el('canvas.sc-canvas', { width: 640, height: 360, role: 'img', 'aria-label': `${d.name} showcase` });
   const g = canvas.getContext('2d');
@@ -117,6 +119,9 @@ export function showcase(cardId, { tuple = null, variant = null, full = true } =
       if (S.playing && !S.cued && clipOf() && clipOf().sound && S.sound) { S.cued = true; sfx(clipOf().sound); }
       draw(now, p);
       if (S.playing && p >= 1) {
+        const rest = S.settle && allowed.find((c) => c.id === 'idle' || c.id === 'ambience');
+        if (S.settle) S.settle = false;
+        if (rest) { S.clip = rest.id; restart(); return; }
         if (S.loop) { S.t0 = now + 350 / S.speed; S.cued = false; } else { S.playing = false; S.paused = 1; sync(); }
       }
       const c = clipOf();
@@ -297,5 +302,6 @@ export function showcase(cardId, { tuple = null, variant = null, full = true } =
   loop();
   // The caller removes the node; the frame loop stops once it is gone.
   root.stop = () => { S.dead = true; cancelAnimationFrame(S.raf); };
+  root.restart = () => { S.clip = allowed[0] ? allowed[0].id : null; restart(); };
   return root;
 }

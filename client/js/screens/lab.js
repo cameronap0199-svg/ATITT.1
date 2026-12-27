@@ -22,6 +22,7 @@ import { readiness } from '../deckPicker.js';
 import { buildAiSetup } from '../matchmaking.js';
 import { sandboxTab, abilityTab } from './labSandbox.js';
 import { sfx } from '../sfx.js';
+import { dur as motionDur } from '../motion.js';
 
 export const LAB_TABS = [
   { id: 'practice', label: 'Practice', icon: '🤖' },
@@ -138,6 +139,7 @@ function handsTab({ state, refresh }, deck) {
       el('p.tiny.muted', note.level === 'high' ? 'That is high: more Zones and Structures would lower it. This is a note, never a requirement.' : note.level === 'some' ? 'A few more Zones or Structures would lower it. This is a note, never a requirement.' : 'This deck establishes reliably. This is a note, never a requirement.')) : null,
     handSim(state, deck, refresh));
 }
+const fanned = (box) => { [...box.children].forEach((n, i) => n.style.setProperty('--i', i)); return box; };
 // The draw simulator: deal seven, play or discard by clicking, then refill as in a Draw Phase.
 function handSim(state, deck, refresh) {
   const H = state.hs;
@@ -145,16 +147,50 @@ function handSim(state, deck, refresh) {
     const order = deckToList(deck.cards);
     const rand = makeRng(randomSeed());
     for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
-    state.hs = { order, pos: C.HAND_SIZE, hand: order.slice(0, C.HAND_SIZE), used: [], turn: 1 };
-    sfx('flip');
-    refresh();
+    // The hand gathers into a pile, is shuffled, and is dealt again into a fan.
+    const box = document.querySelector('.hand-sim');
+    const btn = document.querySelector('[data-act="deal"]');
+    const commit = () => {
+      state.hs = { order, pos: C.HAND_SIZE, hand: order.slice(0, C.HAND_SIZE), used: [], turn: 1 };
+      refresh();
+      dealIn(btn && btn.getBoundingClientRect());
+    };
+    const d = motionDur(380);
+    if (!box || !d) { sfx('flip'); commit(); return; }
+    const kids = [...box.children], R = box.getBoundingClientRect();
+    const cx = R.left + R.width / 2, cy = R.top + R.height / 2;
+    kids.forEach((n, i) => { const r = n.getBoundingClientRect(); n.animate([{ transform: 'none' }, { transform: `translate(${cx - (r.left + r.width / 2)}px, ${cy - (r.top + r.height / 2)}px) rotate(${(i % 3 - 1) * 6}deg)` }], { duration: d, easing: 'cubic-bezier(.5,0,.4,1)', fill: 'forwards' }); });
+    setTimeout(() => {
+      sfx('shuffle');
+      kids.forEach((n, i) => n.animate([{ translate: '0 0' }, { translate: `${(i % 2 ? 1 : -1) * 26}px 0` }, { translate: '0 0' }], { duration: d, delay: i * 18, composite: 'add' }));
+      setTimeout(commit, d + 60);
+    }, d);
   };
+  // New cards fly from the pile (or the Deal button) into their places in the fan.
+  const dealIn = (fromRect) => requestAnimationFrame(() => {
+    const box = document.querySelector('.hand-sim');
+    const d = motionDur(420);
+    if (!box || !d) return;
+    const R = box.getBoundingClientRect();
+    const src = { x: R.left + R.width / 2, y: R.top + R.height / 2 };
+    const kids = [...box.children];
+    sfx('fan', { n: kids.length });
+    kids.forEach((n, i) => {
+      const r = n.getBoundingClientRect();
+      n.animate([{ transform: `translate(${src.x - (r.left + r.width / 2)}px, ${src.y - (r.top + r.height / 2)}px) rotate(0deg) scale(.9)`, opacity: 0.4 }, { transform: getComputedStyle(n).transform === 'none' ? 'none' : getComputedStyle(n).transform, opacity: 1 }],
+        { duration: d, delay: i * motionDur(60), easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' });
+    });
+    void fromRect;
+  });
   const next = () => {
     const h = state.hs;
     h.turn++;
+    const had = h.hand.length;
     while (h.hand.length < C.HAND_SIZE && h.pos < h.order.length) h.hand.push(h.order[h.pos++]);
-    sfx('flip');
+    sfx('draw');
     refresh();
+    // Only the drawn cards come in.
+    requestAnimationFrame(() => { const box = document.querySelector('.hand-sim'); const d = motionDur(380); if (!box || !d) return; [...box.children].slice(had).forEach((n, i) => n.animate([{ transform: 'translate(60px, -30px) rotate(12deg)', opacity: 0 }, { transform: getComputedStyle(n).transform, opacity: 1 }], { duration: d, delay: i * motionDur(70), easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' })); });
   };
   const has = (ty) => H && H.hand.some((id) => getCard(id).type === ty);
   const verdict = !H ? null : has('Zone') && has('Structure') ? (has('Identity') ? 'Zone, Structure and an Identity in hand: established this turn.' : 'Zone and Structure in hand: territory this turn.') : !has('Zone') ? 'No Zone in hand: no Lane can be claimed yet.' : 'No Structure in hand: a Lane, but nowhere to summon yet.';
@@ -165,7 +201,7 @@ function handSim(state, deck, refresh) {
       el('button.btn.small.gold', { 'data-act': 'deal', onclick: deal }, H ? '↺ Shuffle and deal again' : '🎴 Deal seven'),
       H ? el('button.btn.small', { 'data-act': 'next-turn', disabled: H.pos >= H.order.length && H.hand.length >= C.HAND_SIZE, onclick: next }, '▶ Next turn: refill to seven') : null,
       H ? el('span.small.muted', `Turn ${H.turn} · ${H.hand.length} in hand · ${H.pos} seen · ${H.order.length - H.pos} left in the deck`) : null),
-    H ? el('div.hand-sim', H.hand.map((id, i) => cardEl(id, { size: 'mini', state: cardState(id), onClick: () => { H.used.push(id); H.hand.splice(i, 1); refresh(); } }))) : null,
+    H ? fanned(el('div.hand-sim.fan', { style: { '--n': H.hand.length } }, H.hand.map((id, i) => cardEl(id, { size: 'mini', state: cardState(id), onClick: () => { H.used.push(id); H.hand.splice(i, 1); refresh(); } })))) : null,
     verdict ? el('p.small', verdict) : null,
     H && H.used.length ? el('p.tiny.muted', `Played or discarded: ${H.used.map((id) => getCard(id).name).join(', ')}`) : null);
 }

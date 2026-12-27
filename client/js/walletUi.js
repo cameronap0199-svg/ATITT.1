@@ -7,6 +7,7 @@ import * as store from './store.js';
 import * as W from '../../shared/wallet.js';
 import { spendGate } from './spendingUi.js';
 import { sfx } from './sfx.js';
+import { particles, countTo } from './motion.js';
 
 const CUR = W.CURRENCY;
 const A = () => store.acct();
@@ -150,4 +151,27 @@ export async function tokenDialog({ n = 1 } = {}) {
   if (store.buyTokens(st.n, tx)) { sfx('coin'); toast(`${st.n === 1 ? 'One All of Creation token' : `${st.n} All of Creation tokens`} added.`, 'good'); return true; }
   toast(store.spendProblem(price) || 'Not bought.', 'warn');
   return false;
+}
+
+// Currency arriving: its symbols fly from where it came from to the balances in the top bar, and
+// each balance counts up to its new value as they land. `before` is W-available amounts taken
+// before the change.
+export const balancesNow = () => Object.fromEntries(W.CURRENCIES.map((k) => [k, W.available(store.acct(), k)]));
+export function currencyFlow(from, before, { delay = 0 } = {}) {
+  const after = balancesNow();
+  const up = W.CURRENCIES.filter((k) => (after[k] || 0) > (before[k] || 0));
+  up.forEach((k, i) => setTimeout(() => {
+    const chip = document.querySelector(`.wallet-chip [data-cur="${k}"]`);
+    if (!chip) return;
+    particles(from, chip, { n: Math.min(10, 3 + Math.round(Math.log10(1 + after[k] - before[k]) * 2)), glyph: CUR[k].icon, ms: 760, spread: 18, size: 14, essential: true }).then(() => {
+      const c = document.querySelector(`.wallet-chip [data-cur="${k}"]`);
+      if (!c) return;
+      const txt = [...c.childNodes].reverse().find((n) => n.nodeType === 3);
+      if (!txt) return;
+      const span = document.createElement('span');
+      c.replaceChild(span, txt);
+      countTo(span, before[k] || 0, after[k]);
+      sfx('coin', { gain: 0.6 });
+    });
+  }, delay + i * 120));
 }

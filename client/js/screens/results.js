@@ -3,6 +3,7 @@
 // already granted when the match ended; this screen only reports it, so revisiting it
 // can never grant twice.
 import { el, emoji, fmt, fmtDuration, modal, confirmBox, toast } from '../ui.js';
+import { stamp, dur as motionDur } from '../motion.js';
 import * as social from '../social.js';
 import * as net from '../net.js';
 import * as store from '../store.js';
@@ -163,6 +164,13 @@ export default {
           return el('div.res-stamp' + (x.level === 100 ? '.final' : '.t' + x.level), { style: { '--d': emblems.length + i }, role: 'button', tabindex: 0, onclick: () => inspectCard(x.id, { mode: 'codex' }) },
             el('span.rs-seal', emoji(c.emoji)), el('b.small', c.name), el('span.tiny' + (x.level === 100 ? '.gold-text' : '.muted'), x.level === 100 ? 'Final mastery · Level 100' : `Stamp · Level ${x.level}`));
         })])) : null;
+    // Each stamp presses in with weight, one after another.
+    if (miles && motionDur(400)) {
+      const seals = [...miles.querySelectorAll('.rs-seal')];
+      for (const n of seals) { n.style.animation = 'none'; n.style.opacity = '0'; }
+      const gap = motionDur(260);
+      requestAnimationFrame(() => seals.forEach((n, i) => setTimeout(() => { if (!n.isConnected) return; n.style.opacity = ''; stamp(n, { host: n.parentElement }); }, motionDur(500) + i * gap)));
+    }
 
     // discoveries (GDD 9.13 / 19.6) ---------------------------------------------------
     const found = (R.discoveries || []).filter((id) => getCard(id));

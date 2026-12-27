@@ -10,6 +10,7 @@
 //   left, and can narrate from any paragraph through the persistent Radio player with
 //   read-along highlighting. Reading or listening never grants discovery, cards or XP.
 import { el, fmt, toast } from '../ui.js';
+import { inscribe } from '../motion.js';
 import * as store from '../store.js';
 import * as router from '../router.js';
 import * as C from '../../../shared/constants.js';
@@ -27,6 +28,17 @@ const CTX = CURRENCY.context;
 // ---------------------------------------------------------------------------
 // Bestiary
 // ---------------------------------------------------------------------------
+// Unlocks: an entry that opens while you watch is inscribed (Bestiary) or opens like a page
+// (Appearances and Records). Returns the node when open, or null.
+const OPENED = new Map();
+function unlockFx(key, open, kind, node) {
+  const was = OPENED.get(key);
+  OPENED.set(key, open);
+  if (!open) return null;
+  if (was === false) requestAnimationFrame(() => { if (node.isConnected) inscribe(node, kind); });
+  return node;
+}
+
 export function bestiary(ctx) {
   const { state } = ctx;
   if (state.beast) return bestiaryEntry(ctx, state.beast);
@@ -74,12 +86,11 @@ function bestiaryEntry(ctx, id) {
     el('div.atlas-kicker', regionOf(c) || C.SET.region),
     el('h2.atlas-title', c.name),
     el('div.small.muted', [c.faction, c.cls].filter(Boolean).join(' · ')),
-    open
-      ? el('div.cx-notes', { 'data-bestiary-open': id },
+    unlockFx('b:' + id, open, 'inscription', el('div.cx-notes', { 'data-bestiary-open': id },
         E.recorded.length ? E.recorded.map((r) => el('p', el('span.cx-label', r.label), ' ', String(r.value))) : el('p.muted', 'Nothing has been written about this inhabitant yet.'),
         E.missing.length ? el('p.tiny.muted', 'Not yet recorded: ', E.missing.join(' · ')) : null,
-        c.flavor ? el('p.flavor', '“' + c.flavor + '”') : null)
-      : el('div.cx-locked', { 'data-bestiary-locked': id }, el('b', 'Locked'), el('span.muted', ` · ${KN.ENTRY_PRICE.context} ${CTX.name}`),
+        c.flavor ? el('p.flavor', '“' + c.flavor + '”') : null))
+      || el('div.cx-locked', { 'data-bestiary-locked': id }, el('b', 'Locked'), el('span.muted', ` · ${KN.ENTRY_PRICE.context} ${CTX.name}`),
         el('p.small.muted', 'Field notes, habitat, anatomy and behaviour. Unlocking the entry never grants the card, its rules or XP.')),
     LB.worksAbout(id).length ? el('div.cx-rel', el('span.small.muted', 'Appears in '), LB.worksAbout(id).map((w) =>
       el('button.atlas-link', { 'data-work': w.id, onclick: () => { state.tab = w.kind === 'record' ? 'records' : 'appearances'; state.beast = null; state.work = w.id; ctx.refresh(); } }, w.title))) : null,
@@ -184,10 +195,9 @@ function publication(ctx, id) {
       w.standing ? el('p.tiny.cx-standing', w.standing, ': an account from inside the world, which may be partial or mistaken.') : null,
       acc === 'open' ? el('p', w.desc) : el('p.muted', 'The synopsis opens with the work.'),
       w.spoilers && acc === 'open' ? el('p.tiny.warn-text', 'Contains spoilers.') : null,
-      acc === 'open'
-        ? el('div.cx-chapters', el('h3.atlas-sub', 'Chapters'), w.chapters.map((ch, i) => el('button.cx-chap' + (pos && pos.ch === i ? '.here' : ''), { 'data-chapter': i, onclick: () => openReader(ctx, w.id, null, i) },
-          el('span.muted', String(i + 1).padStart(2, '0')), ' ', ch.title)))
-        : el('div.cx-locked', el('b', 'Locked'), el('span.muted', ' · ', LB.sourceText(w)), el('p.small.muted', 'Text and narration open together under one entitlement.')),
+      unlockFx('w:' + w.id, acc === 'open', 'page', el('div.cx-chapters', el('h3.atlas-sub', 'Chapters'), w.chapters.map((ch, i) => el('button.cx-chap' + (pos && pos.ch === i ? '.here' : ''), { 'data-chapter': i, onclick: () => openReader(ctx, w.id, null, i) },
+          el('span.muted', String(i + 1).padStart(2, '0')), ' ', ch.title))))
+        || el('div.cx-locked', el('b', 'Locked'), el('span.muted', ' · ', LB.sourceText(w)), el('p.small.muted', 'Text and narration open together under one entitlement.')),
       subjects.length ? el('div.cx-rel', el('span.small.muted', 'Featuring '), subjects.map((cid) => el('button.atlas-link', { onclick: () => { state.tab = 'cards'; state.entry = cid; state.work = null; ctx.refresh(); } }, getCard(cid).name))) : null,
       el('div.cx-entry-nav',
         acc === 'open' ? el('button.atlas-go', { 'data-act': 'read', onclick: () => openReader(ctx, w.id) }, s === 'reading' ? 'Continue reading' : s === 'read' ? 'Read again' : 'Read') : null,

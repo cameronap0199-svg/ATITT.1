@@ -13,7 +13,8 @@ import * as net from '../net.js';
 import { UPDATES } from '../../../shared/updates.js';
 import { SEASONS, seasonWindow, COLLECTIONS, collectionAvailability } from '../../../shared/liveops.js';
 import { serverNotices } from '../notify.js';
-import { priceEl } from '../walletUi.js';
+import { priceEl, currencyFlow, balancesNow } from '../walletUi.js';
+import { openEnvelope, sendTo, stagger, dur as motionDur } from '../motion.js';
 
 export { rewardChips };
 // What became of a gift (GDD 8.7), shown in place of Claimed.
@@ -51,8 +52,35 @@ const MAIL_FILTERS = [
 ];
 const pending = (m) => !m.claimed && m.rewards.length > 0;
 const claimable = (m) => pending(m) && !m.gift && !m.rewards.some((r) => r.kind === 'starter');
+// Claiming: each envelope opens and its contents emerge, currency symbols fly to their balances
+// as the counters rise, and the claimed message files itself into history (the Claimed view).
+// Claim All opens the letters in an overlapping sequence and consolidates into one summary.
+function grab(ids) {
+  return ids.map((id) => {
+    const n = document.querySelector(`.mail-item[data-mail="${id}"]`);
+    if (!n) return null;
+    const r = n.getBoundingClientRect(), g = n.cloneNode(true);
+    return { id, r, g };
+  }).filter(Boolean);
+}
+function claimFx(items, before, done) {
+  const ms = motionDur(560, true);
+  if (!items.length || !ms) { done(); return; }
+  const gap = stagger(150);
+  const opens = items.slice(0, 8).map((it, i) => new Promise((res) => setTimeout(() => openEnvelope(it.r).then(res), i * gap)));
+  Promise.all(opens).then((rects) => {
+    const at = rects.find(Boolean) || items[0].r;
+    currencyFlow(at, before);
+    // Claimed letters move into Mailbox History.
+    for (const it of items.slice(0, 8)) sendTo(it.g, it.r, '[data-filter="claimed"]', { ms: 620, sound: null, rotate: 0 });
+    setTimeout(done, motionDur(700));
+  });
+}
 function claimEverything() {
-  const lines = store.mutate((a) => PG.claimAll(a)); sfx('reward'); showLines('Rewards claimed', lines);
+  const ids = store.acct().mailbox.filter(claimable).map((x) => x.id);
+  const items = grab(ids), before = balancesNow();
+  const lines = store.mutate((a) => PG.claimAll(a)); sfx('reward');
+  claimFx(items, before, () => showLines('Rewards claimed', lines));
   if (lines.failed) toast(`${lines.failed} message${lines.failed === 1 ? '' : 's'} could not be claimed and kept their rewards. Try them again.`, 'warn', 5);
 }
 function mailTab(A, state, refresh, go) {
@@ -66,7 +94,7 @@ function mailTab(A, state, refresh, go) {
   for (const m of sorted) {
     const pend = !m.claimed && m.rewards.length;
     const gs = m.gift && m.gift.state !== 'open' ? GIFT_STATE[m.gift.state] : null;
-    list.appendChild(el('div.mail-item' + (m.id === state.sel ? '.on' : '') + (!m.read ? '.unread' : ''), { onclick: () => { state.sel = m.id; if (!m.read) store.mutate(() => { m.read = true; }); else refresh(); }, role: 'button', tabindex: 0, 'data-mail': m.id },
+    list.appendChild(el('div.mail-item' + (m.id === state.sel ? '.on' : '') + (!m.read ? '.unread' : ''), { 'data-mail': m.id, onclick: () => { state.sel = m.id; if (!m.read) store.mutate(() => { m.read = true; }); else refresh(); }, role: 'button', tabindex: 0, 'data-mail': m.id },
       ...(state.selecting ? [el('input', { type: 'checkbox', 'aria-label': 'Select', checked: state.picked.has(m.id), onclick: (e) => { e.stopPropagation(); if (e.target.checked) state.picked.add(m.id); else state.picked.delete(m.id); refresh(); } })] : []),
       el('div.grow', el('b.mi-subject', m.subject), el('div.mi-meta', `${m.from} · ${timeAgo(m.at)}`)),
       pend ? el('span.mi-state.gold', m.gift ? 'Gift' : 'Claim') : gs ? el('span.mi-state', gs[1]) : m.claimed && m.rewards.length ? el('span.mi-state', 'Claimed') : null));
@@ -108,7 +136,7 @@ function mailTab(A, state, refresh, go) {
     el('span.grow'),
     el('button.btn.small.ghost' + (state.selecting ? '.on' : ''), { 'data-act': 'mail-select', 'aria-pressed': String(!!state.selecting), onclick: () => { state.selecting = !state.selecting; state.picked.clear(); refresh(); } }, state.selecting ? '✓ Selecting' : '☑ Select'),
     ...(state.selecting ? [
-      el('button.btn.small', { 'data-act': 'claim-selected', disabled: !picked.some(claimable), onclick: () => { const ids = picked.filter(claimable).map((x) => x.id); const lines = store.mutate((a) => ids.flatMap((id) => PG.claimMail(a, id) || [])); state.picked.clear(); sfx('reward'); showLines('Rewards claimed', lines); } }, `Claim selected (${picked.filter(claimable).length})`),
+      el('button.btn.small', { 'data-act': 'claim-selected', disabled: !picked.some(claimable), onclick: () => { const ids = picked.filter(claimable).map((x) => x.id); const items = grab(ids), before = balancesNow(); const lines = store.mutate((a) => ids.flatMap((id) => PG.claimMail(a, id) || [])); state.picked.clear(); sfx('reward'); claimFx(items, before, () => showLines('Rewards claimed', lines)); } }, `Claim selected (${picked.filter(claimable).length})`),
       el('button.btn.small.ghost', { 'data-act': 'archive-selected', disabled: !picked.some((x) => !x.archived && !pending(x)), 'data-tip': 'Messages with unclaimed rewards stay in the inbox', onclick: () => { const n = picked.filter((x) => !x.archived && !pending(x)); store.mutate(() => { for (const x of n) x.archived = true; }); state.picked.clear(); toast(`Archived ${n.length}.`); } }, 'Archive selected'),
       el('button.btn.small.ghost', { onclick: () => { for (const x of sorted) state.picked.add(x.id); refresh(); } }, 'Select all')] : []),
     el('button.btn.small.ghost', { onclick: async () => { if (await confirmBox('Delete every read message whose rewards are claimed?', { yes: 'Delete' })) store.mutate((a) => { a.mailbox = a.mailbox.filter((x) => !(x.read && (x.claimed || !x.rewards.length))); }); } }, 'Delete read'));
@@ -221,9 +249,12 @@ async function returnGift(m) {
   try { await gifts.giveBack(m.id, 'declined'); toast('Sent back. Your friend gets a full refund.'); } catch (e) { toast(e.message, 'bad', 5); }
 }
 function claim(m, refresh) {
+  const btn = document.querySelector(`[data-claim="${m.id}"]`);
+  const items = grab([m.id]), before = balancesNow();
+  if (btn && items[0]) items[0].r = btn.getBoundingClientRect();
   const lines = store.mutate((a) => PG.claimMail(a, m.id)) || [];
   sfx('reward');
-  showLines('Rewards claimed', lines);
+  claimFx(items, before, () => showLines('Rewards claimed', lines));
 }
 function claimStarter(m, go) {
   const deck = store.claimStarter(m.id);

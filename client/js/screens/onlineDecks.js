@@ -4,7 +4,7 @@
 // statistics, ratings, favourites and comments), publishing from a saved deck with a preview,
 // creators' profiles and following, and the panel on a saved deck that came from Online Decks
 // or was published there. Without a game server the Knotwood Post's lists stay available.
-import { el, raw, fmt, toast, modal, confirmBox, promptBox, copyText, timeAgo, fmtDate, pct } from '../ui.js';
+import { el, emoji, raw, fmt, toast, modal, confirmBox, promptBox, copyText, timeAgo, fmtDate, pct } from '../ui.js';
 import * as store from '../store.js';
 import * as net from '../net.js';
 import * as router from '../router.js';
@@ -18,6 +18,7 @@ import * as OD from '../onlineDecks.js';
 import { clean } from '../profanity.js';
 import { t } from '../i18n.js';
 import { sfx } from '../sfx.js';
+import { motionLayer, dur as motionDur } from '../motion.js';
 
 const TYPE_COLOR = { Identity: '#c98d5a', Zone: '#5fb38a', Structure: '#a08060', Equipment: '#7f8fa6', Consumable: '#b06fd1', Action: '#e07a5f', Event: '#4ea8de' };
 const VIEWS = [['featured', '⭐ Featured'], ['popular', '🔥 Popular'], ['new', '🆕 Newest'], ['following', '👣 Following'], ['trending', '📈 Trending'], ['downloads', '⤓ Most downloaded'], ['rated', '🏅 Highly rated'], ['underrated', '💎 Underrated']];
@@ -231,7 +232,7 @@ function aboutPanel(d) {
   const v = validateDeck(d.cards);
   return el('div.panel', { 'data-about': '' },
     el('div.row', { style: { alignItems: 'stretch', gap: '16px', flexWrap: 'wrap' } },
-      el('div', { style: { width: '200px', borderRadius: '12px', overflow: 'hidden', flex: 'none' }, html: coverSvg({ cover: d.cover || store.coverFor(d.cards) }) }),
+      el('div.od-cover-main', { style: { width: '200px', borderRadius: '12px', overflow: 'hidden', flex: 'none' }, html: coverSvg({ cover: d.cover || store.coverFor(d.cards) }) }),
       el('div.col', { style: { flex: 1, minWidth: '240px', gap: '6px' } },
         d.desc ? el('p.od-text', { style: { margin: 0 } }, d.editorial ? d.desc : raw(clean(d.desc))) : el('p.small.muted', { style: { margin: 0 } }, 'No description.'),
         d.tags && d.tags.length ? el('div.chipset', d.tags.map((x) => el('span.chip.small', raw('#' + x)))) : null,
@@ -312,12 +313,50 @@ async function reportIt(ctx, d, comment = null) {
   if (reason == null) return;
   run(ctx, () => OD.report(d.id, reason || 'no reason given', comment ? comment.id : undefined), 'Thank you: your report was sent.');
 }
+// Download: the deck's composition assembles beneath its cover, card by card, then the finished
+// deck travels to Saved Decks.
+async function assemble(cards) {
+  const cover = document.querySelector('.od-cover-main, .cd-cover-big');
+  const ms = motionDur(900);
+  if (!cover || !ms) return;
+  const R = cover.getBoundingClientRect();
+  const ids = Object.keys(cards).filter((id) => getCard(id)).slice(0, 14);
+  const layer = motionLayer();
+  const w = Math.min(46, R.width / 4), h = w * 1.38;
+  const gap = ms / Math.max(1, ids.length) / 1.6;
+  sfx('shuffle', { gain: 0.6 });
+  const flights = ids.map((id, i) => new Promise((res) => setTimeout(() => {
+    const n = el('div.asm-card', emoji(getCard(id).emoji));
+    const a = Math.random() * Math.PI * 2, dist = 160 + Math.random() * 80;
+    const sx = R.left + R.width / 2 + Math.cos(a) * dist - w / 2, sy = R.top + R.height / 2 + Math.sin(a) * dist - h / 2;
+    const tx = R.left + R.width / 2 - w / 2 + (i % 2 ? 1 : -1) * (i % 5), ty = R.bottom - h * 0.7 - i * 1.5;
+    Object.assign(n.style, { left: '0px', top: '0px', width: w + 'px', height: h + 'px' });
+    layer.appendChild(n);
+    n.animate([{ transform: `translate(${sx}px, ${sy}px) rotate(${(Math.random() - 0.5) * 60}deg)`, opacity: 0 }, { transform: `translate(${tx}px, ${ty}px) rotate(${(i % 3 - 1) * 3}deg)`, opacity: 1 }],
+      { duration: ms * 0.45, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'forwards' }).finished.catch(() => {}).then(() => res(n));
+    if (i % 3 === 0) sfx('place', { gain: 0.35 });
+  }, i * gap)));
+  const nodes = await Promise.all(flights);
+  // The assembled deck joins Saved Decks.
+  const to = document.querySelector('[data-nav="decks"]');
+  const T = to && to.getBoundingClientRect();
+  await Promise.all([cover, ...nodes].map((n, i) => {
+    const r = n.getBoundingClientRect();
+    const ghost = i ? n : n.cloneNode(true);
+    if (!i) { Object.assign(ghost.style, { position: 'fixed', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', margin: 0, zIndex: 9200 }); layer.appendChild(ghost); }
+    const dx = T ? T.left + T.width / 2 - (r.left + r.width / 2) : 0, dy = T ? T.top + T.height / 2 - (r.top + r.height / 2) : -200;
+    const base = i ? getComputedStyle(n).transform : 'none';
+    return ghost.animate([{ transform: base, opacity: 1 }, { transform: `${base === 'none' ? '' : base} translate(${dx}px, ${dy}px) scale(.15)`, opacity: 0 }], { duration: ms * 0.5, delay: i * 12, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards' }).finished.catch(() => {}).then(() => ghost.remove());
+  }));
+  sfx('place');
+}
 async function getCopy(ctx, d, edit) {
   try {
     const deck = d.offline ? OD.saveEditorial(EDITORIAL_DECKS.find((e) => e.id === d.id), d.cards) : await OD.downloadToSaved(d.id);
     if (!d.offline && ctx.params.id) reload(ctx);   // downloaded: ratings open, and the page is current on return
     sfx('confirm');
     toast(`Saved “${deck.name}” in your decks. Downloads never grant cards.`, 'good', 4);
+    await assemble(d.cards || deck.cards || {});
     if (edit) ctx.go('builder', { deckId: deck.id }); else ctx.go('decks', { deck: deck.id });
   } catch (e) { toast(e.message, 'bad', 4); }
 }

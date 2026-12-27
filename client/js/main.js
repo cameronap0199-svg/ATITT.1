@@ -3,6 +3,7 @@
 import { $, el, initTooltips, closeTopModal, hasModal, toast, setTipPrefs } from './ui.js';
 import * as store from './store.js';
 import { setSettingsSource } from './haptics.js';
+import { syncMotionSettings } from './motion.js';
 setSettingsSource(store.settings);
 import * as router from './router.js';
 import { renderTopbar, startBackground, applyGuide } from './shell.js';
@@ -88,6 +89,9 @@ async function boot() {
   const prefs = (S) => setTipPrefs({ delay: S.interface.tooltipDelay, extended: S.accessibility.extendedTooltips });
   prefs(store.settings());
   store.onSettings(prefs);
+  // The presentation pacer follows the motion and interface-animation settings.
+  syncMotionSettings(store.settings());
+  store.onSettings(syncMotionSettings);
   // The equipped announcer voice (2.2) follows the account.
   const voiceOf = () => { const u = unlockable(store.acct().equipped.announcer); setAnnouncer(u && u.kind === 'announcer' ? u.voice : null); };
   voiceOf();

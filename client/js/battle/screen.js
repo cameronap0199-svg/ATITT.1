@@ -40,6 +40,7 @@ import * as radio from '../radio/engine.js';
 import * as router from '../router.js';
 import { openSettingsOverlay } from '../screens/settings.js';
 import { hidePreview } from '../preview.js';
+import { flip, decision, SPRING, dur as motionDur, important } from '../motion.js';
 import { t as tx } from '../i18n.js';
 import { ruleLines } from '../../../shared/variants.js';
 import { padBattle } from './padBattle.js';
@@ -155,6 +156,9 @@ class Battle {
     this.notice = el('div.b-notice', { hidden: true });
     this.bubbles = el('div.b-bubbles');
     this.handBox = el('div.b-hand');
+    // The pointer's pull on the hand: tilt toward it, neighbours part around the lifted card.
+    this.handBox.addEventListener('pointermove', (e) => { if (e.pointerType !== 'mouse') return; this.handPtr = { x: e.clientX, y: e.clientY }; if (!this.fanRaf) this.fanRaf = requestAnimationFrame(() => { this.fanRaf = null; this.fanHand(); }); });
+    this.handBox.addEventListener('pointerleave', () => { this.handPtr = null; this.fanHand(); });
     this.actions = el('div.b-actions');
     this.unitBar = el('div.b-unitbar', { role: 'region', 'aria-label': 'Selected Identity' });
     this.bottom = el('div.b-bottom', this.unitBar, this.handBox, this.actions);
@@ -181,6 +185,9 @@ class Battle {
     this.director = new CameraDirector(this);
     this.view.onManual = () => this.director.interrupt();
     this.view.onMark = (m) => this.jumpTo(m);
+    // The card table: a card in play opens its entry; a discard pile lists its cards.
+    this.view.onTableCard = (h) => this.tableCard(h);
+    this.view.onMyDraw = (n, step) => this.releaseDraws(n, step);
     this.view.hudArea = () => this.hudArea();
     this.view.onFirstFit = () => this.initialView();
     this.drawerTitle = el('b.grow');
@@ -297,6 +304,7 @@ class Battle {
     if (this.pad) this.pad.off();
     if (this.drag) this.drag.end();
     removeEventListener('beforeunload', this.unload);
+    for (const k of ['target', 'response', 'drag']) decision(k, false);
     this.director.destroy();
     this.view.destroy();
     this.minimap.destroy();
@@ -338,7 +346,29 @@ class Battle {
     this.checkSpecInspect();
     if (!this.homed) this.initialView();
     // Skipping ahead after going out: no animation, sound or toasts, and at most one redraw a frame.
-    if (this.skipping) { if (!this.skipFrame) this.skipFrame = requestAnimationFrame(() => { this.skipFrame = null; if (!this.dead) this.render(); }); return; }
+    if (this.skipping) { this.releaseAllDraws(); if (!this.skipFrame) this.skipFrame = requestAnimationFrame(() => { this.skipFrame = null; if (!this.dead) this.render(); }); return; }
+    // The opening deal (a fresh match only): seven cards from each deck into each hand, the
+    // opponents' face down; mine wait in the deck and arrive in a fan.
+    if (!this.dealt) {
+      this.dealt = true;
+      const s0 = this.V.s, fresh = (s0.turn || 0) <= 1 && (s0.round || 0) <= 1 && !this.replay && !(s0.log || []).some((l) => /plays|summons|claims/.test(l.text || l.msg || ''));
+      if (fresh && !this.skipping) {
+        const P = s0.players[this.me];
+        if (P && !this.spectator) { this.awaitDraw = new Set(P.hand.filter((x) => x != null)); clearTimeout(this.drawSafety); this.drawSafety = setTimeout(() => this.releaseAllDraws(), 6000); }
+        requestAnimationFrame(() => { if (!this.dead) this.view.table.deal(); });
+      }
+    }
+    // My draws wait in the deck until the table plays them, then fly into the hand.
+    if (!this.spectator && !this.replay) {
+      const mine = evs.filter((e) => e.t === 'draw' && e.p === this.me && Array.isArray(e.priv)).flatMap((e) => e.priv);
+      if (mine.length) {
+        (this.awaitDraw || (this.awaitDraw = new Set()));
+        for (const iid of mine) this.awaitDraw.add(iid);
+        clearTimeout(this.drawSafety);
+        this.drawSafety = setTimeout(() => this.releaseAllDraws(), 6000);
+      }
+    }
+    if (evs.some((e) => e.t === 'over')) important(2500);
     if (evs.length) {
       this.view.playEvents(evs, { onFloat: (p, text, cls) => { if (!this.S.interface.floatingNumbers) return; const c = this.view.clientPos(p.x, p.y); floatText(c.x, c.y - 10, text, 'float-num ' + cls); }, onEvent: (e) => { this.sound(e); const took = this.director.onEvent(e); this.noteEvent(e, took); } });
       this.noteDiscoveries(evs);
@@ -393,8 +423,11 @@ class Battle {
     toast('Finishing the match…', '', 3);
   }
   sound(e) {
-    const m = { move: 'step', strike: 'attack', damage: 'hit', defeat: 'defeat', destroy: 'destroy', summon: 'summon', build: 'build', zone: 'zone', capture: 'capture', contest: 'zone', attach: 'attach', heal: 'heal', cardDeclare: 'card', abilityDeclare: 'ability', block: 'block', retaliateAsk: 'alert' };
+    // Zone and Structure sounds play on the card table as each card lands (region- and
+    // material-specific); combat has a wind-up, the impact and a short decay.
+    const m = { move: 'step', declare: 'windup', strike: 'attack', damage: 'hit', defeat: 'defeat', destroy: 'destroy', summon: 'summon', capture: 'capture', contest: 'zone', attach: 'attach', heal: 'heal', cardDeclare: 'card', abilityDeclare: 'ability', block: 'block', retaliateAsk: 'alert' };
     if (m[e.t]) sfx(e.t === 'damage' && e.amount >= 600 ? 'bigHit' : m[e.t]);
+    if (e.t === 'damage' && e.amount > 0) setTimeout(() => sfx('decay', { dur: e.amount >= 600 ? 0.5 : 0.3 }), 90);
     if (e.t === 'over') duckMusic && duckMusic(false);
   }
   noteDiscoveries(evs) {
@@ -661,6 +694,22 @@ class Battle {
     if (lane && this.V.s.lanes[lane].zone) return this.inspectCardId(this.V.s.lanes[lane].zone.cardId);
   }
   inspectCardId(id) { inspectCard(id, { mode: 'battle' }); }
+  tableCard(h) {
+    if (!h || !this.V) return;
+    sfx('tap');
+    if (h.cardId) return this.inspectCardId(h.cardId);
+    const [kind, who] = h.key.split(':'), P = this.V.s.players[+who];
+    if (!P) return;
+    if (kind === 'deck') return toast(`${P.name}’s deck: ${P.deck.length} card${P.deck.length === 1 ? '' : 's'}`, '', 2);
+    if (kind === 'discard') this.showDiscard(+who);
+  }
+  // A discard pile is public: its cards in the order they arrived, newest first.
+  showDiscard(p) {
+    const P = this.V.s.players[p];
+    const ids = [...P.discard].reverse().map((iid) => this.V.s.inst[iid] && this.V.s.inst[iid].cardId).filter(Boolean);
+    const body = ids.length ? el('div.pile-list', ids.map((id) => el('button.pile-card', { onclick: () => this.inspectCardId(id), 'data-tip': getCard(id).name }, cardEl(getCard(id), { size: 'sm' })))) : el('p.muted', 'No cards yet.');
+    modal({ title: `${p === this.me ? 'Your' : P.name + '’s'} discard pile (${ids.length})`, body, actions: [{ label: 'Close', value: null, cls: 'ghost' }] });
+  }
 
   // ---------------------------------------------------------------------------
   // Opponent-turn planning (GDD 17.12 / 17.17): sketch moves, attacks and card placements
@@ -903,6 +952,10 @@ class Battle {
     const sel = this.sel;
     const box = clear(this.prompt);
     const line = (...kids) => box.appendChild(el('div.bp-line', ...kids));
+    // Mandatory decisions: nonessential effects yield while you choose targets or answer a
+    // response window (the motion pacer's "yield" tier).
+    decision('target', !s.over && !!(sel && sel.mode === 'targets'));
+    decision('response', !s.over && !!(mine && dec && (dec.kind === 'response' || dec.kind === 'retaliate')));
     if (s.over) return;
     if (this.planMode) {
       const pk = this.planPick, who = pk && (pk.u != null ? V.unit(pk.u) : V.s.inst[pk.card]);
@@ -1042,7 +1095,63 @@ class Battle {
     if (o.kind === 'consume') { const u = V.unit(o.unit); const d = getCard(o.cardId); this.beginTargets({ unit: u.iid, specs: d.use.targets, ctx: { p, self: u, bearer: u }, label: d.name, done: (t) => this.act({ t: 'consume', unit: u.iid, targets: t }), confirm: false }); }
     if (o.kind === 'ability') { const u = V.unit(o.unit); const ab = V.abilityByKey(u, o.key); this.beginTargets({ unit: u.iid, specs: ab.targets, ctx: { p, self: u }, label: ab.name, done: (t) => this.act({ t: 'ability', unit: u.iid, key: o.key, targets: t }), confirm: false }); }
   }
+  // The hand is physical (deck → hand → battlefield → discard): cards keep their identity
+  // between renders, so a change moves them instead of redrawing them; new draws fly in from the
+  // deck when the table reaches them, and a card that leaves tells the table where it left from.
   renderHand() {
+    const box = this.handBox;
+    const before = new Map([...box.querySelectorAll('.hand-card[data-key]')].map((n) => [n.dataset.key, n.getBoundingClientRect()]));
+    const entering = this.handEntering || new Set();
+    this.handEntering = new Set();
+    flip(box, () => this.renderHandNow(), {
+      ms: 300,
+      enterFrom: (k) => (entering.has(k) ? this.view.table.deckClient(this.me) || { x: innerWidth - 120, y: innerHeight - 220, w: 60, h: 84 } : null),
+    });
+    // Cards that left the hand start their journey on the table from where they were.
+    const now = new Set([...box.querySelectorAll('.hand-card[data-key]')].map((n) => n.dataset.key));
+    for (const [k, r] of before) if (!now.has(k) && !(this.awaitDraw && this.awaitDraw.has(k))) this.view.table.hintFrom(k, r.left + r.width / 2, r.top + r.height / 2);
+    this.fanHand();
+  }
+  // Draws reach the hand one after another as the table plays them (several overlap).
+  releaseDraws(n, step = 110) {
+    if (!this.awaitDraw || !this.awaitDraw.size) return;
+    const list = [...this.awaitDraw].slice(0, n);
+    list.forEach((iid, i) => setTimeout(() => {
+      if (this.dead || !this.awaitDraw.delete(iid)) return;
+      this.handEntering.add(iid);
+      this.renderHand();
+    }, i * step));
+  }
+  // Anything still held back arrives now (a skip, or a draw the table did not show).
+  releaseAllDraws() {
+    if (!this.awaitDraw || !this.awaitDraw.size) return;
+    for (const iid of this.awaitDraw) this.handEntering.add(iid);
+    this.awaitDraw.clear();
+    if (!this.dead) this.renderHand();
+  }
+  // Spacing, arc and the pull of the pointer: neighbours of a lifted card move aside, and the
+  // card under the pointer tilts toward it.
+  fanHand(px = this.handPtr ? this.handPtr.x : null, py = this.handPtr ? this.handPtr.y : null) {
+    const cards = [...this.handBox.querySelectorAll('.hand-card[data-key]')];
+    const n = cards.length, mid = (n - 1) / 2;
+    let lifted = cards.findIndex((c) => c.classList.contains('selected'));
+    if (px != null) {
+      const hov = cards.findIndex((c) => { const r = c.getBoundingClientRect(); return px >= r.left && px <= r.right && py >= r.top - 30 && py <= r.bottom; });
+      if (hov >= 0) lifted = hov;
+    }
+    cards.forEach((c, i) => {
+      const d = i - mid;
+      c.style.setProperty('--arc', (d * d * 1.4).toFixed(1) + 'px');
+      const gap = lifted < 0 || i === lifted ? 0 : Math.sign(i - lifted) * Math.max(0, 30 - Math.abs(i - lifted) * 9);
+      c.style.setProperty('--shift', gap + 'px');
+      if (i === lifted && px != null && !this.S.accessibility.reducedMotion) {
+        const r = c.getBoundingClientRect(), kx = (px - (r.left + r.width / 2)) / r.width, ky = (py - (r.top + r.height / 2)) / r.height;
+        c.style.setProperty('--ry', (kx * 14).toFixed(1) + 'deg');
+        c.style.setProperty('--rx', (-ky * 10).toFixed(1) + 'deg');
+      } else { c.style.removeProperty('--ry'); c.style.removeProperty('--rx'); }
+    });
+  }
+  renderHandNow() {
     const V = this.V, box = clear(this.handBox);
     if (this.spectator) {
       if (this.replay || !this.spec) { box.appendChild(el('div.small.muted.center', this.replay ? 'Public view: hands and decks are hidden.' : 'Spectating: hands and decks are hidden.')); return; }
@@ -1056,7 +1165,9 @@ class Battle {
     const how = this.S.controls.interaction || 'both';
     const discarding = this.sel && this.sel.mode === 'discard';
     box.classList.toggle('drag-play', how !== 'click');
-    P.hand.forEach((iid, i) => {
+    const held = this.awaitDraw || new Set();
+    const shown = P.hand.filter((iid) => !held.has(iid));
+    shown.forEach((iid, i) => {
       const inst = V.s.inst[iid];
       if (!inst) return;
       const d = getCard(inst.cardId);
@@ -1072,6 +1183,7 @@ class Battle {
       const variant = inst.v && this.cosmetic(this.me) ? inst.v : null;
       const node = cardEl(d, { size: compact ? 'mini' : 'small', tilt: false, variant, onClick: click, onContext: () => this.inspectCardId(d.id) });
       node.classList.add('hand-card');
+      node.dataset.key = iid;
       if (how !== 'click' && !discarding && dec && !why) this.dragSource(node, iid);
       if (this.drag && this.drag.iid === iid) node.classList.add('dragging');
       if (selected) node.classList.add('selected');
@@ -1080,7 +1192,7 @@ class Battle {
       const coach = this.tutor || this.lesson;
       if (coach && coach.glowType() === d.type && !why) node.classList.add('coach-glow');
       node.style.setProperty('--i', i);
-      node.style.setProperty('--n', P.hand.length);
+      node.style.setProperty('--n', shown.length);
       box.appendChild(node);
     });
     if (!P.hand.length) box.appendChild(el('div.small.muted', 'Your hand is empty. It refills to seven at your next Draw Phase.'));
@@ -1105,11 +1217,20 @@ class Battle {
           ghost = node.cloneNode(true);
           ghost.classList.add('drag-ghost');
           ghost.classList.remove('selected', 'dragging');
+          D.home = node.getBoundingClientRect();
           document.body.append(ghost);
           document.body.classList.add('card-dragging');
+          sfx('grip'); haptic('select');
+          decision('drag', true);
           this.renderHand();
         }
-        ghost.style.transform = `translate(${ev.clientX}px, ${ev.clientY}px) translate(-50%, -60%) rotate(-4deg)`;
+        // The card leans with the motion and its stock flexes, settling when the hand stops.
+        const vx = ev.clientX - (D.lx != null ? D.lx : ev.clientX);
+        D.lx = ev.clientX;
+        D.lean = (D.lean || 0) * 0.7 + Math.max(-16, Math.min(16, vx * 0.9)) * 0.3;
+        const lean = this.S.accessibility.reducedMotion ? 0 : D.lean;
+        ghost.style.transform = `translate(${ev.clientX}px, ${ev.clientY}px) translate(-50%, -60%) rotate(${(-4 + lean).toFixed(1)}deg) skewX(${(-lean * 0.35).toFixed(1)}deg) scale(1.06)`;
+        ghost.classList.toggle('over-board', !!over(ev));
         // Edge-pan while dragging (17.22.1, Settings → Controls): armed once the card has left the
         // edges, so lifting it out of the hand does not pan; the hand's top is the bottom edge.
         {
@@ -1124,20 +1245,31 @@ class Battle {
       };
       const up = (ev) => {
         const on = D.on, t = on ? over(ev) : null;
-        D.end();
+        D.end(ev);
         if (!on) return;
         this.dropAt = performance.now();
         const s = this.sel;
         if (!s || s.card !== iid) return;
-        if (!t) { this.sel = null; sfx('back'); this.render(); return; }
+        if (!t) { this.sel = null; sfx('retract'); this.render(); return; }
+        // Played: the table takes the card from where it was let go.
+        this.view.table.hintFrom(iid, ev.clientX, ev.clientY);
+        sfx('place');
         if (s.mode === 'targets' && !s.specs.length) { this.sel = null; s.done([]); return; }
         this.clickTile(t, ev);
       };
-      D.end = () => {
+      D.end = (ev) => {
         removeEventListener('pointermove', move);
         removeEventListener('pointerup', up);
         removeEventListener('pointercancel', D.end);
-        if (ghost) ghost.remove();
+        decision('drag', false);
+        // A drop that does not play springs back into the hand; one that plays leaves at once.
+        if (ghost) {
+          const g = ghost, home = D.home, t = ev && ev.type === 'pointerup' ? over(ev) : null;
+          if (home && !t && !this.S.accessibility.reducedMotion) {
+            const r = g.getBoundingClientRect();
+            g.animate([{ transform: g.style.transform }, { transform: `translate(${home.left + home.width / 2}px, ${home.top + home.height * 0.6}px) translate(-50%, -60%) rotate(0deg) scale(1)` }], { duration: motionDur(260, true), easing: SPRING, fill: 'forwards' }).finished.catch(() => {}).then(() => g.remove());
+          } else g.remove();
+        }
         this.view.dragPtr = null;
         document.body.classList.remove('card-dragging');
         if (this.drag === D) this.drag = null;

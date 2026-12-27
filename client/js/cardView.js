@@ -18,6 +18,7 @@ import { explorerDialog } from './deckTools.js';
 import { toggleCompare, inCompare } from './compare.js';
 import * as KN from '../../shared/knowledge.js';
 import { bestiaryLock } from './knowledgeUi.js';
+import { wash, wipe } from './motion.js';
 
 export const GLOSSARY = {
   BP: '<b>Body (BP)</b> — health. Damage persists until healed. At 0 the Identity is defeated.',
@@ -179,6 +180,15 @@ export function inspectCard(id, { mode = 'codex', list = null, extra = null, act
   const A = store.acct();
   let idx = list ? list.indexOf(id) : -1;
   const body = el('div.inspector');
+  // A new variant washes its coloration over the artwork from the top down.
+  let leftNode = null;
+  const recolor = (v, before) => requestAnimationFrame(() => {
+    const art = leftNode && leftNode.querySelector('.card');
+    const info = variantInfo(v);
+    if (!art) return;
+    if (before) wipe(art, before, { dir: 'right' });
+    if (info && info.colors) wash(art, info.colors.primary || '#fff', { region: { x: 0.5, y: 0.35 } });
+  });
   const render = () => {
     const c = getCard(id);
     if (!c) return;
@@ -191,6 +201,7 @@ export function inspectCard(id, { mode = 'codex', list = null, extra = null, act
     // The large card shows the variant asked for, else the preferred or most common owned palette.
     const shownV = variant || (own && own.n ? CP.displayVariant(A, id) : null);
     const left = el('div.insp-left', cardEl(c, { size: 'large', state: showMech ? 'full' : 'undiscovered', variant: shownV, showState: false }));
+    leftNode = left;
     if (shownV && variantInfo(shownV)) left.appendChild(el('div.small.center', el('span', variantInfo(shownV).name), ' ', categoryPill(variantInfo(shownV))));
     const right = el('div.insp-right');
     right.appendChild(el('div.row', el('h2', c.name), el('span.pill.r-' + c.rarity, c.rarity), el('span.pill', C.TYPE_ICONS[c.type] + ' ' + c.type), c.token ? el('span.pill', 'Token') : state !== 'obtained' && mode === 'codex' ? el('span.pill' + (state === 'encountered' ? '.tear' : ''), state === 'encountered' ? '👁 Encountered' : '🔒 Undiscovered') : null));
@@ -240,7 +251,7 @@ export function inspectCard(id, { mode = 'codex', list = null, extra = null, act
     if (own && mode !== 'battle' && !c.token) {
       const u = (A.stats.cards[id] || {});
       const trained = CP.trainedMilestone(A, id);
-      right.appendChild(el('div.mastery', copiesPanel(id, { onChange: render, pick: (v) => { variant = v; render(); } }),
+      right.appendChild(el('div.mastery', copiesPanel(id, { onChange: render, pick: (v) => { const was = variant, old = leftNode && leftNode.querySelector('.card'); const before = old && old.cloneNode(true); variant = v; render(); if (was !== v) recolor(v, before); } }),
         el('div.small.muted', `Your play with this card: used in ${u.matches || 0} matches${u.wins ? `, ${u.wins} wins` : ''}${trained ? ` · milestones you earned: Level ${trained}` : ''}`)));
     }
     if (!c.token && state !== 'undiscovered' && mode !== 'battle') right.appendChild(historyBox(id, () => close()));

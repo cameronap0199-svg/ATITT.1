@@ -25,6 +25,7 @@ import * as router from '../router.js';
 import { cardEl, inspectCard } from '../cardView.js';
 import { cardBack } from '../art.js';
 import { sfx, RARITY_CUE } from '../sfx.js';
+import { sendTo } from '../motion.js';
 import * as radio from '../radio/engine.js';
 import { t as tx } from '../i18n.js';
 import * as gifts from '../gifts.js';
@@ -243,17 +244,29 @@ function packs(ctx) {
   const curOf = Object.keys(price);
   const abbr = (k, n) => `${fmt(n)} ${W.CURRENCY[k].abbr}`;
   const sum = (p) => W.priceParts(p).map(([k, n]) => abbr(k, n)).join(' + ');
-  const step = (d) => { state.qty = Math.max(1, Math.min(10, state.qty + d)); sfx('toggle'); refresh(); };
+  const step = (d) => { const was = state.qty; state.qty = Math.max(1, Math.min(10, state.qty + d)); state.qtyRose = state.qty > was; sfx(state.qtyRose ? 'place' : 'toggle', { gain: 0.6 }); refresh(); };
   const pick = (d) => { state.packIdx = (state.packIdx + d + sale.length) % sale.length; state.qty = 1; sfx('select'); refresh(); };
   const buy = async () => {
     if (!(await spendGate(price))) return;
     if (!(await confirmBox(`Buy ${state.qty} × ${name} for ${priceText(price)}?`, { yes: 'Buy', title: 'Review purchase' }))) return;
-    if (store.buyPack(kind, theme, state.qty)) { sfx('coin'); toast(`${state.qty} × ${name} added to your packs.`, 'good'); const k = store.packKey(kind, theme); if (state.qty === 1 && await confirmBox('Open it now?', { yes: 'Open', no: 'Later', title: 'Pack purchased' })) openFlow(k, refresh); else refresh(); }
+    const front = document.querySelector('.shop-hero .sh-front');
+    const src = front && front.getBoundingClientRect();
+    if (store.buyPack(kind, theme, state.qty)) {
+      sfx('coin'); toast(`${state.qty} × ${name} added to your packs.`, 'good');
+      const k = store.packKey(kind, theme), n = state.qty;
+      // The bought packs travel into your unopened inventory.
+      refresh();
+      if (front && src) requestAnimationFrame(() => sendTo(front.querySelector('.pack-art') || front, src, '[data-act="owned-packs"]', { n }));
+      if (n === 1 && await confirmBox('Open it now?', { yes: 'Open', no: 'Later', title: 'Pack purchased' })) openFlow(k, refresh);
+    }
     else toast(store.spendProblem(price) || 'Not enough currency.', 'bad');
   };
+  // Bulk purchases assemble a stack: one more pack settles on the pile as the count rises.
+  const pile = Array.from({ length: Math.min(9, state.qty - 1) }, (_, i) => el('div.sh-pile', { 'aria-hidden': 'true', style: { '--i': i + 1 }, 'data-new': String(i === state.qty - 2 && state.qtyRose ? 1 : 0) }, packArt(kind, theme)));
+  state.qtyRose = false;
   const art = el('div.sh-art',
     sale.length > 1 ? el('button.df-arrow', { 'aria-label': 'Previous product', onclick: () => pick(-1) }, '‹') : null,
-    el('div.sh-stack', el('div.sh-behind', { 'aria-hidden': 'true' }, packArt(kind, theme)), el('div.sh-front', packArt(kind, theme))),
+    el('div.sh-stack', { 'data-qty': state.qty }, el('div.sh-behind', { 'aria-hidden': 'true' }, packArt(kind, theme)), pile, el('div.sh-front', packArt(kind, theme))),
     sale.length > 1 ? el('button.df-arrow', { 'aria-label': 'Next product', onclick: () => pick(1) }, '›') : null);
   const info = el('div.sh-info', { 'data-product': `pack:${b.key}` },
     el('div.atlas-kicker.mint', th ? 'Event booster pack' : 'Booster pack'),

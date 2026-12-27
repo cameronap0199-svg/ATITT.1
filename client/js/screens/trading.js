@@ -6,6 +6,7 @@
 // listing, offering and bidding each go through a review that states the exact terms, the
 // warnings and the Essence available and held, and nothing is ever settled without the player.
 import { el, fmt, toast, modal, confirmBox, tabs, timeAgo, fmtDateTime } from '../ui.js';
+import { crossing } from '../motion.js';
 import * as store from '../store.js';
 import * as router from '../router.js';
 import * as net from '../net.js';
@@ -496,6 +497,14 @@ function exSide(title, side, { prior = null } = {}) {
     side.essence || was ? el('div.ex-ess', was, ess(side.essence || 0)) : null,
     !copies.length && !side.essence ? el('div.ex-none', 'Nothing') : null);
 }
+// Settlement: the two sides of the exchange row the player just accepted cross over.
+const rowOf = () => { const a = document.activeElement; return a && a.closest ? a.closest('.ex, [data-xc-offer]') : null; };
+function settle(row) {
+  if (!row || !row.isConnected) return;
+  const cols = row.querySelectorAll('.ex-col');
+  if (cols.length >= 2) crossing(cols[0], cols[1]);
+  else { const tops = row.querySelectorAll('.row.wrap.top > .grow'); if (tops.length >= 2) crossing(tops[1], tops[0]); }
+}
 function exchange({ attrs = {}, kicker = null, status = null, left, right, foot = null, note = null }) {
   return el('div.ex', attrs,
     kicker ? el('div.atlas-kicker.ex-kicker', kicker) : null,
@@ -526,7 +535,7 @@ function offers(ctx) {
     const theirs = { copies: L ? [{ id: L.id, v: L.v, level: L.level }] : [], essence: 0 };
     const STATE = { pending: 'Waiting for the trader', countered: 'Counteroffer received', accepted: 'Accepted', declined: 'Declined', withdrawn: 'Withdrawn', expired: 'Expired' };
     const counterSide = o.state === 'countered' ? { copies: mineSide.copies, essence: o.counter.essence } : null;
-    const accept = async () => { const ok = await confirmBox(reviewBody(counterSide, theirs, balanceNote(o.counter.essence - (o.give.essence || 0))), { title: 'Review acceptance', yes: 'Accept' }); if (!ok) return; const r = store.mutate((x) => M.answerCounter(x, o.oid, true)); if (r.error) toast(r.error, 'bad', 4); else toast('Trade complete. The receipt is in your Mailbox.', 'good'); ctx.refresh(); };
+    const accept = async () => { const row = rowOf(); const ok = await confirmBox(reviewBody(counterSide, theirs, balanceNote(o.counter.essence - (o.give.essence || 0))), { title: 'Review acceptance', yes: 'Accept' }); if (!ok) return; const r = store.mutate((x) => M.answerCounter(x, o.oid, true)); if (!r.error) settle(row); if (r.error) toast(r.error, 'bad', 4); else toast('Trade complete. The receipt is in your Mailbox.', 'good'); ctx.refresh(); };
     return exchange({
       attrs: { 'data-sys-offer': o.oid, 'data-state': o.state },
       kicker: [o.state === 'countered' ? 'Incoming counteroffer' : 'Outgoing offer', ' · ', o.with, ' · ', 'sent', ' ', timeAgo(o.at)],
@@ -553,7 +562,7 @@ function offers(ctx) {
       el('button.atlas-link', { onclick: () => { T.decline(o); toast('Declined.'); } }, 'Decline'),
       el('button.atlas-link', { 'data-act': 'counter-offer', onclick: () => counterDialog(o, ctx) }, 'Counteroffer'),
       el('span.grow'),
-      el('button.atlas-go', { 'data-act': 'accept-offer', onclick: async () => { const ok = await confirmBox(reviewBody(o.want, o.give, balanceNote(o.want.essence || 0)), { title: 'Review acceptance', yes: 'Accept' }); if (!ok) return; try { await T.accept(o); toast('Accepted. The trade settles now.', 'good'); } catch (e) { toast(e.message, 'bad', 4); } } }, 'Review acceptance')]
+      el('button.atlas-go', { 'data-act': 'accept-offer', onclick: async () => { const row = rowOf(); const ok = await confirmBox(reviewBody(o.want, o.give, balanceNote(o.want.essence || 0)), { title: 'Review acceptance', yes: 'Accept' }); if (!ok) return; try { await T.accept(o); settle(row); toast('Accepted. The trade settles now.', 'good'); } catch (e) { toast(e.message, 'bad', 4); } } }, 'Review acceptance')]
       : o.state === 'pending' && mine ? [el('button.atlas-link', { 'data-act': 'withdraw-offer', onclick: async () => { if (!(await confirmBox('Withdraw this offer? What it reserved is released.', { yes: 'Withdraw' }))) return; try { await T.withdraw(o); toast('Offer withdrawn.'); } catch (e) { toast(e.message, 'bad', 4); } ctx.refresh(); } }, 'Withdraw')] : null,
   });
   return el('div.col',
@@ -759,9 +768,11 @@ function exchanges(ctx) {
       bad ? el('p.tiny.warn', { 'data-xc-invalid': '' }, bad) : warnList(warn),
       el('div.row',
         el('button.btn.tiny.gold', { 'data-act': 'xc-accept', disabled: !!bad, onclick: async () => {
+          const row = rowOf();
           const ok = await confirmBox(el('div', el('p', `Give your ${cardName(o.want.id)} ${o.want.pid} (Level ${o.want.level}) for ${cardName(o.give.id)} (Level ${o.give.level})?`), warnList(warn), el('p.small.muted', 'Both copies change hands at once. Your copy\u2019s level and history go with it; the new copy arrives with its own.')), { title: 'Accept the exchange', yes: 'Accept' });
           if (!ok) return;
           const r = store.mutate((x) => XC.accept(x, o.xid));
+          if (!r.error) settle(row);
           if (r.error) toast(r.error, 'bad', 4); else toast(`${cardName(o.give.id)} is yours. Receipt ${r.tx || ''} is in your Mailbox.`, 'good', 4);
           ctx.refresh();
         } }, 'Accept'),

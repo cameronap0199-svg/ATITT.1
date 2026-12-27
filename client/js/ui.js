@@ -199,7 +199,24 @@ export function tabs(list, current, onChange, cls = '') {
     btns[t.id] = b;
     node.appendChild(b);
   }
-  function set(id) { for (const [k, b] of Object.entries(btns)) { b.classList.toggle('on', k === id); b.setAttribute('aria-selected', String(k === id)); } }
+  // One gold underline slides between tabs. It moves by CSS transition, so changing your mind
+  // halfway sends it on from where it is instead of resetting.
+  const ink = el('span.tab-ink', { 'aria-hidden': 'true' });
+  node.classList.add('inked');
+  node.appendChild(ink);
+  let cur = current;
+  const place = (instant) => {
+    const b = btns[cur];
+    if (!b || !node.isConnected || !b.offsetWidth) { ink.style.opacity = '0'; return; }
+    if (instant) ink.style.transition = 'none';
+    ink.style.opacity = '1';
+    ink.style.width = b.offsetWidth + 'px';
+    ink.style.transform = `translate(${b.offsetLeft}px, ${b.offsetTop + b.offsetHeight - 2}px)`;
+    if (instant) { void ink.offsetWidth; ink.style.transition = ''; }
+  };
+  requestAnimationFrame(() => place(true));
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => place(true)).observe(node);
+  function set(id) { cur = id; for (const [k, b] of Object.entries(btns)) { b.classList.toggle('on', k === id); b.setAttribute('aria-selected', String(k === id)); } place(false); }
   return { node, set };
 }
 

@@ -16,6 +16,16 @@ import * as CP from '../../shared/copies.js';
 import * as XC from '../../shared/collector.js';
 import { getCard } from '../../shared/cards/index.js';
 import { notify } from './notify.js';
+import { sendTo } from './motion.js';
+
+// A won lot that is on screen travels into the collection (the Decks destination).
+function wonFx(lot) {
+  if (typeof document === 'undefined' || !lot) return;
+  const n = document.querySelector(`[data-lot="${lot}"]`) || document.querySelector(`[data-lot-panel="${lot}"]`);
+  if (!n) return;
+  const r = n.getBoundingClientRect(), ghost = n.cloneNode(true);
+  requestAnimationFrame(() => sendTo(ghost, r, '[data-nav="decks"]', { ms: 760, sound: 'place' }));
+}
 
 const A = () => store.acct();
 const subs = new Set();
@@ -71,6 +81,7 @@ export function localRing(now = Date.now()) {
     }
     return out;
   });
+  for (const e of ev) if (e.kind === 'won' && e.ok) wonFx(e.lot && e.lot.lot);
   for (const e of ev) if (e.kind === 'won' && e.ok) notify('shop', `You won ${name(e.lot.item.id)} in the Auction Ring for ${e.price} Ethereal Essence.`, { tone: 'good' });
   if (ev.length) changed();
   return ev;
@@ -301,6 +312,7 @@ function applyEvents(list) {
         }
       } else if (e.kind === 'auction-won') {
         const r = AUC.settleWin(a, e.won);
+        if (r.ok) wonFx(e.won.lot);
         if (r.ok) notify('shop', `You won ${name(e.won.id)} in the Auction Ring for ${e.won.price} Ethereal Essence.`, { tone: 'good' });
       } else if (e.kind === 'auction-release') {
         W.release(a, AUC.holdRef(e.lot));

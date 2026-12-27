@@ -45,6 +45,10 @@ The menus follow the v0.72 interface review (Appendix E): a deep navy backdrop, 
 
 After a match, the results lead with the outcome, any promotion and the rating change. Your player bar then fills, the level steps up at each threshold and the XP carries over. Every copy that earned XP has its own bar, XP count and level, animated in batches (MAX at Level 100). Skip settles everything at once, reduced motion shows the final values, and Replay progression plays it again without granting anything. A Consumable you legally attach earns its copy base card XP even if it never triggers. A Lane made unclaimed by Ruins is not a capture; capture credit comes when an opponent of its former owner claims it with a Zone card.
 
+### Physical presentation
+
+Cards behave like objects on a table. Each player has a visible deck and discard pile in their corner of the battlefield; Zone cards sit outside their Planes with Structure cards beside them, and active Events outside The Void. Matches open with a seven-card deal into a fan. Hand cards tilt toward the pointer, their neighbours part as one rises, and a cancelled drag springs back. Played cards fly from the hand, a Zone's environment spreads out of its card, removed cards travel to the discard, and a light current runs along the board's edge to the next player at each handoff. Animation adapts: shorter during rapid play, richer at decisive moments, and cosmetic effects hold back while you choose targets or answer a response. The menus follow the same idea: packs fly to your inventory, recycled copies dissolve into Essence, trades cross over, the Wishing Well weaves your preferences as threads (a picture of what you asked for, not a prediction), letters open and their currency flies to your balances. Reduced and Minimal motion in Settings shorten or remove all of it.
+
 ### Matches
 
 - **Three formats:** 1v1, 2v2 (teammates sit on opposite arms) and four-player Free-for-All.
@@ -631,6 +635,7 @@ client/
     ui.js cardView.js   interface helpers, card rendering and inspection
     art.js              generated placeholder art for cards, backs and banners
     sfx.js              audio mixer and synthesized sound effects
+    motion.js           the motion layer: adaptive pacing, flights that redirect, FLIP, washes, wipes, particles
     net.js              connection to the game server
     trading.js          the Trading Hub on this device: ticks, the local Auction Ring, reservations and server messages
     social.js           friends, presence, messages, invitations
@@ -652,7 +657,7 @@ client/
     questUi.js          quest cards, rewards, pinned trackers and each quest's direct entry
     questNotice.js      quest progress notices after matches and activities
     labWorker.js        runs deck-testing simulations off the main thread
-    battle/             match screen, renderer, minimap, utility panels, local/remote hosts,
+    battle/             match screen, renderer, card table (table.js), minimap, utility panels, local/remote hosts,
                         AI worker, tutorial, lesson coach, trial coach and gauntlets, sandbox bar,
                         and padBattle.js (the battlefield with a controller)
     radio/              Radio playback engine and the dock
@@ -665,6 +670,8 @@ client/
                         region, faction, Class and Archetype pages (codexWorld)
 shared/                 used by both the browser and the server
   constants.js          rules numbers, formats, card framework
+  pacing.js             animation pacing: full, brisk in rapid play, rich at key moments, yielding to decisions
+  table.js              the battlefield card table: seat frames, pile and card slots, view-to-view card transfers
   wallet.js             the five currencies: balances, ledger, holds, conversion and migration
   market.js             the Trading Hub: copy values, the System Collector and its traders, listings, AI buyers, offers, history, wishlist and Shop Replenishment
   auction.js            the Auction Ring: pool, lots, proxy bidding and settlement

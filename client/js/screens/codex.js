@@ -82,8 +82,9 @@ export default {
     let body;
     if (state.tab === 'cards' && state.entry) {
       if (store.discoveryState(state.entry) !== 'undiscovered') noteCodexRead(state.entry);
+      const fresh = !!store.acct().newCards[state.entry];
       store.markSeen(state.entry);
-      body = cardEntry(ctx, state.entry, { list: state.entryList || null, onClose: () => { state.entry = null; refresh(); } });
+      body = cardEntry(ctx, state.entry, { list: state.entryList || null, fresh, onClose: () => { state.entry = null; refresh(); } });
     } else if (state.tab === 'home') body = landing(ctx);
     else if (state.tab === 'bestiary') body = LBUI.bestiary(ctx);
     else if (state.tab === 'appearances') body = LBUI.appearances(ctx);

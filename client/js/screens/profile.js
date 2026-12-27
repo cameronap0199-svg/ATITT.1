@@ -1,6 +1,7 @@
 // Player Profile (GDD 02): Overview, Customize, Statistics, History and Awards.
 // Statistics report what the authoritative match summaries recorded; Customize only
 // changes cosmetics; nothing here affects gameplay.
+import { unfurl, liftToward, dur as motionDur } from '../motion.js';
 import { el, emoji, fmt, pct, fmtDuration, tabs, timeAgo, toast, modal, promptBox, confirmBox, copyText, closeAllModals, fmtDate, fmtDateTime, raw } from '../ui.js';
 import * as router from '../router.js';
 import * as archive from '../archive.js';
@@ -99,6 +100,22 @@ function publicPreview(ctx) {
 }
 
 // ---------------------------------------------------------------------------
+// The banner unfurls behind the portrait the first time it is shown, and again whenever a new
+// banner is equipped.
+let shownBanner;
+function bannerNode(id) {
+  const n = el('div.pp-banner', { 'data-banner': id || '', style: { background: bannerCss(id) } });
+  if (shownBanner !== (id || '')) { shownBanner = id || ''; requestAnimationFrame(() => { if (n.isConnected) unfurl(n); }); }
+  return n;
+}
+// Award emblems lift from their display and turn toward the pointer.
+function liftable(node) {
+  node.addEventListener('pointerenter', (e) => liftToward(node, { x: e.clientX, y: e.clientY }));
+  node.addEventListener('pointerleave', () => { if (node.animate && motionDur(200)) node.animate([{ transform: getComputedStyle(node).transform }, { transform: 'none' }], { duration: motionDur(260), easing: 'ease-out' }); node.getAnimations().forEach((a) => { if (a.effect && a.effect.getKeyframes().some((k) => String(k.transform || '').includes('rotateY'))) a.cancel(); }); });
+  node.addEventListener('focus', () => liftToward(node));
+  return node;
+}
+
 // Player Card (2.1): banner, framed icon, name, title, level emblem and rank
 // ---------------------------------------------------------------------------
 function emblem(level) {
@@ -115,7 +132,7 @@ function playerCard(A, ctx, preview = null) {
   const own = !preview;
   const region = (A.affiliation && A.affiliation.region) || 'Knotwood Forest';
   return el('div.profile-head.pp-hero' + (own ? '' : '.pp-preview'), { 'data-profile-hero': '' },
-    el('div.pp-banner', { 'data-banner': eq.banner || '', style: { background: bannerCss(eq.banner) } }),
+    bannerNode(eq.banner),
     el('div.avatar.lg.pp-portrait', { style: { borderColor: frameColor(eq.frame) } }, portraitIcon(eq.portrait)),
     el('div.pp-id',
       el('div.pp-name-row', el('h2.pp-name', A.name),
@@ -200,7 +217,7 @@ function overview(ctx) {
         el('button.atlas-link.mint', { onclick: () => pickIdentity(ctx) }, featured ? 'Change' : 'Choose an Identity')),
       el('div.pp-awards',
         el('div.pp-label', 'Recent awards'),
-        recent.length ? el('div.pp-diamonds', recent.map(({ a, st }, i) => el('button.pp-diamond.t' + Math.min(4, st.tier), { 'data-recent-award': a.id, 'aria-label': a.name, 'data-tip': `<b>${a.name}</b>${PG.awardTierName(a, st.tier) ? ' ' + PG.awardTierName(a, st.tier) : ''}<br>${timeAgo(Math.max(0, ...(st.at || [])))}`, onclick: () => { state.tab = 'awards'; refresh(); } }, el('i'), el('span', a.name))))
+        recent.length ? el('div.pp-diamonds', recent.map(({ a, st }, i) => liftable(el('button.pp-diamond.t' + Math.min(4, st.tier), { 'data-recent-award': a.id, 'aria-label': a.name, 'data-tip': `<b>${a.name}</b>${PG.awardTierName(a, st.tier) ? ' ' + PG.awardTierName(a, st.tier) : ''}<br>${timeAgo(Math.max(0, ...(st.at || [])))}`, onclick: () => { state.tab = 'awards'; refresh(); } }, el('i'), el('span', a.name)))))
           : el('div.pp-feature-sub', 'Awards you earn appear here.'))),
     el('div.row', el('h3', { style: { margin: 0 } }, 'Career snapshot'), el('span.tiny.muted', 'Quick Play and Competitive · lifetime')),
     el('div.stat-grid', tileStat(fmt(matches), 'Matches played', toStats), tileStat(fmt(wins), 'Victories', toStats), tileStat(wr(wins, wins + losses), 'Win rate', toStats, wrTip({ wins, losses })), tileStat(rk ? `${rk.rank} ${rk.div}`.trim() : '—', `Rank · ${C.FORMATS[f].name}`, () => { state.tab = 'stats'; state.sv = 'competitive'; refresh(); })),
@@ -674,7 +691,7 @@ function awardTile(a, A, ctx, meter, compact = false) {
   const open = () => awardDetails(a, ctx);
   const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
   return el('div.award' + (S.tier ? '.done' : '') + (!S.counts && !S.tier ? '.dim' : ''), { role: 'button', tabindex: 0, 'aria-label': secret ? 'Secret Award' : `${a.name}: details`, onclick: open, onkeydown: (e) => { if (e.key === 'Enter') open(); } },
-    el('div.aw-icon', secret ? '❔' : CAT_ICON[a.cat] || '🏅'),
+    S.tier ? liftable(el('div.aw-icon', CAT_ICON[a.cat] || '🏅')) : el('div.aw-icon', secret ? '❔' : CAT_ICON[a.cat] || '🏅'),
     el('div.aw-body',
       el('div.row.nowrap', el('b', secret ? 'Secret Award' : a.name + (tn ? ' ' + (a.tierNames ? '· ' + tn : tn) : '')), el('span.grow'), a.tiers.length > 1 ? el('div.tier-dots', a.tiers.map((_, i) => el('i' + (i < S.tier ? '.on' : i >= S.open ? '.na' : '')))) : null),
       el('div.tiny.muted', secret ? 'Keep playing to discover this one.' : PG.awardDesc(a, Math.min(S.tier, a.tiers.length - 1))),

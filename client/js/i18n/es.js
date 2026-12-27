@@ -9,6 +9,9 @@ const TYPE_ES = { Identity: 'Identidad', Zone: 'Zona', Structure: 'Estructura', 
 const RARITY_TYPES = Object.entries(RARITY_ES).flatMap(([r, rs]) => Object.entries(TYPE_ES).map(([ty, ts]) => [`${r} ${ty}`, `${ts} (${rs})`]));
 
 const exact = {
+  // Physical presentation pass: card table, Wishing Well thread weaving, comparison
+  "No cards yet.": "Aún no hay cartas.",
+  "The threads picture your preferences, not a prediction.": "Los hilos muestran tus preferencias, no una predicción.",
   // v0.72 atlas layouts II: Friends drawer, Online Decks, Cosmetics, offers, receipts
   "Friends and Party": "Amigos y grupo",
   "Offline: presence, invitations and messages need a game server. Your list is saved on this device.": "Sin conexión: la presencia, las invitaciones y los mensajes necesitan un servidor de juego. Tu lista se guarda en este dispositivo.",
@@ -4747,6 +4750,10 @@ const exact = {
 // Patterns: {name} is copied as it is, {~name} is translated too and {#n} matches only a
 // number. Earlier patterns win.
 const patterns = [
+  ["Your discard pile ({#n})", "Tu pila de descarte ({n})"],
+  ["{name}’s discard pile ({#n})", "Pila de descarte de {name} ({n})"],
+  ["{name}’s deck: {#n} cards", "Mazo de {name}: {n} cartas"],
+  ["{name}’s deck: {#n} card", "Mazo de {name}: {n} carta"],
   ["<b>{a}</b> Element. It applies only to cards whose rules use {b}.", "Elemento <b>{a}</b>. Solo se aplica a las cartas cuyas reglas usan {b}."],
   ["Zones that carry {x}", "Zonas que llevan {x}"],
   ["Up to {#n}. They apply only to cards whose rules use an Element.", "Hasta {n}. Solo se aplican a las cartas cuyas reglas usan un Elemento."],

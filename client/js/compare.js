@@ -9,6 +9,9 @@ import { regionOf } from '../../shared/lore.js';
 import { el, emoji, modal, fmt, toast } from './ui.js';
 import * as store from './store.js';
 import { t as tx } from './i18n.js';
+import { cardEl } from './cardView.js';
+import { dur as motionDur } from './motion.js';
+import { sfx } from './sfx.js';
 
 export const COMPARE_MAX = 4;
 const ids = [];
@@ -82,7 +85,21 @@ export function openCompare(list = ids) {
   const shown = list.slice(0, COMPARE_MAX);
   if (shown.length < 2) { toast('Choose at least two cards to compare.', 'warn'); return null; }
   const { cards, rows } = compareRows(shown);
+  // The cards expand side by side out of their places in the comparison tray.
+  const from = Object.fromEntries(shown.map((id) => { const n = document.querySelector(`[data-compare-chip="${id}"]`); return [id, n && n.getBoundingClientRect()]; }));
+  const faces = el('div.compare-faces', shown.map((id) => el('div.compare-face', { 'data-key': id }, cardEl(id, { size: 'small', state: store.discoveryState(id) === 'undiscovered' ? 'undiscovered' : 'full', showState: false }))));
+  requestAnimationFrame(() => {
+    const d = motionDur(520);
+    if (!d || !faces.isConnected) return;
+    [...faces.children].forEach((n, i) => {
+      const r = n.getBoundingClientRect(), f = from[shown[i]];
+      const dx = f ? f.left + f.width / 2 - (r.left + r.width / 2) : 0, dy = f ? f.top + f.height / 2 - (r.top + r.height / 2) : 40;
+      n.animate([{ transform: `translate(${dx}px, ${dy}px) scale(.25)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: d, delay: i * motionDur(70), easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' });
+    });
+    sfx('fan', { n: shown.length });
+  });
   const body = el('div.compare-wrap',
+    faces,
     el('p.small.muted', 'Statistics and rules show only for cards you have discovered. ▲ marks the highest value in a row.'),
     el('table.list-table.compare-table', { 'data-compare': shown.join(',') },
       el('tr', el('th', ''), cards.map((c) => el('th', { scope: 'col' }, emoji(c.emoji), ' ', c.name))),

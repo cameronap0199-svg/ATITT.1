@@ -13,6 +13,8 @@ import * as trading from './trading.js';
 import * as gifts from './gifts.js';
 import * as net from './net.js';
 import { sfx } from './sfx.js';
+import { dissolve, countTo, stagger, motionLayer } from './motion.js';
+import * as W from '../../shared/wallet.js';
 
 const ESS = () => PG.CURRENCY[PG.RECYCLE_CURRENCY];
 // "Copy 02": the copy's place among your copies of that card, oldest first (then by public ID).
@@ -126,10 +128,36 @@ export async function reviewRecycle(uids, { state = {}, done = () => {} } = {}) 
   state.recycleTx = null;
   if (gone.length) trading.poolCopies(gone);
   if (res.lids && res.lids.length && net.connected()) for (const lid of res.lids) trading.publish(lid);
-  sfx('coin');
+  // The recycled copies dissolve into Ethereal Essence, which travels to its counter as it rises.
+  essenceFlow(res.copies.map((cp) => cp.uid || cp), res.total);
   const n = res.copies.length;
   toast(`${res.lids && res.lids.length ? `Listed ${res.lids.length} on the Trading Hub · ` : ''}Recycled ${n} ${n === 1 ? 'copy' : 'copies'} for ${fmt(res.total)} ${PG.CURRENCY[PG.RECYCLE_CURRENCY].name}.`, 'good', 4);
   state.sel = {};
   state.rp = null;
   refresh();
+}
+
+function essenceFlow(uids, total) {
+  const sources = uids.map((u) => document.querySelector(`[data-uid="${u}"]`)).filter(Boolean).slice(0, 8);
+  const counter = () => document.querySelector('.wallet-chip [data-cur="essence"]') || document.querySelector('[data-bal="essence"]') || document.querySelector('.mc-total');
+  const before = W.available(store.acct(), 'essence') - (total || 0);
+  const to = counter();
+  if (!sources.length || !to) { sfx('coin'); return; }
+  const color = '#b78cff';
+  // Ghost copies stand in for the rows, which the screen is about to rebuild without them.
+  const ghosts = sources.map((n) => {
+    const r = n.getBoundingClientRect(), g = n.cloneNode(true);
+    Object.assign(g.style, { position: 'fixed', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', margin: '0', pointerEvents: 'none' });
+    motionLayer().appendChild(g);
+    return g;
+  });
+  const gap = stagger(80);
+  Promise.all(ghosts.map((g, i) => new Promise((res) => setTimeout(() => dissolve(g, counter() || to, { color, n: 14 }).then(() => { g.remove(); res(); }), gap * i)))).then(() => {
+    sfx('coin');
+    const t = counter();
+    if (!t) return;
+    // The counter is rebuilt by the screen refresh; count the number inside it up to the new total.
+    const txt = [...t.childNodes].reverse().find((c) => c.nodeType === 3);
+    if (txt) { const span = document.createElement('span'); t.replaceChild(span, txt); countTo(span, Math.max(0, before), W.available(store.acct(), 'essence')); }
+  });
 }

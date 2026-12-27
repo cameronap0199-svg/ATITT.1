@@ -9,6 +9,8 @@ import { palette, rgba } from '../palette.js';
 import * as PR from '../../../shared/presentation.js';
 import * as OB from '../../../shared/objects.js';
 import { haptic } from '../haptics.js';
+import { CardTable } from './table.js';
+import { tableRect } from '../../../shared/table.js';
 
 const GROUND = {
   grass: ['#2f5a34', '#356640'], fog: ['#4a5a5e', '#56676b'], mud: ['#4a3a28', '#56442f'], water: ['#1f4a66', '#245677'], sand: ['#8a7346', '#977f50'],
@@ -139,6 +141,11 @@ export class BoardView {
     const xs = [], ys = [];
     for (let y = 0; y < C.SIZE; y++) for (let x = 0; x < C.SIZE; x++) if (this.topo.onBoard(x, y)) { xs.push(x); ys.push(y); }
     this.bounds = { x0: Math.min(...xs), x1: Math.max(...xs) + 1, y0: Math.min(...ys), y1: Math.max(...ys) + 1 };
+    // The card table (decks, discard piles, cards in play) lies in each seat's free corner: the
+    // camera may pan over it, while framing still fits the board itself.
+    this.tables = this.topo.sides.map((sd) => tableRect(sd));
+    this.panBounds = this.tables.reduce((b, r) => ({ x0: Math.min(b.x0, r.x0), y0: Math.min(b.y0, r.y0), x1: Math.max(b.x1, r.x1), y1: Math.max(b.y1, r.y1) }), { ...this.bounds });
+    this.table = new CardTable(this);
     this.bindInput();
     this.resize();
     this.ro = new ResizeObserver(() => this.resize());
@@ -186,7 +193,7 @@ export class BoardView {
   }
 
   // ---- state -------------------------------------------------------------------
-  setState(V) { this.V = V; this.dirty = true; }
+  setState(V) { this.V = V; this.table.sync(V); this.dirty = true; }
   setHighlights(h) {
     const was = this.hl && this.hl.selected;
     this.hl = h || {};
@@ -316,7 +323,7 @@ export class BoardView {
     this.clampCam();
     this.dirty = true;
   }
-  clampCam() { const b = this.bounds; this.cam.x = Math.max(b.x0, Math.min(b.x1, this.cam.x)); this.cam.y = Math.max(b.y0, Math.min(b.y1, this.cam.y)); }
+  clampCam() { const b = this.panBounds || this.bounds; this.cam.x = Math.max(b.x0, Math.min(b.x1, this.cam.x)); this.cam.y = Math.max(b.y0, Math.min(b.y1, this.cam.y)); }
   toScreen(x, y) { return { x: (x - this.cam.x) * this.cam.s + this.cw / 2, y: (y - this.cam.y) * this.cam.s + this.ch / 2 }; }
   toWorld(px, py) { return { x: (px - this.cw / 2) / this.cam.s + this.cam.x, y: (py - this.cam.y * 0 - this.ch / 2) / this.cam.s + this.cam.y }; }
   tileAt(clientX, clientY) {
@@ -378,6 +385,9 @@ export class BoardView {
       const t = this.tileAt(e.clientX, e.clientY);
       const k = t ? tileKey(t.x, t.y) : -1;
       if (k !== (this.hover ? tileKey(this.hover.x, this.hover.y) : -1)) { this.hover = t; this.dirty = true; this.onHover && this.onHover(t, e); }
+      // Cards on the table: hovering one ties a Zone or Structure card to its Plane.
+      const th = t ? null : this.table.hitAt(e.clientX - rr.left, e.clientY - rr.top);
+      if ((th && th.key) !== (this.table.hover && this.table.hover.key)) { this.table.hover = th; cv.style.cursor = th ? 'pointer' : ''; this.dirty = true; this.onTableHover && this.onTableHover(th, e); }
     };
     const up = (e) => {
       pointers.delete(e.pointerId);
@@ -385,7 +395,11 @@ export class BoardView {
       if (drag && !drag.moved && drag.button === 0) {
         const r = cv.getBoundingClientRect(), mk = this.markAt(e.clientX - r.left, e.clientY - r.top);
         if (mk) { this.marks = this.marks.filter((x) => x !== mk); this.dirty = true; this.onMark && this.onMark(mk); }
-        else { const t = this.tileAt(e.clientX, e.clientY); if (t) this.onTile && this.onTile(t, e); }
+        else {
+          const t = this.tileAt(e.clientX, e.clientY);
+          if (t) this.onTile && this.onTile(t, e);
+          else { const h = this.table.hitAt(e.clientX - r.left, e.clientY - r.top); if (h) this.onTableCard && this.onTableCard(h, e); }
+        }
       }
       if (!pointers.size) drag = null;
     };
@@ -417,9 +431,9 @@ export class BoardView {
     }
     this.dirty = true;
   }
-  busy() { return this.queue.length > 0 || this.anims.some((a) => a.blocking); }
+  busy() { return this.queue.length > 0 || this.anims.some((a) => a.blocking) || this.table.busy(); }
   idle() { if (!this.busy()) return Promise.resolve(); return new Promise((r) => this.idleWaiters.push(r)); }
-  skipAnimations() { this.queue = []; this.anims = []; this.disp.clear(); this.ghosts = []; this.dirty = true; }
+  skipAnimations() { this.queue = []; this.anims = []; this.disp.clear(); this.ghosts = []; this.table.flush(); this.dirty = true; }
   startNext(now) {
     while (this.queue.length && !this.anims.some((a) => a.blocking)) {
       const { e, hooks } = this.queue.shift();
@@ -447,6 +461,8 @@ export class BoardView {
     else if (['block', 'negate', 'resist', 'endure'].includes(e.t)) haptic('protect');
     // Skip nonessential animations (Settings → Gameplay): these appear at once.
     const quick = this.o.skipCosmetic;
+    // The card table follows the same events: cards travel, sources react, the turn hands over.
+    const extra = this.table.onEvent(e, now);
     switch (e.t) {
       case 'forced': case 'blink': {
         const dur = T(e.t === 'blink' ? 260 : 320);
@@ -496,6 +512,7 @@ export class BoardView {
       }
       case 'damage': {
         const p = this.refPos(e.target);
+        if (p) this.table.effectAt(p, now);
         if (p && e.amount > 0) {
           this.add({ kind: 'hit', at: { ...p }, t0: now, dur: T(260), blocking: false });
           // Damage flinch (I08): a directional recoil away from the blow.
@@ -509,6 +526,7 @@ export class BoardView {
       }
       case 'heal': {
         const p = this.refPos(e.target);
+        if (p) this.table.effectAt(p, now);
         if (p && e.amount > 0) {
           hooks.onFloat && hooks.onFloat(p, `+${e.amount}`, 'heal');
           this.add({ kind: 'restore', at: { ...p }, t0: now, dur: T(250), blocking: false });
@@ -516,7 +534,7 @@ export class BoardView {
         }
         return T(120);
       }
-      case 'mp': { const p = this.refPos(e.target); if (p && e.amount) hooks.onFloat && hooks.onFloat(p, `${e.amount > 0 ? '+' : ''}${e.amount} MP`, 'mp'); return 0; }
+      case 'mp': { const p = this.refPos(e.target); if (p) this.table.effectAt(p, now); if (p && e.amount) hooks.onFloat && hooks.onFloat(p, `${e.amount > 0 ? '+' : ''}${e.amount} MP`, 'mp'); return 0; }
       case 'block': case 'resist': case 'endure': case 'miss': { const p = this.refPos(e.target || { u: e.unit }); if (p) hooks.onFloat && hooks.onFloat(p, e.t === 'miss' ? 'Miss' : e.t === 'endure' ? (e.name || 'Endure') : e.t === 'block' ? 'Blocked' : 'Resisted', 'mp'); return T(100); }
       case 'defeat': {
         if (quick) return 0;
@@ -548,8 +566,9 @@ export class BoardView {
       case 'build': {
         if (quick) return 0;
         const mat = PR.MATERIALS[(profileOf(e.cardId) || {}).material || 'wood'];
-        this.add({ kind: 'pop', build: true, iid: e.struct, at: { x: e.x, y: e.y }, t0: now, dur: T(PR.STRUCTURE_BUILD_MS), blocking: false, color: mat.color });
-        return T(350);
+        // Construction starts once the Structure card has reached its place beside the Zone card.
+        this.add({ kind: 'pop', build: true, iid: e.struct, at: { x: e.x, y: e.y }, t0: now + extra, dur: T(PR.STRUCTURE_BUILD_MS), blocking: false, color: mat.color });
+        return T(350) + extra;
       }
       case 'zone': case 'capture': {
         if (quick) return 0;
@@ -557,9 +576,10 @@ export class BoardView {
         // capture transitions ownership. Never a blocking wait.
         const L = V && V.s.lanes[e.lane];
         const recipe = e.t === 'capture' ? 'capture' : (profileOf(e.cardId || (L && L.zone && L.zone.cardId)) || {}).growth || 'Z01';
-        this.flashes.push({ lane: e.lane, t0: now, dur: T(PR.ZONE_GROWTH_MS), color: this.colorOf(e.p), recipe, home: L && L.homeOf, seed: e.lane.length * 97 + e.lane.charCodeAt(0) });
+        // A Zone's environment emerges once its card lands outside the Plane.
+        this.flashes.push({ lane: e.lane, t0: now + extra, dur: T(PR.ZONE_GROWTH_MS), color: this.colorOf(e.p), recipe, home: L && L.homeOf, seed: e.lane.length * 97 + e.lane.charCodeAt(0) });
         if (e.t === 'capture') this.shakeAt(now, 0.4);
-        return T(e.t === 'capture' ? 650 : 420);
+        return T(e.t === 'capture' ? 650 : 420) + extra;
       }
       case 'abilityFx': case 'abilityDeclare': {
         if (quick || e.t === 'abilityDeclare') return 0;
@@ -576,7 +596,8 @@ export class BoardView {
         return T(260);
       }
       case 'blink': case 'swap': case 'forced': case 'rehouse': return T(200);
-      case 'turn': return T(250);
+      case 'turn': return T(420); // the handoff current runs, then the next draw begins
+      case 'stack': return extra; // a revealed card reaches the staging row beside The Void
       default: return 0;
     }
   }
@@ -621,6 +642,7 @@ export class BoardView {
     }
     this.stepGlide(now);
     this.startNext(now);
+    this.table.step(now);
     // advance animations
     for (const a of this.anims) {
       const t = Math.max(0, Math.min(1, (now - a.t0) / a.dur));
@@ -650,7 +672,7 @@ export class BoardView {
     if (this.letterbox && !this.letterbox.out && now - this.letterbox.t0 > this.letterbox.dur) this.letterboxOff();
     const ambient = this.stepMotes(now);
     const idleTick = this.idleDue(now);
-    const animating = idleTick || this.anims.length || this.ghosts.length || this.flashes.length || this.queue.length || this.pings.length || this.shake || this.recoil || this.glide || this.letterbox || this.marks.some((m) => this.markSpot(m)) || ambient;
+    const animating = idleTick || this.table.active || this.anims.length || this.ghosts.length || this.flashes.length || this.queue.length || this.pings.length || this.shake || this.recoil || this.glide || this.letterbox || this.marks.some((m) => this.markSpot(m)) || ambient;
     if (!animating && was === 0 && !this.dirty && !(this.hl && this.hl.pulse)) {
       if (this.idleWaiters.length) { const w = this.idleWaiters; this.idleWaiters = []; w.forEach((f) => f()); }
       return;
@@ -711,7 +733,11 @@ export class BoardView {
         if (!lane) col = this.th.void[(x + y) & 1];
         else {
           const L = V.s.lanes[lane];
-          if (L && L.zone) { const d = getCard(L.zone.cardId); const gr = GROUND[(d && d.biome && d.biome.ground) || 'grass'] || GROUND.grass; col = gr[(x + y) & 1]; }
+          // A Zone's environment spreads from its card as it manifests, and retracts toward
+          // it when the Plane becomes unclaimed.
+          const ov = this.table.groundAt(lane, x, y, now);
+          const zc = ov === 'plain' ? null : ov || (L && L.zone ? L.zone.cardId : null);
+          if (zc) { const d = getCard(zc); const gr = GROUND[(d && d.biome && d.biome.ground) || 'grass'] || GROUND.grass; col = gr[(x + y) & 1]; }
           else col = this.th.arm[(x + y) & 1];
         }
         g.fillStyle = col;
@@ -773,6 +799,8 @@ export class BoardView {
     }
     this.drawOffMask(vis);
     this.drawDecor(vis);
+    // the card table: piles and cards in play, under everything that stands on the board
+    this.table.draw(now);
     // flashes
     for (const f of this.flashes) {
       const l = this.topo.laneById[f.lane];
@@ -781,6 +809,7 @@ export class BoardView {
       this.drawGrowth(l, f, t);
     }
     this.drawHighlights(now);
+    this.table.drawGround(now);
     this.drawSites(now);
     this.drawObjects(now);
     // soft shadows under Structures and Identities
@@ -842,6 +871,8 @@ export class BoardView {
         g.globalAlpha = 1;
       }
     }
+    // cards in the air, effect trails and the turn handoff
+    this.table.drawAir(now);
     // team pings: a ring on the tile and the ping's symbol above it
     for (const p of this.pings) {
       const age = now - p.t0, t = age / p.dur;
@@ -949,7 +980,8 @@ export class BoardView {
     const offs = [[2.5, 3], [7.5, 2], [4, 8], [9, 7.5], [1.5, 10], [10, 4.5]];
     corners.forEach(([cx, cy], ci) => offs.forEach(([ox, oy], i) => {
       const x = cx + ((ci & 1) ? arm - ox : ox), y = cy + ((ci & 2) ? arm - oy : oy);
-      if (!this.topo.onBoard(Math.floor(x), Math.floor(y))) out.push({ x, y, i: (i + ci) });
+      const onTable = (this.tables || []).some((r) => x >= r.x0 - 0.5 && x <= r.x1 + 0.5 && y >= r.y0 - 0.5 && y <= r.y1 + 0.5);
+      if (!this.topo.onBoard(Math.floor(x), Math.floor(y)) && !onTable) out.push({ x, y, i: (i + ci) });
     }));
     return (this._decorSpots = out);
   }

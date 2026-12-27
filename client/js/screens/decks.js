@@ -17,6 +17,7 @@ import { readiness, coverSvg, factionIcons, deckTile, explain } from '../deckPic
 import { applyGuide } from '../shell.js';
 import { cosPreview } from '../catalogUi.js';
 import { sfx } from '../sfx.js';
+import { flip, pulse, dur as motionDur, rectOf } from '../motion.js';
 import * as router from '../router.js';
 import * as OD from '../onlineDecks.js';
 import { reviewRecycle } from '../recycleUi.js';
@@ -131,6 +132,28 @@ function saved(ctx) {
       else toast(`Imported “${d.name}”.`, 'good');
     } catch (e) { toast(e.message, 'bad'); }
   }
+}
+
+// Duplicate: a second cover separates from the first and joins the collection, settling into its
+// place in Saved Decks.
+function separate(id) {
+  const src = document.querySelector('.dg-item.on .dg-cover, .deck-hero .dg-cover, .dv-cover, .dg-cover');
+  const from = src ? src.getBoundingClientRect() : null;
+  const ghost = src ? src.cloneNode(true) : null;
+  let tries = 0;
+  const find = () => {
+    const n = document.querySelector(`[data-deck="${id}"]`);
+    if (!n) { if (++tries < 30) requestAnimationFrame(find); return; }
+    n.scrollIntoView({ block: 'nearest' });
+    const d = motionDur(700);
+    if (!d || !from || !ghost) return;
+    const r = n.getBoundingClientRect();
+    n.animate([{ opacity: 0 }, { opacity: 0, offset: 0.85 }, { opacity: 1 }], { duration: d });
+    sfx('place');
+    const off = { x: from.left + 22, y: from.top - 14, w: from.width, h: from.height };
+    import('../motion.js').then((M) => M.fly(ghost, off, { x: r.left, y: r.top, w: r.width, h: r.height }, { ms: d, rotate: 0, arc: 0.12 }));
+  };
+  requestAnimationFrame(find);
 }
 
 // E.08: a large cover, the name beneath it, then the card count and legal status.
@@ -253,7 +276,24 @@ function compare(d, v) {
   const all = new Set([...Object.keys(d.cards), ...Object.keys(v.cards)]);
   const rows = [];
   for (const id of all) { const a = v.cards[id] || 0, b = d.cards[id] || 0; if (a !== b) rows.push({ id, a, b }); }
-  modal({ title: 'Revision comparison', body: rows.length ? el('table.list-table', el('tr', el('th', 'Card'), el('th', 'Then'), el('th', 'Now'), el('th', 'Difference')), rows.map((r) => el('tr', el('td', getCard(r.id).name), el('td', r.a), el('td', r.b), el('td', { className: r.b > r.a ? 'good' : 'bad' }, (r.b > r.a ? '+' : '') + (r.b - r.a))))) : el('p', 'No mechanical differences.') });
+  // The revision becomes the current deck before your eyes: removed cards slide out, additions
+  // slide in, changed counts tick, and everything unchanged stays where it is.
+  const strip = el('div.rev-strip', { 'aria-hidden': 'true' });
+  const chips = (cards) => Object.keys(cards).filter((id) => cards[id] > 0).sort((a, b) => getCard(a).name.localeCompare(getCard(b).name))
+    .map((id) => el('span.rev-chip', { 'data-key': id, 'data-ch': v.cards[id] === d.cards[id] ? 'same' : !v.cards[id] ? 'add' : !d.cards[id] ? 'del' : 'n' }, emoji(getCard(id).emoji), ' ', getCard(id).name, el('b', ` ×${cards[id]}`)));
+  strip.append(...chips(v.cards));
+  setTimeout(() => {
+    if (!strip.isConnected) return;
+    const sr = strip.getBoundingClientRect();
+    flip(strip, () => strip.replaceChildren(...chips(d.cards)), {
+      ms: 520, essential: true,
+      exitTo: (k, r) => ({ x: r.left, y: sr.bottom + 20, w: r.width, h: r.height }),
+      enterFrom: () => ({ x: sr.right, y: sr.top, w: 40, h: 20 }),
+    });
+    for (const n of strip.querySelectorAll('[data-ch="n"]')) pulse(n, { color: '#ffe08a' });
+    if (rows.length) sfx('shuffle', { gain: 0.6 });
+  }, motionDur(450) ? 450 : 0);
+  modal({ title: 'Revision comparison', body: rows.length ? el('div', strip, el('table.list-table', el('tr', el('th', 'Card'), el('th', 'Then'), el('th', 'Now'), el('th', 'Difference')), rows.map((r) => el('tr', el('td', getCard(r.id).name), el('td', r.a), el('td', r.b), el('td', { className: r.b > r.a ? 'good' : 'bad' }, (r.b > r.a ? '+' : '') + (r.b - r.a)))))) : el('p', 'No mechanical differences.') });
 }
 
 async function share(d, go) {
@@ -283,7 +323,7 @@ async function manage(d, { go }) {
     ],
   });
   if (v === 'rename') { const n = await promptBox('Deck name', { value: d.name, max: 30, title: 'Rename deck' }); if (n && n.trim()) { d.name = n.trim(); store.save(); } }
-  if (v === 'dup') { const copy = store.saveDeck(store.newDeckRecord(d.name + ' (copy)', d.cards, { cover: d.cover, tags: [...(d.tags || [])], folder: d.folder || null, ...(d.cosmetics ? { cosmetics: { ...d.cosmetics } } : {}), ...(d.source ? { source: { ...d.source }, author: d.author, imported: true } : {}) })); toast('Duplicated.'); go('decks', { deck: copy.id }); }
+  if (v === 'dup') { const copy = store.saveDeck(store.newDeckRecord(d.name + ' (copy)', d.cards, { cover: d.cover, tags: [...(d.tags || [])], folder: d.folder || null, ...(d.cosmetics ? { cosmetics: { ...d.cosmetics } } : {}), ...(d.source ? { source: { ...d.source }, author: d.author, imported: true } : {}) })); toast('Duplicated.'); separate(copy.id); go('decks', {}); }
   if (v === 'fav') { d.favorite = !d.favorite; store.save(); }
   if (v === 'folder') await folderDialog(d);
   if (v === 'cosmetics') await deckCosmeticsDialog(d);
@@ -307,11 +347,29 @@ async function identityDialog(d) {
   const banners = PG.UNLOCKABLES.filter((u) => u.kind === 'banner' && A.unlocks.includes(u.id));
   const emblems = ownedEmblems(A);
   let banner = d.banner || '', emblem = d.emblem || '';
+  // A live preview of the deck's cover: a new banner or emblem transitions in over the old one.
+  const cover = () => el('div.dg-cover.id-preview-cover', { html: coverSvg(d) },
+    banner ? el('div.dc-banner', { style: { background: bannerCss(banner) } }) : null,
+    el('div.id-preview-name', emblem ? emblemBadge(emblem) : null, emblem ? ' ' : null, d.name));
+  const preview = el('div.id-preview', cover());
+  const update = (which) => {
+    const old = preview.firstChild, next = cover();
+    preview.appendChild(next);
+    const ms = motionDur(520);
+    if (old && ms) {
+      Object.assign(old.style, { position: 'absolute', inset: '0' });
+      old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ms, easing: 'ease-out', fill: 'forwards' }).finished.catch(() => {}).then(() => old.remove());
+      if (which === 'banner') { const b = next.querySelector('.dc-banner'); if (b) b.animate([{ clipPath: 'inset(0 0 100% 0)' }, { clipPath: 'inset(0 0 0 0)' }], { duration: ms, easing: 'cubic-bezier(.2,.8,.2,1)' }); }
+      if (which === 'emblem') { const e = next.querySelector('.id-preview-name'); if (e && e.firstChild) e.firstChild.animate([{ transform: 'scale(1.8) rotate(-20deg)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: ms, easing: 'cubic-bezier(.3,1.4,.5,1)' }); }
+    } else if (old) old.remove();
+    sfx(which === 'banner' ? 'unfurl' : 'stamp', { gain: 0.5 });
+  };
   const body = el('div.col', { style: { gap: '10px' } },
+    preview,
     el('p.small.muted', 'Shown on this deck in Saved Decks. Cosmetics never change gameplay or create a deck revision.'),
-    el('label.col', el('b.small', 'Banner'), el('select.field', { 'aria-label': 'Banner', 'data-deck-banner-pick': '', onchange: (e) => { banner = e.target.value; } }, el('option', { value: '' }, 'None'), banners.map((u) => el('option', { value: u.id, selected: banner === u.id }, u.name)))),
+    el('label.col', el('b.small', 'Banner'), el('select.field', { 'aria-label': 'Banner', 'data-deck-banner-pick': '', onchange: (e) => { banner = e.target.value; update('banner'); } }, el('option', { value: '' }, 'None'), banners.map((u) => el('option', { value: u.id, selected: banner === u.id }, u.name)))),
     el('label.col', el('b.small', 'Emblem'), emblems.length
-      ? el('select.field', { 'aria-label': 'Emblem', 'data-deck-emblem-pick': '', onchange: (e) => { emblem = e.target.value; } }, el('option', { value: '' }, 'None'), emblems.map((id) => el('option', { value: id, selected: emblem === id }, `Level ${emblemLevel(id)} emblem`)))
+      ? el('select.field', { 'aria-label': 'Emblem', 'data-deck-emblem-pick': '', onchange: (e) => { emblem = e.target.value; update('emblem'); } }, el('option', { value: '' }, 'None'), emblems.map((id) => el('option', { value: id, selected: emblem === id }, `Level ${emblemLevel(id)} emblem`)))
       : el('span.small.muted', 'You earn an emblem every 25 player levels.')));
   const v = await modal({ title: `🎨 Banner and emblem · ${d.name}`, body, actions: [{ label: 'Cancel', value: null, cls: 'ghost' }, { label: 'Save', value: true, cls: 'gold' }] });
   if (!v) return;
@@ -354,7 +412,7 @@ async function deckCosmeticsDialog(d) {
       return el('div.row', { 'data-deck-cos': kind, style: { gap: '10px', alignItems: 'center' } },
         el('div', { style: { width: '64px', flex: 'none' } }, shown ? cosPreview(shown, A) : null),
         el('label.col', { style: { gap: '2px', flex: 1 } }, el('b.small', DECK_COS_LABEL[kind]),
-          el('select.field', { 'aria-label': DECK_COS_LABEL[kind], onchange: (e) => { if (e.target.value) pick[kind] = e.target.value; else delete pick[kind]; draw(); } },
+          el('select.field', { 'aria-label': DECK_COS_LABEL[kind], onchange: (e) => { if (e.target.value) pick[kind] = e.target.value; else delete pick[kind]; draw(); const pv = body.querySelector(`[data-deck-cos="${kind}"] > div`); if (pv && motionDur(300)) pv.animate([{ opacity: 0, transform: 'scale(.85) rotate(-4deg)', filter: 'blur(4px)' }, { opacity: 1, transform: 'none', filter: 'none' }], { duration: motionDur(420), easing: 'cubic-bezier(.2,.8,.2,1)' }); } },
             el('option', { value: '' }, `Account default${def ? ` (${def.name})` : ''}`),
             own.map((u) => el('option', { value: u.id, selected: cur === u.id }, u.name)))));
     }));
