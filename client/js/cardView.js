@@ -95,6 +95,13 @@ export function keywordNotes(lines) {
   return el('div.kw-notes', KEYWORDS.filter((k) => seen.has(k)).map((k) => el('p', el('b', k.label), ' — ', k.text)));
 }
 
+// A Zone's Elements (Set 1): coloured badges. They matter only to cards whose rules name an Element.
+export function elementBadges(c, { compact = false } = {}) {
+  if (!c || !c.elements || !c.elements.length) return null;
+  return el('span.elements' + (compact ? '.compact' : ''), c.elements.map((e) => el('span.el-badge', {
+    style: { '--el': C.ELEMENT_COLORS[e] || '#888' }, 'data-tip': `<b>${e}</b> Element. It applies only to cards whose rules use ${e}.`,
+  }, el('span.emoji', C.ELEMENT_ICONS[e] || '◆'), compact ? null : el('span', e))));
+}
 export function rarityGem(r) { return el('span.gem.r-' + r, { 'data-tip': `<b>${r}</b> rarity` }); }
 
 // opts: { size, count, variant, foil, collector, state, onClick, selected, dim, badge, newBadge, level, owned, tilt }
@@ -113,7 +120,7 @@ export function cardEl(cardOrId, opts = {}) {
   face.appendChild(el('div.c-art', { html: cardArt(c, opts.variant ?? null, opts.tuple ? { tuple: opts.tuple, highlight: opts.highlight ?? null } : undefined) }));
   if (opts.variant && variantInfo(opts.variant) && variantInfo(opts.variant).category === 'Event') node.classList.add('v-event');
   const typeLine = [c.type, c.cls, c.faction].filter(Boolean).join(' · ');
-  face.appendChild(el('div.c-type', el('span.emoji', C.TYPE_ICONS[c.type]), ' ', typeLine));
+  face.appendChild(el('div.c-type', el('span.emoji', C.TYPE_ICONS[c.type]), ' ', typeLine, c.elements ? el('span.c-els', elementBadges(c, { compact: true })) : null));
   if (c.type === 'Identity') {
     face.appendChild(el('div.c-stats', C.STAT_KEYS.map((k) => el('span.st.st-' + k, { 'data-tip': STAT_TIPS[k], 'data-tip-more': STAT_MORE[k] }, el('i', C.STAT_SHORT[k]), el('b', locked ? '?' : statShort(k, c.stats[k]))))));
   } else if (c.type === 'Structure') {
@@ -190,6 +197,7 @@ export function inspectCard(id, { mode = 'codex', list = null, extra = null, act
     const meta = [['Set', `${C.SET.name} · ${c.token ? c.id : publicCardId(c.id)}`], ['Class', `${C.CLASS_ICONS[c.cls] || ''} ${c.cls}`]];
     if (c.faction) meta.push(['Faction', `${C.FACTION_INFO[c.faction].icon} ${c.faction}`]);
     if (c.archetype) meta.push(['Archetype', `${C.ARCHETYPE_ICONS[c.archetype] || ''} ${c.archetype}`]);
+    if (c.elements) meta.push(['Elements', elementBadges(c)]);
     meta.push(['Region', C.SET.region]);
     right.appendChild(el('div.meta-grid', meta.map(([k, v]) => [el('span.muted', k), el('span', v)])));
     if (c.cls && C.CLASS_BLURB[c.cls] && c.type === 'Identity') right.appendChild(el('p.small.muted', C.CLASS_BLURB[c.cls]));
@@ -315,6 +323,7 @@ function relatedRow(c, state, mode, close) {
   if (c.faction) chips.push(el('button.chip', { 'data-rel': 'faction', onclick: () => go('codex', { page: 'faction', id: c.faction }) }, C.FACTION_INFO[c.faction].icon, ' ', raw(c.faction)));
   chips.push(el('button.chip', { 'data-rel': 'class', 'data-tip': 'Every card of this Class', onclick: () => go('codex', { filter: { type: c.type, cls: c.cls } }) }, C.CLASS_ICONS[c.cls] || '', ' ', raw(c.cls)));
   if (c.archetype) chips.push(el('button.chip', { 'data-rel': 'archetype', 'data-tip': 'Every Identity of this Archetype', onclick: () => go('codex', { filter: { type: 'Identity', archetype: c.archetype } }) }, C.ARCHETYPE_ICONS[c.archetype] || '', ' ', raw(c.archetype)));
+  for (const e of c.elements || []) chips.push(el('button.chip', { 'data-rel': 'element', 'data-tip': 'Every Zone that carries this Element', onclick: () => go('codex', { filter: { type: 'Zone', element: e } }) }, C.ELEMENT_ICONS[e] || '', ' ', raw(e)));
   if (state !== 'undiscovered') for (const tid of tokensMadeBy(c)) { const t = getCard(tid); if (t) chips.push(el('button.chip', { 'data-rel': 'token', 'data-tip': 'A token this card creates', onclick: () => inspectCard(tid, { mode }) }, '+ ', t.emoji, ' ', raw(t.name))); }
   for (const col of collectionsFor({ card: c })) chips.push(el('button.chip', { 'data-rel': 'collection', 'data-tip': 'Its collection in the Shop', onclick: () => go('shop', { collection: col.id }) }, col.icon, ' ', raw(col.name)));
   return el('div.related', el('span.small.muted', 'Related'), el('div.chipset', chips));

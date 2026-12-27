@@ -14,7 +14,7 @@ import { getCard, cardText, setDraftCards, publishedCard, sharedFor } from '../.
 import { applyDraft } from '../../../shared/cards/draft.js';
 import { tileKey, keyXY, cheb, pathTo, reachable } from '../../../shared/board.js';
 import { updateSkill, advanceCycle, seedFromTutorial, competencyEvidence, updateCompetencies } from '../../../shared/opponents.js';
-import { cardEl, inspectCard, statRow, kwText, keywordNotes } from '../cardView.js';
+import { cardEl, inspectCard, statRow, kwText, keywordNotes, elementBadges } from '../cardView.js';
 import { portraitIcon, frameColor, cardBack } from '../art.js';
 import { BoardView } from './render.js';
 import { LocalHost, RemoteHost, savedMatch, dropSavedMatch } from './host.js';
@@ -1389,6 +1389,7 @@ class Battle {
     if (L.zone) {
       const d = getCard(L.zone.cardId);
       box.appendChild(el('div.small', 'Zone: ', el('b.linkish', { onclick: () => this.inspectCardId(d.id) }, `${d.emoji} ${d.name}`)));
+      if (d.elements && d.elements.length) box.appendChild(el('div.small.row', el('span.muted', 'Elements'), elementBadges(d)));
       const txt = cardText(d);
       box.appendChild(el('div.rules.small', txt.map((l) => el('p', l.head ? el('b', l.head + ' — ') : null, kwText(l.text))), keywordNotes(txt)));
     } else box.appendChild(el('div.small', 'Unclaimed. Claim it with a Zone while one of your Identities stands here (your Home Lanes need no presence on your first two turns).'));

@@ -4,7 +4,7 @@
 // be replaced by the design team.
 
 export const GAME_TITLE = 'A Tear in the Trinity';
-export const RULES_VERSION = '0.33.0';
+export const RULES_VERSION = '0.34.0';
 
 // ---------------------------------------------------------------------------
 // Set 1 — Knotwood Forest
@@ -96,7 +96,17 @@ export const RARITY_PLAN = {
 // (42 Card Type-rarity pools), so pack rarity rolls never need rerolls. These Classes move one card
 // from the plan above to the rarity a Card Type was missing.
 export const RARITY_PLAN_CLASS = {
-  'Zone/Territory': ['Base', 'Base', 'Bronze', 'Bronze', 'Silver', 'Gold', 'Void'],
+  // Set 1 Master Planner: Identities and Zones follow the sheet's own allocation.
+  'Identity/Silviculturist': ['Base', 'Base', 'Base', 'Bronze', 'Bronze', 'Bronze', 'Silver', 'Silver', 'Silver', 'Silver', 'Gold', 'Gold', 'Crystal', 'Crystal', 'Void', 'Infinite', 'Infinite'],
+  'Identity/Hydrologist': ['Base', 'Base', 'Base', 'Base', 'Bronze', 'Bronze', 'Bronze', 'Silver', 'Silver', 'Silver', 'Gold', 'Gold', 'Crystal', 'Crystal', 'Void', 'Void', 'Infinite'],
+  'Identity/Understory': ['Base', 'Base', 'Base', 'Base', 'Base', 'Base', 'Bronze', 'Bronze', 'Bronze', 'Bronze', 'Silver', 'Silver', 'Silver', 'Gold', 'Gold', 'Crystal', 'Crystal'],
+  'Identity/Poacher': ['Base', 'Base', 'Bronze', 'Bronze', 'Silver', 'Silver', 'Silver', 'Gold', 'Gold', 'Gold', 'Gold', 'Gold', 'Gold', 'Crystal', 'Crystal', 'Void', 'Infinite'],
+  'Identity/Forager': ['Base', 'Base', 'Base', 'Base', 'Base', 'Bronze', 'Bronze', 'Bronze', 'Silver', 'Silver', 'Gold', 'Gold', 'Gold', 'Crystal', 'Crystal', 'Void', 'Infinite'],
+  'Zone/Environmental': ['Base', 'Base', 'Bronze', 'Bronze', 'Silver', 'Gold', 'Void'],
+  'Zone/Terrain': ['Base', 'Base', 'Bronze', 'Bronze', 'Silver', 'Gold', 'Void'],
+  'Zone/Property': ['Base', 'Base', 'Bronze', 'Bronze', 'Silver', 'Gold', 'Crystal'],
+  'Zone/Domain': ['Base', 'Base', 'Base', 'Bronze', 'Silver', 'Gold', 'Crystal'],
+  'Zone/Territory': ['Base', 'Base', 'Base', 'Bronze', 'Silver', 'Gold', 'Crystal'],
   'Equipment/Weapon': ['Base', 'Base', 'Bronze', 'Bronze', 'Silver', 'Gold', 'Void'],
   'Consumable/Catalyst': ['Base', 'Bronze', 'Silver', 'Gold', 'Crystal'],
   'Action/Technique': ['Base', 'Base', 'Bronze', 'Bronze', 'Silver', 'Silver', 'Gold', 'Crystal'],
@@ -179,6 +189,19 @@ export const ARCHETYPE_ICONS = {
   Ancestry: '🧬', Succulence: '💧', Stagnation: '🕸️', Hardpan: '🪨', Friction: '🔥', Scarcity: '🥀', Obscurity: '🌑',
   Seclusion: '🏝️', Venom: '☠️', Monopoly: '👑', Labor: '⚒️', Infrastructure: '🌉', Persistence: '♾️', Erosion: '🌊', Predation: '🦷',
 };
+// Elements (Set 1 Master Planner): Zones carry Elements instead of Archetypes. A Zone's Elements
+// belong to the Lane it claims; they change nothing by themselves and matter only to cards whose
+// own text names an Element (conditions laneElement / zoneElement, selector field `element`).
+export const ELEMENTS = ['Water', 'Natura', 'Stone', 'Heat', 'Cold', 'Avia', 'Altar', 'Culture', 'Toxin', 'Static', 'Metal', 'Spirit', 'Magic', 'Chaos', 'Cerebral'];
+export const ELEMENT_ICONS = {
+  Water: '💧', Natura: '🌿', Stone: '🪨', Heat: '🔥', Cold: '❄️', Avia: '🪶', Altar: '⛩️', Culture: '🏘️',
+  Toxin: '☣️', Static: '⚡', Metal: '⚙️', Spirit: '👻', Magic: '✨', Chaos: '🌀', Cerebral: '🧠',
+};
+export const ELEMENT_COLORS = {
+  Water: '#4ea8de', Natura: '#5fb38a', Stone: '#8a8a80', Heat: '#e07a3a', Cold: '#bfe3f5', Avia: '#9cc8f0', Altar: '#c9a24a', Culture: '#d8a070',
+  Toxin: '#9bc23a', Static: '#f0d84a', Metal: '#a8b0b8', Spirit: '#b7a6d9', Magic: '#d36fd1', Chaos: '#c8402a', Cerebral: '#e08ab8',
+};
+export const MAX_ZONE_ELEMENTS = 3;
 export const CLASS_ICONS = {
   Silviculturist: '🌳', Hydrologist: '💧', Understory: '🌿', Poacher: '🏹', Forager: '🧺',
   Environmental: '🌫️', Terrain: '⛰️', Property: '🏡', Domain: '🏗️', Territory: '🚩',

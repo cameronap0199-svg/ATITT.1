@@ -4,11 +4,14 @@
 // plus authored expectations) so a broken draft cannot pass the publication gate.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { allCards, getCard, setDraftCards, draftCardIds, validateCards } from '../shared/cards/index.js';
+import { allCards, findCard, getCard, setDraftCards, draftCardIds, validateCards } from '../shared/cards/index.js';
 import { draftOf, cardFromDraft, diagnose, errorsOf, warningsOf, diffDrafts, RULE_FIELDS } from '../shared/cardEditor.js';
 import { casesFor, runCase, runAll, publishGate, withDraft, expectLabel } from '../shared/cardTests.js';
 
-const GAR = 'KF-028'; // Gär-Gär, the GDD's own editor example: Kick Back, MP 3, 420 damage, push one tile
+const GAR = findCard('Gär-Gär').id; // Gär-Gär, the GDD's own editor example: Kick Back, MP 3, 420 damage, push one tile
+// Cards picked by the shape of their first ability (the set follows the Master Planner).
+const firstOp = (op) => allCards().find((c) => c.abilities[0] && c.abilities[0].kind === 'active' && c.abilities[0].ops[0] && c.abilities[0].ops[0].op === op).id;
+const withTrigger = (pred) => allCards().find((c) => c.abilities.some((a) => a.kind === 'trigger' && pred(a))).id;
 const released = () => allCards().filter((c) => !c.token);
 const failures = (r) => r.results.filter((x) => x.status === 'fail').map((x) => `${x.name}: ${x.checks.filter((k) => !k.ok).map((k) => `${k.label} (${k.detail})`).join('; ')}`);
 
@@ -78,15 +81,15 @@ test('every published card passes its generated test cases on the engine', () =>
     cases += r.results.length;
     for (const x of r.results) if (/^(ability|play|use|response)/.test(x.id) && x.checks.some((k) => !k.note && !/^(no rules error|the engine accepts|it spends)/.test(k.label))) effectChecked++;
   }
-  assert.ok(cases > 600, `${cases} cases`);
-  assert.ok(effectChecked >= 160, `${effectChecked} uses with effect checks`);
+  assert.ok(cases > 500, `${cases} cases`); // most Master Planner Identities have no personal ability yet
+  assert.ok(effectChecked >= 95, `${effectChecked} uses with effect checks`);
 });
 
 test('cases are generated for each ability, play, use, response, trigger and placement', () => {
   const ids = (id) => casesFor(draftOf(getCard(id))).map((x) => x.id);
   assert.deepEqual(ids(GAR), ['printed', 'ability:a0']);
   assert.ok(ids(released().find((c) => c.name === 'Parry').id).includes('response'));
-  assert.ok(ids('KF-007').includes('trigger:0'));
+  assert.ok(ids(allCards().find((c) => c.abilities[0] && c.abilities[0].kind === 'trigger').id).includes('trigger:0'));
   assert.ok(ids(released().find((c) => c.type === 'Zone').id).includes('zone'));
   assert.ok(ids(released().find((c) => c.type === 'Structure').id).includes('build'));
   assert.ok(ids(released().find((c) => c.auto === 'lethal').id).includes('lethal'));
@@ -94,11 +97,12 @@ test('cases are generated for each ability, play, use, response, trigger and pla
 
 test('broken drafts fail their test cases', () => {
   const fail = (id, f) => { const d = draftOf(getCard(id)); f(d); const r = runAll(d); assert.ok(r.failed > 0, `${id} should fail`); return r; };
-  fail('KF-033', (d) => { d.abilities[0].ops[0].n = 0; }); // a hit that deals nothing
-  fail('KF-018', (d) => { d.abilities[0].ops[0].tile = 3; }); // a teleport to a tile it never chose
-  fail('KF-029', (d) => { d.abilities[0].ops[0].to = 'self'; }); // a push aimed at the user
+  fail(firstOp('damage'), (d) => { d.abilities[0].ops[0].n = 0; }); // a hit that deals nothing
+  fail(firstOp('teleport'), (d) => { d.abilities[0].ops[0].tile = 3; }); // a teleport to a tile it never chose
+  fail(firstOp('push'), (d) => { d.abilities[0].ops[0].to = 'self'; }); // a push aimed at the user
   fail('KF-229', (d) => { d.play.ops[0].n = 0; }); // a heal that restores nothing
-  fail('KF-073', (d) => { d.abilities.find((a) => a.kind === 'trigger').near = 0; }); // a trigger that can never notice
+  const nearId = withTrigger((a) => a.near != null);
+  fail(nearId, (d) => { d.abilities.find((a) => a.kind === 'trigger' && a.near != null).near = 0; }); // a trigger that can never notice
   fail('KF-186', (d) => { d.abilities.find((a) => a.kind === 'trigger').ev = { byEnemyUnit: false }; });
   const lethal = released().find((c) => c.auto === 'lethal');
   const r = fail(lethal.id, (d) => { d.autoPct = 0; });
@@ -108,15 +112,15 @@ test('broken drafts fail their test cases', () => {
 test('authored cases check exact values against the engine', () => {
   const d = draftOf(getCard(GAR));
   d.tests = [
-    // 420 from Kick Back, then 100 from Shove, its shared ability, once it has pushed an enemy
-    { name: 'Kick Back lands', act: 'ability', key: 'a0', expect: [{ who: 'T0', what: 'bpChange', value: -520 }, { who: 'T0', what: 'moved', value: 1 }, { who: 'self', what: 'mpChange', value: -3 }] },
+    // 420 from Kick Back (its shared ability, Homebody, protects allies and does not add damage)
+    { name: 'Kick Back lands', act: 'ability', key: 'a0', expect: [{ who: 'T0', what: 'bpChange', value: -420 }, { who: 'T0', what: 'moved', value: 1 }, { who: 'self', what: 'mpChange', value: -3 }] },
     { name: 'Wrong on purpose', act: 'ability', key: 'a0', expect: [{ who: 'T0', what: 'bpChange', value: -999 }, { who: 'T1', what: 'moved', value: 1 }] },
   ];
   const r = runAll(d);
   const good = r.results.find((x) => x.name === 'Kick Back lands'), bad = r.results.find((x) => x.name === 'Wrong on purpose');
   assert.equal(good.status, 'pass', JSON.stringify(good.checks));
   assert.equal(bad.status, 'fail');
-  assert.deepEqual(bad.checks.filter((k) => !k.ok).map((k) => k.detail), ['BP changed by -520', 'it has no target 2']);
+  assert.deepEqual(bad.checks.filter((k) => !k.ok).map((k) => k.detail), ['BP changed by -420', 'it has no target 2']);
   assert.equal(expectLabel({ who: 'T0', what: 'bpChange', value: -420 }), 'Target 1 BP changes by -420');
   assert.equal(publishGate(d).ok, false);
   d.tests.pop();
@@ -147,7 +151,7 @@ test('the sheet round-trips the set by stable ID and refuses bad cells, unknown 
   const set = (id, h, v) => { t.find((r) => r[0] === id)[H.indexOf(h)] = v; };
   set(GAR, 'BP', '1300');
   set(GAR, 'Rules Text', 'A line, with a comma and "quotes"\nand a second line');
-  set('KF-001', 'SP', 'lots');
+  set('KF-003', 'SP', 'lots');
   set('KF-121', 'SP', '20');
   set('KF-002', 'Type', 'Zone');
   t.push(['KF-999', 'Identity'], [GAR]);
@@ -163,7 +167,7 @@ test('the sheet round-trips the set by stable ID and refuses bad cells, unknown 
   assert.ok(errs.some((e) => /KF-999 is not a card in the set/.test(e)));
   assert.ok(errs.some((e) => /already appears on line/.test(e)));
   // a partial sheet changes only its own columns; unknown columns are named and ignored
-  const part = importSheet('id,BP,Notes\nKF-028,1300,keep an eye on it\n');
+  const part = importSheet(`id,BP,Notes\n${GAR},1300,keep an eye on it\n`);
   assert.deepEqual(part.rows[0].changes.map((c) => c.path), ['stats.bp']);
   assert.deepEqual(part.columns.ignored, ['Notes']);
   assert.match(importSheet('Name,BP\nX,1\n').errors[0].msg, /needs an ID column/);

@@ -34,12 +34,12 @@ test('turn timer pauses while another player responds and resumes where it stopp
 
 // ---- 17.18 Match Log movement entries and explanations -----------------------------------
 import { createMatch, Game, cheb } from '../shared/engine.js';
-import { findCard, cardsOfType, allCards } from '../shared/cards/index.js';
+import { findCard, findTraining, cardsOfType, allCards } from '../shared/cards/index.js';
 const CARDS = allCards();
 import * as PR from '../shared/presentation.js';
 import { haptic, PATTERNS, setSettingsSource, strength } from '../client/js/haptics.js';
 
-const cid = (name) => { const c = findCard(name); assert.ok(c, 'missing card ' + name); return c.id; };
+const cid = (name) => { const c = findTraining(name) || findCard(name); assert.ok(c, 'missing card ' + name); return c.id; };
 function duel(names0) {
   const open0 = names0.map(cid), filler = Array.from({ length: 60 }, (_, i) => cardsOfType('Action')[i % 20].id);
   return new Game(createMatch({ seed: 7, format: '1v1', players: [{ name: 'A', deck: [...open0, ...filler].slice(0, 60) }, { name: 'B', deck: filler }], rules: { fixedSeats: true, firstSlot: 0, opening: { 0: open0, 1: [] } } }));
@@ -142,7 +142,9 @@ test('Identity animation follows the card art: authored locomotion, temperament 
     if (d.art.attack) assert.equal(v.attack, PR.recipeId(d.art.attack), d.name + ' attack');
     assert.ok(v.gesture, d.name + ' has an idle gesture');
   }
-  assert.ok(named >= 60, 'most Identities carry a canonical temperament: ' + named);
+  // Set 1 Master Planner Identities are canonical creatures: their temperament stays Unknown
+  // (17.24) until the designer records one; the borrowed placeholders keep theirs.
+  assert.equal(named, ids.filter((d) => !d.design || d.design.placeholder).filter((d) => PR.PERSONALITY[d.art.temperament]).length);
   // Examples: a Choleric quadruped that charges; the GDD's named idle gestures.
   const boar = PR.visualProfile(findCard('Mossback Boar'));
   assert.deepEqual([boar.locomotion, boar.personality, boar.attack], ['M02', 'Choleric', 'A06']);

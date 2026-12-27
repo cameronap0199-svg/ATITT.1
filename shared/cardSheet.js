@@ -16,6 +16,7 @@ export const SHEET_COLUMNS = [
   { header: 'Class', key: 'cls', kind: 'text', required: true },
   { header: 'Faction', key: 'faction', kind: 'text', nullable: true },
   { header: 'Archetype', key: 'archetype', kind: 'text', nullable: true },
+  { header: 'Elements', key: 'elements', kind: 'text', types: ['Zone'], get: (d) => (d.elements || []).join(', '), set: (d, v) => { if (v === undefined) delete d.elements; else d.elements = String(v).split(',').map((x) => x.trim()).filter(Boolean); } },
   { header: 'Rarity', key: 'rarity', kind: 'text', required: true },
   { header: 'Tier', key: 'tier', kind: 'int', required: true },
   { header: 'Emoji', key: 'emoji', kind: 'text', required: true },

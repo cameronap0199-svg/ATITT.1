@@ -15,6 +15,8 @@ import { CONSUMABLES } from './consumables.js';
 import { ACTIONS } from './actions.js';
 import { EVENTS } from './events.js';
 import { TOKENS as TOKEN_DATA } from './tokens.js';
+import { IDENTITIES as TRAINING_IDENTITIES } from './training/identities.js';
+import { ZONES as TRAINING_ZONES } from './training/zones.js';
 import { sharedFor, allShared, sharedPartsFor, sharedTextFor } from './shared.js';
 import { CARD_ART } from './art.js';
 import { applyDraft } from './draft.js';
@@ -79,6 +81,8 @@ function normalize(type, raw, num) {
     rarity: raw.r, tier, emoji: raw.e, faction: raw.f || raw.faction || null, archetype: raw.a || null,
     abilities: raw.ab || [], flavor: raw.fl || '', text: raw.text || '',
   };
+  if (raw.design) card.design = { ...raw.design }; // Master Planner Card ID, status and open needs
+  if (type === 'Zone') { card.archetype = null; card.elements = [...(raw.el || [])]; } // Zones carry Elements
   if (type === 'Identity') {
     card.stats = raw.stats ? { ...raw.stats } : identityStats(raw.c, raw.r, tier, raw.m);
     const sh = sharedFor(raw.c, raw.a);
@@ -144,6 +148,25 @@ export const TOKENS = TOKEN_DATA.map((t) => {
   return card;
 });
 
+// Training cast (training/*.js): the original placeholder Identities and Zones, kept for Tactical
+// Trials, lessons, scenarios and tests. Resolvable by id (TR-…) and by name; never collectible.
+const TRAINING_BY_NAME = new Map();
+export const TRAINING = [];
+{
+  let n = 0;
+  for (const [type, list] of [['Identity', TRAINING_IDENTITIES], ['Zone', TRAINING_ZONES]]) {
+    for (const raw of list) {
+      const card = normalize(type, raw, ++n);
+      card.id = `TR-${String(n).padStart(3, '0')}`; card.num = 0; card.set = 'TR'; card.training = true;
+      if (type === 'Zone') card.elements = [];
+      BY_ID.set(card.id, card);
+      TRAINING_BY_NAME.set(card.name.toLowerCase(), card);
+      TRAINING.push(card);
+    }
+  }
+}
+export function findTraining(name) { return TRAINING_BY_NAME.get(String(name).toLowerCase()) || null; }
+
 // ---- lookup -----------------------------------------------------------------------
 // The Card Editor's test battlefield and test cases run unpublished drafts on the real engine:
 // while drafts are set, lookups by id see them. Nothing else sets them.
@@ -153,7 +176,7 @@ export function draftCardIds() { return [...DRAFTS.keys()]; }
 export function draftCards() { return [...DRAFTS.values()]; }
 export function publishedCard(id) { return BY_ID.get(id) || null; }
 export function getCard(id) { return DRAFTS.get(id) || BY_ID.get(id) || null; }
-export function findCard(name) { return BY_NAME.get(String(name).toLowerCase()) || null; }
+export function findCard(name) { return BY_NAME.get(String(name).toLowerCase()) || findTraining(name); }
 export function allCards() { return LIST; }
 export function cardsOfType(type) { return LIST.filter((c) => c.type === type); }
 export const CARD_IDS = LIST.map((c) => c.id);
@@ -176,8 +199,8 @@ export function plainText(card) {
 
 // ---- validation -------------------------------------------------------------------
 export const TARGET_KINDS = new Set(['unit', 'struct', 'any', 'tile', 'lane', 'stack']);
-export const ANCHORS = new Set(['self', 'bearer', 'T0', 'T1', 'ev.unit', 'ev.source', 'ev.target', 'ev.killer', 'ev.targets', 'ev.enemyTargets', 'controller']);
-export const FX_KINDS = new Set(['stat', 'attack', 'defense', 'cost', 'immune', 'housing', 'rangeBonus', 'healBonus', 'retalCost', 'retalBonus', 'attackCost', 'lastStand', 'refuse', 'noRetal', 'forcedReduce']);
+export const ANCHORS = new Set(['self', 'bearer', 'T0', 'T1', 'ev.unit', 'ev.source', 'ev.target', 'ev.killer', 'ev.struct', 'ev.targets', 'ev.enemyTargets', 'controller']);
+export const FX_KINDS = new Set(['stat', 'attack', 'defense', 'cost', 'immune', 'housing', 'rangeBonus', 'healBonus', 'retalCost', 'retalBonus', 'attackCost', 'lastStand', 'refuse', 'noRetal', 'forcedReduce', 'mpRecovery', 'noMpRestore', 'noHeal', 'noReduce']);
 export const TRIGGER_EVENTS = new Set(['turnStart', 'turnEnd', 'play', 'capture', 'zone', 'build', 'destroy', 'eliminate', 'actStart', 'actEnd', 'summon', 'move', 'forced', 'forcedEnemy',
   'attack', 'attacked', 'attackDone', 'damage', 'structDamage', 'dealt', 'kill', 'defeat', 'ability', 'mpSpent', 'mpZero', 'consume', 'heal', 'attach', 'detach']);
 
@@ -201,7 +224,12 @@ export function validateCards() {
     if (c.classIndex < 0) err(c, `unknown class ${c.cls}`);
     if (!C.RARITIES.includes(c.rarity)) err(c, `unknown rarity ${c.rarity}`);
     if (!c.emoji) err(c, 'missing emoji');
-    if (!c.flavor) err(c, 'missing flavor text');
+    if (!c.flavor && !c.design) err(c, 'missing flavor text'); // Master Planner cards may not have lore yet
+    if (c.type === 'Zone') {
+      if (c.archetype) err(c, 'a Zone carries Elements, not an Archetype');
+      if (!c.elements.length || c.elements.length > C.MAX_ZONE_ELEMENTS) err(c, `a Zone carries 1–${C.MAX_ZONE_ELEMENTS} Elements`);
+      for (const e of c.elements) if (!C.ELEMENTS.includes(e)) err(c, `unknown Element ${e}`);
+    } else if (c.elements) err(c, 'only Zones carry Elements');
     if (c.faction && !C.FACTIONS.includes(c.faction)) err(c, `unknown faction ${c.faction}`);
     if (c.type === 'Identity') {
       if (!C.ARCHETYPES.includes(c.archetype)) err(c, `unknown archetype ${c.archetype}`);
@@ -221,6 +249,7 @@ export function validateCards() {
     if (c.use) { checkTargets(c, c.use.targets, err); checkOps(c, c.use.ops, err); if (c.use.req) checkWhen(c, c.use.req, err); }
   }
   for (const t of TOKENS) for (const ab of t.abilities) checkAbility(t, ab, err);
+  for (const t of TRAINING) for (const ab of t.abilities) checkAbility(t, ab, err);
   for (const sh of allShared()) for (const ab of sh.parts) checkAbility({ id: 'shared', name: sh.name }, ab, err);
   return errors;
 }

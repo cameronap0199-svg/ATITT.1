@@ -54,7 +54,7 @@ export function cardEntry(ctx, id, { list = null, onClose } = {}) {
   const title = el('div.cxe-title',
     el('div.atlas-kicker', `${regionOf(c) || C.SET.region} · ${publicCardId(id) || id}`),
     el('h2.atlas-title', c.name),
-    el('div.small.muted', [c.rarity, c.type, c.faction, c.cls, c.archetype].filter(Boolean).join(' · '), ' · ',
+    el('div.small.muted', [c.rarity, c.type, c.faction, c.cls, c.archetype, ...(c.elements || [])].filter(Boolean).join(' · '), ' · ',
       el('span.cxe-state.st-' + acc.state, { 'data-disc': acc.state }, acc.state === 'obtained' ? 'Obtained' : acc.state === 'encountered' ? 'Encountered' : 'Undiscovered')));
   const nav = el('div.cx-texttabs.cxe-tabs', { role: 'tablist', 'aria-label': 'Entry sections' }, SECTIONS.map(([k, label]) =>
     el('button.cx-tt', { role: 'tab', 'aria-selected': String(sec === k), 'data-esec': k, onclick: () => { state.esec = k; ctx.refresh(); } }, label)));

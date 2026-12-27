@@ -37,7 +37,7 @@ const lastView = () => { try { return JSON.parse(localStorage.getItem(LAST_KEY) 
 const keepView = (v) => { try { localStorage.setItem(LAST_KEY, JSON.stringify(v)); } catch { /* private mode */ } };
 
 const PAGE = 60;
-const DEFAULT_F = () => ({ q: '', type: null, region: null, faction: null, rarity: null, disc: null, cls: null, archetype: null, sort: 'set', view: 'grid', fav: false, wish: false, fresh: false, missing: false, recent: false, lvl: null, only: null });
+const DEFAULT_F = () => ({ q: '', type: null, region: null, faction: null, rarity: null, disc: null, cls: null, archetype: null, element: null, sort: 'set', view: 'grid', fav: false, wish: false, fresh: false, missing: false, recent: false, lvl: null, only: null });
 const STATE_LABEL = { undiscovered: '🔒 Undiscovered', encountered: '👁 Encountered', obtained: '✓ Obtained' };
 
 export default {
@@ -56,10 +56,11 @@ export default {
     if (params.filter && !state.filterApplied) {
       state.filterApplied = true;
       const pf = params.filter;
-      state.f = { ...DEFAULT_F(), type: C.CARD_TYPES.includes(pf.type) ? pf.type : null, faction: C.FACTIONS.includes(pf.faction) ? pf.faction : null, archetype: C.ARCHETYPES.includes(pf.archetype) ? pf.archetype : null, cls: pf.cls || null,
+      state.f = { ...DEFAULT_F(), type: C.CARD_TYPES.includes(pf.type) ? pf.type : null, faction: C.FACTIONS.includes(pf.faction) ? pf.faction : null, archetype: C.ARCHETYPES.includes(pf.archetype) ? pf.archetype : null, cls: pf.cls || null, element: C.ELEMENTS.includes(pf.element) ? pf.element : null,
         region: RELEASED_REGIONS.includes(pf.region) ? pf.region : null, rarity: C.RARITIES.includes(pf.rarity) ? pf.rarity : null,
         disc: ['undiscovered', 'encountered', 'obtained'].includes(pf.disc) ? pf.disc : null, missing: !!pf.missing, lvl: PG.MASTERY_STEPS.includes(pf.lvl) ? pf.lvl : null };
-      if (state.f.archetype || state.f.cls) state.f.type = 'Identity';
+      if (state.f.archetype || (state.f.cls && !state.f.type)) state.f.type = 'Identity';
+      if (state.f.element) state.f.type = 'Zone';
     }
     // First entry opens the landing page; later visits return to the last destination.
     if (!state.tab) {
@@ -155,6 +156,7 @@ function catalog(ctx) {
   if (f.rarity) list = list.filter((c) => c.rarity === f.rarity);
   if (f.cls) list = list.filter((c) => c.cls === f.cls);
   if (f.archetype) list = list.filter((c) => c.archetype === f.archetype);
+  if (f.element) list = list.filter((c) => (c.elements || []).includes(f.element));
   if (f.disc) list = list.filter((c) => store.discoveryState(c.id) === f.disc);
   if (f.fav) list = list.filter((c) => A.favorites.includes(c.id));
   if (f.wish) list = list.filter((c) => A.wishlist.includes(c.id));
@@ -166,7 +168,7 @@ function catalog(ctx) {
   if (q) {
     // names, IDs and classification for everything; rules text only once discovered
     list = list.filter((c) => {
-      const pub = `${c.name} ${c.id} ${c.type} ${c.cls} ${c.faction || ''} ${c.archetype || ''} ${c.rarity}`.toLowerCase();
+      const pub = `${c.name} ${c.id} ${c.type} ${c.cls} ${c.faction || ''} ${c.archetype || ''} ${(c.elements || []).join(' ')} ${c.rarity}`.toLowerCase();
       if (pub.includes(q)) return true;
       return store.discoveryState(c.id) !== 'undiscovered' && plainText(c).toLowerCase().includes(q);
     });
@@ -195,9 +197,10 @@ function catalog(ctx) {
     presetControls('codex', { current: () => f, apply: (p) => { state.f = { ...DEFAULT_F(), ...p, q: p.q || '' }; state.limit = PAGE; refresh(); }, omit: ['only'] }),
     Object.keys(A.newCards).length ? el('button.btn.small.ghost', { onclick: () => { store.markAllSeen(); refresh(); } }, 'Mark all as seen') : null);
   const filters = el('div.col', { style: { gap: '6px', marginBottom: '10px' } },
-    el('div.chipset', C.CARD_TYPES.map((t) => chip(`${C.TYPE_ICONS[t]} ${t}`, f.type === t, () => { f.cls = null; f.archetype = null; set('type', t); }))),
+    el('div.chipset', C.CARD_TYPES.map((t) => chip(`${C.TYPE_ICONS[t]} ${t}`, f.type === t, () => { f.cls = null; f.archetype = null; f.element = null; set('type', t); }))),
     f.type ? el('div.chipset', C.CLASSES[f.type].map((k) => chip(k, f.cls === k, () => set('cls', k)))) : null,
     f.type === 'Identity' ? el('div.chipset', C.ARCHETYPES.map((a) => chip(`${C.ARCHETYPE_ICONS[a] || ''} ${a}`.trim(), f.archetype === a, () => set('archetype', a)))) : null,
+    f.type === 'Zone' ? el('div.chipset', C.ELEMENTS.map((e) => chip(`${C.ELEMENT_ICONS[e]} ${e}`, f.element === e, () => set('element', e), `Zones that carry ${e}`))) : null,
     el('div.chipset', RELEASED_REGIONS.map((r) => chip(`${REGION_INFO[r].icon} ${r}`, f.region === r, () => set('region', r))), el('span', { style: { width: '12px' } }),
       C.FACTIONS.map((x) => chip(`${C.FACTION_INFO[x].icon} ${x}`, f.faction === x, () => set('faction', x), C.FACTION_INFO[x].blurb))),
     el('div.chipset', C.RARITIES.map((r) => chip(r, f.rarity === r, () => set('rarity', r))),

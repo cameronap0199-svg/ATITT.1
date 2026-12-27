@@ -26,7 +26,7 @@ const DRAFT_KEY = 'atitt.draft.v1';
 // Every filter the builder offers (7.3.1). Ranges are [min, max] with null for open ends.
 const STAT_KEYS = ['bp', 'sp', 'mp', 'ap', 'rp', 'housing'];
 const defaultFilters = () => ({ q: '', types: [], rarities: [], faction: '', cls: '', own: 'all', sort: 'num', fav: false,
-  region: '', archetype: '', kw: '', kind: '', role: '', variant: '', lvl: '', compat: false, ranges: {} });
+  region: '', archetype: '', element: '', kw: '', kind: '', role: '', variant: '', lvl: '', compat: false, ranges: {} });
 const statOf = (c, k) => (k === 'housing' ? c.housing : c.stats && c.stats[k]);
 const ABILITY_KINDS = [['active', 'Active ability'], ['static', 'Static ability'], ['trigger', 'Triggered ability'], ['response', 'Response']];
 const PAGE = 48;
@@ -171,6 +171,7 @@ export default {
       if (f.own === 'indeck' && !w.cards[c.id]) return false;
       if (f.region && regionOf(c) !== f.region) return false;
       if (f.archetype && c.archetype !== f.archetype) return false;
+      if (f.element && !(c.elements || []).includes(f.element)) return false;
       if (f.lvl && CP.bestLevel(A, c.id) < Number(f.lvl)) return false;
       // Owned variants (7.10.1): a Standard palette, an Event palette, or the Original.
       if (f.variant && !(e && Object.entries(e.variants || {}).some(([v, n]) => n > 0 && (variantInfo(v) || {}).category === f.variant))) return false;
@@ -188,7 +189,7 @@ export default {
       if (f.q) {
         const q = f.q.toLowerCase();
         // rules text, stats and abilities are searchable only once mechanically discovered (7.3.1)
-        const pub = `${c.name} ${c.type} ${c.cls} ${c.faction || ''} ${c.archetype || ''} ${c.id}`.toLowerCase();
+        const pub = `${c.name} ${c.type} ${c.cls} ${c.faction || ''} ${c.archetype || ''} ${(c.elements || []).join(' ')} ${c.id}`.toLowerCase();
         const mech = disc !== 'undiscovered' ? plainText(c).toLowerCase() : '';
         if (!pub.includes(q) && !mech.includes(q)) return false;
       }
@@ -346,7 +347,7 @@ export default {
           chip('Reset', false, () => { Object.assign(f, defaultFilters()); drawFilters(); drawPool(); })));
     }
     // How many of the expandable filters are in use, shown on the toggle when it is closed.
-    const advCount = () => ['region', 'archetype', 'kw', 'kind', 'role', 'variant', 'lvl'].filter((k) => f[k]).length + (f.compat ? 1 : 0) + Object.keys(f.ranges || {}).length;
+    const advCount = () => ['region', 'archetype', 'element', 'kw', 'kind', 'role', 'variant', 'lvl'].filter((k) => f[k]).length + (f.compat ? 1 : 0) + Object.keys(f.ranges || {}).length;
     function advancedFilters() {
       const all = allCards();
       const sel = (key, label, opts) => el('label.adv-f', el('span.tiny.muted', label),
@@ -372,6 +373,7 @@ export default {
         el('div.row', { style: { gap: '8px', flexWrap: 'wrap' } },
           sel('region', 'Region', RELEASED_REGIONS.map((r) => [r, r])),
           sel('archetype', 'Archetype', archetypes.map((a) => [a, a])),
+          sel('element', 'Zone Element', C.ELEMENTS.map((e) => [e, `${C.ELEMENT_ICONS[e]} ${e}`])),
           sel('kw', 'Keyword', KEYWORDS.map((k) => [k.label, k.label])),
           sel('kind', 'Ability', ABILITY_KINDS),
           sel('role', 'Role', ROLES.map((r) => [r, r[0].toUpperCase() + r.slice(1)])),

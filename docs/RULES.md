@@ -1,6 +1,6 @@
 # A Tear in the Trinity: Rules Reference
 
-Rules version 0.33.0. This document describes the rules as the engine (`shared/engine.js`) enforces them. They follow Section 18 of the Master Game Design Document v0.30, and the official TCG rules (A Tear in the Trinity TCG), whose unified tabletop rules (Phase 2.2) replace conflicting earlier ones: the Draw, Main and End turn (§6), Ruins and unclaimed Lanes (§7), the Identity stat formula (§3), the same-Plane combat rule (§10), the official shared ability texts (§12) and the five Event Classes (§12). Numbers marked as provisional in the design document live in `shared/constants.js`, so they can be tuned in one place.
+Rules version 0.34.0. This document describes the rules as the engine (`shared/engine.js`) enforces them. They follow Section 18 of the Master Game Design Document v0.30, and the official TCG rules (A Tear in the Trinity TCG), whose unified tabletop rules (Phase 2.2) replace conflicting earlier ones: the Draw, Main and End turn (§6), Ruins and unclaimed Lanes (§7), the Identity stat formula (§3), the same-Plane combat rule (§10), the official shared ability texts (§12) and the five Event Classes (§12). Rules 0.34.0 adds Zone Elements and the Set 1 Zone rules (§7). Numbers marked as provisional in the design document live in `shared/constants.js`, so they can be tuned in one place.
 
 The same engine runs every match:
 - offline matches
@@ -112,6 +112,10 @@ Official TCG rules, Phase 2.2: a turn has three phases.
 - Each Lane holds one Zone.
 - You need one of your Identities in that Lane. The Home Lane exception (§5) lets you skip this early on.
 - You can't voluntarily replace your own Zone.
+
+**Elements.** A Zone carries one to three **Elements** (Water, Natura, Stone, Heat, Cold, Avia, Altar, Culture, Toxin, Static, Metal, Spirit, Magic, Chaos, Cerebral) instead of an Archetype. The Lane carries its Zone's Elements while the Zone is in play. Elements do nothing on their own: they apply only to cards whose rules name an Element, such as an Identity that is stronger "while in a Water Lane". A Lane with no Zone carries none.
+
+**Zone rules.** A Zone's rule applies to every Identity (and, where it says so, every Structure) in its Lane, on both sides, unless the card says otherwise. "This Plane is contested" means enemy Identities occupy its Ruins. "Natural MP recovery" is the refresh of MP at the start of each turn; a Zone that adds to it gives MP beyond the pool for that turn.
 
 **The Structure site.** When the first Structure is built in a Lane, the tile it stands on becomes that Lane's **site**. Range is measured from it, and every later Structure in the Lane (rebuilds included) goes on the same site.
 

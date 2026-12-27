@@ -427,6 +427,10 @@ const exact = {
   'Avg BP': 'BP medio', 'Avg SP': 'SP medio', 'Avg AP': 'AP medio', 'Avg RP': 'RP medio',
   'Rarity': 'Rareza', 'rarity': 'rareza', 'Base': 'Base', 'Bronze': 'Bronce', 'Silver': 'Plata', 'Gold': 'Oro', 'Crystal': 'Cristal', 'Infinite': 'Infinito',
   'Bas': 'Bas', 'Bro': 'Bro', 'Sil': 'Pla', 'Gol': 'Oro', 'Cry': 'Cri', 'Voi': 'Vac', 'Inf': 'Inf',
+  // Zone Elements (Set 1)
+  'Elements': 'Elementos', 'Zone Element': 'Elemento de Zona', 'Every Zone that carries this Element': 'Todas las Zonas que llevan este Elemento',
+  'Water': 'Agua', 'Natura': 'Natura', 'Stone': 'Piedra', 'Heat': 'Calor', 'Cold': 'Frío', 'Avia': 'Avia', 'Altar': 'Altar', 'Culture': 'Cultura',
+  'Toxin': 'Toxina', 'Static': 'Estática', 'Metal': 'Metal', 'Spirit': 'Espíritu', 'Magic': 'Magia', 'Chaos': 'Caos', 'Cerebral': 'Cerebral',
   'Faction': 'Facción', 'Class': 'Clase', 'Archetype': 'Arquetipo', 'Any class': 'Cualquier clase', 'Any faction': 'Cualquier facción',
   'Accessory': 'Accesorio', 'Armor': 'Armadura', 'Tool': 'Herramienta', 'Weapon': 'Arma', 'Trinket': 'Baratija',
   'Catalyst': 'Catalizador', 'Enchantment': 'Encantamiento', 'Provision': 'Provisión', 'Recovery': 'Recuperación',
@@ -4743,6 +4747,9 @@ const exact = {
 // Patterns: {name} is copied as it is, {~name} is translated too and {#n} matches only a
 // number. Earlier patterns win.
 const patterns = [
+  ["<b>{a}</b> Element. It applies only to cards whose rules use {b}.", "Elemento <b>{a}</b>. Solo se aplica a las cartas cuyas reglas usan {b}."],
+  ["Zones that carry {x}", "Zonas que llevan {x}"],
+  ["Up to {#n}. They apply only to cards whose rules use an Element.", "Hasta {n}. Solo se aplican a las cartas cuyas reglas usan un Elemento."],
   ["{a}: your last copy.", "{a}: tu última copia."],
   ["{a}: your last {~b}.", "{a}: tu última copia {b}."],
   ["{a}: \"{b}\" needs more copies than you would keep.", "{a}: «{b}» necesita más copias de las que te quedarían."],

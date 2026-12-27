@@ -5,13 +5,14 @@
 // the Practice scenario tools; never by matches that count for anything.
 import { createMatch, Game } from './engine.js';
 import * as C from './constants.js';
-import { getCard, findCard } from './cards/index.js';
+import { getCard, findCard, findTraining } from './cards/index.js';
 import { laneRect } from './board.js';
 
-// A card id from an id or an exact card name.
+// A card id from an id or an exact card name. Scripted content (trials, lessons, scenarios) was
+// written for the training cast, so a name the training cast shares with a set card means it.
 export function cardId(x) {
   if (getCard(x)) return x;
-  const c = findCard(x);
+  const c = findTraining(x) || findCard(x);
   if (!c) throw new Error('Unknown card ' + x);
   return c.id;
 }

@@ -2,7 +2,7 @@
 // control (one per Lane). Housing comes from the Class; BP from tier and Class
 // (constants STRUCTURE_BP). Effects measure distance from the Structure's tile.
 
-import { T, S, dmg, heal, cleanse, root, steps, shield, token, draw, attachFromHand, fxStat, fxAttack, fxDefense, fxCost, fxImmune, fxRange, fxHealBonus } from './dsl.js';
+import { T, S, buff, dmg, heal, cleanse, root, steps, shield, token, draw, attachFromHand, fxStat, fxAttack, fxDefense, fxCost, fxImmune, fxRange, fxHealBonus } from './dsl.js';
 
 const OWN = (n, x = {}) => ({ side: 'own', within: n, ...x });
 
@@ -72,9 +72,12 @@ export const STRUCTURES = [
   { n: 'Hive Mound', c: 'Den', r: 'Gold', t: 4, e: '🐜', faction: 'Artho',
     ab: [T('Hatching', 'turnStart', [token('TK-ant', 1)], 'At the start of your turn, create a Worker Ant token near this Structure.', { who: 'controller' })],
     fl: 'Ten thousand workers and not one of them has ever had a day off.' },
-  { n: 'Grobbler Pond', c: 'Den', r: 'Crystal', t: 5, e: '🐸', faction: 'Scaled',
-    ab: [S('Spawning Pond', [fxStat('sp', 100, { to: OWN(3, { faction: 'Scaled' }) }), fxStat('ap', 1, { to: OWN(3, { faction: 'Scaled' }) })], 'Scaled Identities you control within 3 tiles have +100 SP and +1 AP.')],
-    fl: 'The croaking never stops. Neither does the growing.' },
+  // Set 1 Master Planner (KWF-017). BP is not yet set on the sheet: it follows the Class and tier.
+  { n: "Vultra Vade's Visiting", c: 'Den', r: 'Crystal', t: 5, e: '🪺', faction: 'Feathered', housing: 5,
+    design: { id: 'KWF-017', status: 'Drafting', needs: ['BP'] },
+    ab: [T('First Flight', 'summon', [{ op: 'if', subj: 'ev.unit', when: { faction: 'Feathered', adjAlly: false }, then: [buff('ap', 1, 'act', 'ev.unit')] }],
+      'Feathered Identities summoned through this Structure gain +1 AP during their first activation if no friendly Identity is adjacent to them.', { who: 'allyOrSelf', ev: { viaSelf: true } })],
+    fl: 'No one has been able to determine why, but of every Vultra Vade brood, only one chick survives.' },
   { n: 'The Deep Warren', c: 'Den', r: 'Void', t: 6, e: '🌑',
     ab: [T('Deep Rest', 'turnStart', [heal(200, OWN(3))], 'At the start of your turn, restore 200 BP to each Identity you control within 3 tiles.', { who: 'controller' }),
       T('Deep Tunnels', 'summon', [steps(2, 'ev.unit')], 'Identities summoned through this Structure gain 2 free steps.', { who: 'allyOrSelf', ev: { viaSelf: true } })],

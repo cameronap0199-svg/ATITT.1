@@ -298,7 +298,9 @@ function bind(Tp, kind, rand, ctx) {
   const req = { n: quantity(Tp.q[kind], rand) };
   if (Tp.k) req.k = Tp.k[Math.floor(rand() * Tp.k.length)];
   const recent = ctx.recent || [];
-  const enough = (list, f) => list.filter((x) => identities((c) => f(c, x)).length >= Math.max(req.n, 3));
+  // A subject needs enough Identities: req.n different ones when the objective counts distinct
+  // Identities, otherwise three (a count of resolutions can be met by the same few cards).
+  const enough = (list, f) => list.filter((x) => identities((c) => f(c, x)).length >= Math.max(Tp.distinct ? req.n : 3, 3));
   switch (Tp.subject) {
     case 'faction': { const L = Tp.id === 'codex-faction' ? C.FACTIONS : enough(C.FACTIONS, (c, f) => c.faction === f); req.faction = pickWeighted(rand, L, (f) => freshness(recent, ':' + f)); break; }
     case 'archetype': { const L = enough(C.ARCHETYPES, (c, a) => c.archetype === a); req.archetype = pickWeighted(rand, L, (a) => freshness(recent, ':' + a)); break; }

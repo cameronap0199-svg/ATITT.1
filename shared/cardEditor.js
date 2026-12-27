@@ -20,7 +20,7 @@ export const LIMITS = ['turn', 'act', 'round', 'match'];
 export const TIMINGS = ['main', 'response', 'any'];
 export const WHO = ['self', 'bearer', 'controller', 'opponent', 'ally', 'allyOrSelf', 'enemy', 'any'];
 export const PICKS = ['all', 'nearest', 'lowest', 'highest', 'strongest', 'wounded', 'random'];
-export const AMOUNT_OF = ['sp', 'tgtMax', 'missing', 'tgtMissing', 'adjEnemies', 'adjAllies', 'lanes', 'structs', 'units', 'hand', 'mp', 'moved'];
+export const AMOUNT_OF = ['sp', 'tgtMax', 'missing', 'tgtMissing', 'adjEnemies', 'adjAllies', 'lanes', 'structs', 'units', 'hand', 'mp', 'moved', 'ev'];
 // Event filters a trigger can add (ev), checked by the engine when its event happens.
 export const EVENT_FILTERS = ['minSteps', 'adjEnemyAfter', 'adjAllyAfter', 'usedAllAp', 'byEnemy', 'byEnemyUnit', 'kind', 'ability', 'attack', 'tgtEnemyUnit', 'tgtStruct', 'moved',
   'endNear', 'type', 'actSpentMin', 'sameLane', 'ranged', 'consumable', 'tgtEquipped', 'tgtDamagedByAlly', 'minAmount', 'faction', 'token', 'enemyTargeted', 'cardType', 'viaSelf'];
@@ -47,7 +47,7 @@ const TARGET_KEYS = {
   stack: ['t', 'kind', 'cardType', 'side', 'vsAlly', 'label'],
 };
 const SHORT_TARGETS = { enemy: 'unit', ally: 'unit', own: 'unit', otherAlly: 'unit', unit: 'unit', enemyStruct: 'struct', ownStruct: 'struct' };
-const SELECTOR_KEYS = ['side', 'within', 'includeSelf', 'faction', 'kind', 'of', 'lane', 'when', 'cls', 'pick', 'exceptOf', 'damaged', 'n'];
+const SELECTOR_KEYS = ['side', 'within', 'includeSelf', 'faction', 'kind', 'of', 'lane', 'when', 'cls', 'pick', 'exceptOf', 'damaged', 'n', 'element', 'behind', 'line', 'len'];
 const STACK_KINDS = ['attack', 'ability', 'card', 'consumable', 'any'];
 
 // Each operation: the parameters the engine reads, those that must be stated, and whether
@@ -73,6 +73,7 @@ export const OP_SCHEMA = {
   recover: { keys: ['type', 'n'], need: ['n'], self: true },
   token: { keys: ['id', 'n', 'lane', 'near'], need: ['id'], self: true },
   refresh: { keys: ['to'], need: [] },
+  apRefresh: { keys: ['to'], need: [] },
   root: { keys: ['dur', 'to', 'label'], need: [], dur: true },
   stun: { keys: ['dur', 'to', 'label'], need: [], dur: true },
   untargetable: { keys: ['dur', 'to', 'label'], need: [], dur: true },
@@ -101,11 +102,12 @@ export const OP_SCHEMA = {
   repeat: { keys: ['n', 'ops'], need: ['n', 'ops'], self: true },
 };
 export const FX_SCHEMA = {
-  stat: ['stat', 'n', 'spPct', 'when', 'srcWhen', 'to', 'unique', 'min'], attack: ['n', 'spPct', 'when', 'srcWhen', 'to', 'vsStruct', 'first'],
-  defense: ['n', 'when', 'srcWhen', 'to', 'ranged', 'enemyOnly', 'first', 'attackOnly'], cost: ['n', 'when', 'srcWhen', 'to', 'first'],
+  stat: ['stat', 'n', 'spPct', 'when', 'srcWhen', 'to', 'unique', 'min', 'pct', 'basePct'], attack: ['n', 'spPct', 'when', 'srcWhen', 'to', 'vsStruct', 'first'],
+  defense: ['n', 'when', 'srcWhen', 'to', 'ranged', 'enemyOnly', 'first', 'attackOnly', 'floor'], cost: ['n', 'when', 'srcWhen', 'to', 'first', 'floor'],
   immune: ['what', 'when', 'srcWhen', 'to'], housing: ['n', 'when', 'srcWhen', 'to', 'unique'], rangeBonus: ['n', 'when', 'srcWhen', 'to'],
   healBonus: ['n', 'mp', 'when', 'srcWhen', 'to', 'first'], retalCost: ['n', 'when', 'srcWhen', 'to', 'first'], attackCost: ['n', 'set', 'when', 'srcWhen', 'to'], retalBonus: ['n', 'spPct', 'when', 'srcWhen', 'to'], lastStand: ['label', 'keep', 'when', 'srcWhen'],
-  refuse: ['mp', 'when', 'srcWhen'], noRetal: ['when', 'srcWhen', 'to'], forcedReduce: ['n', 'when', 'srcWhen', 'first'],
+  refuse: ['mp', 'when', 'srcWhen'], noRetal: ['when', 'srcWhen', 'to'], forcedReduce: ['n', 'when', 'srcWhen', 'first', 'to'],
+  mpRecovery: ['n', 'when', 'srcWhen', 'to'], noMpRestore: ['when', 'srcWhen', 'to'], noHeal: ['when', 'srcWhen', 'to'], noReduce: ['when', 'srcWhen', 'to'],
 };
 export const ABILITY_KEYS = {
   active: ['kind', 'name', 'cost', 'targets', 'ops', 'text', 'recipe', 'limit', 'limitKey', 'response'],
@@ -118,6 +120,7 @@ export function fieldsFor(type) {
   const f = ['name', 'cls', 'faction', 'rarity', 'tier', 'emoji', 'text', 'abilities'];
   if (type === 'Identity') f.push('archetype', 'stats', 'anim');
   if (type === 'Structure') f.push('stats', 'housing');
+  if (type === 'Zone') f.push('elements');
   if (type === 'Action' || type === 'Event') f.push('play');
   if (type === 'Consumable') f.push('use', 'response', 'auto', 'autoPct');
   return f;
@@ -127,6 +130,7 @@ export function options(field, type) {
     case 'cls': return C.CLASSES[type] || [];
     case 'faction': return C.FACTIONS;
     case 'archetype': return C.ARCHETYPES;
+    case 'elements': return C.ELEMENTS;
     case 'rarity': return C.RARITIES;
     case 'tier': return [1, 2, 3, 4, 5, 6];
     case 'anim.attack': return C.ATTACK_RECIPES;
@@ -194,13 +198,23 @@ export function diagnose(draft, { cards = allCards() } = {}) {
     if (!C.ATTACK_RECIPES.includes(an.attack)) add('error', 'anim.attack', `Unknown attack animation ${an.attack}.`);
     if (!C.LOCOMOTION.includes(an.locomotion)) add('error', 'anim.locomotion', `Unknown locomotion ${an.locomotion}.`);
   }
+  if (type === 'Zone') {
+    const els = draft.elements || [];
+    if (!Array.isArray(els)) add('error', 'elements', 'Elements must be a list.');
+    else {
+      for (const e of els) if (!C.ELEMENTS.includes(e)) add('error', 'elements', `Unknown Element ${e}.`);
+      if (new Set(els).size !== els.length) add('error', 'elements', 'An Element is listed twice.');
+      if (els.length > C.MAX_ZONE_ELEMENTS) add('error', 'elements', `A Zone carries at most ${C.MAX_ZONE_ELEMENTS} Elements.`);
+    }
+    if (draft.archetype) add('warn', 'archetype', 'Zones carry Elements, not Archetypes; the engine ignores it.');
+  }
   if (type === 'Structure') {
     const bp = draft.stats && draft.stats.bp;
     if (!(Number.isInteger(bp) && bp >= 100)) add('error', 'stats.bp', 'Structure BP must be a whole number of at least 100.');
     if (!(Number.isInteger(draft.housing) && draft.housing >= 0 && draft.housing <= 9)) add('error', 'housing', 'Housing must be a whole number from 0 to 9.');
   }
   if (['Action', 'Event', 'Consumable'].includes(type) && !String(draft.text || '').trim()) add('error', 'text', 'Rules text is missing.');
-  for (const k of ['play', 'use', 'response', 'auto', 'autoPct', 'housing', 'archetype', 'anim']) {
+  for (const k of ['play', 'use', 'response', 'auto', 'autoPct', 'housing', 'archetype', 'anim', 'elements']) {
     if (draft[k] != null && !fieldsFor(type).includes(k) && !(k === 'archetype' && draft[k] === null)) add('warn', k, `${type} cards do not use ${k}; the engine ignores it.`);
   }
 
@@ -335,6 +349,8 @@ function checkPlay(pl, P, { add, response, hasSelf, draft, ability, lasting = fa
     if (o.op === 'discard' && o.who === 'target') used.add(0);
     if (o.op === 'token' && o.lane) used.add(0);
     if (o.to && typeof o.to === 'object' && o.to.lane === 'target') used.add(0);
+    if (o.to && typeof o.to === 'object' && o.to.behind) used.add(0);
+    if (o.to && typeof o.to === 'object' && o.to.line != null) used.add(o.to.line);
     if (o.op && o.to == null && OP_SCHEMA[o.op] && !OP_SCHEMA[o.op].self && targets.length) used.add(0);
     for (const k of ['then', 'else', 'ops']) for (const x of o[k] || []) note(x);
   };

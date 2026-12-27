@@ -2,14 +2,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMatch, Game } from '../shared/engine.js';
-import { findCard, getCard, cardsOfType, allCards } from '../shared/cards/index.js';
+import { findCard, findTraining, getCard, cardsOfType, allCards } from '../shared/cards/index.js';
 import { buildDeck, validateDeck, deckTypeCounts, deckSize } from '../shared/decks.js';
 import * as V from '../shared/variants.js';
 import { makeRng } from '../shared/rng.js';
 import { playAiMatch } from './simulate.js';
 import * as C from '../shared/constants.js';
 
-const id = (name) => { const c = findCard(name); assert.ok(c, 'missing card ' + name); return c.id; };
+const id = (name) => { const c = findTraining(name) || findCard(name); assert.ok(c, 'missing card ' + name); return c.id; };
 const filler = (n = 60) => Array.from({ length: n }, (_, i) => cardsOfType('Action')[i % 20].id);
 
 // A 1v1 match under custom rules where seat 0 (South) goes first with a curated opening.

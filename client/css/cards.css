@@ -105,3 +105,10 @@
 .kw-notes p { margin: 2px 0; }
 .kw-notes b { color: var(--gold); }
 .cardback.mini { --w: 16px; border-radius: 3px; border-width: 1px; box-shadow: none; flex: none; }
+
+/* Zone Elements (Set 1) */
+.elements { display: inline-flex; gap: .25em; flex-wrap: wrap; vertical-align: middle; }
+.el-badge { display: inline-flex; align-items: center; gap: .15em; padding: .05em .45em; border-radius: 999px; font-size: .85em;
+  background: color-mix(in srgb, var(--el) 22%, transparent); border: 1px solid color-mix(in srgb, var(--el) 70%, transparent); color: #f2ecd8; }
+.elements.compact .el-badge { padding: 0 .2em; font-size: 1em; background: none; border: 0; }
+.c-els { float: right; margin-left: .3em; }

@@ -77,3 +77,11 @@ export const fxImmune = (what, x = {}) => ({ k: 'immune', what, ...x });
 export const fxHousing = (n, x = {}) => ({ k: 'housing', n, ...x });
 export const fxRange = (n, x = {}) => ({ k: 'rangeBonus', n, ...x });
 export const fxHealBonus = (n, mpn = 0, x = {}) => ({ k: 'healBonus', n, mp: mpn, ...x });
+// Zone rules (Set 1): natural MP recovery, MP restoration lock, BP recovery lock, no damage reduction,
+// forced movement change (negative n lengthens it).
+export const fxMpRecovery = (n, x = {}) => ({ k: 'mpRecovery', n, ...x });
+export const fxNoMpRestore = (x = {}) => ({ k: 'noMpRestore', ...x });
+export const fxNoHeal = (x = {}) => ({ k: 'noHeal', ...x });
+export const fxNoReduce = (x = {}) => ({ k: 'noReduce', ...x });
+export const fxForced = (n, x = {}) => ({ k: 'forcedReduce', n, ...x });
+export const apRefresh = (to) => w({ op: 'apRefresh' }, to);

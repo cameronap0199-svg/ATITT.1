@@ -9,6 +9,16 @@ real accounts and payments, balance tuning and new lore text).
 
 Status: ✅ done · 🟡 partial (what remains is named) · ⬜ open · ➖ out of scope
 
+## Set 1 Master Planner and Zone Elements
+
+| Requirement | Status |
+|---|---|
+| The designer's Identities (85), Zones (35) and the Structure Vultra Vade's Visiting in the game, with sheet numbers | ✅ `shared/cards/identities.js`, `zones.js`, `structures.js`; `tests/set1.test.js` |
+| Zones carry one to three Elements instead of an Archetype; Elements apply only to cards that use them | ✅ `laneElements`, the `laneElement` / `zoneElement` / `tgtLaneElement` conditions and the `element` selector; Wielding Water to Will is the first card that uses one |
+| Elements shown on card faces, the inspector (with Codex links), lane information, compare, Codex and Deck Builder filters, Card Editor | ✅ `elementBadges` in `client/js/cardView.js` |
+| Every Zone rule as written (natural MP recovery, healing, forced movement, contested Planes, build triggers) | ✅ engine fx `mpRecovery`, `noMpRestore`, `noHeal`, `noReduce`, `forcedReduce`; the small numbers are the sheet's and await balance tuning ➖ |
+| Personal abilities for Identities the sheet leaves blank; the four unnamed Knot-Bot slots; Events, Equipment, Consumables, Actions and the other Structures | ⬜ not in the sheet yet; the earlier cards stand in |
+
 ## v0.72 additions (interface review and Appendix M)
 
 GDD v0.72 replaces the interface with the review atlas (Appendix E, 109 layouts; F.4a–F.4b) and adds Appendix M.9–M.12.

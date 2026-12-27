@@ -6,15 +6,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as C from '../shared/constants.js';
 import * as D from '../shared/deckAnalysis.js';
-import { allCards, getCard } from '../shared/cards/index.js';
+import { allCards, getCard, findTraining, TRAINING } from '../shared/cards/index.js';
 import { starterDeck, deckSize, validateDeck } from '../shared/decks.js';
 
 const all = () => true;
 const none = () => false;
 const byName = (name) => allCards().find((c) => c.name === name && !c.token);
-const KNOTWOOD = 'KF-085'; // Dr. Knotwood: a Character whose rules reward Knot-Bot Identities and create Knot-Bot tokens
-const WORKSHOP = 'KF-106'; // Dr. Knotwood's Workshop: its rules reward Knot-Bot Identities
-const MUDPUPPY = 'KF-024'; // Mudpuppy: rewards other Identities of its own faction
+// Rule-bearing cards from the training cast (the Master Planner set has none of these yet).
+const KNOTWOOD = findTraining('Dr. Knotwood').id; // Dr. Knotwood: a Character whose rules reward Knot-Bot Identities and create Knot-Bot tokens
+const WORKSHOP = findTraining("Dr. Knotwood's Workshop").id; // Dr. Knotwood's Workshop: its rules reward Knot-Bot Identities
+const MUDPUPPY = findTraining('Mudpuppy').id; // Mudpuppy: rewards other Identities of its own faction
 
 test('wants come only from rules, and name the abilities that hold them', () => {
   assert.equal(getCard(KNOTWOOD).name, 'Dr. Knotwood');
@@ -161,7 +162,7 @@ test('compatibility: bearers, targets and range', () => {
 });
 
 test('the explorer: rules links, shared abilities, and suggestions kept apart', () => {
-  const pool = allCards();
+  const pool = [...allCards(), ...TRAINING]; // the rule-bearing examples live in the training cast
   for (const id of [KNOTWOOD, WORKSHOP, MUDPUPPY, 'KF-001', 'KF-137']) {
     const c = getCard(id);
     const X = D.explore(c, pool, all);

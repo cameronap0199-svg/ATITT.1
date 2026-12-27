@@ -578,9 +578,12 @@ const whoText = (ab, t) => {
 };
 const TRIGGER_SCENES = {
   turnStart: { when: () => 'at the start of your turn' },
+  turnEnd: { when: () => 'at the end of a turn' },
+  build: { when: () => 'when a Structure is built in its Lane' },
   attacked: { when: (ab, t) => `when ${whoText(ab, t)} is attacked` },
   damage: { when: (ab, t) => `when ${whoText(ab, t)} takes damage` },
   attackDone: { when: (ab, t) => `after ${whoText(ab, t)} attacks` },
+  dealt: { when: (ab, t) => `when ${whoText(ab, t)} deals damage` },
   kill: { when: (ab, t) => `when ${whoText(ab, t)} defeats an enemy` },
   defeat: { when: (ab, t) => `when ${whoText(ab, t)} is defeated` },
   summon: { when: (ab, t) => `when ${whoText(ab, t)} is summoned` },
@@ -639,7 +642,13 @@ function runTrigger(draft, tc, check, skip, res) {
   const put = (owner, at, card = plain()) => { placeUnit(sb, at.x, at.y, owner, card); return at; };
   let subj = null, subjSide = 0;
   const selfLike = who === 'self' || who === 'bearer' || (who === 'allyOrSelf' && unitAnchor);
-  if (on === 'turnStart' || on === 'play') { /* a player's event */ }
+  if (on === 'turnStart' || on === 'turnEnd' || on === 'play') { /* a player's event */ }
+  else if (on === 'build') {
+    if (t !== 'Zone') return skip('the test board builds only in a Zone\'s Lane; add an authored case');
+    sb.structs = sb.structs.filter((q) => q !== myStruct); // the Lane is cleared for a new Structure
+    sb.hands[0].push(released().find((c) => c.type === 'Structure' && !c.abilities.some((a) => a.kind === 'trigger')).id);
+    sb.phase = 'main';
+  }
   else if (on === 'structDamage') { subj = { x: myStruct.x, y: myStruct.y, struct: true }; }
   else if (on === 'summon') { /* the subject enters from the hand */ }
   else if (selfLike) subj = unitAnchor ? { ...MY } : centre;
@@ -648,7 +657,7 @@ function runTrigger(draft, tc, check, skip, res) {
   const tough = (at, owner) => { const pc = pieceAt(sb, at.x, at.y); if (pc && pc.p.owner === owner) pc.p.dmg = Math.max(0, getCard(pc.p.card).stats.bp - 10); };
   // the other side's Identity, beside the subject, for attacks
   let other = null;
-  const needsOther = ['attacked', 'damage', 'attackDone', 'kill', 'defeat', 'actStart', 'actEnd', 'structDamage'].includes(on);
+  const needsOther = ['attacked', 'damage', 'attackDone', 'dealt', 'kill', 'defeat', 'actStart', 'actEnd', 'structDamage'].includes(on);
   if (needsOther) {
     other = freeNext(sb, subj, null);
     if (!other) return skip('no room beside it for the other side');
@@ -657,7 +666,7 @@ function runTrigger(draft, tc, check, skip, res) {
   // who acts, and on whose turn
   let actor = null, target = null, actorSide = 0;
   if (on === 'attacked' || on === 'damage' || on === 'defeat' || on === 'structDamage') { actor = other; target = subj; actorSide = 1 - subjSide; }
-  if (on === 'attackDone' || on === 'kill' || on === 'actStart' || on === 'actEnd') { actor = subj; target = other; actorSide = subjSide; }
+  if (on === 'attackDone' || on === 'dealt' || on === 'kill' || on === 'actStart' || on === 'actEnd') { actor = subj; target = other; actorSide = subjSide; }
   if (on === 'defeat') tough(subj, subjSide);
   if (on === 'kill') tough(other, 1 - subjSide);
   if (on === 'move') actorSide = subjSide;
@@ -667,7 +676,7 @@ function runTrigger(draft, tc, check, skip, res) {
     sb.phase = 'summon';
   }
   if (on === 'play') sb.hands[0].push(ab.ev && ab.ev.type === 'Event' ? plainEvent() : plainAction());
-  if (on === 'turnStart') sb.phase = t === 'Event' ? 'combat' : 'end';
+  if (on === 'turnStart' || on === 'turnEnd') sb.phase = t === 'Event' ? 'combat' : 'end';
   const G = boardGame(sb);
   const logFrom = G.s.log.length;
   const at = (q) => q && G.allUnits().find((u) => u.x === q.x && u.y === q.y);
@@ -687,6 +696,7 @@ function runTrigger(draft, tc, check, skip, res) {
   const evFrom = G.s.ev.length;
   let r = { ok: true };
   if (on === 'turnStart') { r = G.act(0, { t: 'endTurn' }); settle(G); if (r.ok) { r = G.act(1, { t: 'endTurn' }); settle(G); } }
+  else if (on === 'turnEnd') { r = G.act(0, { t: 'endTurn' }); settle(G); }
   else if (actor) {
     const a = at(actor), d = target.struct ? G.allStructs().find((q) => q.x === target.x && q.y === target.y) : at(target);
     if (!a || !d) return skip('the scene could not be set');
@@ -711,6 +721,10 @@ function runTrigger(draft, tc, check, skip, res) {
     r = G.act(0, { t: 'summon', card: iid, struct: st.iid, tile }); settle(G);
   } else if (on === 'play') {
     r = G.act(0, { t: 'play', card: P0.hand[P0.hand.length - 1], targets: [] }); settle(G);
+  } else if (on === 'build') {
+    const tile = G.buildTiles(0).find((q) => G.laneAt(q.x, q.y) === homeLane);
+    if (!tile) return skip('no tile to build on in the Zone\'s Lane');
+    r = G.act(0, { t: 'build', card: P0.hand[P0.hand.length - 1], tile }); settle(G);
   }
   if (!r.ok) return skip(`the event could not be made to happen: ${r.msg}`);
   const fired = G.s.ev.slice(evFrom).some((e) => e.t === 'trigger' && e.cardId === id && e.name === ab.name);

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import * as C from '../shared/constants.js';
 import * as L from '../shared/lore.js';
 import * as PG from '../shared/progression.js';
-import { allCards, getCard, TOKENS } from '../shared/cards/index.js';
+import { allCards, getCard, TOKENS, TRAINING } from '../shared/cards/index.js';
 import { AUDIOBOOKS, ALBUMS, TRACKS } from '../shared/radio.js';
 import { collectionAvailability } from '../shared/liveops.js';
 
@@ -64,7 +64,8 @@ test('written facts appear in their own Card Type’s fields only, trimmed, and 
 });
 
 test('stories come from the Radio’s related lists, and every name in them is a card', () => {
-  const names = new Set(allCards().map((c) => c.name));
+  // A story may also name a character of the training cast (the earlier set): it links only to set cards.
+  const names = new Set([...allCards(), ...TRAINING].map((c) => c.name));
   for (const b of AUDIOBOOKS) for (const n of b.related || []) assert.ok(names.has(n), `${b.id}: "${n}" is a card`);
   for (const c of allCards()) {
     const want = AUDIOBOOKS.filter((b) => (b.related || []).includes(c.name)).map((b) => b.id);
@@ -115,7 +116,7 @@ test('factions: members are the Identities, associated cards the other types, an
     members += m.length;
   }
   assert.equal(members, ids.length, 'every Identity belongs to exactly one faction');
-  assert.ok(L.factionStories('Knot-Bot').some((s) => s.who.includes('Gearmouse')));
+  assert.ok(L.factionStories('Knot-Bot').some((s) => s.who.includes('TRT-L')));
 });
 
 test('Shop collections are linked by their region, faction or Identity, and never before they are announced', () => {

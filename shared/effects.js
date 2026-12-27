@@ -137,6 +137,15 @@ export const CONDS = {
   tgtSummonLane: (E, c, v) => truthy(c.tgt && c.subj.summonLane && E.laneOf(c.tgt) === c.subj.summonLane, v),
   ranged: (E, c, v) => truthy(c.tgt && cheb(c.subj, c.tgt) >= 2, v),
   tgtRooted: (E, c, v) => truthy(c.tgt && E.hasMod(c.tgt, 'root'), v),
+  // Zone rules (Set 1 Master Planner)
+  laneContested: (E, c, v) => truthy(!!c.lane && E.contested(c.lane), v),
+  isolated: (E, c, v) => truthy(E.adjacentUnits(c.subj).every((u) => u.iid === c.subj.iid), v),
+  stillTurn: (E, c, v) => truthy(isUnit(c.subj) && !c.subj.moved && !(c.subj.actMoved > 0), v),
+  adjOwnStruct: (E, c, v) => truthy(E.structsOfTeam(c.subj.owner).some((st) => st !== c.subj && cheb(st, c.subj) <= 1), v),
+  // Elements: the subject's Lane (laneElement) or the source's Lane (zoneElement) carries it.
+  laneElement: (E, c, el) => E.laneElements(E.laneOf(c.subj)).includes(el),
+  zoneElement: (E, c, el) => E.laneElements(c.lane || E.laneOf(c.subj)).includes(el),
+  tgtLaneElement: (E, c, el) => !!c.tgt && E.laneElements(E.laneOf(c.tgt)).includes(el),
   tgtInLaneOfSource: (E, c, v) => truthy(c.tgt && c.lane && E.laneOf(c.tgt) === c.lane, v),
 };
 
@@ -164,6 +173,7 @@ function anchorOf(E, ctx, name) {
     case 'ev.source': return ctx.ev && E.entityRef(ctx.ev.source);
     case 'ev.target': return ctx.ev && E.entityRef(ctx.ev.target);
     case 'ev.killer': return ctx.ev && E.entityRef(ctx.ev.killer);
+    case 'ev.struct': return ctx.ev && E.entityRef(ctx.ev.struct);
     default: return null;
   }
 }
@@ -182,6 +192,7 @@ export function select(E, sel, ctx) {
   const p = ctx.p;
   let pool;
   const kind = sel.kind || 'unit';
+  if (sel.behind || sel.line != null) return lineSelect(E, sel, ctx, kind);
   if (kind === 'unit') pool = E.allUnits();
   else if (kind === 'struct') pool = E.allStructs();
   else pool = [...E.allUnits(), ...E.allStructs()];
@@ -208,6 +219,7 @@ export function select(E, sel, ctx) {
   if (sel.exceptOf && anchor) pool = pool.filter((x) => x !== anchor);
   if (sel.faction) pool = pool.filter((x) => E.faction(x) === (sel.faction === 'same' && ctx.self ? E.faction(ctx.self) : sel.faction));
   if (sel.cls) pool = pool.filter((x) => E.def(x.cardId).cls === sel.cls);
+  if (sel.element) pool = pool.filter((x) => E.laneElements(E.laneOf(x)).includes(sel.element));
   if (sel.when) pool = pool.filter((x) => evalWhen(E, sel.when, { ...ctx, subj: x }));
   if (sel.damaged) pool = pool.filter((x) => (x.dmg || 0) > 0);
   const pick = sel.pick || 'all';
@@ -225,6 +237,35 @@ export function select(E, sel, ctx) {
     pool = pool.slice(0, sel.n || 1);
   }
   return pool;
+}
+
+// Geometric selectors: `behind` takes what stands on the tile directly beyond the first target
+// (seen from this Identity); `line` takes everything along the straight line from this Identity
+// toward target `line` (an index), for `len` tiles ('rp' = its Range).
+function lineSelect(E, sel, ctx, kind) {
+  const self = ctx.self;
+  const ref = ctx.targets && ctx.targets[sel.behind ? 0 : sel.line];
+  const t = ref && (ref.x != null ? ref : E.entityRef(ref));
+  if (!self || !t) return [];
+  const dx = Math.sign(t.x - self.x), dy = Math.sign(t.y - self.y);
+  if (!dx && !dy) return [];
+  const tiles = [];
+  if (sel.behind) tiles.push({ x: t.x + dx, y: t.y + dy });
+  else {
+    const len = sel.len === 'rp' || sel.len == null ? E.stat(self, 'rp') : sel.len;
+    for (let k = 1; k <= len; k++) tiles.push({ x: self.x + dx * k, y: self.y + dy * k });
+  }
+  const side = sel.side || 'any';
+  const out = [];
+  for (const tl of tiles) {
+    const x = E.at(tl.x, tl.y);
+    if (!x || x === self || E.gone(x)) continue;
+    if (kind !== 'any' && x.kind !== kind) continue;
+    if (side === 'enemy' && !E.foes(x.owner, ctx.p)) continue;
+    if (side === 'ally' && !E.allied(x.owner, ctx.p)) continue;
+    if (!out.includes(x)) out.push(x);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -250,6 +291,7 @@ export function amount(E, n, ctx, target) {
       case 'hand': base = E.s.players[ctx.p].hand.length; break;
       case 'mp': base = src && isUnit(src) ? E.curMp(src) : 0; break;
       case 'moved': base = src ? src.actMoved || 0 : 0; break;
+      case 'ev': base = (ctx.ev && ctx.ev.amount) || 0; break; // the triggering event's amount
       default: base = 0;
     }
     let v = base * (n.x != null ? n.x : 1) + (n.plus || 0);
@@ -413,6 +455,7 @@ export const OPS = {
     if (evalWhen(E, op.when, { ...ctx, subj, tgt })) runOps(E, op.then || [], ctx);
     else if (op.else) runOps(E, op.else, ctx);
   },
+  apRefresh(E, op, ctx) { each(E, op, ctx, (t) => { if (isUnit(t) && t.apUsed) { t.apUsed = 0; E.dirty(); E.emit({ t: 'refresh', target: { u: t.iid }, ap: true }); } }); },
   repeat(E, op, ctx) { for (let i = 0; i < (op.n || 1); i++) runOps(E, op.ops || [], ctx); },
 };
 

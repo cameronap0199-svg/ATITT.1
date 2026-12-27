@@ -5,7 +5,7 @@ import * as C from '../constants.js';
 import { sharedPartsFor, sharedTextFor } from './shared.js';
 
 // Fields a draft may change. Type and id are fixed: ids follow the set plan.
-export const RULE_FIELDS = ['name', 'cls', 'faction', 'archetype', 'rarity', 'tier', 'emoji', 'stats', 'housing', 'abilities', 'play', 'use', 'response', 'auto', 'autoPct', 'text'];
+export const RULE_FIELDS = ['name', 'cls', 'faction', 'archetype', 'elements', 'rarity', 'tier', 'emoji', 'stats', 'housing', 'abilities', 'play', 'use', 'response', 'auto', 'autoPct', 'text'];
 const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 
 export function draftOf(card) {

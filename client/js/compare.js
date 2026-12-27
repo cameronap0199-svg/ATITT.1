@@ -66,6 +66,7 @@ export function compareRows(list, known = (id) => store.discoveryState(id) !== '
     { key: 'faction', label: 'Faction', cells: cards.map((c) => ({ text: c.faction || '—' })) },
     { key: 'cls', label: 'Class', cells: cards.map((c) => ({ text: c.cls || '—' })) },
     { key: 'archetype', label: 'Archetype', cells: cards.map((c) => ({ text: c.archetype || '—' })) },
+    { key: 'elements', label: 'Elements', cells: cards.map((c) => ({ text: c.elements ? c.elements.join(', ') : '—' })) },
   ];
   for (const s of ['bp', 'sp', 'mp', 'ap', 'rp']) rows.push(statRow(s, s.toUpperCase(), (c) => (c.stats && c.stats[s] != null ? c.stats[s] : null)));
   rows.push(statRow('housing', 'Housing', (c) => (c.housing != null ? c.housing : null)));

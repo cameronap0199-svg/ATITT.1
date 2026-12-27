@@ -2,13 +2,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMatch, Game, viewFor, cheb } from '../shared/engine.js';
-import { findCard, cardsOfType } from '../shared/cards/index.js';
+import { findCard, findTraining, cardsOfType } from '../shared/cards/index.js';
 import { buildDeck, deckToList } from '../shared/decks.js';
 import { makeRng } from '../shared/rng.js';
 import { runMatch } from './fuzz.js';
 import * as C from '../shared/constants.js';
 
-const id = (name) => { const c = findCard(name); assert.ok(c, 'missing card ' + name); return c.id; };
+const id = (name) => { const c = findTraining(name) || findCard(name); assert.ok(c, 'missing card ' + name); return c.id; };
 const filler = (n = 60) => Array.from({ length: n }, (_, i) => cardsOfType('Action')[i % 20].id);
 
 // A 1v1 match where seat 0 (South) goes first and both opening hands are curated.

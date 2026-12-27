@@ -201,6 +201,14 @@ function view(ctx) {
       none != null ? el('option', { value: NONE, selected: cur == null || cur === '' }, none === 'null' ? '— none —' : '— not set —') : null,
       ...list.map((o) => el('option', { value: String(o), selected: String(cur) === String(o) }, raw(String(o)))));
   };
+  // A Zone's Elements: a toggle per Element, in the order the set lists them.
+  const elementPicker = () => {
+    const cur = Array.isArray(draft.elements) ? draft.elements : [];
+    return el('div.chipset', { 'data-path': 'elements' }, C.ELEMENTS.map((e) => el('button.chip' + (cur.includes(e) ? '.on' : ''), {
+      type: 'button', 'aria-pressed': String(cur.includes(e)),
+      onclick: () => { const now = Array.isArray(draft.elements) ? draft.elements : []; draft.elements = now.includes(e) ? now.filter((x) => x !== e) : [...now, e]; changed({ redraw: true }); },
+    }, `${C.ELEMENT_ICONS[e]} ${e}`)));
+  };
   const flag = (path) => el('input', { type: 'checkbox', 'data-path': path, checked: !!getPath(draft, path), onchange: (e) => { setPath(draft, path, e.target.checked ? true : undefined); changed(); } });
   const json = (path, { rows = 3 } = {}) => {
     const typed = state.json[path];
@@ -251,6 +259,7 @@ function view(ctx) {
       fieldRow('Emoji', 'emoji', text('emoji')),
       fieldRow('Class', 'cls', pick('cls', E.options('cls', type))),
       fieldRow('Faction', 'faction', pick('faction', E.options('faction', type), { none: type === 'Identity' ? '' : 'null' })),
+      f.includes('elements') ? fieldRow('Elements', 'elements', elementPicker(), `Up to ${C.MAX_ZONE_ELEMENTS}. They apply only to cards whose rules use an Element.`) : null,
       f.includes('archetype') ? fieldRow('Archetype', 'archetype', pick('archetype', E.options('archetype', type), { none: 'null', redraw: true })) : null,
       fieldRow('Rarity', 'rarity', pick('rarity', E.options('rarity', type))),
       fieldRow('Power tier', 'tier', pick('tier', E.options('tier', type), { none: '', number: true })),

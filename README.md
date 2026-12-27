@@ -49,6 +49,7 @@ After a match, the results lead with the outcome, any promotion and the rating c
 
 - **Three formats:** 1v1, 2v2 (teammates sit on opposite arms) and four-player Free-for-All.
 - **The rules:** the full GDD Section 18 rules on a 39 × 39 plus-shaped battlefield. That covers the Draw / Main / End turn with one Structure construction per turn, Ruins that leave a Lane unclaimed when held through the defender's next full turn (official rules, Phase 2.2), automatic housing, simultaneous retaliation, a response stack, elimination and draws, opening protection, and the 30-second response and 120-second inactivity timers.
+- **Set 1 Master Planner and Zone Elements (rules 0.34.0):** the designer's Identities, Zones and Vultra Vade's Visiting replace the earlier ones (which remain as the training cast for lessons and trials). Zones carry one to three Elements instead of an Archetype; an Element matters only to cards whose rules use it.
 - **The official TCG rules (rules 0.33.0):** the unified tabletop rules (Phase 2.2) replace the earlier turn and capture rules: everything happens in the Main Phase in any order, and holding Ruins makes a Lane unclaimed (its Zone is discarded and a Zone card claims it again). Identity stats come from the official formula (rarity value R × Class weights for BP and SP, with Class baselines for MP, AP and RP, each card shifted in whole steps). Identities attack only within the same Plane (the same Lane, or both in the Void). The 75 shared abilities use the official wording, with their SP shares worked out on each card. Every card type has a card of every rarity tier, and pack Class affinity applies to Identities only. Structure BP is calibrated against the new damage, so a Structure takes about as many hits as before.
 - **The five Event Classes:** Objects are terrain on one or more tiles that block movement or reward entering them; Space-Time Events move Identities and reorder decks; a Phenomenon changes a rule for everyone for the rest of the match; Revelations reveal opposing hands (shown in the Player Card) or the top of your deck; Threats place Threat Signs in the Void, and two retrieved Signs summon The Unraveller, a Threat Identity that can never leave the Void.
 - **The match screen (GDD v0.72 E.21):** the upper edge reads YOUR TURN · Main / Round N with the named timer (Inactivity or Response) and Menu. Selecting an Identity shows its name, BP and MP at the lower left with the commands it may use now (Move, Attack, its ability, Finish), and Map and Log below. Expand hand enlarges the cards to read them, and End Turn sits alone at the lower right. On a phone the commands move beside End Turn.
@@ -141,7 +142,10 @@ There are 280 cards in Knotwood Forest, plus 7 tokens:
 
 - **Rarities:** seven, Base, Bronze, Silver, Gold, Crystal, Void and Infinite.
 - **Factions:** eight.
-- **Archetypes:** fifteen.
+- **Archetypes:** fifteen, on Identities.
+- **Elements:** fifteen. Each Zone carries one to three; they apply only to cards whose rules use an Element.
+
+**Set 1 Master Planner.** The Identities, Zones and the Structure *Vultra Vade's Visiting* follow the designer's Set 1 Master Planner spreadsheet: names, factions, Classes, archetypes, rarities, stats, abilities, Elements and flavour. Each card keeps its sheet number (`design.id`, e.g. KWF-001) beside its set ID. Identities whose personal ability is not written yet have only their shared ability; four unnamed Knot-Bot slots (KWF-147, 149, 150, 151) borrow an earlier card until they are designed. The earlier Identities and Zones are kept as a non-collectible **training cast** (`shared/cards/training/`) used by lessons, Tactical Trials and scenarios.
 - **Classes:** five per card type.
 
 Each card has stats, abilities written in a shared effect language, flavour text, and lore for Identities.

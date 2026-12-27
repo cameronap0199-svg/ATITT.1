@@ -3,7 +3,7 @@ import * as CP from '../shared/copies.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMatch, Game, HIGHLIGHTS } from '../shared/engine.js';
-import { findCard, cardsOfType, allCards } from '../shared/cards/index.js';
+import { findCard, findTraining, cardsOfType, allCards } from '../shared/cards/index.js';
 import { buildDeck, deckToList, PERSONALITIES } from '../shared/decks.js';
 import { makeRng } from '../shared/rng.js';
 import * as FX from '../shared/effects.js';
@@ -12,7 +12,7 @@ import * as PG from '../shared/progression.js';
 import { recordGame, sealRecording, Replay, replayInfo, replayView } from '../shared/replay.js';
 import { randomCommand } from './fuzz.js';
 
-const id = (name) => { const c = findCard(name); assert.ok(c, 'missing card ' + name); return c.id; };
+const id = (name) => { const c = findTraining(name) || findCard(name); assert.ok(c, 'missing card ' + name); return c.id; };
 const filler = (n = 60) => Array.from({ length: n }, (_, i) => cardsOfType('Action')[i % 20].id);
 function duel(names0 = [], names1 = [], { seed = 7 } = {}) {
   const open0 = names0.map(id), open1 = names1.map(id);

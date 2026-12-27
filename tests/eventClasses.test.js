@@ -2,11 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createMatch, Game, viewFor } from '../shared/engine.js';
-import { findCard, cardsOfType, getCard } from '../shared/cards/index.js';
+import { findCard, findTraining, cardsOfType, getCard } from '../shared/cards/index.js';
 import * as C from '../shared/constants.js';
 import * as OB from '../shared/objects.js';
 
-const id = (name) => { const c = findCard(name); assert.ok(c, 'missing card ' + name); return c.id; };
+const id = (name) => { const c = findTraining(name) || findCard(name); assert.ok(c, 'missing card ' + name); return c.id; };
 const filler = (n = 60) => Array.from({ length: n }, (_, i) => cardsOfType('Action')[i % 20].id);
 function duel(names0 = [], names1 = []) {
   const open0 = names0.map(id), open1 = names1.map(id);

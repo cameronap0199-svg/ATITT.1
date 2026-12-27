@@ -373,6 +373,7 @@ export class Game {
       if (fx.unique) { if (seen.has(fx.unique)) continue; seen.add(fx.unique); }
       if (fx.set != null) set = fx.set;
       flat += fx.n || 0; pct += fx.pct || 0;
+      if (fx.basePct) flat += Math.floor((this.printed(e, k) * fx.basePct) / 100); // "multiply base stats", rounded down
       if (fx.min != null) lo = Math.max(lo == null ? -Infinity : lo, fx.min);
       if (fx.max != null) hi = Math.min(hi == null ? Infinity : hi, fx.max);
     }
@@ -403,7 +404,7 @@ export class Game {
   }
   maxBp(e) { return this.stat(e, 'bp'); }
   curBp(e) { return Math.max(0, this.maxBp(e) - (e.dmg || 0)); }
-  curMp(u) { return Math.max(0, this.stat(u, 'mp') - u.mpSpent); }
+  curMp(u) { return Math.max(0, this.stat(u, 'mp') + (u.mpBonus || 0) - u.mpSpent); }
   apLeft(u) { return Math.max(0, this.stat(u, 'ap') - u.apUsed); }
   doomed(e) { return !this.gone(e) && this.curBp(e) <= 0; }
   hasMod(e, k) { return !!(e && e.mods && e.mods.some((m) => m.k === k)); }
@@ -494,6 +495,7 @@ export class Game {
     }
     if (sel.faction) { const f = sel.faction === 'same' ? this.faction(ctx.self) : sel.faction; if (this.faction(x) !== f) return false; }
     if (sel.cls && this.def(x.cardId).cls !== sel.cls) return false;
+    if (sel.element && !this.laneElements(this.laneOf(x)).includes(sel.element)) return false;
     if (sel.when && !FX.evalWhen(this, sel.when, { ...ctx, subj: x })) return false;
     return true;
   }
@@ -615,6 +617,7 @@ export class Game {
         case 'tgtEnemyUnit': { const t = this.entityRef(d.target); if (!!(t && t.kind === 'unit' && this.foes(t.owner, src.owner)) !== v) return false; break; }
         case 'tgtStruct': { const t = this.entityRef(d.target); if (!!(t && t.kind === 'struct') !== v) return false; break; }
         case 'moved': if (!!d.moved !== v) return false; break;
+        case 'viaSelf': if ((d.struct === src.iid) !== v) return false; break;
         case 'endNear': { const u = this.entityRef(d.unit); if (!u || !anchor || cheb(u, anchor) > v) return false; break; }
         case 'type': if (d.type !== v) return false; break;
         case 'actSpentMin': if (!(d.actSpent >= v)) return false; break;
@@ -693,7 +696,7 @@ export class Game {
     if (amount <= 0) return 0;
     const srcUnit = info.source ? this.unit(info.source) : null;
     const before = this.curBp(t);
-    let reduce = 0;
+    let reduce = 0, floor = 0;
     for (const m of t.mods) if (m.k === 'guard') reduce += m.n;
     for (const { fx, src, key } of this.staticFx('defense')) {
       if (fx.ranged && !info.ranged) continue;
@@ -703,8 +706,13 @@ export class Game {
       const fk = key + ':' + t.iid;
       if (fx.first) { if (this.firstUsed(fk)) continue; this.useFirst(fk); }
       reduce += fx.n || 0;
+      if (fx.floor && (fx.n || 0) > 0) floor = Math.max(floor, fx.floor);
     }
+    // "Cannot reduce incoming damage" (a Zone's rule): only increases still count.
+    if (reduce > 0 && this.staticFx('noReduce').some(({ fx, src }) => this.fxApplies(fx, src, t, srcUnit))) { reduce = 0; floor = 0; }
     let dealt = Math.max(0, amount - reduce);
+    if (floor) dealt = Math.max(dealt, Math.min(amount, floor)); // "to a minimum of N"
+
     for (const m of t.mods) {
       if (m.k !== 'shield' || dealt <= 0) continue;
       const a = Math.min(m.n, dealt); m.n -= a; dealt -= a;
@@ -775,7 +783,7 @@ export class Game {
   }
   heal(u, n, info = {}) {
     if (!u || this.gone(u) || u.kind !== 'unit') return 0;
-    if (this.hasMod(u, 'noHeal')) return 0;
+    if (this.hasMod(u, 'noHeal') || this.staticFx('noHeal').some(({ fx, src }) => this.fxApplies(fx, src, u))) return 0;
     let amt = n;
     if (info.kind === 'consumable') amt += this.healBonus(u, 'bp');
     const cut = u.mods.find((m) => m.k === 'healCut');
@@ -811,10 +819,11 @@ export class Game {
   }
   restoreMp(u, n, info = {}) {
     if (!u || this.gone(u)) return 0;
+    if (this.staticFx('noMpRestore').some(({ fx, src }) => this.fxApplies(fx, src, u))) return 0; // only natural recovery
     let amt = n;
     if (info.kind === 'consumable') amt += this.healBonus(u, 'mp');
     const before = this.curMp(u);
-    u.mpSpent = Math.max(0, u.mpSpent - amt);
+    u.mpSpent = Math.max(0, u.mpSpent - amt); // restoring fills the pool; a natural-recovery bonus stays apart
     this.dirty();
     const got = this.curMp(u) - before;
     if (got > 0) this.emit({ t: 'mp', target: refOf(u), amount: got, mp: this.curMp(u) });
@@ -1573,7 +1582,8 @@ export class Game {
       if (!this.fxApplies(fx, src, u)) continue;
       const fk = key + ':' + u.iid;
       if (fx.first) { if (this.firstUsed(fk)) continue; if (consume) this.useFirst(fk); }
-      n += fx.n || 0;
+      if (fx.floor != null && (fx.n || 0) < 0) n = Math.max(Math.min(n, fx.floor), n + fx.n); // "to a minimum of N"
+      else n += fx.n || 0;
     }
     const disc = u.mods.find((m) => m.k === 'discount');
     if (disc) { n -= disc.n; if (consume) { disc.uses = (disc.uses || 1) - 1; if (disc.uses <= 0) this.removeMods(u, (m) => m === disc); } }
@@ -1599,9 +1609,10 @@ export class Game {
     this.expireTimed((ex) => ex.at === 'turnStart' && ex.p === p && P.turnsStarted >= ex.n);
     for (const u of this.unitsOf(p)) {
       u.actState = 'ready'; u.moved = false; u.combat = false; u.apUsed = 0; u.actMoved = 0; u.actSpent = 0;
-      u.mpSpent = 0; // MP refreshes at the controller's turn start; BP damage persists.
+      u.mpSpent = 0; u.mpBonus = 0; // MP refreshes at the controller's turn start; BP damage persists.
     }
     this.dirty();
+    this.naturalRecovery(p);
     this.log(`— Turn ${s.turn} · ${P.name} —`, 'turn');
     this.emit({ t: 'turn', p, turn: s.turn, round: s.round });
     this.fire('turnStart', { p });
@@ -1619,6 +1630,25 @@ export class Game {
     P.builtThisTurn = 0;
     s.phase = 'main';
     this.emit({ t: 'phase', phase: 'main', p });
+  }
+  // Natural MP recovery is the turn-start refresh. Zone rules can add to it (the Identity starts
+  // the turn above its printed MP) or reduce it (it starts the turn short), never below 0.
+  naturalRecovery(p) {
+    const list = this.staticFx('mpRecovery');
+    if (!list.length) return;
+    for (const u of this.unitsOf(p)) {
+      let n = 0;
+      for (const { fx, src } of list) if (this.fxApplies(fx, src, u)) n += fx.n || 0;
+      if (n > 0) u.mpBonus = n; // MP beyond the pool for this turn
+      else if (n < 0) u.mpSpent = Math.min(this.stat(u, 'mp'), -n);
+    }
+    this.dirty();
+  }
+  // Elements a Lane carries: those of the Zone that claims it (Zones carry Elements, not
+  // Archetypes). Only cards whose own text names an Element are affected by them.
+  laneElements(laneId) {
+    const l = laneId && this.s.lanes[laneId];
+    return l && l.zone ? this.def(l.zone.cardId).elements || [] : [];
   }
   setPhase(ph) {
     const s = this.s;
