@@ -11,6 +11,7 @@ const RARITY_TYPES = Object.entries(RARITY_ES).flatMap(([r, rs]) => Object.entri
 const exact = {
   // Physical presentation pass: card table, Wishing Well thread weaving, comparison
   "No cards yet.": "Aún no hay cartas.",
+  "Left": "Izquierda", "Centre": "Centro", "Right": "Derecha",
   "The threads picture your preferences, not a prediction.": "Los hilos muestran tus preferencias, no una predicción.",
   // v0.72 atlas layouts II: Friends drawer, Online Decks, Cosmetics, offers, receipts
   "Friends and Party": "Amigos y grupo",

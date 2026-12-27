@@ -10,7 +10,7 @@ import * as PR from '../../../shared/presentation.js';
 import * as OB from '../../../shared/objects.js';
 import { haptic } from '../haptics.js';
 import { CardTable } from './table.js';
-import { tableRect } from '../../../shared/table.js';
+import { tableRect, tableScale } from '../../../shared/table.js';
 
 const GROUND = {
   grass: ['#2f5a34', '#356640'], fog: ['#4a5a5e', '#56676b'], mud: ['#4a3a28', '#56442f'], water: ['#1f4a66', '#245677'], sand: ['#8a7346', '#977f50'],
@@ -143,7 +143,7 @@ export class BoardView {
     this.bounds = { x0: Math.min(...xs), x1: Math.max(...xs) + 1, y0: Math.min(...ys), y1: Math.max(...ys) + 1 };
     // The card table (decks, discard piles, cards in play) lies in each seat's free corner: the
     // camera may pan over it, while framing still fits the board itself.
-    this.tables = this.topo.sides.map((sd) => tableRect(sd));
+    this.tables = this.topo.sides.map((sd) => tableRect(sd, tableScale(this.topo.sides)));
     this.panBounds = this.tables.reduce((b, r) => ({ x0: Math.min(b.x0, r.x0), y0: Math.min(b.y0, r.y0), x1: Math.max(b.x1, r.x1), y1: Math.max(b.y1, r.y1) }), { ...this.bounds });
     this.table = new CardTable(this);
     this.bindInput();

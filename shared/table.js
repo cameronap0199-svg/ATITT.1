@@ -7,6 +7,7 @@
 // origin where its arm meets the corner at the Void's edge) keeps every seat's table identical and
 // facing its owner.
 import * as C from './constants.js';
+import { laneRect } from './board.js';
 
 export const CARD_W = 2.4, CARD_H = 3.3; // tiles; close to the printed 63 x 88 mm ratio
 export const CORNER = 12; // the free corner is 12 x 12 tiles
@@ -25,26 +26,53 @@ export function toWorld(side, u, v) {
   return { x: f.o.x + f.u.x * u + f.v.x * v, y: f.o.y + f.u.y * u + f.v.y * v };
 }
 
-// Slots in seat-local units (the card's top-left corner). Row A, nearest the Void: deck,
-// discard pile, then active Event cards fanned. Row B: one column per Plane, left to right as
-// the seat sees its lanes, Zone card in front and its Structure cards tucked beside it.
-const ROW_A = 0.5, ROW_B = 4.5;
+// The mat in seat-local units at scale 1 (card top-left corners), laid out like a player's side of
+// a real table. Top row, level with the Void: one column per Plane, left to right as the seat sees
+// its lanes, the Zone card with its Structure cards cascading over it so every title stays visible;
+// active Event cards cascade in a column beside them. Bottom row, nearest the player: deck, then
+// discard pile.
+const GAP = 0.55, COL = CARD_W + GAP, TOP = 0.3, CASCADE = 0.72, MAX_CASCADE = 4;
+const BOTTOM = TOP + CARD_H + CASCADE * (MAX_CASCADE - 1) + 0.9; // clear of the fullest cascade
+export const MAT_W = 0.3 + 4 * COL - GAP + 0.3, MAT_H = BOTTOM + CARD_H + 0.3;
 export const SLOTS = {
-  deck: { u: 0.6, v: ROW_A },
-  discard: { u: 3.6, v: ROW_A },
-  events: { u: 6.9, v: ROW_A, step: 1.15, max: 4 },
-  lanes: [0, 1, 2].map((i) => ({ zone: { u: 0.4 + i * 3.9, v: ROW_B }, struct: { u: 0.4 + i * 3.9 + 1.35, v: ROW_B + 0.9, step: 0.5 } })),
+  deck: { u: 0.3, v: BOTTOM },
+  discard: { u: 0.3 + COL, v: BOTTOM },
+  events: { u: 0.3 + 3 * COL, v: TOP, step: 0.9, max: MAX_CASCADE },
+  lanes: [0, 1, 2].map((i) => ({ zone: { u: 0.3 + i * COL, v: TOP }, struct: { u: 0.3 + i * COL, v: TOP, step: CASCADE, max: MAX_CASCADE - 1 } })),
 };
-// The centre of a slot in world tiles, with its rotation. `i` fans Event and Structure cards.
-export function slotPos(side, kind, i = 0, lane = 0) {
+// How large the mat is drawn. With all four arms each seat has only its 12 x 12 corner; 1v1 leaves
+// the whole side of the board free, so its cards are drawn larger and readable at a glance.
+export const tableScale = (sides) => (sides && sides.length >= 4 ? 1 : 1.5);
+// Where the mat starts along v: at the Void's edge in the corner, or, at a larger scale, raised
+// beside the Void so it ends level with the board's back edge instead of running past it.
+const vStart = (k) => (k > 1 ? CORNER - MAT_H * k : 0);
+// The mat is laid out upright for whoever is watching (`view`, a seat; the owner's own seat by
+// default): it keeps its owner's region, but its rows and columns follow the viewer's screen, so no
+// card on the table is read sideways or upside down.
+function placement(side, k, view) {
+  const R = tableRect(side, k), f = FRAMES[view];
+  const o = { x: f.u.x + f.v.x > 0 ? R.x0 : R.x1, y: f.u.y + f.v.y > 0 ? R.y0 : R.y1 };
+  return (u, v) => ({ x: o.x + f.u.x * u + f.v.x * v, y: o.y + f.u.y * u + f.v.y * v });
+}
+// Which column a lane's Zone card takes: the lanes' own order across the viewer's screen (top to
+// bottom counts as left to right for a seat whose lanes run down the side).
+export function laneColumn(side, lane, view = side) {
+  const f = FRAMES[view];
+  const key = (i) => { const r = laneRect(side, i), cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2; return cx * f.u.x + cy * f.u.y + 0.01 * (cx * f.v.x + cy * f.v.y); };
+  const mine = key(lane);
+  return [0, 1, 2].filter((i) => key(i) < mine).length;
+}
+// The centre of a slot in world tiles, with its rotation. `i` cascades Event and Structure cards.
+export function slotPos(side, kind, i = 0, lane = 0, k = 1, view = side) {
   let s;
+  const col = kind === 'zone' || kind === 'struct' ? laneColumn(side, lane, view) : 0;
   if (kind === 'deck' || kind === 'discard') s = SLOTS[kind];
-  else if (kind === 'event') { const e = SLOTS.events; s = { u: e.u + Math.min(i, e.max - 1) * e.step, v: e.v }; }
-  else if (kind === 'zone') s = SLOTS.lanes[lane].zone;
-  else if (kind === 'struct') { const t = SLOTS.lanes[lane].struct; s = { u: t.u + i * t.step, v: t.v + i * t.step * 0.6 }; }
+  else if (kind === 'event') { const e = SLOTS.events; s = { u: e.u, v: e.v + Math.min(i, e.max - 1) * e.step }; }
+  else if (kind === 'zone') s = SLOTS.lanes[col].zone;
+  else if (kind === 'struct') { const t = SLOTS.lanes[col].struct; s = { u: t.u, v: t.v + Math.min(i + 1, t.max) * t.step }; }
   else throw new Error('Unknown slot ' + kind);
-  const c = toWorld(side, s.u + CARD_W / 2, s.v + CARD_H / 2);
-  return { x: c.x, y: c.y, rot: angleOf(side) };
+  const c = placement(side, k, view)((s.u + CARD_W / 2) * k, (s.v + CARD_H / 2) * k);
+  return { x: c.x, y: c.y, rot: angleOf(view) };
 }
 // Where a seat's cards leave the table toward its owner's hand: behind its arm's centre.
 export function handEdge(side) {
@@ -59,8 +87,9 @@ export function stagingPos(i, n) {
   return { x: x0 + i * step, y: C.VOID_LO + CARD_H / 2 + 0.8, rot: 0 };
 }
 // A world rectangle covering a seat's table (decorations avoid it; the camera may pan to it).
-export function tableRect(side) {
-  const a = toWorld(side, 0, 0), b = toWorld(side, CORNER, ROW_B + CARD_H + 1.6);
+// At scale 1 it is the whole free corner, so the mat fits it upright from any seat.
+export function tableRect(side, k = 1) {
+  const a = toWorld(side, 0, vStart(k)), b = k > 1 ? toWorld(side, MAT_W * k, vStart(k) + MAT_H * k) : toWorld(side, CORNER, CORNER);
   return { x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y), x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y) };
 }
 

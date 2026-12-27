@@ -37,6 +37,38 @@ test('Pacer: motion settings cap and remove animation', () => {
   assert.equal(P.dur(1000, 0), 0);
 });
 
+test('card table: every mat is upright for its viewer, inside its own region, off the board, without overlaps', () => {
+  for (const f of ['1v1', '2v2', 'ffa4']) {
+    const t = topology(f), k = TB.tableScale(t.sides);
+    assert.equal(k, t.sides.length >= 4 ? 1 : 1.5);
+    for (const view of t.sides) for (const side of t.sides) {
+      const R = TB.tableRect(side, k), boxes = [];
+      const add = (q, tag) => {
+        assert.ok(Math.abs(q.rot - TB.angleOf(view)) < 1e-9, `${f} ${side} ${tag} faces the viewer`);
+        const sw = Math.abs(Math.sin(q.rot)) > 0.5, hw = ((sw ? TB.CARD_H : TB.CARD_W) * k) / 2, hh = ((sw ? TB.CARD_W : TB.CARD_H) * k) / 2;
+        const b = { x0: q.x - hw, x1: q.x + hw, y0: q.y - hh, y1: q.y + hh, tag };
+        assert.ok(b.x0 >= R.x0 - 1e-6 && b.x1 <= R.x1 + 1e-6 && b.y0 >= R.y0 - 1e-6 && b.y1 <= R.y1 + 1e-6, `${f} ${view}:${side} ${tag} inside its region`);
+        for (let x = Math.floor(b.x0); x < b.x1; x++) for (let y = Math.floor(b.y0); y < b.y1; y++) assert.ok(!t.onBoard(x, y), `${f} ${view}:${side} ${tag} off the board`);
+        boxes.push(b);
+      };
+      add(TB.slotPos(side, 'deck', 0, 0, k, view), 'deck'); add(TB.slotPos(side, 'discard', 0, 0, k, view), 'discard');
+      add(TB.slotPos(side, 'event', 9, 0, k, view), 'event');
+      for (let l = 0; l < 3; l++) { add(TB.slotPos(side, 'zone', 0, l, k, view), 'zone' + l); add(TB.slotPos(side, 'struct', 9, l, k, view), 'struct' + l); }
+      const sep = (a, b) => a.x1 <= b.x0 || b.x1 <= a.x0 || a.y1 <= b.y0 || b.y1 <= a.y0;
+      const solid = boxes.filter((b) => !/^struct/.test(b.tag));
+      for (let i = 0; i < solid.length; i++) for (let j = i + 1; j < solid.length; j++) {
+        if (/^zone/.test(solid[i].tag) && solid[j].tag === 'event') continue;
+        assert.ok(sep(solid[i], solid[j]), `${f} ${view}:${side} ${solid[i].tag} / ${solid[j].tag}`);
+      }
+      // the fullest cascades stay clear of the deck row
+      for (const b of boxes.filter((x) => /^struct|event/.test(x.tag))) for (const d of boxes.filter((x) => x.tag === 'deck' || x.tag === 'discard')) assert.ok(sep(b, d), `${f} ${view}:${side} ${b.tag} clears ${d.tag}`);
+      // Zone columns follow the lanes across the viewer's screen
+      const cols = [0, 1, 2].map((l) => TB.laneColumn(side, l, view));
+      assert.deepEqual([...cols].sort(), [0, 1, 2]);
+    }
+  }
+});
+
 test('card table: every seat\'s table lies in its own free corner, off the playable board', () => {
   const topo = topology('ffa4');
   const rects = topo.sides.map((s) => TB.tableRect(s));

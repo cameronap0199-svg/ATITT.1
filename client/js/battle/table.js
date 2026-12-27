@@ -14,6 +14,7 @@ import * as PR from '../../../shared/presentation.js';
 import { sfx } from '../sfx.js';
 import { haptic } from '../haptics.js';
 import { pacer, important } from '../motion.js';
+import { t as tr } from '../i18n.js';
 
 const EMOJI_FONT = '"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif';
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -102,6 +103,7 @@ export class CardTable {
     this.handoff = null;
     this.origin = null;     // the card whose effect is resolving: trails start here
     this.hits = [];         // card rectangles drawn this frame, for hover and click
+    this.k = TB.tableScale(view.topo.sides); // larger cards where the format leaves room
     this.hover = null;
     this.turnP = null;
     this.hints = new Map(); // iid -> a world point the card left the hand from (the local player's drag)
@@ -161,7 +163,8 @@ export class CardTable {
   // own cards read upright, the seat opposite sees its cards turned toward it, side seats a
   // quarter turn. Spectators watch from the South.
   viewRot() { const v = this.v, P = !v.spectator && v.V && v.V.s.players[v.me]; return P ? TB.angleOf(P.side) : 0; }
-  slot(side, kind, i = 0, lane = 0) { const q = TB.slotPos(side, kind, i, lane); q.rot -= this.viewRot(); return q; }
+  viewSide() { const v = this.v, P = !v.spectator && v.V && v.V.s.players[v.me]; return P ? P.side : 'S'; }
+  slot(side, kind, i = 0, lane = 0) { const q = TB.slotPos(side, kind, i, lane, this.k, this.viewSide()); q.rot -= this.viewRot(); return q; }
   sideOf(p) { const P = this.v.V && this.v.V.s.players[p]; return P ? P.side : 'S'; }
   laneSlot(laneId) { const l = this.v.topo.laneById[laneId]; return l ? { side: l.side, index: l.index } : null; }
   fromPos(m, state = this.v.V && this.v.V.s) {
@@ -518,7 +521,7 @@ export class CardTable {
   // A card at a world position: face (with an owner edge), or back.
   drawCard(x, y, rot, { cardId = null, edge = '#ccc', back = false, alpha = 1, lift = 0, scale = 1, glow = null, flex = 0, hitKey = null, hit = null } = {}) {
     const v = this.v, g = v.g, s = v.cam.s;
-    const p = v.toScreen(x, y), w = TB.CARD_W * s * scale, h = TB.CARD_H * s * scale;
+    const p = v.toScreen(x, y), w = TB.CARD_W * this.k * s * scale, h = TB.CARD_H * this.k * s * scale;
     if (p.x < -w * 2 || p.y < -h * 2 || p.x > v.cw + w * 2 || p.y > v.ch + h * 2) return;
     const img = back || !cardId ? backOf() : faceOf(cardId, edge);
     g.save();
@@ -541,13 +544,24 @@ export class CardTable {
     g.restore();
     if (hitKey) this.hits.push({ key: hitKey, x: p.x, y: p.y, rot, w, h, ...hit });
   }
+  // A faint outline where a card goes, with a small upright label once the cards are big enough.
+  drawPlace(pos, label) {
+    const v = this.v, g = v.g, s = v.cam.s, p = v.toScreen(pos.x, pos.y), w = TB.CARD_W * this.k * s, h = TB.CARD_H * this.k * s;
+    g.save(); g.translate(p.x, p.y); g.rotate(pos.rot);
+    g.strokeStyle = 'rgba(255,255,255,.13)'; g.setLineDash([s * 0.2, s * 0.15]); g.lineWidth = 1; rr(g, -w / 2, -h / 2, w, h, w * 0.1); g.stroke();
+    g.restore();
+    if (label && w >= 44) {
+      g.save(); g.font = `600 ${Math.round(Math.max(9, w * 0.13))}px Inter,system-ui,sans-serif`; g.fillStyle = 'rgba(255,255,255,.28)';
+      g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(tr(label), p.x, p.y); g.restore();
+    }
+  }
   // A pile seen from above with its edge: layers by size, the top card face up or down.
   drawPile(pos, n, { top = null, edge, back, ids = [], key, label, glow }) {
     const v = this.v, s = v.cam.s;
     const L = TB.pileLayers(n), depth = TB.pileDepth(n) * s;
     if (!n) {
       // an empty place: a faint outline where the pile goes
-      const p = v.toScreen(pos.x, pos.y), g = v.g, w = TB.CARD_W * s, h = TB.CARD_H * s;
+      const p = v.toScreen(pos.x, pos.y), g = v.g, w = TB.CARD_W * this.k * s, h = TB.CARD_H * this.k * s;
       g.save(); g.translate(p.x, p.y); g.rotate(pos.rot); g.strokeStyle = 'rgba(255,255,255,.18)'; g.setLineDash([s * 0.2, s * 0.15]); g.lineWidth = 1; rr(g, -w / 2, -h / 2, w, h, w * 0.1); g.stroke(); g.restore();
       this.hits.push({ key, x: p.x, y: p.y, rot: pos.rot, w, h, n: 0, label });
       return;
@@ -569,7 +583,7 @@ export class CardTable {
       g.save();
       g.font = `700 ${Math.round(Math.max(10, s * 0.62))}px Inter,system-ui,sans-serif`;
       const tw = g.measureText(txt).width + 10, th = Math.max(14, s * 0.85);
-      const bx = p.x - tw / 2, by = p.y + TB.CARD_H * s * 0.5 - th * 0.35;
+      const bx = p.x - tw / 2, by = p.y + TB.CARD_H * this.k * s * 0.5 - th * 0.35;
       g.fillStyle = 'rgba(8,12,20,.85)'; rr(g, bx, by, tw, th, th / 2); g.fill();
       g.fillStyle = '#f2e6c4'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(txt, p.x, by + th / 2 + 1);
       g.restore();
@@ -613,6 +627,7 @@ export class CardTable {
         const q = this.slot(l.side, 'struct', i, l.index), gl = this.glowOf('struct:' + st.iid, now);
         this.drawCard(q.x, q.y, q.rot, { cardId: st.cardId, edge: v.colorOf(st.owner), lift: gl ? 0.5 * gl.k : 0, glow: gl ? gl.color : null, hitKey: 'struct:' + st.iid, hit: { cardId: st.cardId, lane: l.id } });
       });
+      if (!(L && L.zone) && !structs.length) this.drawPlace(this.slot(l.side, 'zone', 0, l.index), ['Left', 'Centre', 'Right'][l.index]);
       if (L && L.zone && !this.hidden.has(L.zone.iid)) {
         const q = this.slot(l.side, 'zone', 0, l.index), gl = this.glowOf('zone:' + l.id, now);
         const hov = this.hover && this.hover.lane === l.id;
@@ -763,12 +778,12 @@ export class CardTable {
     const c = v.toScreen(q.x, q.y);
     const onScreen = c.x > 0 && c.y > 0 && c.x < v.cw && c.y < v.ch;
     if (!onScreen) return null;
-    return { x: r.left + c.x - TB.CARD_W * s / 2, y: r.top + c.y - TB.CARD_H * s / 2, w: TB.CARD_W * s, h: TB.CARD_H * s };
+    return { x: r.left + c.x - TB.CARD_W * this.k * s / 2, y: r.top + c.y - TB.CARD_H * this.k * s / 2, w: TB.CARD_W * this.k * s, h: TB.CARD_H * this.k * s };
   }
   discardClient(p) {
     const v = this.v, q = this.slot(this.sideOf(p), 'discard'), r = v.cv.getBoundingClientRect(), s = v.cam.s;
     const c = v.toScreen(q.x, q.y);
-    return { x: r.left + c.x - TB.CARD_W * s / 2, y: r.top + c.y - TB.CARD_H * s / 2, w: TB.CARD_W * s, h: TB.CARD_H * s };
+    return { x: r.left + c.x - TB.CARD_W * this.k * s / 2, y: r.top + c.y - TB.CARD_H * this.k * s / 2, w: TB.CARD_W * this.k * s, h: TB.CARD_H * this.k * s };
   }
   // The opening deal: seven cards from each deck into each hand, the opponents' face down.
   deal(n = 7) {
