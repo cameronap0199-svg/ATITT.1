@@ -44,6 +44,15 @@ body.in-battle #toast-root { top: auto; bottom: 236px; }
 /* ---------- unit / structure / lane panel ---------- */
 .b-side { position: absolute; right: 8px; top: var(--hud-top, 92px); width: min(300px, 42vw); max-height: calc(100% - var(--hud-top, 92px) - 288px); overflow: auto; padding: 12px; border-radius: 14px; background: rgba(12, 22, 17, .93); border: 1px solid var(--edge); box-shadow: var(--shadow); z-index: 7; display: flex; flex-direction: column; gap: 7px; font-size: 13px; }
 .b-side[hidden] { display: none; }
+/* The inspected Identity's own card, to the left of the information panel */
+.b-sidecard { position: absolute; top: var(--hud-top, 92px); right: calc(min(300px, 42vw) + 18px); z-index: 7; cursor: zoom-in; filter: drop-shadow(0 10px 22px rgba(0,0,0,.55)); }
+.b-sidecard[hidden] { display: none; }
+.b-sidecard .card { box-shadow: 0 0 0 2px var(--edge, transparent); }
+.b-sidecard.rise { animation: sideCardRise .26s cubic-bezier(.2,.8,.25,1); }
+@keyframes sideCardRise { from { opacity: 0; transform: translateY(14px) rotate(-2deg) scale(.94); } }
+@media (prefers-reduced-motion: reduce) { .b-sidecard.rise { animation: none; } }
+.reduced-motion .b-sidecard.rise { animation: none; }
+@media (max-width: 760px), (max-height: 560px) { .b-sidecard { display: none; } }
 .b-side .rules p { margin: 3px 0; line-height: 1.4; }
 .b-side .mods { display: flex; flex-wrap: wrap; gap: 4px; }
 .b-side .statrow, .b-side .stats { justify-content: flex-start; }

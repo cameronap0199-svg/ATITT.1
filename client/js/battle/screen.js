@@ -152,6 +152,8 @@ class Battle {
     this.top = el('div.b-top');
     this.prompt = el('div.b-prompt', { 'aria-live': 'polite' });
     this.side = el('div.b-side');
+    // The inspected Identity's or Structure's own card, beside the information panel.
+    this.sideCard = el('div.b-sidecard', { hidden: true });
     this.coach = el('div.b-coach', { hidden: true });
     this.notice = el('div.b-notice', { hidden: true });
     this.bubbles = el('div.b-bubbles');
@@ -204,7 +206,7 @@ class Battle {
     this.left = el('div.b-left', this.coach, this.drawer, this.mapbox);
     this.replayBar = el('div.b-replay', { role: 'toolbar', 'aria-label': 'Replay controls', hidden: !this.replay });
     if (this.replay) { r.classList.add('replay'); this.bottom.append(this.replayBar); }
-    r.append(this.canvas, this.top, this.prompt, this.notice, this.left, this.side, this.tools, this.bottom, this.bubbles);
+    r.append(this.canvas, this.top, this.prompt, this.notice, this.left, this.side, this.sideCard, this.tools, this.bottom, this.bubbles);
     this.applyMinimap();
     this.applyPins();
     this.keys = (e) => this.onKey(e);
@@ -569,7 +571,9 @@ class Battle {
           const atk = V.attackTargets(u).some((r) => (r.u != null && r.u === ent.iid) || (r.s != null && r.s === ent.iid));
           if (atk) return this.attack(u, ent);
           const chk = V.attackCheck(u, { [ent.kind === 'unit' ? 'u' : 's']: ent.iid });
+          // read the enemy (its card and panel) while your Identity stays selected
           this.inspect = { [ent.kind === 'unit' ? 'u' : 's']: ent.iid };
+          this.render();
           return this.miss(chk ? chk.msg : 'Not a legal attack.');
         }
         if (!ent) {
@@ -1431,6 +1435,34 @@ class Battle {
     this.render();
   }
   renderSide() {
+    this.renderSide0();
+    this.renderSideCard();
+  }
+  // The card itself (its exact variant), for the Identity or Structure being read: a click opens
+  // the full inspector. It rises in when the subject changes and stays put while you act.
+  // What the panel reads: something you clicked to read, else your selected Identity.
+  inspectRef() {
+    const i = this.inspect, u = this.sel && this.sel.unit;
+    if (i && (i.u != null || i.s != null) && this.V && this.V.entityRef(i)) return i;
+    return u ? { u } : i;
+  }
+  renderSideCard() {
+    const V = this.V, host = this.sideCard;
+    const ref = this.side.hidden ? null : this.inspectRef();
+    const e = ref && (ref.u != null || ref.s != null) && V ? V.entityRef(ref) : null;
+    if (!e) { host.hidden = true; host.dataset.key = ''; clear(host); return; }
+    const inst = V.s.inst[e.iid];
+    const variant = inst && inst.v && this.cosmetic(e.owner) ? inst.v : null;
+    const key = `${e.iid}|${e.cardId}|${variant || ''}`;
+    host.hidden = false;
+    if (host.dataset.key === key) return;
+    host.dataset.key = key;
+    const d = getCard(e.cardId);
+    clear(host).appendChild(cardEl(d, { size: 'normal', tilt: false, variant, onClick: () => this.inspectCardId(d.id) }));
+    host.classList.remove('rise'); void host.offsetWidth; host.classList.add('rise');
+    host.style.setProperty('--edge', this.view.colorOf(e.owner));
+  }
+  renderSide0() {
     const V = this.V, box = clear(this.side);
     if (this.inspect && this.inspect.player != null) {
       if (!V.s.players[this.inspect.player]) { this.inspect = null; box.hidden = true; return; }
@@ -1438,7 +1470,7 @@ class Battle {
       box.appendChild(playerCard(this, this.inspect.player));
       return;
     }
-    const ref = this.sel && this.sel.unit ? { u: this.sel.unit } : this.inspect;
+    const ref = this.inspectRef();
     if (!ref) { box.hidden = true; return; }
     box.hidden = false;
     if (ref.u != null || ref.s != null) {
