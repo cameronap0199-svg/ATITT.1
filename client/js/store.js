@@ -198,11 +198,26 @@ export function save(what = 'account') {
   saveTimer = setTimeout(saveNow, 120);
   emit(what);
 }
+let wiping = false;
 export function saveNow() {
   clearTimeout(saveTimer);
+  if (wiping) return;
   try { localStorage.setItem(AKEY, JSON.stringify(A)); localStorage.setItem(SKEY, JSON.stringify(S)); } catch (e) { console.warn('Could not save', e); }
 }
 window.addEventListener('beforeunload', saveNow);
+// Reset all data on this device: account, collection, decks, progress, settings, saved match,
+// drafts, notices, the match archive and kept game files. Nothing is saved again before the page
+// reloads into a brand-new account. Accounts held by a game server are not affected.
+export async function resetAllData() {
+  wiping = true;
+  clearTimeout(saveTimer);
+  try { for (const k of Object.keys(localStorage)) if (k.startsWith('atitt') || k.startsWith('titt.')) localStorage.removeItem(k); } catch {}
+  try { sessionStorage.clear(); } catch {}
+  await new Promise((res) => { try { const rq = indexedDB.deleteDatabase('atitt-archive'); rq.onsuccess = rq.onerror = rq.onblocked = () => res(); } catch { res(); } });
+  try { if (typeof caches !== 'undefined') for (const k of await caches.keys()) if (/atitt/i.test(k)) await caches.delete(k); } catch {}
+  location.hash = '';
+  location.reload();
+}
 // Mutate the account and persist. fn(acct) -> result
 export function mutate(fn, what = 'account') { const r = fn(A); save(what); return r; }
 
