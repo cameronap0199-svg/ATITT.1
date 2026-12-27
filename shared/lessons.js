@@ -168,7 +168,7 @@ export const LESSONS = [
   },
   {
     id: 'events', icon: '🌩️', title: 'Events', topic: 12, minutes: 3,
-    summary: 'Five Event Classes: Revelations and Space-Time Events resolve once; Phenomena change a rule for the rest of the match; Objects stay on the battlefield as terrain.',
+    summary: 'Five Event Classes: Revelations and Decree Events resolve once; Phenomena change a rule for the rest of the match; Objects stay on the battlefield as terrain.',
     scenario: (name, avatar) => base(name, avatar, {
       players: [{ name, avatar, hand: ["Owl's Watch", 'Drizzle', 'Supply Crate'] }, partnerSeat()],
       units: [{ owner: 0, card: 'Hearth Wren', lane: 'S1', across: 1, depth: 2, dmg: 300 }, { owner: 0, card: 'Klik', lane: 'S1', across: 3, depth: 2, dmg: 200 }],

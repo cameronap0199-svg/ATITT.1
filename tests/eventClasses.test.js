@@ -41,7 +41,7 @@ const ready = (extra0 = [], extra1 = []) => {
 };
 
 test('3.14 the five Event Classes, five Events each, with every rarity tier covered', () => {
-  assert.deepEqual(C.CLASSES.Event, ['Object', 'Space-Time', 'Phenomenon', 'Revelation', 'Threat']);
+  assert.deepEqual(C.CLASSES.Event, ['Object', 'Decree', 'Phenomenon', 'Revelation', 'Threat']);
   const ev = cardsOfType('Event');
   assert.equal(ev.length, 25);
   for (const cls of C.CLASSES.Event) assert.equal(ev.filter((c) => c.cls === cls).length, 5, cls);

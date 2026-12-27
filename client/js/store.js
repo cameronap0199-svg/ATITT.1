@@ -84,7 +84,8 @@ function migrateSettings(S) {
 export function loadAll() {
   try { S = JSON.parse(localStorage.getItem(SKEY) || 'null'); } catch { S = null; }
   S = migrateSettings(mergeDeep(structuredClone(DEFAULT_SETTINGS), S || {}));
-  try { A = JSON.parse(localStorage.getItem(AKEY) || 'null'); } catch { A = null; }
+  // The Event Class once called Space-Time is now Decree: saved quests, filters and presets follow.
+  try { A = JSON.parse((localStorage.getItem(AKEY) || 'null').replaceAll('"Space-Time"', '"Decree"')); } catch { A = null; }
   if (!A || !A.v) A = PG.newAccount({ name: 'Wanderer' });
   migrate(A);
   PG.refreshQuests(A);

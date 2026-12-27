@@ -438,7 +438,7 @@ const exact = {
   'Accessory': 'Accesorio', 'Armor': 'Armadura', 'Tool': 'Herramienta', 'Weapon': 'Arma', 'Trinket': 'Baratija',
   'Catalyst': 'Catalizador', 'Enchantment': 'Encantamiento', 'Provision': 'Provisión', 'Recovery': 'Recuperación',
   'Technique': 'Técnica', 'Command': 'Orden', 'Maneuver': 'Maniobra', 'Reaction': 'Reacción', 'Trap': 'Trampa',
-  'Customs': 'Costumbres', 'Object': 'Objeto', 'Weather': 'Clima', 'Terrain': 'Terreno', 'Environmental': 'Ambiental', 'Space-Time': 'Espacio-tiempo',
+  'Customs': 'Costumbres', 'Object': 'Objeto', 'Weather': 'Clima', 'Terrain': 'Terreno', 'Environmental': 'Ambiental', 'Decree': 'Decreto',
   'Domain': 'Dominio', 'Property': 'Propiedad', 'Landmark': 'Hito', 'Den': 'Madriguera', 'Shelter': 'Refugio', 'Facility': 'Instalación', 'Bastion': 'Bastión',
   'Acorns': 'Bellotas', 'Tearstones': 'Piedras de grieta', 'Primary': 'Principal',
   'The common currency: quests, player levels and card milestones.': 'La moneda común: misiones, niveles de jugador e hitos de cartas.',

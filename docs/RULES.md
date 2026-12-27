@@ -43,7 +43,7 @@ Distances use Chebyshev distance, the larger of the horizontal and vertical diff
 | **Equipment** | Attached to an Identity. Changes its numbers or abilities for as long as it stays in play. |
 | **Consumable** | Attached to an Identity, then used once, or triggered automatically. |
 | **Action** | A tactical effect played from your hand. Reactions are Actions played only as responses. |
-| **Event** | A battlefield-wide occurrence, in one of five Event Classes: Object, Space-Time, Phenomenon, Revelation or Threat (§12). |
+| **Event** | A battlefield-wide occurrence, in one of five Event Classes: Object, Decree, Phenomenon, Revelation or Threat (§12). |
 
 ### Stats
 
@@ -256,7 +256,7 @@ Each Identity has **one Equipment slot** and **one Consumable slot**. A slot tha
 | Class | What it does |
 |-------|--------------|
 | **Object** | Physical terrain placed on one or more connected empty tiles anywhere on the battlefield, the Void included. It stays until a card removes it and is never damaged. It can't overlap, or stand next to (diagonals included), a Structure, another Object, Ruins or a Structure site. Some Objects block movement; others can be entered and give an effect on entry or while an Identity stands on them. Each Object shows its shape when you place it. |
-| **Space-Time** | Changes positions, deck order or discard piles: swapping places, returning cards, reshuffling, moving an Identity anywhere. |
+| **Decree** | Changes positions, deck order or discard piles: swapping places, returning cards, reshuffling, moving an Identity anywhere. |
 | **Phenomenon** | A rule for every player for the rest of the match, such as -1 RP or cheaper attacks. Only one copy of the same Phenomenon can be in effect: a second copy can't be played while it holds. |
 | **Revelation** | Hidden information: opponents reveal their hands to you (shown in their Player Card and marked 👁 beside their name), or you reveal and sort your deck. |
 | **Threat** | A buildup. Threat Events place a **Threat Sign** on an empty tile in the Void. Your Identity entering it retrieves it; an enemy Identity entering it scatters it. *The Unraveller Wakes* spends two retrieved Signs to summon **The Unraveller**, a Threat Identity token that can never leave the Void: no move, step, relocation or forced move takes it out. |

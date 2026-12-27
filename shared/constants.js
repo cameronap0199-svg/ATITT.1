@@ -122,7 +122,7 @@ export const CLASSES = {
   Equipment: ['Tool', 'Accessory', 'Armor', 'Weapon', 'Trap'],
   Consumable: ['Trinket', 'Enchantment', 'Recovery', 'Provision', 'Catalyst'],
   Action: ['Interaction', 'Command', 'Maneuver', 'Technique', 'Reaction'],
-  Event: ['Object', 'Space-Time', 'Phenomenon', 'Revelation', 'Threat'],
+  Event: ['Object', 'Decree', 'Phenomenon', 'Revelation', 'Threat'],
 };
 export const CLASS_BLURB = {
   Silviculturist: 'Durable keepers of home ground; strongest near Structures and in friendly Lanes.',
@@ -209,7 +209,7 @@ export const CLASS_ICONS = {
   Tool: '🔧', Accessory: '💍', Armor: '🛡️', Weapon: '🗡️', Trap: '🪤',
   Trinket: '🎲', Enchantment: '✨', Recovery: '💚', Provision: '🍖', Catalyst: '⚡',
   Interaction: '🎯', Command: '📯', Maneuver: '💨', Technique: '🥋', Reaction: '❗',
-  Object: '📦', 'Space-Time': '⏳', Phenomenon: '🌧️', Revelation: '🔭', Threat: '🕳️',
+  Object: '📦', Decree: '📜', Phenomenon: '🌧️', Revelation: '🔭', Threat: '🕳️',
 };
 export const TYPE_ICONS = {
   Identity: '👤', Zone: '🗺️', Structure: '🏛️', Equipment: '⚔️', Consumable: '🧪', Action: '⚡', Event: '🌠',

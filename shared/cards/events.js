@@ -1,7 +1,7 @@
 // Knotwood Forest — 25 Events, five per Event Class (official TCG rules, Section 3.14).
 // Object: persistent terrain on one or more connected tiles anywhere, the Void included; it may
 // block movement or grant effects on entry or while standing on it (shared/objects.js).
-// Space-Time: battlefield positions, deck order and discard piles. Phenomenon: a rule for every
+// Decree: battlefield positions, deck order and discard piles. Phenomenon: a rule for every
 // player for the rest of the match (one copy of each at a time). Revelation: hidden information.
 // Threat: buildup Events place Threat Signs in the Void; retrieve two to summon The Unraveller,
 // a Threat Identity that cannot leave the Void.
@@ -47,24 +47,24 @@ export const EVENTS = [
     text: 'Object (3 tiles in a row). Place it on empty tiles. It blocks movement. Identities you control next to it have +1 MP.',
     fl: 'Scribbled on the back of a napkin. Works perfectly, somehow.' },
 
-  // ===================================================================== Space-Time
-  { n: 'Déjà Vu', c: 'Space-Time', r: 'Base', e: '🔂',
+  // ===================================================================== Decree
+  { n: 'Déjà Vu', c: 'Decree', r: 'Base', e: '🔂',
     play: ev([], [recover('Action', 1)]),
     text: 'Return the most recent Action from your discard pile to your hand.',
     fl: 'Haven\'t we done this before? Haven\'t we done this before?' },
-  { n: 'Slow Hour', c: 'Space-Time', r: 'Bronze', e: '⏳',
+  { n: 'Slow Hour', c: 'Decree', r: 'Bronze', e: '⏳',
     play: ev([own(null, { label: 'Choose one of your Identities' }), own(null, { label: 'Choose another of your Identities' })], [swap('T0', 'T1')]),
     text: 'Choose two Identities you control. They swap places.',
     fl: 'Every second stretches like warm sap, and somehow you end up over there.' },
-  { n: 'Rewind', c: 'Space-Time', r: 'Silver', e: '⏪',
+  { n: 'Rewind', c: 'Decree', r: 'Silver', e: '⏪',
     play: ev([], [{ op: 'reshuffle' }, draw(2)]),
     text: 'Shuffle your discard pile into your deck, then draw 2 cards.',
     fl: 'As if it never happened. Which, technically, it now didn\'t.' },
-  { n: 'Stopped Time', c: 'Space-Time', r: 'Gold', e: '⏸️',
+  { n: 'Stopped Time', c: 'Decree', r: 'Gold', e: '⏸️',
     play: ev([own()], [stun({ side: 'enemy', within: 2, of: 'T0' }, 'act')]),
     text: 'Choose an Identity you control. Stun each enemy Identity within 2 tiles of it until the end of its next activation.',
     fl: 'Raindrops hang in the air. Leaves hang mid-fall. Only you can move.' },
-  { n: 'The Tear Widens', c: 'Space-Time', r: 'Crystal', e: '🌀', faction: 'Unnatural',
+  { n: 'The Tear Widens', c: 'Decree', r: 'Crystal', e: '🌀', faction: 'Unnatural',
     play: ev([own(null, { label: 'Choose one of your Identities' }), tile(null, { label: 'Choose any empty tile, the Void included' })], [teleport('T0', 1), survive(R(2))]),
     text: 'Move an Identity you control to any empty tile, the Void included. For 2 rounds, you cannot be eliminated.',
     fl: 'For a moment the forest and the other place overlap, and everything is possible.' },

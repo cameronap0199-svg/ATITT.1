@@ -92,7 +92,7 @@ export const OP_SCHEMA = {
   unanswerable: { keys: ['dur', 'to', 'label'], need: [], dur: true },
   noHeal: { keys: ['dur', 'to', 'label'], need: [], dur: true },
   revealHand: { keys: [], need: [], self: true },
-  // Revelations and Space-Time (official rules 3.14)
+  // Revelations and Decree (official rules 3.14)
   reveal: { keys: ['dur'], need: [], dur: true, self: true },
   revealTop: { keys: ['n', 'type'], need: ['type'], self: true },
   discardType: { keys: ['types'], need: ['types'], self: true },
