@@ -610,6 +610,12 @@ export class BoardView {
     this.recoil = { t0: now, dur: 140, dx: (dx / d) * mag, dy: (dy / d) * mag };
     this.dirty = true;
   }
+  // Impact kick at a world tile: f is the extra zoom at its peak (presentation only).
+  kickAt(pt, f, ms = 220) {
+    if (!pt || this.o.reduced || !(f > 0)) return;
+    this.kick = { t0: performance.now(), dur: ms, f, pt: { x: pt.x, y: pt.y } };
+    this.dirty = true;
+  }
   // Screen shake (Settings → Graphics) for heavy hits and destroyed Structures.
   shakeAt(now, power) {
     const amt = this.o.shake;
@@ -672,7 +678,7 @@ export class BoardView {
     if (this.letterbox && !this.letterbox.out && now - this.letterbox.t0 > this.letterbox.dur) this.letterboxOff();
     const ambient = this.stepMotes(now);
     const idleTick = this.idleDue(now);
-    const animating = idleTick || this.table.active || this.anims.length || this.ghosts.length || this.flashes.length || this.queue.length || this.pings.length || this.shake || this.recoil || this.glide || this.letterbox || this.marks.some((m) => this.markSpot(m)) || ambient;
+    const animating = idleTick || this.table.active || this.anims.length || this.ghosts.length || this.flashes.length || this.queue.length || this.pings.length || this.shake || this.recoil || this.kick || this.glide || this.letterbox || this.marks.some((m) => this.markSpot(m)) || ambient;
     if (!animating && was === 0 && !this.dirty && !(this.hl && this.hl.pulse)) {
       if (this.idleWaiters.length) { const w = this.idleWaiters; this.idleWaiters = []; w.forEach((f) => f()); }
       return;
@@ -718,10 +724,18 @@ export class BoardView {
     let sx = 0, sy = 0;
     if (this.shake) { const k = 1 - (now - this.shake.t0) / this.shake.dur; sx = Math.sin(now / 17) * this.shake.mag * k; sy = Math.cos(now / 23) * this.shake.mag * k; }
     if (this.recoil) { const t = (now - this.recoil.t0) / this.recoil.dur, k = t < 0.3 ? t / 0.3 : 1 - (t - 0.3) / 0.7; sx += this.recoil.dx * k; sy += this.recoil.dy * k; }
+    // Impact kick (combat camera): a brief zoom about the point of contact, drawn only.
+    let kz = 1, kp = null;
+    if (this.kick) {
+      const t = (now - this.kick.t0) / this.kick.dur;
+      if (t >= 1) this.kick = null;
+      else if (t >= 0) { const e = t < 0.2 ? 1 - (1 - t / 0.2) ** 2 : (1 - (t - 0.2) / 0.8) ** 2; kz = 1 + this.kick.f * e; kp = this.toScreen(this.kick.pt.x + 0.5, this.kick.pt.y + 0.5); }
+    }
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     g.clearRect(0, 0, this.cw, this.ch);
     if (!V) return;
-    if (sx || sy) g.setTransform(this.dpr, 0, 0, this.dpr, sx * this.dpr, sy * this.dpr);
+    if (kp) g.setTransform(this.dpr * kz, 0, 0, this.dpr * kz, (sx + kp.x * (1 - kz)) * this.dpr, (sy + kp.y * (1 - kz)) * this.dpr);
+    else if (sx || sy) g.setTransform(this.dpr, 0, 0, this.dpr, sx * this.dpr, sy * this.dpr);
     const vis = this.visibleRect();
     // tiles
     for (let y = vis.y0; y <= vis.y1; y++) {
@@ -922,7 +936,7 @@ export class BoardView {
       g.lineCap = 'butt';
       if (!o.reduced) this.dirty = true; // keeps breathing while shown
     }
-    if (sx || sy) g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    if (sx || sy || kp) g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     this.drawMarks(now);
     this.drawLetterbox(now);
     if (this.afterDraw) this.afterDraw(now);

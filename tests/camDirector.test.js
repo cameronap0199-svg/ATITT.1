@@ -2,7 +2,7 @@
 // how far, and the geometry of keeping an action in view and zooming about a point.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decide, zoomAbout, showBox, SAFE, CINEMATIC_AT } from '../client/js/battle/camera.js';
+import { decide, zoomAbout, showBox, combatFrame, SAFE, CINEMATIC_AT, COMBAT_MAX_S, COMBAT_PAD } from '../client/js/battle/camera.js';
 import { FEEL_PRESETS, feelSettings } from '../shared/presentation.js';
 
 const base = { mine: true, watching: false, intensity: 0.4, reduced: false, busy: false, quietManual: true, emphReady: true, cineReady: true };
@@ -90,4 +90,29 @@ test('keeping an action in view pans as little as needed, and zooms out only whe
   assert.ok(inside(z, wide));
   // Never below the farthest zoom.
   assert.equal(showBox(cam, { x0: 0, y0: 0, x1: 400, y1: 1 }, view, SAFE, 8).s, 8);
+});
+
+test('combat camera frames attacker and target together, leaning toward the target', () => {
+  const view = { cw: 1400, ch: 900 };
+  const W = view.cw - SAFE.left - SAFE.right, H = view.ch - SAFE.top - SAFE.bottom;
+  const scr = (c, x, y) => ({ x: (x - c.x) * c.s + view.cw / 2, y: (y - c.y) * c.s + view.ch / 2 });
+  const inSafe = (c, x, y) => { const p = scr(c, x, y); return p.x >= SAFE.left - 1e-6 && p.x <= view.cw - SAFE.right + 1e-6 && p.y >= SAFE.top - 1e-6 && p.y <= view.ch - SAFE.bottom + 1e-6; };
+  const wide = { x: 19.5, y: 19.5, s: 16 };
+  const a = { x: 18, y: 30 }, b = { x: 19, y: 27 };
+  const f = combatFrame(wide, a, b, view, SAFE, 0.4);
+  assert.ok(f.s > wide.s, 'moves in from a wide view');
+  assert.ok(f.s <= COMBAT_MAX_S);
+  for (const p of [a, b]) for (const [dx, dy] of [[0, 0], [1, 1]]) assert.ok(inSafe(f, p.x + dx, p.y + dy), 'both tiles inside the safe area');
+  // more Camera motion, closer framing
+  assert.ok(combatFrame(wide, a, b, view, SAFE, 1).s > f.s);
+  // leaning toward the target: the target is nearer the safe area's centre than the attacker
+  const mid = { x: SAFE.left + W / 2, y: SAFE.top + H / 2 };
+  const d = (p) => Math.hypot(p.x - mid.x, p.y - mid.y);
+  assert.ok(d(scr(f, b.x + 0.5, b.y + 0.5)) < d(scr(f, a.x + 0.5, a.y + 0.5)));
+  // far apart: zoomed out just enough that the pair, with room, still fits
+  const far = combatFrame({ x: 19.5, y: 19.5, s: 40 }, { x: 13, y: 2 }, { x: 25, y: 36 }, view, SAFE, 1);
+  assert.ok(far.s <= H / (34 + 2 * COMBAT_PAD) + 1e-9);
+  assert.ok(inSafe(far, 13, 2) && inSafe(far, 26, 37));
+  // never past the farthest zoom the view allows
+  assert.equal(combatFrame(wide, a, b, view, SAFE, 1, (s) => Math.min(s, 20)).s, 20);
 });

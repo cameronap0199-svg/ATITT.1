@@ -8,6 +8,12 @@
 // - Exceptional cinematic framing (Camera motion 60% and above): a Structure destroyed, a Lane
 //   captured or a player eliminated is framed for about 1.5 s with letterbox bars, then the
 //   earlier view returns. Never queued: one at a time.
+// - Combat camera: when an attack involves you (your attacker, or your Identity or Structure
+//   as the target), or you are watching, the camera frames attacker and target together,
+//   leaning toward the target, closer the higher Camera motion is. It holds through the blow,
+//   retaliation and any defeat, kicks in briefly on each impact (harder on a defeating blow),
+//   follows a chained attack to its new pair, and then returns to the view you had. A choice
+//   you must make mid-combat keeps the fight framed until you have made it.
 // - Turn start: if nothing of yours is on screen when your turn begins, your army and Home
 //   Lanes come into view.
 //
@@ -25,6 +31,14 @@ export const CINE_MS = 1500;         // exceptional cinematic (17.21.3: 1–3 s)
 export const CINE_GAP_MS = 5000;
 export const MANUAL_QUIET_MS = 1500; // after manual camera input, no automatic motion
 export const CINEMATIC_AT = 0.6;     // Camera motion share from which cinematics play
+
+export const COMBAT_IN_MS = 320;     // framing the pair
+export const COMBAT_HOLD_MS = 700;   // after the last blow, before returning
+export const COMBAT_LETHAL_HOLD_MS = 1100;
+export const COMBAT_OUT_MS = 420;
+export const COMBAT_MAX_S = 46;      // never closer than this (tiles stay readable with the HUD)
+export const COMBAT_PAD = 2.2;       // tiles of room around attacker and target
+export const COMBAT_EVENTS = new Set(['declare', 'strike', 'miss', 'retaliateYes', 'retaliateNo']);
 
 // Safe area of the battlefield: where the HUD leaves the board visible.
 export const SAFE = { top: 110, bottom: 240, left: 60, right: 90 };
@@ -72,6 +86,23 @@ export function showBox(cam, box, view, safe = SAFE, minS = 1) {
   return { x: cam.x + dx / s, y: cam.y + dy / s, s };
 }
 
+// The view that frames an attack: attacker tile a and target tile b both inside the safe area
+// with room around them, leaning toward the target, zoomed in from the current view by a share
+// that grows with Camera motion intensity I, never so close that the pair does not fit.
+export function combatFrame(cam, a, b, view, safe = SAFE, I = 0.4, clampS = (s) => s) {
+  const W = view.cw - safe.left - safe.right, H = view.ch - safe.top - safe.bottom;
+  if (W <= 20 || H <= 20) return null;
+  const ax = a.x + 0.5, ay = a.y + 0.5, bx = b.x + 0.5, by = b.y + 0.5;
+  const bw = Math.abs(ax - bx) + 2 * COMBAT_PAD, bh = Math.abs(ay - by) + 2 * COMBAT_PAD;
+  const fit = Math.min(W / bw, H / bh);
+  const want = Math.min(COMBAT_MAX_S, fit), mix = 0.5 + 0.5 * Math.max(0, Math.min(1, I));
+  const s = clampS(Math.min(fit, cam.s + (want - cam.s) * mix));
+  const cx = ax + (bx - ax) * 0.55, cy = ay + (by - ay) * 0.55;
+  return { x: cx - (safe.left - safe.right) / 2 / s, y: cy - (safe.top - safe.bottom) / 2 / s, s };
+}
+
+const cheb1 = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+
 export class CameraDirector {
   constructor(screen) {
     this.b = screen;     // the battle screen: view, V, me, spectator, replay, sel, settings
@@ -79,6 +110,7 @@ export class CameraDirector {
     this.cine = null;    // { back, manualAt, timer }
     this.lastEmph = -1e9;
     this.lastCine = -1e9;
+    this.combat = null;  // { back, manualAt, pair, timer, tries }
   }
   get view() { return this.b.view; }
   intensity() {
@@ -137,6 +169,8 @@ export class CameraDirector {
     const actor = this.actorOf(e);
     const watching = !!(B.spectator || B.replay);
     const mine = !watching && actor != null && actor === B.me;
+    if (COMBAT_EVENTS.has(e.t)) return this.onCombat(e, now);
+    if (this.combat && (e.t === 'damage' || e.t === 'defeat' || e.t === 'block' || e.t === 'endure' || e.t === 'resist')) { this.holdCombat(e.t === 'defeat'); if (e.t !== 'defeat') return true; }
     if (e.t === 'strike' && B.V) {
       const t = e.target, V = B.V;
       const tb = t && t.u != null ? V.s.units[t.u] : t && t.s != null ? V.s.structs[t.s] : null;
@@ -155,6 +189,65 @@ export class CameraDirector {
     if (d.emph > 1) this.emphasize({ x: (box.x0 + box.x1) / 2, y: (box.y0 + box.y1) / 2 }, d.emph, now);
     return d.keep;
   }
+  // ---- combat ---------------------------------------------------------------------------------
+  involves(e) {
+    const B = this.b, V = B.V;
+    if (B.spectator || B.replay || (B.S.gameplay && B.S.gameplay.eventFollow)) return true;
+    const att = e.unit != null ? e.unit : e.attacker;
+    const aOwner = att != null && V ? (V.s.units[att] || {}).owner : null;
+    const tOwner = e.target && V ? this.view.ownerOfRef(e.target) : null;
+    return aOwner === B.me || tOwner === B.me;
+  }
+  onCombat(e, now = performance.now()) {
+    const B = this.b, v = this.view, I = this.intensity();
+    if (I <= 0 || this.cine) return false;
+    const att = v.posOf(e.unit != null ? e.unit : e.attacker), tgt = e.target ? v.refPos(e.target) : null;
+    const C = this.combat;
+    if (!C) {
+      if (!att || !tgt || e.t === 'retaliateYes' || e.t === 'retaliateNo' || !this.involves(e) || this.busy() || !this.quietManual(now)) return false;
+      if (this.emph) { clearTimeout(this.emph.timer); this.emph = null; }
+      this.combat = { back: v.camTarget(), manualAt: v.manualAt, pair: null, timer: null, tries: 0 };
+    }
+    const K = this.combat;
+    if (att && tgt) {
+      const pair = `${att.x},${att.y}>${tgt.x},${tgt.y}`;
+      if (pair !== K.pair) {
+        K.pair = pair;
+        const to = combatFrame(v.camTarget(), att, tgt, v, this.safe(), I, (s) => v.clampS(s));
+        if (to) {
+          if (this.reduced()) { const show = showBox(v.camTarget(), this.boxOf([att, tgt]), v, this.safe(), v.minScale()); if (show) v.camTo(show.x, show.y, show.s, { instant: true }); }
+          else v.camTo(to.x, to.y, to.s, { ms: C ? 260 : COMBAT_IN_MS });
+        }
+        K.manualAt = v.manualAt;
+      }
+    }
+    if (e.t === 'strike' && tgt && !this.reduced()) {
+      const V = B.V, t = e.target, tb = t && t.u != null ? V.s.units[t.u] : t && t.s != null ? V.s.structs[t.s] : null;
+      const lethal = !!(tb && e.amount >= V.curBp(tb));
+      const f = (lethal ? 0.085 : 0.04) * (0.6 + 0.8 * I);
+      // at contact: the lunge or projectile meets its target a little after the blow starts
+      setTimeout(() => { if (!this.b.dead && this.combat === K) v.kickAt(tgt, f, lethal ? 300 : 200); }, cheb1(att, tgt) > 1 ? 260 : 140);
+      this.holdCombat(lethal);
+    } else this.holdCombat(false);
+    return true;
+  }
+  // Keep the fight framed a while longer; then return to the view from before it.
+  holdCombat(long) {
+    const K = this.combat;
+    if (!K) return;
+    clearTimeout(K.timer);
+    K.timer = setTimeout(() => this.endCombat(K), long ? COMBAT_LETHAL_HOLD_MS : COMBAT_HOLD_MS);
+  }
+  endCombat(K = this.combat) {
+    if (!K || this.combat !== K) return;
+    const v = this.view;
+    if (this.b.dead || v.manualAt !== K.manualAt) { this.combat = null; return; }
+    // a decision mid-combat (retaliate, a response): stay on the fight until it is made
+    if (this.busy() && K.tries++ < 40) { K.timer = setTimeout(() => this.endCombat(K), 400); return; }
+    this.combat = null;
+    if (this.cine) return;
+    v.camTo(K.back.x, K.back.y, K.back.s, { ms: this.reduced() ? 0 : COMBAT_OUT_MS, instant: this.reduced() });
+  }
   // The safe area, from where the HUD actually is when the screen can say.
   safe() {
     const H = this.b.hudArea ? this.b.hudArea() : null, v = this.view;
@@ -169,6 +262,7 @@ export class CameraDirector {
   }
   emphasize(pt, f, now = performance.now()) {
     const v = this.view;
+    if (this.combat) return;
     const to = zoomAbout(v.camTarget(), pt, f, (s) => v.clampS(s));
     if (Math.abs(to.s - v.camTarget().s) < 0.05) return;
     const E = { pt, f: to.s / v.camTarget().s, manualAt: v.manualAt };
@@ -186,7 +280,8 @@ export class CameraDirector {
   cinematic(box, now = performance.now()) {
     const v = this.view;
     if (this.emph) { clearTimeout(this.emph.timer); this.emph = null; }
-    const back = this.cine ? this.cine.back : v.camTarget();
+    const back = this.cine ? this.cine.back : this.combat ? this.combat.back : v.camTarget();
+    if (this.combat) { clearTimeout(this.combat.timer); this.combat = null; }
     const cur = v.camTarget();
     const C = { back, manualAt: null };
     this.cine = C;
@@ -212,6 +307,7 @@ export class CameraDirector {
   }
   // Manual input ends a cinematic and an emphasis at once (their views are not restored).
   interrupt() {
+    if (this.combat) { clearTimeout(this.combat.timer); this.combat = null; }
     if (this.emph) { clearTimeout(this.emph.timer); this.emph = null; }
     if (this.cine) { clearTimeout(this.cine.timer); this.cine = null; this.view.letterboxOff(); }
   }
