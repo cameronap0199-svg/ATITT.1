@@ -123,9 +123,9 @@ export function cardEl(cardOrId, opts = {}) {
   const typeLine = [c.type, c.cls, c.faction].filter(Boolean).join(' · ');
   face.appendChild(el('div.c-type', el('span.emoji', C.TYPE_ICONS[c.type]), ' ', typeLine, c.elements ? el('span.c-els', elementBadges(c, { compact: true })) : null));
   if (c.type === 'Identity') {
-    face.appendChild(el('div.c-stats', C.STAT_KEYS.map((k) => el('span.st.st-' + k, { 'data-tip': STAT_TIPS[k], 'data-tip-more': STAT_MORE[k] }, el('i', C.STAT_SHORT[k]), el('b', locked ? '?' : statShort(k, c.stats[k]))))));
+    face.appendChild(el('div.c-stats', C.STAT_KEYS.map((k) => el('span.st.st-' + k, { 'data-tip': STAT_TIPS[k], 'data-tip-more': STAT_MORE[k] }, el('i', C.STAT_SHORT[k]), el('b', { className: opts.cur && opts.cur[k] != null && opts.cur[k] !== c.stats[k] ? (opts.cur[k] > c.stats[k] ? 'up' : 'down') : null }, locked ? '?' : statShort(k, opts.cur && opts.cur[k] != null ? opts.cur[k] : c.stats[k]))))));
   } else if (c.type === 'Structure') {
-    face.appendChild(el('div.c-stats', el('span.st.st-bp', { 'data-tip': GLOSSARY.BP, 'data-tip-more': GLOSSARY_MORE.BP }, el('i', 'BP'), el('b', locked ? '?' : fmt(c.stats.bp))), el('span.st.st-house', { 'data-tip': GLOSSARY.Housing, 'data-tip-more': GLOSSARY_MORE.Housing }, el('i', '🏠'), el('b', locked ? '?' : c.housing))));
+    face.appendChild(el('div.c-stats', el('span.st.st-bp', { 'data-tip': GLOSSARY.BP, 'data-tip-more': GLOSSARY_MORE.BP }, el('i', 'BP'), el('b', { className: opts.cur && opts.cur.bp != null && opts.cur.bp !== c.stats.bp ? (opts.cur.bp > c.stats.bp ? 'up' : 'down') : null }, locked ? '?' : fmt(opts.cur && opts.cur.bp != null ? opts.cur.bp : c.stats.bp))), el('span.st.st-house', { 'data-tip': GLOSSARY.Housing, 'data-tip-more': GLOSSARY_MORE.Housing }, el('i', '🏠'), el('b', locked ? '?' : c.housing))));
   }
   if (size !== 'mini') {
     const tx = el('div.c-text');

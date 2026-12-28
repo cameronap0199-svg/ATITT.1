@@ -1394,6 +1394,7 @@ class Battle {
         el('button.bu-act' + (reach > 0 ? '' : '.off'), { 'data-act': 'bu-move', disabled: reach <= 0, 'data-tip': reach > 0 ? 'Choose a highlighted tile to move there' : 'No tile in reach' }, 'Move'),
         targets ? el('button.bu-act', { 'data-act': 'bu-attack', 'data-tip': `${targets} target${targets === 1 ? '' : 's'} in range: choose one on the battlefield` }, 'Attack') : null,
         ...usable.slice(0, 2).map((a) => el('button.bu-act', { 'data-act': 'bu-ability', 'data-tip': a.ab.text || a.ab.name, onclick: () => { const b = this.side.querySelector(`[data-ability="${CSS.escape(String(a.key))}"]`); if (b) b.click(); } }, usable.length === 1 ? 'Ability' : a.ab.name)),
+        this.side.querySelector('[data-act="use-cons"]') ? el('button.bu-act', { 'data-act': 'bu-cons', onclick: () => { const b = this.side.querySelector('[data-act="use-cons"]'); if (b) b.click(); } }, this.side.querySelector('[data-act="use-cons"]').textContent) : null,
         e.actState !== 'done' ? el('button.bu-act.quiet', { 'data-act': 'bu-finish', onclick: () => this.finishUnit(e.iid), 'data-tip': K.tip('Complete this Identity’s activation', 'finish') }, 'Finish') : null,
       ].filter(Boolean);
       // Move and Attack happen on the battlefield itself; their words point there.
@@ -1436,6 +1437,11 @@ class Battle {
   }
   renderSide() {
     this.renderSide0();
+    // An Identity or Structure is read from its card alone; the panel stays only for Lanes and
+    // players. (Its buttons stay in the document for the command bar to use.)
+    const ref = this.side.hidden ? null : this.inspectRef();
+    this.cardOnly = !!(ref && (ref.u != null || ref.s != null));
+    if (this.cardOnly) this.side.hidden = true;
     this.renderSideCard();
   }
   // The card itself (its exact variant), for the Identity or Structure being read: a click opens
@@ -1448,18 +1454,22 @@ class Battle {
   }
   renderSideCard() {
     const V = this.V, host = this.sideCard;
-    const ref = this.side.hidden ? null : this.inspectRef();
-    const e = ref && (ref.u != null || ref.s != null) && V ? V.entityRef(ref) : null;
+    const ref = this.cardOnly ? this.inspectRef() : null;
+    const e = ref && V ? V.entityRef(ref) : null;
     if (!e) { host.hidden = true; host.dataset.key = ''; clear(host); return; }
     const inst = V.s.inst[e.iid];
     const variant = inst && inst.v && this.cosmetic(e.owner) ? inst.v : null;
-    const key = `${e.iid}|${e.cardId}|${variant || ''}`;
+    // the card shows the current numbers: damage, buffs and debuffs in colour
+    const cur = e.kind === 'unit' ? { bp: V.curBp(e), sp: V.stat(e, 'sp'), mp: V.curMp(e), ap: V.apLeft(e), rp: V.stat(e, 'rp') } : { bp: V.curBp(e) };
+    const key = `${e.iid}|${e.cardId}|${variant || ''}`, nums = JSON.stringify(cur);
     host.hidden = false;
-    if (host.dataset.key === key) return;
-    host.dataset.key = key;
+    if (host.dataset.key === key && host.dataset.nums === nums) return;
+    const fresh = host.dataset.key !== key;
+    host.dataset.key = key; host.dataset.nums = nums;
     const d = getCard(e.cardId);
-    clear(host).appendChild(cardEl(d, { size: 'normal', tilt: false, variant, onClick: () => this.inspectCardId(d.id) }));
-    host.classList.remove('rise'); void host.offsetWidth; host.classList.add('rise');
+    const close = el('button.icon-btn.b-sidecard-x', { onclick: (ev) => { ev.stopPropagation(); this.inspect = null; this.sel = null; this.render(); }, 'aria-label': 'Close' }, '✕');
+    clear(host).append(cardEl(d, { size: 'large', tilt: false, variant, cur, onClick: () => this.inspectCardId(d.id) }), close);
+    if (fresh) { host.classList.remove('rise'); void host.offsetWidth; host.classList.add('rise'); }
     host.style.setProperty('--edge', this.view.colorOf(e.owner));
   }
   renderSide0() {
@@ -1506,7 +1516,7 @@ class Battle {
         if (my && my.kind === 'turn') {
           const consD = e.cons && V.s.inst[e.cons] ? getCard(V.s.inst[e.cons].cardId) : null;
           box.appendChild(el('div.row', { style: { marginTop: '6px' } },
-            consD && consD.use ? el('button.btn.small', { onclick: () => this.beginTargets({ unit: e.iid, specs: consD.use.targets, ctx: { p: this.me, self: e, bearer: e }, label: consD.name, done: (t) => this.act({ t: 'consume', unit: e.iid, targets: t }), confirm: !(consD.use.targets && consD.use.targets.length) }) }, `🧪 Use ${consD.name}`) : null,
+            consD && consD.use ? el('button.btn.small', { 'data-act': 'use-cons', onclick: () => this.beginTargets({ unit: e.iid, specs: consD.use.targets, ctx: { p: this.me, self: e, bearer: e }, label: consD.name, done: (t) => this.act({ t: 'consume', unit: e.iid, targets: t }), confirm: !(consD.use.targets && consD.use.targets.length) }) }, `🧪 Use ${consD.name}`) : null,
             e.actState !== 'done' ? el('button.btn.small.ghost', { 'data-act': 'finish', onclick: () => this.finishUnit(e.iid), 'data-tip': K.tip('Complete this Identity’s activation', 'finish') }, '✓ Finish') : null));
         }
       } else this.structInfo(box, e);
