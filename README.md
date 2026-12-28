@@ -497,6 +497,8 @@ On a touch screen, tap to select. Press and hold a card to inspect it, a battlef
 npm start
 ```
 
+**Loading and speed:** the title and Main Menu load first; every other screen's code loads when first opened, and the rest quietly in the background once the game is idle, so later navigation is instant (and offline play still has every file). The server sends text files compressed (brotli, else gzip), each file version compressed once and kept in memory, with validators so unchanged files are never sent twice. A first visit downloads about 0.9 MB rather than 4 MB.
+
 | Variable | Default | Meaning |
 |----------|---------|---------|
 | `PORT` | 8080 | HTTP and WebSocket port |

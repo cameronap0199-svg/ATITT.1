@@ -130,7 +130,8 @@ export class LocalHost extends Emitter {
     const id = ++this.reqId;
     return new Promise((resolve) => {
       this.waiting.set(id, resolve);
-      this.worker.postMessage({ id, state: JSON.parse(JSON.stringify(state)), p, cfg });
+      // postMessage copies the state itself; a JSON round trip first would copy it twice
+      try { this.worker.postMessage({ id, state, p, cfg }); } catch { this.worker.postMessage({ id, state: JSON.parse(JSON.stringify(state)), p, cfg }); }
       setTimeout(() => { if (this.waiting.has(id)) { this.waiting.delete(id); resolve(null); } }, 12000);
     });
   }

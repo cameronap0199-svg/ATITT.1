@@ -5,13 +5,14 @@
 // seek without starting over. A replay recorded under other rules or other card data,
 // or one that does not end the way the match ended, is marked unavailable rather than
 // shown inaccurately.
+import { jclone } from './clone.js';
 import { createMatch, Game, viewFor, redactEvents } from './engine.js';
 import * as C from './constants.js';
 import { hashString } from './rng.js';
 import { allCards } from './cards/index.js';
 
 export const REPLAY_VERSION = 1;
-const clone = (o) => JSON.parse(JSON.stringify(o));
+const clone = jclone;
 let content = null;
 // A fingerprint of every card definition: a balance change makes older replays unavailable.
 export function contentVersion() { return content || (content = hashString(JSON.stringify(allCards())).toString(36)); }

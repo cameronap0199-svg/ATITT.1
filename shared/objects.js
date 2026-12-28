@@ -34,15 +34,19 @@ export function blockingAt(E, x, y) { const o = objectAt(E, x, y); return !!(o &
 export function placementProblem(E, shape, at) {
   if (!at || at.x == null) return 'Choose a tile.';
   const tiles = shapeOf(shape).map(([dx, dy]) => ({ x: at.x + dx, y: at.y + dy }));
+  // gathered once per call, not once per tile (the AI asks this for many tiles)
   const sites = Object.values(E.s.lanes).filter((l) => l.site);
+  const objs = objects(E), solid = [], signs = [];
+  for (const o of objs) { if (o.kind === 'sign') signs.push(o); else for (const u of tilesOf(o)) solid.push(u); }
+  const structs = E.allStructs();
   for (const t of tiles) {
     if (!E.topo.onBoard(t.x, t.y)) return 'Part of the Object would be off the battlefield.';
     if (E.occupied(t.x, t.y)) return 'Every tile of the Object must be empty.';
     if (sites.some((l) => l.site.x === t.x && l.site.y === t.y)) return 'An Object cannot cover a Structure site.';
-    if (objects(E).some((o) => o.kind !== 'sign' && tilesOf(o).some((u) => cheb(u, t) <= 1))) return 'An Object cannot stand on or next to another Object.';
-    if (E.allStructs().some((st) => cheb(st, t) <= 1)) return 'An Object cannot stand on or next to a Structure.';
+    if (solid.some((u) => cheb(u, t) <= 1)) return 'An Object cannot stand on or next to another Object.';
+    if (structs.some((st) => cheb(st, t) <= 1)) return 'An Object cannot stand on or next to a Structure.';
     if (sites.some((l) => l.ruins && cheb(l.site, t) <= 1)) return 'An Object cannot stand on or next to Ruins.';
-    if (objects(E).some((o) => o.kind === 'sign' && o.x === t.x && o.y === t.y)) return 'A Threat Sign already marks that tile.';
+    if (signs.some((o) => o.x === t.x && o.y === t.y)) return 'A Threat Sign already marks that tile.';
   }
   return null;
 }

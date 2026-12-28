@@ -18,6 +18,10 @@ const main = readFileSync(join(ROOT, 'main.js'), 'utf8');
 const screens = /const SCREENS = \{([^}]*)\}/.exec(main);
 assert.ok(screens, 'main.js registers its screens in SCREENS');
 const ROUTES = new Set(screens[1].split(',').map((x) => x.trim().split(':')[0].trim().replace(/'/g, '')).filter(Boolean));
+// screens that load on first use (or in the background once the game is idle)
+const lazy = /const LAZY = \{([\s\S]*?)\n\};/.exec(main);
+assert.ok(lazy, 'main.js lists its lazily loaded screens in LAZY');
+for (const m of lazy[1].matchAll(/^\s*'?([\w-]+)'?:\s*(?:\[\s*)?\(\) => import\('\.\/[\w/]+\.js'\)/gm)) ROUTES.add(m[1]);
 
 test('every route navigated to by name is registered', () => {
   const used = new Map();

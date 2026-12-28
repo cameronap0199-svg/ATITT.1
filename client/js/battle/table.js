@@ -519,14 +519,14 @@ export class CardTable {
 
   // ---- drawing -------------------------------------------------------------------------------------
   // A card at a world position: face (with an owner edge), or back.
-  drawCard(x, y, rot, { cardId = null, edge = '#ccc', back = false, alpha = 1, lift = 0, scale = 1, glow = null, flex = 0, hitKey = null, hit = null } = {}) {
+  drawCard(x, y, rot, { cardId = null, edge = '#ccc', back = false, alpha = 1, lift = 0, scale = 1, glow = null, flex = 0, hitKey = null, hit = null, shadow = true } = {}) {
     const v = this.v, g = v.g, s = v.cam.s;
     const p = v.toScreen(x, y), w = TB.CARD_W * this.k * s * scale, h = TB.CARD_H * this.k * s * scale;
     if (p.x < -w * 2 || p.y < -h * 2 || p.x > v.cw + w * 2 || p.y > v.ch + h * 2) return;
     const img = back || !cardId ? backOf() : faceOf(cardId, edge);
     g.save();
     g.globalAlpha = alpha;
-    if (v.o.shadows && s >= 4) {
+    if (shadow && v.o.shadows && s >= 4) {
       // the shadow stays on the table and spreads as the card lifts
       g.save(); g.translate(p.x + s * (0.12 + lift * 0.5), p.y + s * (0.16 + lift * 0.8)); g.rotate(rot);
       g.fillStyle = `rgba(0,0,0,${0.32 - Math.min(0.18, lift * 0.12)})`;
@@ -572,10 +572,10 @@ export class CardTable {
       const off = depth * (1 - f);
       // lower layers: offset so the pile shows its edge
       const q = { x: pos.x + (off * 0.25) / s, y: pos.y + off / s };
-      this.drawCard(q.x + j.dx, q.y + j.dy, pos.rot + j.rot, { back: back || id == null, cardId: back ? null : v.V && v.V.s.inst[id] ? v.V.s.inst[id].cardId : null, edge, alpha: 0.95 });
+      this.drawCard(q.x + j.dx, q.y + j.dy, pos.rot + j.rot, { back: back || id == null, cardId: back ? null : v.V && v.V.s.inst[id] ? v.V.s.inst[id].cardId : null, edge, alpha: 0.95, shadow: i === 0 }); // one shadow under the whole pile
     }
     const jt = TB.settle(top != null ? top : key, !back);
-    this.drawCard(pos.x + jt.dx, pos.y + jt.dy, pos.rot + jt.rot, { back, cardId: back ? null : v.V && v.V.s.inst[top] ? v.V.s.inst[top].cardId : null, edge, glow, lift: glow ? 0.25 : 0, hitKey: key, hit: { n, label } });
+    this.drawCard(pos.x + jt.dx, pos.y + jt.dy, pos.rot + jt.rot, { back, cardId: back ? null : v.V && v.V.s.inst[top] ? v.V.s.inst[top].cardId : null, edge, glow, lift: glow ? 0.25 : 0, hitKey: key, hit: { n, label }, shadow: L <= 1 || !!glow });
     // the count, upright for everyone, when there is room
     if (s >= 7) {
       const p = v.toScreen(pos.x, pos.y), g = v.g;

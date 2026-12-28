@@ -130,8 +130,8 @@ export function startBackground() {
   const g = cv.getContext('2d');
   let parts = [];
   let theme = null;
-  let last = performance.now();
-  const resize = () => { cv.width = innerWidth * devicePixelRatio; cv.height = innerHeight * devicePixelRatio; };
+  let last = performance.now(), blank = false;
+  const resize = () => { cv.width = innerWidth * devicePixelRatio; cv.height = innerHeight * devicePixelRatio; blank = false; };
   addEventListener('resize', resize);
   resize();
   const spawn = (t) => {
@@ -150,16 +150,20 @@ export function startBackground() {
     const s = store.settings();
     // Frame-rate limits: Settings → Graphics, and General while another window has focus.
     const bg = !document.hasFocus() ? +s.general.bgFps || 0 : 0;
-    const cap = bg && (!s.graphics.fps || bg < s.graphics.fps) ? bg : +s.graphics.fps || 0;
-    if (cap && now - last < 1000 / cap - 2) return;
-    const dt = Math.min(cap ? 0.25 : 0.05, (now - last) / 1000);
+    // Slow drifting motes look the same at 30 frames a second, at half the cost.
+    const cap = Math.min(30, bg && (!s.graphics.fps || bg < s.graphics.fps) ? bg : +s.graphics.fps || 30);
+    if (now - last < 1000 / cap - 2) return;
+    const dt = Math.min(0.25, (now - last) / 1000);
     last = now;
     const A = store.acct();
     const want = unlockable(A.equipped.menuBg);
     const t = (want && want.theme) || 'canopy';
     if (t !== theme) { theme = t; parts = []; document.body.className = document.body.className.replace(/\btheme-\S+/g, '').trim(); document.body.classList.add('theme-' + t); }
+    // Nothing to draw (a match covers it, the tab is hidden or ambience is off): clear once, then idle.
+    const off = !s.graphics.ambientBg || document.body.classList.contains('in-battle') || document.hidden;
+    if (off) { if (!blank) { g.clearRect(0, 0, cv.width, cv.height); blank = true; } return; }
+    blank = false;
     g.clearRect(0, 0, cv.width, cv.height);
-    if (!s.graphics.ambientBg || document.body.classList.contains('in-battle') || document.hidden) return;
     const target = s.graphics.particles && !s.accessibility.reduceCosmetic && s.accessibility.motion !== 'minimal' ? (t === 'fireflies' ? 70 : 46) : 0;
     // Rising motes start spread over the screen rather than all at the bottom edge.
     while (parts.length < target) { const q = spawn(t); if (t === 'knotwood' || t === 'tear' || t === 'grove') q.y = Math.random() * cv.height; parts.push(q); }

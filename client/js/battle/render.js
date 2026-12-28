@@ -737,8 +737,15 @@ export class BoardView {
     if (kp) g.setTransform(this.dpr * kz, 0, 0, this.dpr * kz, (sx + kp.x * (1 - kz)) * this.dpr, (sy + kp.y * (1 - kz)) * this.dpr);
     else if (sx || sy) g.setTransform(this.dpr, 0, 0, this.dpr, sx * this.dpr, sy * this.dpr);
     const vis = this.visibleRect();
-    // tiles
-    for (let y = vis.y0; y <= vis.y1; y++) {
+    // tiles: while no Zone's ground is spreading or retracting, the whole board comes from one
+    // cached image (a pixel per tile, scaled without smoothing), rebuilt only when a Zone changes
+    const tiles = this.table.manifest.size ? null : this.tileImage();
+    if (tiles) {
+      const p0 = this.toScreen(0, 0), was = g.imageSmoothingEnabled;
+      g.imageSmoothingEnabled = false;
+      g.drawImage(tiles, p0.x, p0.y, C.SIZE * s, C.SIZE * s);
+      g.imageSmoothingEnabled = was;
+    } else for (let y = vis.y0; y <= vis.y1; y++) {
       for (let x = vis.x0; x <= vis.x1; x++) {
         if (!this.topo.onBoard(x, y)) continue;
         const p = this.toScreen(x, y);
@@ -1013,6 +1020,32 @@ export class BoardView {
       g.fillText(this.decor[p.i % this.decor.length], q.x, q.y);
     }
     g.restore();
+  }
+  // The board's ground as an image a pixel per tile, keyed by the theme and each Plane's Zone.
+  tileImage() {
+    const V = this.V;
+    let key = this.th.name || '';
+    for (const l of this.topo.lanes) { const L = V.s.lanes[l.id]; key += '|' + (L && L.zone ? L.zone.cardId : ''); }
+    if (this.tileCache && this.tileCache.key === key && this.tileCache.th === this.th && this.tileCache.topo === this.topo) return this.tileCache.cv;
+    if (typeof document === 'undefined') return null;
+    const cv = (this.tileCache && this.tileCache.cv) || document.createElement('canvas');
+    cv.width = C.SIZE; cv.height = C.SIZE;
+    const t = cv.getContext('2d');
+    t.clearRect(0, 0, C.SIZE, C.SIZE);
+    for (let y = 0; y < C.SIZE; y++) for (let x = 0; x < C.SIZE; x++) {
+      if (!this.topo.onBoard(x, y)) continue;
+      const lane = this.topo.laneAt(x, y);
+      let col;
+      if (!lane) col = this.th.void[(x + y) & 1];
+      else {
+        const L = V.s.lanes[lane], zc = L && L.zone ? L.zone.cardId : null;
+        if (zc) { const d = getCard(zc); const gr = GROUND[(d && d.biome && d.biome.ground) || 'grass'] || GROUND.grass; col = gr[(x + y) & 1]; }
+        else col = this.th.arm[(x + y) & 1];
+      }
+      t.fillStyle = col; t.fillRect(x, y, 1, 1);
+    }
+    this.tileCache = { key, th: this.th, topo: this.topo, cv };
+    return cv;
   }
   visibleRect() {
     const a = this.toWorld(0, 0), b = this.toWorld(this.cw, this.ch);

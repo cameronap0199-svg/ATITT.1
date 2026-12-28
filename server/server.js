@@ -20,6 +20,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { createMatch, Game, viewFor, redactEvents } from '../shared/engine.js';
@@ -172,6 +173,16 @@ function serveStatic(req, res) {
     const head = { 'content-type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', 'accept-ranges': 'bytes', etag };
     if (norm === 'sw.js') head['service-worker-allowed'] = '/';
     if (!req.headers.range && req.headers['if-none-match'] === etag) { res.writeHead(304, { etag, 'cache-control': 'no-cache' }); res.end(); return; }
+    // Text files go compressed (brotli, else gzip), each version compressed once and kept.
+    const enc = !req.headers.range && COMPRESSIBLE.test(file) && st.size > 1024 ? pickEncoding(req.headers['accept-encoding']) : null;
+    if (enc) {
+      head.vary = 'accept-encoding';
+      compressed(file, etag, enc).then((buf) => {
+        head['content-encoding'] = enc; head['content-length'] = buf.length; delete head['accept-ranges'];
+        res.writeHead(200, head); res.end(req.method === 'HEAD' ? undefined : buf);
+      }, () => { if (!res.headersSent) { res.writeHead(500); res.end(); } });
+      return;
+    }
     // Byte ranges, so recorded Radio audio can seek (browsers request media in ranges).
     let start = 0, end = st.size - 1, status = 200;
     const r = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
@@ -186,6 +197,26 @@ function serveStatic(req, res) {
     if (req.method === 'HEAD' || end < start) { res.end(); return; }
     fs.createReadStream(file, { start, end }).on('error', () => res.destroy()).pipe(res);
   });
+}
+
+const COMPRESSIBLE = /\.(?:js|mjs|css|html|json|svg|md|txt)$/i;
+function pickEncoding(accept) {
+  const a = String(accept || '');
+  return /\bbr\b/.test(a) ? 'br' : /\bgzip\b/.test(a) ? 'gzip' : null;
+}
+const packed = new Map(); // file -> { etag, br?: Promise<Buffer>, gzip?: Promise<Buffer> }
+function compressed(file, etag, enc) {
+  let e = packed.get(file);
+  if (!e || e.etag !== etag) { e = { etag }; packed.set(file, e); }
+  if (!e[enc]) {
+    e[enc] = fs.promises.readFile(file).then((raw) => new Promise((ok, no) => {
+      const done = (err, out) => (err ? no(err) : ok(out));
+      if (enc === 'br') zlib.brotliCompress(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 9, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: raw.length } }, done);
+      else zlib.gzip(raw, { level: 9 }, done);
+    }));
+    e[enc].catch(() => { if (packed.get(file) === e) delete e[enc]; });
+  }
+  return e[enc];
 }
 
 // ---------------------------------------------------------------------------

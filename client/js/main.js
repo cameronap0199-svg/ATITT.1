@@ -25,28 +25,7 @@ import * as net from './net.js';
 
 import title from './screens/title.js';
 import home from './screens/home.js';
-import play from './screens/play.js';
-import lobby from './screens/lobby.js';
-import decks from './screens/decks.js';
-import builder from './screens/builder.js';
-import shop from './screens/shop.js';
-import tradingScreen from './screens/trading.js';
-import wellScreen from './screens/well.js';
-import codex from './screens/codex.js';
-import radioScreen from './screens/radio.js';
-import profile from './screens/profile.js';
-import mailbox from './screens/mailbox.js';
-import friends from './screens/friends.js';
-import settings from './screens/settings.js';
-import battle from './battle/screen.js';
-import results from './screens/results.js';
-import report from './screens/report.js';
-import rules from './screens/rules.js';
-import lab from './screens/lab.js';
-import cardEditor from './screens/cardEditor.js';
 import * as analytics from './analytics.js';
-import { tournaments, tournament } from './screens/tournaments.js';
-import { onlineDeck } from './screens/onlineDecks.js';
 import * as help from './help.js';
 import { initCardMenu } from './cardMenu.js';
 import { registerOffline } from './offline.js';
@@ -66,7 +45,32 @@ import { playOpening } from './cinematic.js';
 import { initInput } from './input.js';
 import { initGamepad } from './gamepad.js';
 
-const SCREENS = { title, home, play, lobby, decks, builder, shop, trading: tradingScreen, well: wellScreen, codex, radio: radioScreen, profile, mailbox, friends, settings, battle, results, report, rules, lab, cardEditor, tournaments, tournament, 'decks-online': onlineDeck };
+const SCREENS = { title: title, home: home };
+// Every other screen loads when first opened, and in the background once the game is idle.
+const LAZY = {
+  play: () => import('./screens/play.js'),
+  lobby: () => import('./screens/lobby.js'),
+  decks: () => import('./screens/decks.js'),
+  builder: () => import('./screens/builder.js'),
+  shop: () => import('./screens/shop.js'),
+  trading: () => import('./screens/trading.js'),
+  well: () => import('./screens/well.js'),
+  codex: () => import('./screens/codex.js'),
+  radio: () => import('./screens/radio.js'),
+  profile: () => import('./screens/profile.js'),
+  mailbox: () => import('./screens/mailbox.js'),
+  friends: () => import('./screens/friends.js'),
+  settings: () => import('./screens/settings.js'),
+  battle: () => import('./battle/screen.js'),
+  results: () => import('./screens/results.js'),
+  report: () => import('./screens/report.js'),
+  rules: () => import('./screens/rules.js'),
+  lab: () => import('./screens/lab.js'),
+  cardEditor: () => import('./screens/cardEditor.js'),
+  tournaments: [() => import('./screens/tournaments.js'), (m) => m.tournaments],
+  tournament: [() => import('./screens/tournaments.js'), (m) => m.tournament],
+  'decks-online': [() => import('./screens/onlineDecks.js'), (m) => m.onlineDeck],
+};
 
 async function boot() {
   store.loadAll();
@@ -86,6 +90,7 @@ async function boot() {
   try { await setLanguage(store.settings().general.lang); } catch (e) { console.warn('Language unavailable', e); }
   let away = help.noteVisit(); // days since the last visit, if long enough for a refresher
   for (const [name, def] of Object.entries(SCREENS)) router.register(name, def);
+  for (const [name, l] of Object.entries(LAZY)) Array.isArray(l) ? router.registerLazy(name, l[0], l[1]) : router.registerLazy(name, l);
   const prefs = (S) => setTipPrefs({ delay: S.interface.tooltipDelay, extended: S.accessibility.extendedTooltips });
   prefs(store.settings());
   store.onSettings(prefs);
@@ -148,6 +153,8 @@ async function boot() {
   window.addEventListener('error', (e) => { console.error(e.error || e.message); });
   window.addEventListener('unhandledrejection', (e) => { console.error(e.reason); });
   router.go('title');
+  // the rest of the game's screens load quietly once the first one is up
+  setTimeout(() => router.preloadAll(), 1500);
   playOpening(); // over the title screen, which is ready underneath when it ends
 }
 

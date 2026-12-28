@@ -253,8 +253,7 @@ test('the test battlefield plays the draft, and only while its match runs', asyn
 test('the Card Editor screen is registered, switched on in Settings and drawn in English only', async () => {
   const { readFileSync } = await import('node:fs');
   const read = (f) => readFileSync(new URL(`../client/js/${f}`, import.meta.url), 'utf8');
-  assert.match(read('main.js'), /import cardEditor from '\.\/screens\/cardEditor\.js'/);
-  assert.match(read('main.js'), /\bcardEditor, /, 'in the screen list');
+  assert.match(read('main.js'), /cardEditor: \(\) => import\('\.\/screens\/cardEditor\.js'\)/, 'in the screen list, loaded on first use');
   assert.match(read('store.js'), /internalTools: false/, 'off unless turned on');
   assert.match(read('screens/settings.js'), /k: 'internalTools'/);
   // the battle screen applies the draft for its match and clears it after

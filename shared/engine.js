@@ -3,6 +3,7 @@
 // AI search, sent over the network and replayed deterministically from the seed
 // and the accepted command list. Presentation never changes outcomes.
 
+import { jclone } from './clone.js';
 import * as C from './constants.js';
 import { nextRandom } from './rng.js';
 import { topology, cheb, tileKey, keyXY, reachable, pathTo, validRoute, canStep, DIRS8 } from './board.js';
@@ -121,7 +122,7 @@ export class Game {
   // ---- bookkeeping -------------------------------------------------------
   dirty() { this.s.ver++; }
   cache() {
-    if (this._cv !== this.s.ver) { this._c = { stat: new Map(), fx: null, occ: null, units: null, structs: null }; this._cv = this.s.ver; }
+    if (this._cv !== this.s.ver) { this._c = { stat: Object.create(null), fx: null, occ: null, units: null, structs: null }; this._cv = this.s.ver; }
     return this._c;
   }
   rand() { return nextRandom(this.s); }
@@ -356,8 +357,10 @@ export class Game {
   printed(e, k) { const d = this.def(e.cardId); return (d.stats && d.stats[k]) || 0; }
   stat(e, k) {
     const c = this.cache();
+    const byIid = c.stat[k] || (c.stat[k] = new Map()); // one map per statistic: no key strings on a hit
+    const hit = byIid.get(e.iid);
+    if (hit !== undefined) return hit;
     const key = e.iid + ':' + k;
-    if (c.stat.has(key)) return c.stat.get(key);
     if (this._depth.has(key)) return this.printed(e, k);
     this._depth.add(key);
     let set = null, flat = 0, pct = 0, lo = null, hi = null;
@@ -386,7 +389,7 @@ export class Game {
     if (hi != null) v = Math.min(v, hi);
     v = Math.max(0, roundHalfAway(v));
     this._depth.delete(key);
-    c.stat.set(key, v);
+    byIid.set(e.iid, v);
     return v;
   }
   modBreakdown(e, k) {
@@ -2556,7 +2559,7 @@ export class Game {
     const u = this.unit(uid);
     if (!u) return new Map();
     if (u.actState !== 'ready' || this.s.active !== u.owner) return this.reachFor(u);
-    const clone = new Game(JSON.parse(JSON.stringify(this.s)));
+    const clone = new Game(jclone(this.s));
     const cu = clone.unit(uid);
     clone.beginActivation(cu);
     return clone.gone(cu) ? new Map() : clone.reachFor(cu);
@@ -2567,7 +2570,7 @@ export class Game {
 // Authorised view for one seat (GDD 18.17): opponents' hands and all deck order are hidden.
 // ---------------------------------------------------------------------------
 export function viewFor(state, p, spectator = false) {
-  const v = JSON.parse(JSON.stringify(state));
+  const v = jclone(state);
   const hidden = new Set();
   v.players.forEach((P, i) => {
     if ((spectator || i !== p) && !(!spectator && OB.revealedTo(P, p))) {

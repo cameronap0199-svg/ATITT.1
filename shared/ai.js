@@ -11,6 +11,7 @@
 // - Stateless: every call recomputes from the state, so hosts can call it from anywhere and
 //   replays stay deterministic (the AI's randomness is seeded from its seed and the state).
 
+import { jclone } from './clone.js';
 import { Game, tileKey, keyXY, cheb } from './engine.js';
 import * as FX from './effects.js';
 import * as C from './constants.js';
@@ -112,14 +113,14 @@ export function aiCommand(state, p, cfg = {}) {
 // Simulation on a sanitised clone
 // ---------------------------------------------------------------------------
 export function sanitized(G, p, pol) {
-  const s = JSON.parse(JSON.stringify({ ...G.s, log: [], ev: [], cmdSeen: [] }));
+  const s = jclone({ ...G.s, log: [], ev: [], cmdSeen: [] });
   s.rng = Math.floor(pol.rand() * 2 ** 31);
   const P = s.players[p];
   pol.rand.shuffle(P.deck); // own deck order is unknown
   // Opposing hands are never consulted by the evaluation; keep their size only.
   return s;
 }
-const cloneState = (s) => JSON.parse(JSON.stringify(s));
+const cloneState = jclone;
 
 // Apply commands for p, then auto-resolve: everyone passes, defenders retaliate when able.
 export function simulate(base, p, cmds) {
@@ -604,7 +605,7 @@ export function bestPlan(G, p, u, polIn, ctx, limit = polIn.budget) {
         if (ctx.sims >= limit) break;
         if (pol.rand() < pol.miss * 0.5) continue;
         ctx.sims++;
-        const R = simulate(base, p, [...pre, { t: 'attack', unit: u.iid, target: tr }]);
+        const R = simulate(M.s, p, [{ t: 'attack', unit: u.iid, target: tr }]); // continues from the move, not replaying it
         if (R) plans.push({ cmds: [...pre, { t: 'attack', unit: u.iid, target: tr }], G: R });
       }
     }
@@ -617,7 +618,7 @@ export function bestPlan(G, p, u, polIn, ctx, limit = polIn.budget) {
         if (ctx.sims >= limit) break;
         ctx.sims++;
         const cmd = { t: 'ability', unit: u.iid, key: a.key, targets };
-        const R = simulate(base, p, [...pre, cmd]);
+        const R = simulate(M.s, p, [cmd]);
         if (R) plans.push({ cmds: [...pre, cmd], G: R });
       }
     }
@@ -629,7 +630,7 @@ export function bestPlan(G, p, u, polIn, ctx, limit = polIn.budget) {
           if (ctx.sims >= limit) break;
           ctx.sims++;
           const cmd = { t: 'consume', unit: u.iid, targets };
-          const R = simulate(base, p, [...pre, cmd]);
+          const R = simulate(M.s, p, [cmd]);
           if (R) plans.push({ cmds: [...pre, cmd], G: R });
         }
       }

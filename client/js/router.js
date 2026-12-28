@@ -11,6 +11,23 @@ let live = null; // { entry, node, cleanup, guard }
 const listeners = new Set();
 
 export function register(name, def) { routes[name] = def; }
+// A screen whose code loads only when it is first opened (or ahead of time, while the game is
+// idle). loader resolves to the module; pick takes the screen out of it (its default export).
+const lazy = {};
+export function registerLazy(name, loader, pick = (m) => m.default) { routes[name] = { lazy: true }; lazy[name] = { loader, pick, p: null }; }
+export function load(name) {
+  const L = lazy[name];
+  if (!L) return Promise.resolve(routes[name]);
+  if (!L.p) L.p = L.loader().then((m) => { routes[name] = L.pick(m); delete lazy[name]; return routes[name]; }, (e) => { L.p = null; throw e; });
+  return L.p;
+}
+// Load every remaining screen in the background, one at a time, so later navigation is instant.
+export function preloadAll() {
+  const names = Object.keys(lazy);
+  const idle = window.requestIdleCallback || ((f) => setTimeout(f, 200));
+  const next = () => { const n = names.shift(); if (!n) return; idle(() => load(n).catch(() => {}).finally(next), { timeout: 2000 }); };
+  next();
+}
 // Checks run before entering a route (for example, resolving a matchmaking search first);
 // each resolves true to continue. A forced navigation skips them.
 const enterChecks = {};
@@ -46,6 +63,14 @@ export async function go(name, params = {}, { replace = false, force = false } =
   }
   if (!force) for (const f of enterChecks[name] || []) { try { if (!(await f(params || {}))) return false; } catch { return false; } }
   if (!force && !(await leaveOk())) return false;
+  if (lazy[name]) {
+    document.body.classList.add('route-loading');
+    try { await load(name); } catch (e) {
+      console.error(e);
+      toast('That screen could not be loaded. Check your connection and try again.', 'bad', 4);
+      return false;
+    } finally { document.body.classList.remove('route-loading'); }
+  }
   snapshot();
   const entry = { name, params, state: {} };
   if (replace && stack.length) stack[stack.length - 1] = entry; else stack.push(entry);
