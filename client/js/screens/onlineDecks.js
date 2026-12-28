@@ -355,7 +355,7 @@ async function getCopy(ctx, d, edit) {
     const deck = d.offline ? OD.saveEditorial(EDITORIAL_DECKS.find((e) => e.id === d.id), d.cards) : await OD.downloadToSaved(d.id);
     if (!d.offline && ctx.params.id) reload(ctx);   // downloaded: ratings open, and the page is current on return
     sfx('confirm');
-    toast(`Saved “${deck.name}” in your decks. Downloads never grant cards.`, 'good', 4);
+    toast(`Saved “${deck.name}” in your decks. Downloads never grant cards.${store.trimNote()}`, store.lastTrim.length ? 'warn' : 'good', 5);
     await assemble(d.cards || deck.cards || {});
     if (edit) ctx.go('builder', { deckId: deck.id }); else ctx.go('decks', { deck: deck.id });
   } catch (e) { toast(e.message, 'bad', 4); }
@@ -622,11 +622,11 @@ async function compareUpdate(ctx, d) {
   if (v === 'skip') { d.source.skip = L.rev; store.save(); }
   if (v === 'dup') {
     const copy = store.saveDeck(store.newDeckRecord(`${L.name}`.slice(0, 30), L.cards, { imported: true, author: L.owner.name, cover: L.cover || null, tags: [...(L.tags || [])].slice(0, 6), source: { ...src, at: Date.now() } }));
-    toast('Saved as a new deck.', 'good');
+    toast('Saved as a new deck.' + store.trimNote(), 'good');
     ctx.go('decks', { deck: copy.id });
   }
   if (v === 'adopt') {
     store.saveDeck({ ...d, cards: { ...L.cards }, source: src });
-    toast('Update adopted. Your previous composition is in the deck’s revisions.', 'good', 4);
+    toast('Update adopted. Your previous composition is in the deck’s revisions.' + store.trimNote(), 'good', 4);
   }
 }

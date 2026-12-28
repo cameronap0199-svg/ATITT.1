@@ -126,6 +126,7 @@ function saved(ctx) {
     try {
       const { name, cards, problems } = store.decodeDeckLoose(code);
       const d = store.saveDeck(store.newDeckRecord(name, cards, { imported: true }));
+      if (store.lastTrim.length) problems.push(store.trimNote().trim());
       sfx('confirm');
       go('decks', { deck: d.id });
       if (problems.length) modal({ title: 'Imported as a draft', body: el('div', { 'data-import-problems': '' }, el('p', { style: { marginTop: 0 } }, `“${d.name}” was saved with every card that could be read. Review it in the Deck Builder:`), el('div.val-list', problems.map((x) => el('span.w', '⚠ ' + x)))) });
@@ -243,8 +244,8 @@ function overview(ctx, id) {
     d.versions.length ? el('div.panel', el('div.panel-title', '🕘 Revisions'), d.versions.map((v, i) => el('div.row.small', el('span', `Revision ${d.versions.length - i}`), el('span.muted', `${deckSize(v.cards)} cards · ${timeAgo(v.at)}`), el('span.grow'),
       v.rules ? el('span.tiny.muted', { 'data-tip': 'Rules version when this revision was replaced' }, `rules ${v.rules}`) : null,
       el('button.btn.tiny.ghost', { onclick: () => compare(d, v) }, 'Compare'),
-      el('button.btn.tiny.ghost', { 'data-act': 'dup-revision', onclick: () => { const copy = store.saveDeck(store.newDeckRecord(`${d.name} (revision ${d.versions.length - i})`, { ...v.cards }, { tags: [...(d.tags || [])], folder: d.folder || null })); toast(`Saved as “${copy.name}”.`, 'good'); go('decks', { deck: copy.id }); } }, 'Duplicate'),
-      el('button.btn.tiny', { onclick: async () => { if (await confirmBox('Restore this revision? The current composition is kept in the history.', { yes: 'Restore' })) { store.saveDeck({ ...d, cards: { ...v.cards } }); toast('Revision restored.'); } } }, 'Restore')))) : null);
+      el('button.btn.tiny.ghost', { 'data-act': 'dup-revision', onclick: () => { const copy = store.saveDeck(store.newDeckRecord(`${d.name} (revision ${d.versions.length - i})`, { ...v.cards }, { tags: [...(d.tags || [])], folder: d.folder || null })); toast(`Saved as “${copy.name}”.` + store.trimNote(), 'good'); go('decks', { deck: copy.id }); } }, 'Duplicate'),
+      el('button.btn.tiny', { onclick: async () => { if (await confirmBox('Restore this revision? The current composition is kept in the history.', { yes: 'Restore' })) { store.saveDeck({ ...d, cards: { ...v.cards } }); toast('Revision restored.' + store.trimNote()); } } }, 'Restore')))) : null);
   return el('div',
     el('div.screen-head', el('h1', d.name), el('span.crumb', 'Deck overview'), el('span.grow'), el('button.btn.small.ghost', { onclick: () => go('decks', {}) }, 'Saved Decks')),
     el('div.two-col', left, right));

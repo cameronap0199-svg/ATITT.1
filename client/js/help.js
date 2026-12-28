@@ -38,7 +38,7 @@ export const TIPS = {
   builder: { icon: '🛠️', title: 'Deck Builder', points: [
     'Search and filter the collection, then click a card to add it; Shift-click or right-click removes one copy.',
     'The panel shows the deck’s count, curve and type mix, and every rule it does not yet meet.',
-    'Unowned cards may be used in Practice. Other modes need cards you own.',
+    'A deck holds only cards you own, up to the copies you own. The same cards can go in as many decks as you like.',
   ] },
   shop: { icon: '🛍️', title: 'Shop', points: [
     '<b>Packs</b> hold random cards from the current set; packs you own can be opened at any time.',

@@ -298,6 +298,23 @@ function tuneInfrastructure(rand, deck, target, rw, R = deckRules(null)) {
   }
 }
 
+// A player's deck holds only cards they own, and no more copies of a card than they own.
+// The same owned copies may sit in any number of decks. Returns { cards, cut: [{ id, n }] }.
+export function ownedOnly(deck, collection) {
+  const cards = {}, cut = [];
+  for (const [id, n] of Object.entries(deck || {})) {
+    const own = collection && collection[id] ? collection[id].n : 0;
+    const keep = Math.min(n, own);
+    if (keep > 0) cards[id] = keep;
+    if (n > keep) cut.push({ id, n: n - keep });
+  }
+  return { cards, cut };
+}
+export const cutText = (cut) => {
+  const n = cut.reduce((a, c) => a + c.n, 0);
+  return `${n} card${n === 1 ? '' : 's'} you don't own ${n === 1 ? 'was' : 'were'} left out`;
+};
+
 // Deck-builder convenience: fill a deck to 60 from owned cards keeping a sensible mix.
 export function autoFill(deck, collection, rand = Math.random) {
   const out = { ...deck };

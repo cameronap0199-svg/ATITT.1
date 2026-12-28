@@ -1,14 +1,14 @@
 // Deck Builder (GDD 7.3): one builder for every skill level. Collection browser and the
 // active deck stay primary; analysis, the opening-hand simulator, missing-card guidance
 // and revision tools are expandable panels. Drafts autosave and are recoverable; leaving
-// with unsaved changes asks first. Theorycrafting with unowned cards is allowed and is
-// clearly distinguished from legality.
+// with unsaved changes asks first. A deck holds only cards the player owns, never more copies
+// than they own; the same owned copies may be used in any number of decks.
 import { el, toast, modal, confirmBox, debounce, copyText, fmtDateTime } from '../ui.js';
 import * as store from '../store.js';
 import * as C from '../../../shared/constants.js';
 import * as PG from '../../../shared/progression.js';
 import { getCard, allCards, plainText } from '../../../shared/cards/index.js';
-import { deckSize, deckTypeCounts, validateDeck, autoFill } from '../../../shared/decks.js';
+import { deckSize, deckTypeCounts, validateDeck, autoFill, ownedOnly, cutText } from '../../../shared/decks.js';
 import { analysisPanel, assistantPanel } from '../deckTools.js';
 import { cardEl, inspectCard, miniLine, KEYWORDS } from '../cardView.js';
 import { wantsOf, givesOf, rolesOf, ROLES } from '../../../shared/deckAnalysis.js';
@@ -25,7 +25,7 @@ import { t as tx } from '../i18n.js';
 const DRAFT_KEY = 'atitt.draft.v1';
 // Every filter the builder offers (7.3.1). Ranges are [min, max] with null for open ends.
 const STAT_KEYS = ['bp', 'sp', 'mp', 'ap', 'rp', 'housing'];
-const defaultFilters = () => ({ q: '', types: [], rarities: [], faction: '', cls: '', own: 'all', sort: 'num', fav: false,
+const defaultFilters = () => ({ q: '', types: [], rarities: [], faction: '', cls: '', own: 'owned', sort: 'num', fav: false,
   region: '', archetype: '', element: '', kw: '', kind: '', role: '', variant: '', lvl: '', compat: false, ranges: {} });
 const statOf = (c, k) => (k === 'housing' ? c.housing : c.stats && c.stats[k]);
 const ABILITY_KINDS = [['active', 'Active ability'], ['static', 'Static ability'], ['trigger', 'Triggered ability'], ['response', 'Response']];
@@ -53,6 +53,10 @@ export default {
       if (src) state.w = { id: src.id, name: src.name, cards: { ...src.cards }, pick: src.pick || 'highest', copies: JSON.parse(JSON.stringify(src.copies || {})) };
       else if (params.cards) state.w = { id: null, name: params.name || 'Imported Deck', cards: { ...params.cards } };
       else state.w = { id: null, name: 'New Deck', cards: {} };
+      // only owned cards, and no more copies than owned (a card traded or recycled away leaves)
+      const own0 = ownedOnly(state.w.cards, A.collection);
+      state.w.cards = own0.cards;
+      if (own0.cut.length) setTimeout(() => toast(cutText(own0.cut) + '.', 'warn', 3), 60);
       state.saved = JSON.stringify(state.w.cards) + state.w.name + JSON.stringify([state.w.pick || 'highest', state.w.copies || {}]);
       state.undo = []; state.redo = [];
       state.f = defaultFilters();
@@ -63,7 +67,7 @@ export default {
       if (draft && draft.cards && (draft.deckId || null) === (state.w.id || null) && JSON.stringify(draft.cards) !== JSON.stringify(state.w.cards) && Object.keys(draft.cards).length) {
         setTimeout(async () => {
           if (await confirmBox(`Recover unsaved changes to “${draft.name}” from ${fmtDateTime(draft.at)}?`, { yes: 'Recover', no: 'Discard draft', title: 'Unsaved draft found' })) {
-            state.w.cards = { ...draft.cards }; state.w.name = draft.name; drawAll();
+            state.w.cards = ownedOnly(draft.cards, A.collection).cards; state.w.name = draft.name; drawAll();
           } else clearDraft();
         }, 50);
       }
@@ -86,10 +90,13 @@ export default {
     function add(id, n = 1) {
       const c = getCard(id);
       const cur = w.cards[id] || 0;
+      const own = PG.owned(A, id);
+      if (!own) { sfx('error'); toast(`You don't own ${c.name}.`, 'bad', 1.6); return; }
+      if (cur >= own && own < C.COPY_LIMIT) { sfx('error'); toast(`You own only ${own} ${own === 1 ? 'copy' : 'copies'} of ${c.name}.`, 'bad', 1.8); return; }
       if (cur >= C.COPY_LIMIT) { sfx('error'); toast(`At most ${C.COPY_LIMIT} copies of ${c.name}.`, 'bad', 1.6); return; }
       if (deckSize(w.cards) >= C.DECK_MAX) { sfx('error'); toast(`A deck holds at most ${C.DECK_MAX} cards.`, 'bad', 1.6); return; }
       snapshot();
-      w.cards[id] = Math.min(C.COPY_LIMIT, cur + n);
+      w.cards[id] = Math.min(C.COPY_LIMIT, own, cur + n);
       sfx('tap');
       changed();
     }
@@ -122,7 +129,7 @@ export default {
       node.addEventListener('drop', (e) => { if (!dragging || dragging.from !== accepts) return; e.preventDefault(); node.classList.remove('drop-ok'); const { id } = dragging; dragging = null; onDrop(id); });
     }
     // The analysis and the compatibility explorer add cards through this.
-    const deck = { add: (id) => add(id), count: (id) => w.cards[id] || 0 };
+    const deck = { add: (id) => add(id), count: (id) => w.cards[id] || 0, max: (id) => Math.min(C.COPY_LIMIT, PG.owned(A, id)) };
     const openLab = (tab) => go('lab', { ...(dirty() || !w.id ? { cards: { ...w.cards }, name: w.name, deckId: w.id } : { deckId: w.id }), ...(tab ? { tab } : {}) });
     function undo() { if (!state.undo.length) return; state.redo.push(JSON.stringify(w.cards)); w.cards = JSON.parse(state.undo.pop()); changed(); }
     function redo() { if (!state.redo.length) return; state.undo.push(JSON.stringify(w.cards)); w.cards = JSON.parse(state.redo.pop()); changed(); }
@@ -136,6 +143,7 @@ export default {
       if (!Object.keys(rec.copies).length) delete rec.copies;
       if (existing && !Object.keys(w.cards).includes(existing.cover)) rec.cover = null;
       const d = store.saveDeck(rec);
+      if (store.lastTrim.length) { w.cards = { ...d.cards }; toast(cutText(store.lastTrim) + '.', 'warn', 3); }
       w.id = d.id; w.name = d.name; w.pick = d.pick || 'highest'; w.copies = JSON.parse(JSON.stringify(d.copies || {}));
       state.saved = JSON.stringify(w.cards) + w.name + JSON.stringify([w.pick || 'highest', w.copies || {}]);
       clearDraft();
@@ -262,10 +270,11 @@ export default {
         toast(diff > 0 ? `Added ${diff} card${diff === 1 ? '' : 's'}.` : diff < 0 ? `Removed ${-diff} card${diff === -1 ? '' : 's'}.` : 'Nothing changed.', diff ? 'good' : '');
       };
       const room = () => C.DECK_MAX - deckSize(w.cards);
+      const cap = (id) => Math.min(C.COPY_LIMIT, PG.owned(A, id));
       selBar.replaceChildren(
         el('b.small', n === 1 ? '1 selected' : `${n} selected`),
-        el('button.btn.tiny', { disabled: !n, 'data-act': 'sel-add', onclick: bulk((id) => { if ((w.cards[id] || 0) < C.COPY_LIMIT && room() > 0) w.cards[id] = (w.cards[id] || 0) + 1; }) }, '+1 each'),
-        el('button.btn.tiny', { disabled: !n, 'data-act': 'sel-fill', onclick: bulk((id) => { while ((w.cards[id] || 0) < C.COPY_LIMIT && room() > 0) w.cards[id] = (w.cards[id] || 0) + 1; }) }, `Up to ${C.COPY_LIMIT} each`),
+        el('button.btn.tiny', { disabled: !n, 'data-act': 'sel-add', onclick: bulk((id) => { if ((w.cards[id] || 0) < cap(id) && room() > 0) w.cards[id] = (w.cards[id] || 0) + 1; }) }, '+1 each'),
+        el('button.btn.tiny', { disabled: !n, 'data-act': 'sel-fill', onclick: bulk((id) => { while ((w.cards[id] || 0) < cap(id) && room() > 0) w.cards[id] = (w.cards[id] || 0) + 1; }) }, `Up to ${C.COPY_LIMIT} each`),
         el('button.btn.tiny', { disabled: !n, 'data-act': 'sel-remove', onclick: bulk((id) => { delete w.cards[id]; }) }, 'Remove from deck'),
         el('button.btn.tiny', { disabled: n < 2 || n > COMPARE_MAX, 'data-tip': n > COMPARE_MAX ? `Compare at most ${COMPARE_MAX} cards` : null, 'data-act': 'sel-compare', onclick: () => { setCompare(ids); openCompare(ids); } }, '⚖️ Compare'),
         el('span.grow'),
@@ -286,7 +295,7 @@ export default {
         el('span.row.nowrap.small', { style: { gap: '4px' } },
           el('button.btn.tiny.ghost', { onclick: () => remove(c.id), 'aria-label': 'Remove one ' + c.name }, '−'),
           el('span.pc-count', ''),
-          el('button.btn.tiny.ghost', { onclick: () => add(c.id), 'aria-label': 'Add one ' + c.name }, '+'),
+          el('button.btn.tiny.ghost', { 'data-add': c.id, onclick: () => add(c.id), 'aria-label': 'Add one ' + c.name }, '+'),
           el('button.btn.tiny.ghost', { onclick: () => inspectCard(c.id, { mode: 'codex', list: filtered.map((x) => x.id), deck }), 'aria-label': 'Inspect ' + c.name, 'data-tip': 'Inspect' }, '🔍')));
       dragCard(row, c.id, 'pool');
       tiles.set(c.id, row);
@@ -300,7 +309,7 @@ export default {
       const ctl = el('div.row.nowrap.small', { style: { justifyContent: 'center', gap: '4px', marginTop: '4px' } },
         el('button.btn.tiny.ghost', { onclick: () => remove(c.id), 'aria-label': 'Remove one ' + c.name }, '−'),
         el('span.pc-count', ''),
-        el('button.btn.tiny.ghost', { onclick: () => add(c.id), 'aria-label': 'Add one ' + c.name }, '+'),
+        el('button.btn.tiny.ghost', { 'data-add': c.id, onclick: () => add(c.id), 'aria-label': 'Add one ' + c.name }, '+'),
         el('button.btn.tiny.ghost', { onclick: () => inspectCard(c.id, { mode: 'codex', list: filtered.map((x) => x.id), deck }), 'aria-label': 'Inspect ' + c.name, 'data-tip': 'Inspect' }, '🔍'));
       dragCard(card, c.id, 'pool');
       wrap.append(card, ctl);
@@ -314,8 +323,12 @@ export default {
       if (!t) return;
       const n = w.cards[id] || 0;
       const own = PG.owned(A, id);
-      t.querySelector('.pc-count').replaceChildren(el('b' + (n ? '.gold-text' : ''), `${n}/${C.COPY_LIMIT}`), el('span.tiny' + (own < n ? '.bad' : '.muted'), ` own ${own}`));
+      const max = Math.min(C.COPY_LIMIT, own);
+      t.querySelector('.pc-count').replaceChildren(el('b' + (n ? '.gold-text' : ''), `${n}/${max}`), el('span.tiny.muted', own ? ` own ${own}` : ' not owned'));
       t.classList.toggle('in-deck', n > 0);
+      t.classList.toggle('unowned', !own);
+      const plus = t.querySelector('[data-add]');
+      if (plus) { plus.disabled = n >= max; plus.dataset.tip = !own ? 'You don\'t own this card' : n >= max ? (own < C.COPY_LIMIT ? `You own ${own}` : `At most ${C.COPY_LIMIT}`) : ''; }
     }
     function updatePoolCounts() { for (const id of tiles.keys()) setTileCount(id); }
 
@@ -467,7 +480,7 @@ export default {
       if (v === 'copy') { await copyText(code); toast('Copied.', 'good'); }
       if (v === 'load') {
         const txt = document.querySelector('#code-box') ? document.querySelector('#code-box').value : '';
-        try { const d = store.decodeDeck(txt); snapshot(); w.cards = d.cards; w.name = d.name; changed(); toast('Deck code loaded.'); } catch (e) { toast(e.message, 'bad'); }
+        try { const d = store.decodeDeck(txt); const o = ownedOnly(d.cards, A.collection); snapshot(); w.cards = o.cards; w.name = d.name; changed(); toast(o.cut.length ? `Deck code loaded; ${cutText(o.cut)}.` : 'Deck code loaded.', o.cut.length ? 'warn' : ''); } catch (e) { toast(e.message, 'bad'); }
       }
     }
 

@@ -8,7 +8,7 @@ import * as MK from '../../shared/market.js';
 import * as WL from '../../shared/well.js';
 import * as QS from '../../shared/quests.js';
 import * as C from '../../shared/constants.js';
-import { starterDeck, deckSize, deckTypeCounts, practiceDeck, PRACTICE_DECKS, validateDeck } from '../../shared/decks.js';
+import { starterDeck, deckSize, deckTypeCounts, practiceDeck, PRACTICE_DECKS, validateDeck, ownedOnly } from '../../shared/decks.js';
 import { openProduct } from '../../shared/packs.js';
 import * as CP from '../../shared/copies.js';
 import { recordOpening } from '../../shared/shopHistory.js';
@@ -436,7 +436,18 @@ export function deckEntries(deck) {
   for (const m of r.missing) for (let i = m.have; i < m.need; i++) out.push(m.id);
   return out;
 }
+// Saving never keeps cards the player does not own, nor more copies than they own (the same
+// copies may be shared by any number of decks). lastTrim reports what the last save left out.
+export let lastTrim = [];
+export const trimNote = () => {
+  const n = lastTrim.reduce((a, c) => a + c.n, 0);
+  return n ? ` ${n} card${n === 1 ? '' : 's'} you don't own ${n === 1 ? 'was' : 'were'} left out.` : '';
+};
 export function saveDeck(deck) {
+  const own = ownedOnly(deck.cards, A.collection);
+  lastTrim = own.cut;
+  deck.cards = own.cards;
+  if (deck.copies) for (const id of Object.keys(deck.copies)) { if (!deck.cards[id]) delete deck.copies[id]; else deck.copies[id] = deck.copies[id].slice(0, deck.cards[id]); }
   const i = A.decks.findIndex((d) => d.id === deck.id);
   deck.updated = Date.now();
   if (i >= 0) {

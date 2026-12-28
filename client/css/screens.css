@@ -1116,3 +1116,4 @@ body.reduced-motion .well-drop { display: none; }
 @keyframes wellRise { from { opacity: 0; transform: translateY(40px) scale(.92); filter: blur(6px); } to { opacity: 1; transform: none; filter: none; } }
 /* Wishlist exchanges (I.5): the offer a Mailbox link opened */
 .xc-row.focus { border-color: var(--gold, #e8c66a); box-shadow: 0 0 0 1px var(--gold, #e8c66a) inset; }
+.pool-card.unowned > .card, .pool-row.unowned { opacity: .45; filter: grayscale(.7); }

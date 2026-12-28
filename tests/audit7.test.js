@@ -38,9 +38,13 @@ test('deck performance: general, combat, territory, card use and matchups with s
 
 test('balance history: a card unchanged since release has no updates; versions record the rules (7.2.2)', () => {
   assert.deepEqual(balanceChanges(CARD_IDS[0]), []);
-  const d = store.acct().decks[0] || store.saveDeck(store.newDeckRecord('Rules', { [CARD_IDS[0]]: 1 }));
+  const a = store.acct();
+  if (!a.decks[0]) a.collection[CARD_IDS[0]] = { ...(a.collection[CARD_IDS[0]] || {}), n: Math.max(2, (a.collection[CARD_IDS[0]] || {}).n || 0) };
+  const d = a.decks[0] || store.saveDeck(store.newDeckRecord('Rules', { [CARD_IDS[0]]: 2 }));
   const ids = Object.keys(d.cards);
-  const next = { ...d, cards: { ...d.cards, [CARD_IDS[5]]: (d.cards[CARD_IDS[5]] || 0) + 1 } };
+  // a revision: one copy fewer (a deck may only gain cards the player owns)
+  const cards = { ...d.cards }; if (--cards[ids[0]] <= 0) delete cards[ids[0]];
+  const next = { ...d, cards };
   store.saveDeck(next);
   const saved = store.getDeck(d.id);
   assert.ok(saved.versions.length >= 1 && saved.versions.every((v) => v.rules), 'each revision keeps the rules version it was saved under');

@@ -15,6 +15,8 @@ const exact = {
   "Are you sure? Everything on this device will be erased.": "¿Seguro? Se borrará todo lo guardado en este dispositivo.",
   "Reset all data on this device? Your account, collection, decks, currencies, progress, quests, settings, saved match and match archive are erased and the game starts fresh. This cannot be undone.": "¿Restablecer todos los datos de este dispositivo? Se borrarán tu cuenta, colección, mazos, monedas, progreso, misiones, ajustes, partida guardada y archivo de partidas, y el juego empezará de cero. No se puede deshacer.",
   "Left": "Izquierda", "Centre": "Centro", "Right": "Derecha",
+  "You don't own this card": "No tienes esta carta", " not owned": " no la tienes",
+  "A deck holds only cards you own, up to the copies you own. The same cards can go in as many decks as you like.": "Un mazo solo admite cartas que tienes, hasta las copias que tienes. Las mismas cartas pueden ir en tantos mazos como quieras.",
   "The threads picture your preferences, not a prediction.": "Los hilos muestran tus preferencias, no una predicción.",
   // v0.72 atlas layouts II: Friends drawer, Online Decks, Cosmetics, offers, receipts
   "Friends and Party": "Amigos y grupo",
