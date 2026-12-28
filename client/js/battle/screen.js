@@ -1456,21 +1456,67 @@ class Battle {
     const V = this.V, host = this.sideCard;
     const ref = this.cardOnly ? this.inspectRef() : null;
     const e = ref && V ? V.entityRef(ref) : null;
-    if (!e) { host.hidden = true; host.dataset.key = ''; clear(host); return; }
-    const inst = V.s.inst[e.iid];
-    const variant = inst && inst.v && this.cosmetic(e.owner) ? inst.v : null;
-    // the card shows the current numbers: damage, buffs and debuffs in colour
+    if (!e) { host.hidden = true; host.dataset.key = ''; clear(host); this.sideFront = null; return; }
+    const variantOf = (iid) => { const inst = V.s.inst[iid]; return inst && inst.v && this.cosmetic(e.owner) ? inst.v : null; };
+    // The Identity with the Equipment and Consumable attached to it, stacked beneath: tapping a
+    // card underneath brings it to the front, so every card can be read in full.
+    const stack = [{ iid: e.iid, cardId: e.cardId, main: true }];
+    for (const [k, icon] of [['eq', '🛡'], ['cons', '🧪']]) {
+      const iid = e.kind === 'unit' ? e[k] : null, inst = iid != null ? V.s.inst[iid] : null;
+      if (inst) stack.push({ iid, cardId: inst.cardId, icon });
+    }
+    if (!this.sideFront || this.sideFront.of !== e.iid || !stack.some((c) => c.iid === this.sideFront.iid)) this.sideFront = { of: e.iid, iid: e.iid };
+    const front = this.sideFront.iid;
+    const order = [stack.find((c) => c.iid === front), ...stack.filter((c) => c.iid !== front)];
+    // the Identity shows its current numbers: damage, buffs and debuffs in colour
     const cur = e.kind === 'unit' ? { bp: V.curBp(e), sp: V.stat(e, 'sp'), mp: V.curMp(e), ap: V.apLeft(e), rp: V.stat(e, 'rp') } : { bp: V.curBp(e) };
-    const key = `${e.iid}|${e.cardId}|${variant || ''}`, nums = JSON.stringify(cur);
+    const key = `${e.iid}|${stack.map((c) => c.iid + ':' + c.cardId + ':' + (variantOf(c.iid) || '')).join(',')}`, nums = JSON.stringify(cur);
     host.hidden = false;
-    if (host.dataset.key === key && host.dataset.nums === nums) return;
-    const fresh = host.dataset.key !== key;
-    host.dataset.key = key; host.dataset.nums = nums;
-    const d = getCard(e.cardId);
-    const close = el('button.icon-btn.b-sidecard-x', { onclick: (ev) => { ev.stopPropagation(); this.inspect = null; this.sel = null; this.render(); }, 'aria-label': 'Close' }, '✕');
-    clear(host).append(cardEl(d, { size: 'large', tilt: false, variant, cur, onClick: () => this.inspectCardId(d.id) }), close);
-    if (fresh) { host.classList.remove('rise'); void host.offsetWidth; host.classList.add('rise'); }
     host.style.setProperty('--edge', this.view.colorOf(e.owner));
+    host.style.setProperty('--depth', String(stack.length - 1));
+    const fresh = host.dataset.key !== key;
+    if (!fresh && host.dataset.nums === nums && host.dataset.front === String(front)) return;
+    host.dataset.nums = nums; host.dataset.front = String(front);
+    if (fresh) {
+      host.dataset.key = key;
+      const close = el('button.icon-btn.b-sidecard-x', { onclick: (ev) => { ev.stopPropagation(); this.inspect = null; this.sel = null; this.render(); }, 'aria-label': 'Close' }, '✕');
+      clear(host).append(...stack.map((c) => {
+        const d = getCard(c.cardId);
+        const slot = el('div.sc-slot', { dataset: { iid: String(c.iid) } });
+        slot.addEventListener('click', (ev) => {
+          if (this.sideFront && this.sideFront.iid === c.iid) { this.inspectCardId(d.id); return; }
+          ev.stopPropagation(); sfx('flip'); this.sideFront = { of: e.iid, iid: c.iid }; this.renderSideCard();
+        });
+        slot.append(cardEl(d, { size: 'large', tilt: false, variant: variantOf(c.iid), cur: c.main ? cur : null }),
+          el('div.sc-tab', { 'aria-hidden': 'true' }, `${c.main ? C.TYPE_ICONS[d.type] : c.icon} ${d.name}`));
+        return slot;
+      }), close);
+      host.classList.remove('rise'); void host.offsetWidth; host.classList.add('rise');
+    } else if (cur && host.dataset.nums) {
+      // numbers changed: refresh the Identity's card in place
+      const slot = host.querySelector(`.sc-slot[data-iid="${CSS.escape(String(e.iid))}"]`);
+      if (slot) slot.replaceChild(cardEl(getCard(e.cardId), { size: 'large', tilt: false, variant: variantOf(e.iid), cur }), slot.firstChild);
+    }
+    // every card in the stack as tall as the tallest, so each one's strip shows beneath the next
+    this.evenStack();
+    // depth: the front card on top, the rest stepped down beneath it with their names showing
+    order.forEach((c, i) => {
+      const slot = host.querySelector(`.sc-slot[data-iid="${CSS.escape(String(c.iid))}"]`);
+      if (!slot) return;
+      slot.style.setProperty('--i', String(i));
+      slot.style.zIndex = String(10 - i);
+      slot.classList.toggle('front', i === 0);
+      slot.setAttribute('role', 'button');
+      slot.setAttribute('aria-label', i === 0 ? `${getCard(c.cardId).name}: open the full card` : `Bring ${getCard(c.cardId).name} to the front`);
+      slot.tabIndex = 0;
+    });
+  }
+  evenStack() {
+    const cards = [...this.sideCard.querySelectorAll('.sc-slot > .card')];
+    for (const c of cards) c.style.minHeight = '';
+    if (cards.length < 2) return;
+    const h = Math.max(...cards.map((c) => c.offsetHeight)); // layout size, unaffected by the stack's transforms
+    for (const c of cards) c.style.minHeight = Math.ceil(h) + 'px';
   }
   renderSide0() {
     const V = this.V, box = clear(this.side);
