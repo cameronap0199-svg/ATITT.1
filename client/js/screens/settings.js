@@ -31,14 +31,23 @@ const NOT_IN_MATCH = 'Change this from the Main Menu: it cannot change during a 
 // Graphics presets (4.5). Changing any of these options by hand makes the preset Custom.
 export const QUALITY = {
   low: { renderScale: 0.75, fps: 30, shadows: false, effects: 'low', envFx: false, particles: false },
-  medium: { renderScale: 1, fps: 60, shadows: false, effects: 'low', envFx: false, particles: true },
-  high: { renderScale: 1, fps: 60, shadows: true, effects: 'high', envFx: true, particles: true },
+  medium: { renderScale: 1, fps: 0, shadows: false, effects: 'low', envFx: false, particles: true },
+  high: { renderScale: 1, fps: 0, shadows: true, effects: 'high', envFx: true, particles: true },
   ultra: { renderScale: 1.5, fps: 0, shadows: true, effects: 'high', envFx: true, particles: true },
 };
 const QUALITY_KEYS = Object.keys(QUALITY.high);
-// The hardware profiles of GDD 15.7: Efficiency aims at a steady 30 FPS, Balanced and High Fidelity at 60.
+// The hardware profiles of GDD 15.7: Efficiency aims at a steady 30 FPS; the others run at the display's
+// own refresh rate (60, 120, 144, 165, 240 Hz…).
 const QUALITY_NAME = { low: 'Efficiency', medium: 'Balanced', high: 'High Fidelity', ultra: 'High Fidelity+ (sharper battlefield)' };
 function presetOf(gr) { for (const [k, v] of Object.entries(QUALITY)) if (QUALITY_KEYS.every((x) => gr[x] === v[x])) return k; return 'custom'; }
+// The display's refresh rate, measured from animation frames once the page has settled.
+let hz = 0;
+export const displayHz = () => hz;
+if (typeof requestAnimationFrame !== 'undefined') {
+  const ts = [];
+  const tick = (t) => { ts.push(t); if (ts.length < 61) return requestAnimationFrame(tick); const d = ts.slice(1).map((x, i) => x - ts[i]).sort((a, b) => a - b); const med = d[d.length >> 1]; if (med > 0) { const raw = 1000 / med; hz = [30, 50, 60, 75, 90, 100, 120, 144, 165, 175, 200, 240, 280, 360].reduce((a, b) => (Math.abs(b - raw) < Math.abs(a - raw) ? b : a)); } };
+  setTimeout(() => requestAnimationFrame(tick), 1500);
+}
 // Hardware detection (4.5 Recovery): a recommendation the player can take or leave.
 export function recommendQuality() {
   const cores = navigator.hardwareConcurrency || 4, mem = navigator.deviceMemory || 4;
@@ -124,7 +133,7 @@ const GROUPS = [
   { id: 'graphics', title: 'Graphics', icon: '✨', display: true, rows: [
     { k: 'quality', label: 'Quality preset', desc: 'Sets the options below together. Every option stays editable.', type: 'select', opts: [['low', 'Efficiency'], ['medium', 'Balanced'], ['high', 'High Fidelity'], ['ultra', 'High Fidelity+ (sharper battlefield)'], ['custom', 'Custom']], set: (v) => applyQuality(v) },
     { k: 'renderScale', label: 'Battlefield resolution', desc: 'Lower is faster; 150% is sharper on large screens. Asks you to confirm.', type: 'select', num: true, opts: [[0.5, '50%'], [0.75, '75%'], [1, '100%'], [1.5, '150%']], confirm: true },
-    { k: 'fps', label: 'Frame-rate limit', type: 'select', num: true, opts: [[30, '30 per second'], [60, '60 per second'], [0, 'No limit']] },
+    { k: 'fps', label: 'Frame-rate limit', type: 'select', num: true, opts: [[0, `Match the display${displayHz() ? ` (${displayHz()} Hz)` : ''}`], [30, '30 per second'], [60, '60 per second'], [120, '120 per second'], [144, '144 per second'], [165, '165 per second'], [240, '240 per second']] },
     { k: 'effects', label: 'Battlefield effects', desc: 'Hits, bursts, aiming lines and the shimmer of the Void.', type: 'select', opts: [['high', 'High'], ['low', 'Low'], ['off', 'Off']] },
     { k: 'shadows', label: 'Shadows', desc: 'Soft shadows under Identities and Structures.', type: 'toggle' },
     { k: 'envFx', label: 'Battlefield ambience', desc: 'Motes drifting over the battlefield.', type: 'toggle' },

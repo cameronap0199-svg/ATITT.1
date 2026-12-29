@@ -130,7 +130,7 @@ export function startBackground() {
   const g = cv.getContext('2d');
   let parts = [];
   let theme = null;
-  let last = performance.now(), blank = false;
+  let last = performance.now(), next = 0, blank = false;
   const resize = () => { cv.width = innerWidth * devicePixelRatio; cv.height = innerHeight * devicePixelRatio; blank = false; };
   addEventListener('resize', resize);
   resize();
@@ -150,9 +150,9 @@ export function startBackground() {
     const s = store.settings();
     // Frame-rate limits: Settings → Graphics, and General while another window has focus.
     const bg = !document.hasFocus() ? +s.general.bgFps || 0 : 0;
-    // Slow drifting motes look the same at 30 frames a second, at half the cost.
-    const cap = Math.min(30, bg && (!s.graphics.fps || bg < s.graphics.fps) ? bg : +s.graphics.fps || 30);
-    if (now - last < 1000 / cap - 2) return;
+    // At the display's own rate unless a limit is set.
+    const cap = bg && (!s.graphics.fps || bg < s.graphics.fps) ? bg : +s.graphics.fps || 0;
+    if (cap) { if (now < next - 1) return; next = Math.max(next + 1000 / cap, now + 500 / cap); }
     const dt = Math.min(0.25, (now - last) / 1000);
     last = now;
     const A = store.acct();

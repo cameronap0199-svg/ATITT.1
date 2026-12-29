@@ -153,8 +153,13 @@ export class BoardView {
     // Frame-rate limits (Settings → Graphics, and General for an unfocused window).
     const loop = (t) => {
       this.raf = requestAnimationFrame(loop);
+      // A limit keeps to its schedule (144 on a 240 Hz display gives 144, not every other frame).
       const cap = this.fpsCap();
-      if (cap && t - (this.lastTick || 0) < 1000 / cap - 2) return;
+      if (cap) {
+        const step = 1000 / cap;
+        if (t < (this.nextTick || 0) - 1) return;
+        this.nextTick = Math.max((this.nextTick || 0) + step, t + step * 0.5);
+      }
       this.lastTick = t;
       this.frame(t);
     };
@@ -687,9 +692,8 @@ export class BoardView {
     this.draw(now);
     if (!this.busy() && this.idleWaiters.length) { const w = this.idleWaiters; this.idleWaiters = []; w.forEach((f) => f()); }
   }
-
   // I02 idle (17.24.2, 17.24.10): Identities keep breathing whether or not the ambience motes are
-  // on, redrawn at the adaptive idle rate (30 Hz, 15 Hz on Low effects or a reduced render scale).
+  // on, at the display's frame rate (or the chosen limit); 15 Hz on Low effects or a reduced render scale.
   // Reduced or minimal motion, the strategic zoom and a hidden tab stop it.
   idleMotionOn() { const o = this.o; return !o.reduced && !o.skipCosmetic && this.cam.s >= 14; }
   idleDue(now) {
@@ -697,13 +701,16 @@ export class BoardView {
     let any = false;
     for (const k in this.V.s.units) { any = true; break; }
     if (!any) return false;
-    const hz = PR.idleRate({ lowEnd: this.o.effects === 'low' || this.o.scale < 1 });
-    if (now - (this.idleDrawn || 0) < 1000 / hz - 2) return false;
+    // On Low effects or a reduced render scale the idle rate is lowered to save power; otherwise
+    // the breathing runs at the display's own frame rate (or the chosen limit), so it stays smooth
+    // on high-refresh displays.
+    const low = this.o.effects === 'low' || this.o.scale < 1;
+    if (low && now - (this.idleDrawn || 0) < 1000 / PR.idleRate({ lowEnd: true }) - 2) return false;
     this.idleDrawn = now;
     return true;
   }
-  // Battlefield ambience (Settings → Graphics): motes drifting over the board, redrawn at
-  // most 30 times a second when nothing else moves.
+  // Battlefield ambience (Settings → Graphics): motes drifting over the board, redrawn every
+  // frame (at most 30 times a second on Low effects) when nothing else moves.
   stepMotes(now) {
     if (!this.o.env || !this.V || document.hidden) { if (this.motes.length) { this.motes = []; this.dirty = true; } return false; }
     const want = this.o.effects === 'low' ? 14 : 28;
@@ -715,7 +722,7 @@ export class BoardView {
       if (m.y < -6) { m.y = this.ch + 6; m.x = Math.random() * this.cw; }
       if (m.x < -6) m.x = this.cw + 6; else if (m.x > this.cw + 6) m.x = -6;
     }
-    if (now - (this.moteDrawn || 0) < 33) return false;
+    if (this.o.effects === 'low' && now - (this.moteDrawn || 0) < 33) return false; // smooth at full rate except on Low
     this.moteDrawn = now;
     return true;
   }
