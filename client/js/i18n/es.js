@@ -5111,6 +5111,7 @@ const patterns = [
   ["{#n} matches", "{n} partidas"],
   ["{#n} victories", "{n} victorias"],
   ["{#n} Awards", "{n} Logros"],
+  ['Match the display ({#n} Hz)', 'Igualar la pantalla ({n} Hz)'], // before "Match {m}", which would catch it
   ["Match {m}", "Partida {m}"],
   ["{#n} recorded matches in this view.", "{n} partidas registradas en esta vista."],
   ["{#n} a match", "{n} por partida"],
@@ -5572,7 +5573,6 @@ const patterns = [
   ['+{#n} player XP', '+{n} XP de jugador'], ['{#n} player XP', '{n} XP de jugador'],
   ['{#n} Tearstones', '{n} Piedras de grieta'], ['{#n} Acorns', '{n} Bellotas'],
   ['{#n} per second', '{n} por segundo'], ['{#a}/{#b} unlocked', '{a}/{b} desbloqueados'],
-  ['Match the display ({#n} Hz)', 'Igualar la pantalla ({n} Hz)'],
   ['{#n} players', '{n} jugadores'], ['rating {#n}', 'índice {n}'], ['Rating {#n}', 'Índice {n}'], ['Peak {#n}', 'Máximo {n}'],
   ['{#n} entries', '{n} entradas'], ['{#n} entry', '{n} entrada'], ['{#n} rounds', '{n} rondas'], ['{#n} round', '{n} ronda'],
   ['{#n} cards shown', '{n} cartas mostradas'], ['{#a} mechanically discovered', '{a} con mecánicas descubiertas'], ['{#a} owned', '{a} en propiedad'],
