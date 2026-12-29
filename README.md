@@ -99,6 +99,7 @@ Cards behave like objects on a table. Each player has a mat beside their arm: a 
   - **Rules:** play the standard rules, pick a preset (Skirmish, Blitz, Land Rush, Settled Lands, Highlander, Humble Beginnings), or open **Advanced Rules**:
     - hand size, drawing each turn and sure opening hands;
     - a starting Zone (and Structure), opening protection and Housing;
+    - a wait of 2, 3 or 5 rounds before Ruins can be rebuilt;
     - Identity AP, RP, MP, SP and BP;
     - Territory victory and a round limit;
     - who goes first and the turn timers;
@@ -768,7 +769,7 @@ Files you add under `client/` (for example `client/img/` or `client/audio/`) are
 - **Accounts live in each player's browser.** The server saves only the leaderboards, tournaments, published decks, gifts, redeemed pack codes and friend-code owners (see `DATA_DIR`); restarting it clears lobbies, parties, matches in progress and the replays of online matches. The server can't see a player's collection or currencies: it checks that a deck is legal but not that the player owns the cards, and a gift is paid for by the sender's browser. Matches themselves are always simulated on the server.
 - **Redeemed packs are opened by the browser.** The server ties a code to the account that redeemed it and answers a repeated opening with the same cards, so that an interrupted opening can finish. The browser adds those cards once, but a copy of the same account in another browser could add them again.
 - **Not built yet:** real purchases.
-- **Long matches between strong players:** in headless simulations, two computer opponents of similar, above-beginner skill often fight along the centre line for 60 rounds or more without either side breaking through (about two thirds of mirrored matches at skill 0.4–1.0), because the defender re-summons beside its own Structures. Stronger policies do win clearly more often (skill 0.8 beat 0.3 in 17 of 19 decisive matches). The engine ends no match for duration (GDD 18.28).
+- **Long matches between strong players:** in headless simulations, two computer opponents of similar, above-beginner skill often fight along the centre line for 60 rounds or more without either side breaking through (about two thirds of mirrored matches at skill 0.4–1.0), because the defender re-summons beside its own Structures. Stronger policies do win clearly more often (skill 0.8 beat 0.3 in 17 of 19 decisive matches). The engine ends no match for duration (GDD 18.28). The Custom Game rule *Rebuilding on Ruins* (wait 3 rounds) cut those stalls by about a third in simulation (29 to 20 of 64 matches, average length 44 to 37 rounds) while the stronger side still won as often; a 5-round wait did no better than 3.
 - **The Card Editor publishes through the cards tool.** The browser keeps drafts, versions and approvals, but only the cards tool can write `shared/cards/patches.js`, so publication happens where the game's files are.
 - **Spoken Radio** depends on the voices the browser and operating system provide. When there is no voice, the transcript advances on a timer instead.
 - **Onboarding order:** GDD 19.1 step 2 says to highlight the Shop, but step 3 claims the starter deck from the Mailbox. The build follows Appendix A.1.2 (Mailbox → Decks → Play).

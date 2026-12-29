@@ -1142,6 +1142,7 @@ export class Game {
       // its current controller and every surviving Identity keeps its place and current BP.
       lane.struct = null;
       lane.destroyedTurn = this.s.turn;
+      lane.destroyedRound = this.s.round;
       lane.site = lane.site || { x: st.x, y: st.y };
       lane.ruins = true;
       lane.contest = null;
@@ -2001,6 +2002,7 @@ export class Game {
     if (lane.struct) return no('one-per-lane', 'Each Lane holds only one Structure.');
     if (this.contested(laneId)) return no('contested', 'Enemy Identities occupy the Ruins. No one may build in a Contested Lane until they are cleared.');
     if (this.s.phase === 'end') return no('phase', 'The Main Phase has passed this turn.');
+    { const wait = this.rebuildWait(laneId); if (wait) return no('rebuild', `These Ruins can be rebuilt in ${wait === 1 ? '1 round' : `${wait} rounds`} (a Custom Game rule).`); }
     if ((this.s.players[p].builtThisTurn || 0) >= C.BUILDS_PER_TURN) return no('one-per-turn', 'You have already built a Structure this turn: one construction per turn.');
     const site = lane.site;
     if (site && (tile.x !== site.x || tile.y !== site.y)) return no('site', 'Structures in this Lane go on its marked site.');
@@ -2453,6 +2455,12 @@ export class Game {
   // Queries for interfaces and AI
   // ===================================================================================================
   zoneLanes(p) { return this.laneIds().filter((l) => this.zoneCheck(p, l).ok); }
+  // Rounds left before Ruins may be rebuilt (Custom Game rule 'rebuild'); 0 when they may.
+  rebuildWait(laneId) {
+    const n = this.custom.rebuild, lane = this.s.lanes[laneId];
+    if (!n || !lane || !lane.ruins || lane.destroyedRound == null) return 0;
+    return Math.max(0, n - (this.s.round - lane.destroyedRound));
+  }
   buildTiles(p) {
     const out = [];
     for (const l of this.laneIds()) {

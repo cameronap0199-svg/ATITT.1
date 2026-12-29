@@ -34,6 +34,8 @@ export const RULES = [
     options: [[-25, '−25% SP'], [0, 'Printed SP'], [25, '+25% SP'], [50, '+50% SP']] },
   { id: 'bp', group: 'Identities', label: 'Identity health (BP)', std: 0, pct: true, tip: 'Every Identity’s BP, raised or lowered.',
     options: [[-25, '−25% BP'], [0, 'Printed BP'], [25, '+25% BP'], [50, '+50% BP']] },
+  { id: 'rebuild', group: 'Territory', label: 'Rebuilding on Ruins', std: 0, tip: 'Rounds that must pass after a Structure is destroyed before anything can be built on its Ruins.',
+    options: [[0, 'At once'], [2, 'After 2 rounds'], [3, 'After 3 rounds'], [5, 'After 5 rounds']] },
   { id: 'victory', group: 'Victory', label: 'Victory', std: 'elimination', tip: 'Elimination: the last side with anything on the battlefield wins. Territory: also win by holding enough Lanes at the start of your turn.',
     options: [['elimination', 'Elimination'], ['territory', 'Elimination or Territory']] },
   { id: 'rounds', group: 'Victory', label: 'Round limit', std: 0, tip: 'After the last round, the side holding the most Lanes wins; then the most BP on the battlefield; otherwise a draw.',

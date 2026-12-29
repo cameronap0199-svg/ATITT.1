@@ -457,3 +457,26 @@ test('18.27 Events and survival with an end-of-turn duration end at the end of t
   assert.equal(G.s.players[0].survival.length, 0);
   assert.ok(G.s.players[0].discard.includes(iid));
 });
+
+test('Custom Game rule: Ruins can be rebuilt only after the chosen number of rounds', () => {
+  const { G, a } = board(['Mistfox'], ['Mistfox'], ['Soft Loam'], ['Thatch Hut']);
+  G.s.rules.custom = { rebuild: 2 };
+  const lane = homeLane(G, 1);
+  const st = G.struct(G.s.lanes[lane].struct);
+  st.lastHitP = 0; G.destroyStruct(st);
+  const site = G.s.lanes[lane].site;
+  assert.equal(G.rebuildWait(lane), 2);
+  assert.ok(G.act(0, { t: 'endTurn' }).ok);
+  const r = G.act(1, { t: 'build', card: handOf(G, 1, 'Thatch Hut'), tile: site });
+  assert.equal(r.ok, false); assert.match(r.reason || r.msg || JSON.stringify(r), /rebuilt in/);
+  assert.ok(!G.buildTiles(1).some((t) => t.x === site.x && t.y === site.y), 'not offered while waiting');
+  assert.ok(G.act(1, { t: 'endTurn' }).ok); assert.ok(G.act(0, { t: 'endTurn' }).ok);
+  assert.equal(G.rebuildWait(lane), 1);
+  assert.ok(G.act(1, { t: 'endTurn' }).ok); assert.ok(G.act(0, { t: 'endTurn' }).ok);
+  assert.equal(G.rebuildWait(lane), 0);
+  assert.ok(G.act(1, { t: 'build', card: handOf(G, 1, 'Thatch Hut'), tile: site }).ok, 'rebuilt once the rounds have passed');
+  // the standard rule rebuilds at once
+  const B = board(['Mistfox'], ['Mistfox'], ['Soft Loam'], ['Thatch Hut']);
+  const st2 = B.G.struct(B.G.s.lanes[lane].struct); st2.lastHitP = 0; B.G.destroyStruct(st2);
+  assert.equal(B.G.rebuildWait(lane), 0);
+});
