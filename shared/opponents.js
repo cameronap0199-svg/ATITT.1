@@ -39,10 +39,13 @@ export const CYCLES = {
 export const CYCLE_LENGTH = 15;
 
 // Calibration curve: P(player wins) = 1 / (1 + exp(-K * (playerSkill - aiSkill))).
-// K comes from mirrored AI-vs-AI simulations (tests/simulate.js --mirror: 0.9 vs 0.1 won
-// 10/12, 0.8 vs 0.3 won 14/22 decisive) and must be re-measured against human outcomes
-// (GDD 20.3: recalibrate for deck matchup, seat and rules version).
-export const CALIBRATION = { K: 1.6, minAi: 0, maxAi: 1 };
+// K is the maximum-likelihood fit to decisive mirrored AI-vs-AI matches (same deck and
+// personality, seats swapped, 120-turn cap): 0.4 v 0.2 won 13/20, 0.6 v 0.4 6/11,
+// 0.9 v 0.7 5/9, 0.8 v 0.5 8/12, 1 v 0.5 7/10, 0.8 v 0.3 17/19. Pairings against skill 0
+// saturate near 90% (failed openings cap any win rate) and are left out. It must be
+// re-measured against human outcomes (GDD 20.3: recalibrate for deck matchup, seat and
+// rules version), and again whenever the AI's evaluation changes.
+export const CALIBRATION = { K: 2.8, minAi: 0, maxAi: 1 };
 
 export function winProbability(playerSkill, aiSkill) {
   return 1 / (1 + Math.exp(-CALIBRATION.K * (playerSkill - aiSkill)));

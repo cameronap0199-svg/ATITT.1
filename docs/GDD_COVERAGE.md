@@ -310,6 +310,8 @@ The owner supplied GDD v0.65 later. These rows track what it adds to the v0.30 s
 | 20.5 | Eight personalities at every skill, varied decks, no excessive repetition | ✅ found implemented |
 | 20.9 / 20.16 | Eligibility, rating against computer opponents by relative strength | ✅ found implemented |
 | 20.18 | Automated simulations for balance, seat bias, match length | ✅ `tests/simulate.js` and the Deck Lab simulations |
+| 20.4 / 20.13 / 20.14 | Stronger policies win more; weaker ones make more, bigger legal mistakes | ✅ fixed: the evaluation valued every card held, so strong policies hoarded cards and passed, and skill 0.3 beat 0.8; now 0.8 beats 0.3 17–2 (decisive, mirrored decks) |
+| 20.3 | Hairline bands through a measured calibration curve | ✅ K re-fitted to the corrected AI (2.8, maximum likelihood over mirrored matches); calibration shortfalls still logged |
 | 20.3 / 20.18 | Empirical calibration against human outcomes; human playtesting | ➖ needs real players |
 
 ## Appendix A Navigation map

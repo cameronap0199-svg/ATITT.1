@@ -273,10 +273,13 @@ export function evaluate(G, p, pol) {
       score += pull * (1 - Math.min(1, gap / 36));
     }
   }
+  // Hands refill to seven every Draw Phase, so a card held back is a draw lost: our own hand
+  // is worth nothing in itself (valuing it made strong policies hoard cards and pass). An
+  // opponent's hand is still options they hold against us.
   for (const P of s.players) {
-    const k = G.allied(P.idx, p) ? 1 : -1;
-    if (!P.alive) score += k * -60000;
-    score += k * P.hand.length * 18 * w.cards;
+    const ally = G.allied(P.idx, p);
+    if (!P.alive) score += ally ? -60000 : 60000;
+    if (!ally) score -= P.hand.length * 18 * w.cards;
   }
   // Intruders near own Structures are costs; nearby defenders reduce (never invert) them,
   // so killing an intruder always helps.
@@ -517,9 +520,9 @@ function chooseCardPlay(G, p, pol, ctx) {
       ctx.sims++;
       const R = simulate(ctx.base, p, [{ t: 'play', card: iid, targets }]);
       if (!R) continue;
-      // Cards refill every turn, so a modest gain is enough to spend one.
+      // Cards refill every turn, so any gain is enough to spend one.
       const gain = noisy(pol, evaluate(R, p, pol) - baseline) * pol.w.play;
-      if (gain > 25 && (!best || gain > best.gain)) best = { gain, cmd: { t: 'play', card: iid, targets } };
+      if (gain > 0 && (!best || gain > best.gain)) best = { gain, cmd: { t: 'play', card: iid, targets } };
     }
   }
   return best && best.cmd;

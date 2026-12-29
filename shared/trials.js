@@ -289,7 +289,7 @@ export const TRIALS = [
     witness: { sim: 0 },
   },
   {
-    id: 'hut', kind: 'defense', icon: '🛖', title: 'Keep the Hut', stars: 2, sim: 'LLWLWWLW',
+    id: 'hut', kind: 'defense', icon: '🛖', title: 'Keep the Hut', stars: 2, sim: 'WLLLWWLW',
     summary: 'Four Snare-Bots are coming to tear down your Thatch Hut. It must still stand when round 4 ends.',
     brief: 'Every Snare-Bot marches on your nearest Structure and attacks it, dealing 1116 damage to it a hit. They retaliate whenever they can. Your Thatch Hut has 1150 BP: a second hit destroys it.',
     hints: ['A rooted Identity cannot move and a stunned one cannot act. Snapjaw Turtle’s Clamp roots; Hex of Binding roots and stuns.',
@@ -316,7 +316,7 @@ export const TRIALS = [
         { owner: 1, card: 'Snare-Bot', ...VOID(17, 14) },
       ],
     }),
-    witness: { sim: 2 },
+    witness: { sim: 0 },
   },
   {
     id: 'ashes', kind: 'recovery', icon: '🔥', title: 'From the Ashes', stars: 3, sim: 'LWWLLWLL',
@@ -345,7 +345,7 @@ export const TRIALS = [
     witness: { sim: 2 },
   },
   {
-    id: 'landgrab', kind: 'territory', icon: '🚩', title: 'Land Grab', stars: 3, sim: 'LWLLLWLL',
+    id: 'landgrab', kind: 'territory', icon: '🚩', title: 'Land Grab', stars: 3, sim: 'WLLLLWLL',
     summary: 'Six Lanes, most of them empty. Control four at once within five turns.',
     brief: 'You hold your South Centre. Three quick Identities and a hand of Zones are yours; a computer opponent wants the same open ground.',
     hints: ['Everything happens in the Main Phase, in any order: walk an Identity into an empty Lane, then claim it with a Zone card on the same turn.',
@@ -369,10 +369,10 @@ export const TRIALS = [
         { owner: 1, card: 'Fernfawn', lane: 'N1', across: 4, depth: 3 },
       ],
     }),
-    witness: { sim: 1 },
+    witness: { sim: 0 },
   },
   {
-    id: 'warden', kind: 'specialist', icon: '👑', title: 'The Burrow Warden', stars: 3, sim: 'LLLLLLWW',
+    id: 'warden', kind: 'specialist', icon: '👑', title: 'The Burrow Warden', stars: 4, sim: 'LLLLLLLW',
     summary: 'A wounded Quartzback Mole in Wyrmscale armour guards the North. Defeat it within six turns.',
     brief: 'The Mole starts 700 BP down. It reduces the first damage it takes each turn by 100 and every hit by another 125, burrows away when pressed, and cannot be pushed or pulled. With 4 MP it attacks twice a turn, so keep your Identities out of its reach until you strike. A computer opponent plays it carefully.',
     hints: ['Small hits are wasted on it: each one loses 125, and the first each turn loses 225. Fewer, bigger hits win.',
@@ -397,7 +397,7 @@ export const TRIALS = [
         { owner: 0, card: 'Old Man Haskett', ...VOID(19, 13) },
       ],
     }),
-    witness: { sim: 6 },
+    witness: { sim: 7 },
   },
 ];
 export const trialById = (id) => TRIALS.find((t) => t.id === id) || null;
