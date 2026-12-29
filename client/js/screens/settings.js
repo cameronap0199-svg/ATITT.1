@@ -104,7 +104,6 @@ const GROUPS = [
     { k: 'autoPass', label: 'Pass automatically without a legal response', desc: 'Skip response windows in which you have nothing you could play.', type: 'toggle' },
     { k: 'responseTimer', label: 'Show response timers', desc: 'Display the countdown during response windows.', type: 'toggle' },
     { k: 'nextIdentity', label: 'Select the next Identity after finishing one', desc: 'After you finish an activation, the next Identity that can still act is selected (never activated).', type: 'toggle' },
-    { k: 'eventFollow', label: 'Automatic camera focus', desc: 'Briefly show significant events elsewhere on the battlefield, then return to your view. Never while you are selecting, targeting, placing, planning or responding, and never after you move the camera yourself.', type: 'toggle' },
     { k: 'skipCosmetic', label: 'Skip nonessential animations', desc: 'Summons, builds, defeats and Lane flashes appear at once. Movement and attacks still play, since they show what happened.', type: 'toggle' },
     { g: 'social', k: 'emotes', label: 'Other players’ emotes', type: 'select', opts: [['all', 'Show'], ['off', 'Hide']] },
     { k: 'aiSpeed', label: 'Computer opponent pace', desc: 'How quickly computer-controlled turns are shown. Their decisions are unchanged.', type: 'select', num: true, opts: [[0.6, 'Relaxed'], [1, 'Normal'], [1.6, 'Brisk'], [2.5, 'Fast']] },
@@ -140,7 +139,7 @@ const GROUPS = [
     { k: 'ambientBg', label: 'Animated menu background', desc: 'Falling leaves, fireflies or snow behind the menus (themes are Menu background cosmetics).', type: 'toggle' },
     { k: 'particles', label: 'Background particles', desc: 'Turn off to keep the menu background still.', type: 'toggle' },
     { k: 'feel', label: 'Game feel', desc: 'Sets screen shake, battlefield effects, ambience, automatic camera following, cosmetic animation and haptics together (Minimal, Balanced or Cinematic). Every option stays editable; changing one makes this Custom. Timers and rules never change.', type: 'select', opts: [['minimal', 'Minimal'], ['balanced', 'Balanced'], ['cinematic', 'Cinematic'], ['custom', 'Custom']], set: (v) => applyFeel(v) },
-    { k: 'camera', label: 'Camera motion', desc: 'How much the battlefield camera moves by itself. Off keeps it still (Home Lanes, Locate, the minimap and Jump still work). From the lowest setting your own moves, summons, construction and attacks stay in view, and spectating follows the action; higher values add a short push-in on significant actions; 60% and above also frame exceptional moments (a Structure destroyed, a Lane captured, a player eliminated) for a moment, then return. It never moves while you are selecting, targeting, placing or responding, and moving the camera yourself always takes over.', type: 'range', ...pctOpts },
+    { k: 'camera', label: 'Camera', desc: 'Manual: the camera moves only when you move it. Balanced: on your turn it pans only when something you did would be off-screen; on other turns, and when spectating, it follows the action. Cinematic: also frames fights, pushes in on big moments and frames a Structure destroyed, a Lane captured or a player eliminated. Moving the camera yourself pauses it until the next turn or Resume follow.', type: 'select', num: true, opts: [[0, 'Manual'], [0.4, 'Balanced'], [0.8, 'Cinematic']] },
     { k: 'shake', label: 'Screen shake', desc: 'Shakes the battlefield for heavy hits and destroyed Structures. Reduced motion turns it off.', type: 'range', ...pctOpts },
     { k: 'perfOverlay', label: 'Performance overlay', desc: 'Frame rate, frame-time percentiles and spikes, and how quickly your input is acknowledged, measured on this device. Nothing is sent anywhere.', type: 'toggle' },
   ] },
@@ -256,7 +255,7 @@ async function changeLanguage(v) {
   router.refresh();
 }
 // Game feel presets (17.21.3): a preset writes its values; any later change makes it Custom.
-const FEEL_KEYS = { graphics: ['shake', 'camera', 'effects', 'envFx', 'particles'], gameplay: ['eventFollow', 'skipCosmetic'], controls: ['haptics'] };
+const FEEL_KEYS = { graphics: ['shake', 'camera', 'effects', 'envFx', 'particles'], gameplay: ['skipCosmetic'], controls: ['haptics'] };
 export function feelOf(S) {
   for (const name of Object.keys(FEEL_PRESETS)) {
     const f = feelSettings(name);

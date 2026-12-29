@@ -23,6 +23,7 @@ export const KEY_ACTIONS = [
   { id: 'fit', group: 'Camera', label: 'Fit the battlefield', key: 'f' },
   { id: 'home', group: 'Camera', label: 'Go to your Home Lanes', key: 'h' },
   { id: 'locate', group: 'Camera', label: 'Go to the selected object', key: 'c' },
+  { id: 'resumeFollow', group: 'Camera', label: 'Resume follow', key: '0' },
   { id: 'zoomIn', group: 'Camera', label: 'Zoom in', key: '=', alt: ['+'] },
   { id: 'zoomOut', group: 'Camera', label: 'Zoom out', key: '-', alt: ['_'] },
   { id: 'panUp', group: 'Camera', label: 'Move the camera up', key: 'arrowup', alt: ['w'] },

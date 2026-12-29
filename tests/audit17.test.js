@@ -99,8 +99,8 @@ test('significance ranks events; feel presets follow the GDD table (17.21.3)', (
   const m = PR.feelSettings('minimal'), b = PR.feelSettings('balanced'), c = PR.feelSettings('cinematic');
   assert.equal(m.graphics.shake, 0); assert.equal(m.controls.haptics, 0); assert.equal(m.gameplay.skipCosmetic, true);
   assert.equal(b.graphics.shake, 0.25); assert.equal(b.controls.haptics, 0.5);
-  assert.equal(b.gameplay.eventFollow, false, 'dramatic automatic camera stays off in Balanced');
-  assert.equal(c.graphics.shake, 0.65); assert.equal(c.gameplay.eventFollow, true);
+  assert.equal(b.graphics.camera, 0.4, 'Balanced camera mode');
+  assert.equal(c.graphics.shake, 0.65); assert.equal(c.graphics.camera, 0.8, 'Cinematic camera mode');
   assert.equal(PR.feelSettings('custom'), null);
   // No preset touches anything that changes information: only cosmetic keys.
   for (const f of [m, b, c]) assert.deepEqual(Object.keys(f).sort(), ['controls', 'gameplay', 'graphics']);

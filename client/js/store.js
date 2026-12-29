@@ -45,7 +45,7 @@ export const DEFAULT_SETTINGS = {
     internalTools: false,       // show the internal Card Editor (GDD 18.21)
     analytics: false,           // consent to anonymous usage events (GDD A.12): off until given
   },
-  gameplay: { deckAssistant: true, autoPass: true, endTurnWarnings: 'standard', confirmations: 'standard', highlightAssist: false, tutorialAssist: 'contextual', skipCosmetic: false, aiSpeed: 1, damagePreview: true, eventFollow: false, responseTimer: true, nextIdentity: true },
+  gameplay: { deckAssistant: true, autoPass: true, endTurnWarnings: 'standard', confirmations: 'standard', highlightAssist: false, tutorialAssist: 'contextual', skipCosmetic: false, aiSpeed: 1, damagePreview: true, responseTimer: true, nextIdentity: true },
   interface: { textScale: 1, uiScale: 1, previewSize: 'medium', previewDelay: 250, tooltipDelay: 250, abilityText: 'detailed', keywordHelp: true, identityStats: 'standard', resources: 'both', floatingNumbers: true, logDetail: 'expanded', uiAnimations: true, cosmeticFx: 'all', showCoords: false, compactHand: false, showLogTimes: false, cardTilt: true, minimap: true, eventChips: true, firstVisitTips: true,
     overlays: { movement: false, range: false, housing: false, territory: false }, // tactical overlays (17.13)
     utilityPins: null }, // utility tabs shown in the tab strip (17.18); null: all
@@ -72,6 +72,9 @@ function migrateSettings(S) {
   delete g.confirmMove;
   delete g.showHints;
   if (typeof gr.shake === 'boolean') gr.shake = gr.shake ? 0.6 : 0;
+  // Camera motion became three modes (Manual, Balanced, Cinematic; C.4); a share maps to the nearest.
+  { const c = gr.camera == null ? 0.4 : +gr.camera; gr.camera = c <= 0 ? 0 : c >= 0.6 ? 0.8 : 0.4; }
+  delete g.eventFollow;
   if (!['low', 'medium', 'high', 'ultra', 'custom'].includes(gr.quality)) gr.quality = 'high';
   // The old default limit of 60 frames a second held back high-refresh displays: the presets now
   // match the display, so a 60 kept from those defaults goes with them (once).

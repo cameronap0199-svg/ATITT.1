@@ -170,8 +170,9 @@ class Battle {
     this.tools = el('div.b-tools',
       tool('＋', 'Zoom in', K.tip('Zoom in (mouse wheel)', 'zoomIn'), () => this.zoomAt(this.zoomStep())),
       tool('－', 'Zoom out', K.tip('Zoom out', 'zoomOut'), () => this.zoomAt(1 / this.zoomStep())),
-      tool('⤢', 'Fit battlefield', K.tip('Fit the battlefield', 'fit'), () => this.view.fit()),
-      tool('⌂', 'Home Lanes', K.tip('Go to your Home Lanes', 'home'), () => this.goHome()),
+      tool('⤢', 'Fit battlefield', K.tip('Fit the battlefield', 'fit'), () => { this.director.hold(); this.view.fit(); }),
+      tool('⌂', 'Home Lanes', K.tip('Go to your Home Lanes', 'home'), () => { this.director.hold(); this.goHome(); }),
+      this.followBtn = tool('🎥', 'Resume follow', K.tip('Resume follow: the camera follows the action again', 'resumeFollow'), () => this.director.resume(), { hidden: true, 'data-act': 'resume-follow' }),
       this.ovBtn = tool('◫', 'Tactical overlays', 'Tactical overlays: movement, range, housing links and territory', () => this.overlayMenu()),
       this.pingBtn, this.emoteBtn,
       tool('📻', 'Radio', 'Radio player', () => { document.body.classList.toggle('dock-open'); import('../radio/dock.js').then((m) => m.renderDock()); }));
@@ -185,7 +186,9 @@ class Battle {
     this.view.afterDraw = () => this.minimap.request();
     // The camera director (17.21): keeps actions in view, push-ins and cinematic framing.
     this.director = new CameraDirector(this);
-    this.view.onManual = () => this.director.interrupt();
+    // Moving the camera yourself suspends automatic direction until the next turn or Resume follow.
+    this.view.onManual = () => this.director.hold();
+    this.director.onHold = (held) => { this.followBtn.hidden = !held || this.director.mode() === 'manual'; };
     this.view.onMark = (m) => this.jumpTo(m);
     // The card table: a card in play opens its entry; a discard pile lists its cards.
     this.view.onTableCard = (h) => this.tableCard(h);
@@ -311,7 +314,7 @@ class Battle {
     this.view.destroy();
     this.minimap.destroy();
     this.closePop();
-    clearTimeout(this.noticeT); clearTimeout(this.emphT);
+    clearTimeout(this.noticeT);
     clearTimeout(this.discT);
     this.hudObs.disconnect();
     document.body.style.removeProperty('--hud-top');
@@ -1668,9 +1671,10 @@ class Battle {
     }
     const pan = (dx, dy) => { const d = 3 * (this.S.controls.panSpeed || 1); this.view.manual(); this.view.cam.x += dx * d; this.view.cam.y += dy * d; this.view.clampCam(); this.view.dirty = true; };
     const did = {
-      fit: () => this.view.fit(),
-      home: () => this.goHome(),
-      locate: () => this.locateSelected(),
+      fit: () => { this.director.hold(); this.view.fit(); },
+      home: () => { this.director.hold(); this.goHome(); },
+      locate: () => { this.director.hold(); this.locateSelected(); },
+      resumeFollow: () => this.director.resume(),
       zoomIn: () => this.zoomAt(this.zoomStep(), true),
       zoomOut: () => this.zoomAt(1 / this.zoomStep(), true),
       panUp: () => pan(0, -1), panDown: () => pan(0, 1), panLeft: () => pan(-1, 0), panRight: () => pan(1, 0),
@@ -1911,30 +1915,10 @@ class Battle {
     const top = box(this.top), bottom = box(this.bottom);
     return { top: top ? top.bottom : 0, bottom: bottom ? bottom.top : c.height, avoid: [box(this.mapbox), box(this.tools), box(this.drawer)].filter(Boolean) };
   }
-  canFollow() {
-    if (!this.S.gameplay.eventFollow || this.sel || this.pingMode || this.planMode || this.drag || hasModal() || this.pop) return false;
-    const d = this.host.myDecision && this.host.myDecision();
-    if (d && d.kind !== 'turn') return false;
-    return !this.followAt || Date.now() - this.followAt > 1500 || !!this.emph;
-  }
-  follow(pos) {
-    const v = this.view;
-    this.followAt = Date.now();
-    if (!this.emph) this.emph = { cam: v.camTarget(), manualAt: v.manualAt };
-    v.centerOn(pos.x, pos.y);
-    clearTimeout(this.emphT);
-    this.emphT = setTimeout(() => this.endEmphasis(), 1800);
-  }
-  endEmphasis() {
-    const E = this.emph;
-    this.emph = null;
-    if (!E || this.dead) return;
-    if (this.view.manualAt !== E.manualAt || this.sel || this.drag || this.planMode) return; // the player took over
-    this.view.camTo(E.cam.x, E.cam.y, E.cam.s);
-  }
   // "Jump to it" on an off-screen notice, with a way back to where you were (17.21.1).
   jumpTo(pos) {
     const v = this.view, back = v.camTarget();
+    this.director.hold(); // deliberate navigation: automatic direction waits (17.25.1)
     v.centerOn(pos.x, pos.y);
     append(clear(this.notice), [el('span', '📍 ', 'Showing the event.'),
       el('button.btn.tiny', { 'data-act': 'jump-back', onclick: () => { v.camTo(back.x, back.y, back.s); this.notice.hidden = true; } }, '↩ Back')]);
@@ -2022,7 +2006,7 @@ class Battle {
     const r = await this.act({ t: 'finish', unit: iid });
     if (r && r.ok && this.S.gameplay.nextIdentity && this.myTurn()) this.nextReady(1, { quiet: true });
   }
-  // Significant events: minimap markers, optional camera follow, off-screen notices (17.21).
+  // Significant events: minimap markers and off-screen notices with Jump (17.21.1).
   noteEvent(e, took = false) {
     const SIG = { strike: 'combat', destroy: 'destroy', defeat: 'defeat', capture: 'capture', contest: 'contest' };
     const kind = SIG[e.t];
@@ -2035,7 +2019,6 @@ class Battle {
     this.minimap.mark(pos.x, pos.y, kind);
     if (took || this.view.onScreen(pos.x, pos.y)) return;
     this.view.mark(pos, kind, { combat: '⚔️', destroy: '💥', defeat: '💀', capture: '🚩', contest: '🏚️' }[kind]);
-    if (this.canFollow()) { this.follow(pos); return; }
     const name = e.cardId ? getCard(e.cardId).name : null;
     const mineRuins = e.t === 'contest' && this.me != null && !this.spectator && e.defender === this.me;
     const text = { destroy: name ? `Structure destroyed: ${name}` : 'A Structure destroyed', defeat: name ? `Identity defeated: ${name}` : 'An Identity defeated', capture: 'A Lane was captured', contest: mineRuins ? 'Your Ruins are occupied' : 'Ruins occupied', combat: 'Combat' }[kind];

@@ -2,56 +2,75 @@
 // how far, and the geometry of keeping an action in view and zooming about a point.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { decide, zoomAbout, showBox, combatFrame, SAFE, CINEMATIC_AT, COMBAT_MAX_S, COMBAT_PAD } from '../client/js/battle/camera.js';
+import { decide, zoomAbout, showBox, keepTarget, glideMs, cameraMode, combatFrame, SAFE, COMBAT_MAX_S, COMBAT_PAD } from '../client/js/battle/camera.js';
 import { FEEL_PRESETS, feelSettings } from '../shared/presentation.js';
 
-const base = { mine: true, watching: false, intensity: 0.4, reduced: false, busy: false, quietManual: true, emphReady: true, cineReady: true };
+// Another player's turn, Balanced, nothing in the way.
+const base = { mine: false, watching: false, localTurn: false, mode: 'balanced', reduced: false, busy: false, following: true, emphReady: true, cineReady: true };
+const own = { ...base, mine: true, localTurn: true };
+const NONE = { keep: false, emph: 0, cine: false };
 
-test('your own actions stay in view; the opponent\'s do not move your camera (17.21.1)', () => {
-  for (const t of ['move', 'forced', 'blink', 'summon', 'build', 'zone', 'declare', 'strike', 'abilityFx']) assert.equal(decide({ t }, base).keep, true, t);
-  for (const t of ['damage', 'heal', 'turn', 'mp', 'draw']) assert.equal(decide({ t }, base).keep, false, t);
-  // The opponent's move: no tracking by default.
-  assert.equal(decide({ t: 'move' }, { ...base, mine: false }).keep, false);
-  // Spectators and replays follow everyone's action.
-  assert.equal(decide({ t: 'move' }, { ...base, mine: false, watching: true }).keep, true);
+test('camera modes: Manual, Balanced, Cinematic; earlier shares map to the nearest (C.4)', () => {
+  assert.equal(cameraMode(0), 'manual'); assert.equal(cameraMode(0.4), 'balanced'); assert.equal(cameraMode(undefined), 'balanced');
+  assert.equal(cameraMode(0.25), 'balanced'); assert.equal(cameraMode(0.8), 'cinematic'); assert.equal(cameraMode(1), 'cinematic');
 });
 
-test('the camera never moves while you are busy, just after you moved it, or when set to off', () => {
-  assert.deepEqual(decide({ t: 'summon' }, { ...base, busy: true }), { keep: false, emph: 0, cine: false });
-  assert.deepEqual(decide({ t: 'summon' }, { ...base, quietManual: false }), { keep: false, emph: 0, cine: false });
-  assert.deepEqual(decide({ t: 'destroy' }, { ...base, intensity: 0 }), { keep: false, emph: 0, cine: false });
-  assert.deepEqual(decide({ t: 'destroy' }, { ...base, intensity: 1, quietManual: false }), { keep: false, emph: 0, cine: false });
-});
-
-test('push-ins only for significant actions, scaled by Camera motion, none with reduced motion', () => {
-  assert.ok(Math.abs(decide({ t: 'summon' }, base).emph - 1.072) < 1e-9);
-  assert.ok(Math.abs(decide({ t: 'build' }, { ...base, intensity: 0.8 }).emph - 1.144) < 1e-9);
-  assert.equal(decide({ t: 'strike' }, base).emph, 0, 'a routine blow');
-  assert.ok(decide({ t: 'strike', lethal: true }, base).emph > 1, 'a defeating blow');
-  assert.equal(decide({ t: 'summon' }, { ...base, reduced: true }).emph, 0);
-  assert.equal(decide({ t: 'summon' }, { ...base, reduced: true }).keep, true, 'framing stays, as a cut');
-  assert.equal(decide({ t: 'summon' }, { ...base, emphReady: false }).emph, 0, 'no repeated framing');
-  assert.equal(decide({ t: 'summon' }, { ...base, mine: false }).emph, 0, 'never for the opponent');
-});
-
-test('exceptional cinematics from 60%, for anyone\'s event, never queued (17.21.3)', () => {
-  for (const t of ['destroy', 'capture', 'eliminate']) {
-    assert.equal(decide({ t }, base).cine, false, `${t} at Balanced`);
-    assert.equal(decide({ t }, { ...base, intensity: CINEMATIC_AT, mine: false }).cine, true, `${t} at Cinematic`);
+test('Balanced: on your turn only your own actions are kept in view; on other turns the action is followed (17.25.1)', () => {
+  for (const t of ['move', 'forced', 'blink', 'summon', 'build', 'zone', 'declare', 'strike', 'abilityFx']) {
+    assert.equal(decide({ t }, own).keep, true, `${t}, yours`);
+    assert.equal(decide({ t }, base).keep, true, `${t}, on another player's turn`);
   }
-  assert.equal(decide({ t: 'destroy' }, { ...base, intensity: 1, cineReady: false }).cine, false);
-  assert.equal(decide({ t: 'destroy' }, { ...base, intensity: 1, reduced: true }).cine, false);
-  assert.equal(decide({ t: 'summon' }, { ...base, intensity: 1 }).cine, false);
+  for (const t of ['damage', 'heal', 'turn', 'mp', 'draw']) assert.equal(decide({ t }, base).keep, false, t);
+  // On your turn an opponent's response does not pull the camera away.
+  assert.equal(decide({ t: 'move' }, { ...own, mine: false }).keep, false);
+  // Spectators and replays follow everyone.
+  assert.equal(decide({ t: 'move' }, { ...base, watching: true, localTurn: true }).keep, true);
+  // Balanced never pushes in or plays cinematics.
+  for (const t of ['summon', 'build', 'destroy', 'capture', 'eliminate']) { assert.equal(decide({ t }, base).emph, 0, t); assert.equal(decide({ t }, base).cine, false, t); }
 });
 
-test('feel presets carry the cinematic-camera share (Minimal 0, Balanced 40%, Cinematic 80%)', () => {
-  assert.equal(feelSettings('minimal').graphics.camera, 0);
-  assert.equal(feelSettings('balanced').graphics.camera, 0.4);
-  assert.equal(feelSettings('cinematic').graphics.camera, 0.8);
+test('the camera never moves in Manual, while you are busy, or once you have moved it yourself', () => {
+  for (const ctx of [{ ...base, mode: 'manual' }, { ...base, busy: true }, { ...base, following: false }, { ...own, following: false, mode: 'cinematic' }])
+    for (const t of ['move', 'summon', 'destroy', 'strike']) assert.deepEqual(decide({ t }, ctx), NONE, `${t} ${JSON.stringify(ctx)}`);
+});
+
+test('Cinematic: push-ins on significant actions, cinematics for exceptional moments, never queued', () => {
+  const C = { ...base, mode: 'cinematic' };
+  assert.ok(decide({ t: 'summon' }, C).emph > 1);
+  assert.ok(decide({ t: 'strike', lethal: true }, C).emph > 1, 'a defeating blow');
+  assert.equal(decide({ t: 'strike' }, C).emph, 0, 'a routine blow');
+  assert.equal(decide({ t: 'summon' }, { ...C, emphReady: false }).emph, 0, 'no repeated framing');
+  assert.equal(decide({ t: 'summon' }, { ...C, localTurn: true }).emph, 0, 'not for an opponent on your turn');
+  for (const t of ['destroy', 'capture', 'eliminate']) assert.equal(decide({ t }, C).cine, true, t);
+  assert.equal(decide({ t: 'destroy' }, { ...C, cineReady: false }).cine, false);
+  // Reduced motion keeps the framing as cuts and drops push-ins and cinematics.
+  assert.deepEqual(decide({ t: 'destroy' }, { ...C, reduced: true }), NONE);
+  assert.equal(decide({ t: 'summon' }, { ...C, reduced: true }).keep, true);
+  assert.equal(decide({ t: 'summon' }, { ...C, reduced: true }).emph, 0);
+});
+
+test('feel presets set the camera mode (Minimal Manual, Balanced, Cinematic)', () => {
+  assert.equal(cameraMode(feelSettings('minimal').graphics.camera), 'manual');
+  assert.equal(cameraMode(feelSettings('balanced').graphics.camera), 'balanced');
+  assert.equal(cameraMode(feelSettings('cinematic').graphics.camera), 'cinematic');
   assert.equal(FEEL_PRESETS.balanced.camera, 0.4);
-  // Dramatic automatic following of other players stays off in Balanced.
-  assert.equal(feelSettings('balanced').gameplay.eventFollow, false);
-  assert.equal(feelSettings('cinematic').gameplay.eventFollow, true);
+  assert.equal(feelSettings('cinematic').gameplay.eventFollow, undefined, 'one camera system, no separate follow');
+});
+
+test('keeping in view: nothing when already shown, a margin inside the safe area, small moves skipped (17.25.2)', () => {
+  const view = { cw: 1200, ch: 900 }, cam = { x: 20, y: 20, s: 30 };
+  // already on screen: no move
+  assert.equal(keepTarget(cam, { x0: 19, y0: 19, x1: 21, y1: 21 }, view), null);
+  // just past the right edge of the safe area: the move lands it well inside, not on the edge
+  const W = view.cw - SAFE.left - SAFE.right, edgeX = cam.x + (view.cw - SAFE.right - view.cw / 2) / cam.s;
+  const to = keepTarget(cam, { x0: edgeX, y0: 20, x1: edgeX + 1, y1: 21 }, view);
+  assert.ok(to && to.x > cam.x);
+  const right = (edgeX + 1 - to.x) * to.s + view.cw / 2;
+  assert.ok(right <= view.cw - SAFE.right - W * 0.1, `inset ${view.cw - SAFE.right - right}`);
+  // transition length grows with distance, within the 17.25.2 targets
+  assert.ok(glideMs(cam, { ...cam, x: cam.x + 1 }) <= 400);
+  const far = glideMs(cam, { ...cam, x: cam.x + 30 });
+  assert.ok(far >= 600 && far <= 1000, String(far));
 });
 
 test('zooming about a point keeps that point fixed on screen', () => {
