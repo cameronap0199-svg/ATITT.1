@@ -20,10 +20,10 @@ export const LIMITS = ['turn', 'act', 'round', 'match'];
 export const TIMINGS = ['main', 'response', 'any'];
 export const WHO = ['self', 'bearer', 'controller', 'opponent', 'ally', 'allyOrSelf', 'enemy', 'any'];
 export const PICKS = ['all', 'nearest', 'lowest', 'highest', 'strongest', 'wounded', 'random'];
-export const AMOUNT_OF = ['sp', 'tgtMax', 'missing', 'tgtMissing', 'adjEnemies', 'adjAllies', 'lanes', 'structs', 'units', 'hand', 'mp', 'moved', 'ev'];
+export const AMOUNT_OF = ['sp', 'tgtMax', 'missing', 'tgtMissing', 'adjEnemies', 'adjAllies', 'lanes', 'structs', 'units', 'hand', 'mp', 'moved', 'ev', 'count', 'tgtAdjNamed', 'tgtStat', 'printedSp'];
 // Event filters a trigger can add (ev), checked by the engine when its event happens.
 export const EVENT_FILTERS = ['minSteps', 'adjEnemyAfter', 'adjAllyAfter', 'usedAllAp', 'byEnemy', 'byEnemyUnit', 'kind', 'ability', 'attack', 'tgtEnemyUnit', 'tgtStruct', 'moved',
-  'endNear', 'type', 'actSpentMin', 'sameLane', 'ranged', 'consumable', 'tgtEquipped', 'tgtDamagedByAlly', 'minAmount', 'faction', 'token', 'enemyTargeted', 'cardType', 'viaSelf'];
+  'endNear', 'type', 'actSpentMin', 'sameLane', 'ranged', 'consumable', 'tgtEquipped', 'tgtDamagedByAlly', 'minAmount', 'faction', 'token', 'enemyTargeted', 'cardType', 'viaSelf', 'tgtOtherAlly'];
 // Animation references: how an ability looks, never what it does.
 export const ANIMATION_REFS = [...C.ATTACK_RECIPES, 'Blink', 'Channel'];
 export const DURATIONS = ['turn', 'act', 'nextAct', 'next', 'perm'];
@@ -39,15 +39,15 @@ export function durationText(dur) {
 const validDur = (d) => durationText(d) != null;
 
 const TARGET_KEYS = {
-  unit: ['t', 'side', 'range', 'notSelf', 'self', 'selfOnly', 'near', 'within', 'withinOf', 'when', 'label'],
-  any: ['t', 'side', 'range', 'notSelf', 'self', 'selfOnly', 'near', 'within', 'withinOf', 'when', 'label'],
+  unit: ['t', 'side', 'range', 'notSelf', 'self', 'selfOnly', 'near', 'within', 'withinOf', 'when', 'label', 'samePlane', 'plus', 'plusIf', 'relay', 'dup'],
+  any: ['t', 'side', 'range', 'notSelf', 'self', 'selfOnly', 'near', 'within', 'withinOf', 'when', 'label', 'samePlane', 'plus', 'plusIf', 'relay', 'dup'],
   struct: ['t', 'side', 'range', 'near', 'within', 'withinOf', 'when', 'label'],
   tile: ['t', 'from', 'range', 'empty', 'laneOwn', 'adjEnemy', 'noVoid', 'voidOnly', 'footprint', 'label'],
   lane: ['t', 'side', 'occupied', 'zoned', 'label'],
   stack: ['t', 'kind', 'cardType', 'side', 'vsAlly', 'label'],
 };
 const SHORT_TARGETS = { enemy: 'unit', ally: 'unit', own: 'unit', otherAlly: 'unit', unit: 'unit', enemyStruct: 'struct', ownStruct: 'struct' };
-const SELECTOR_KEYS = ['side', 'within', 'includeSelf', 'faction', 'kind', 'of', 'lane', 'when', 'cls', 'pick', 'exceptOf', 'damaged', 'n', 'element', 'behind', 'line', 'len'];
+const SELECTOR_KEYS = ['side', 'within', 'includeSelf', 'faction', 'kind', 'of', 'lane', 'when', 'cls', 'pick', 'exceptOf', 'damaged', 'n', 'element', 'behind', 'line', 'len', 'inRp', 'name', 'except'];
 const STACK_KINDS = ['attack', 'ability', 'card', 'consumable', 'any'];
 
 // Each operation: the parameters the engine reads, those that must be stated, and whether
@@ -59,7 +59,7 @@ export const OP_SCHEMA = {
   mp: { keys: ['n', 'to'], need: ['n'], amount: true },
   drain: { keys: ['n', 'to'], need: ['n'], amount: true },
   stat: { keys: ['stat', 'n', 'pct', 'dur', 'to', 'label'], need: ['stat', 'n'], dur: true, amount: true },
-  lose: { keys: ['stat', 'n', 'dur', 'to', 'label'], need: ['stat', 'n'], dur: true },
+  lose: { keys: ['stat', 'n', 'dur', 'to', 'label'], need: ['stat', 'n'], dur: true, amount: true },
   shield: { keys: ['n', 'dur', 'to', 'label'], need: ['n'], dur: true, amount: true },
   guard: { keys: ['n', 'dur', 'to', 'label'], need: ['n'], dur: true, amount: true },
   mark: { keys: ['n', 'dur', 'to', 'label'], need: ['n'], dur: true, amount: true },
@@ -98,7 +98,16 @@ export const OP_SCHEMA = {
   discardType: { keys: ['types'], need: ['types'], self: true },
   truth: { keys: ['n'], need: [], self: true },
   reshuffle: { keys: [], need: [], self: true },
-  if: { keys: ['when', 'then', 'else', 'subj', 'tgt'], need: ['when', 'then'], self: true },
+  if: { keys: ['when', 'then', 'else', 'subj', 'tgt', 'once'], need: ['when', 'then'], self: true },
+  // Primary abilities (Set 1)
+  shove: { keys: ['n', 'to'], need: [] },
+  allyAttacks: { keys: ['to'], need: ['to'] },
+  shareMp: { keys: ['n', 'to'], need: ['n', 'to'] },
+  advance: { keys: [], need: [], self: true },
+  execute: { keys: ['max', 'to'], need: ['max'] },
+  corrode: { keys: ['n', 'to', 'label'], need: ['n'], amount: true },
+  endMove: { keys: ['to'], need: [] },
+  laneLock: { keys: ['dur', 'to', 'label'], need: [], dur: true },
   repeat: { keys: ['n', 'ops'], need: ['n', 'ops'], self: true },
 };
 export const FX_SCHEMA = {
@@ -108,11 +117,13 @@ export const FX_SCHEMA = {
   healBonus: ['n', 'mp', 'when', 'srcWhen', 'to', 'first'], retalCost: ['n', 'when', 'srcWhen', 'to', 'first'], attackCost: ['n', 'set', 'when', 'srcWhen', 'to'], retalBonus: ['n', 'spPct', 'when', 'srcWhen', 'to'], lastStand: ['label', 'keep', 'when', 'srcWhen'],
   refuse: ['mp', 'when', 'srcWhen'], noRetal: ['when', 'srcWhen', 'to'], forcedReduce: ['n', 'when', 'srcWhen', 'first', 'to'],
   mpRecovery: ['n', 'when', 'srcWhen', 'to'], noMpRestore: ['when', 'srcWhen', 'to'], noHeal: ['when', 'srcWhen', 'to'], noReduce: ['when', 'srcWhen', 'to'],
+  guardian: ['mp'],
 };
 export const ABILITY_KEYS = {
-  active: ['kind', 'name', 'cost', 'targets', 'ops', 'text', 'recipe', 'limit', 'limitKey', 'response'],
-  trigger: ['kind', 'name', 'on', 'who', 'when', 'ev', 'ops', 'text', 'limit', 'limitKey', 'near', 'inLane', 'sameFaction', 'shared', 'recipe'],
-  static: ['kind', 'name', 'fx', 'text', 'shared'],
+  active: ['kind', 'name', 'cost', 'targets', 'ops', 'text', 'recipe', 'limit', 'limitKey', 'response',
+    'attack', 'atkX', 'bonus', 'noRetal', 'attackIf', 'pre', 'req', 'reqText', 'variant', 'choice', 'yesOps', 'opsIfDefeated'],
+  trigger: ['kind', 'name', 'on', 'who', 'when', 'ev', 'ops', 'text', 'limit', 'limitKey', 'near', 'inLane', 'sameFaction', 'shared', 'recipe', 'cost'],
+  static: ['kind', 'name', 'fx', 'text', 'shared', 'variant'],
 };
 
 // Editable fields by Card Type, for the editor's form and the spreadsheet.
@@ -224,8 +235,10 @@ export function diagnose(draft, { cards = allCards() } = {}) {
   const names = new Set();
   abs.forEach((ab, i) => {
     const P = `abilities.${i}`;
-    if (names.has(ab.name)) add('warn', `${P}.name`, `Two abilities are named ${ab.name}.`);
-    names.add(ab.name);
+    // versions of one ability (Nature's Overthrow by Element) share its name and differ by variant
+    const nk = ab.variant ? `${ab.name}|${ab.variant}` : ab.name;
+    if (names.has(nk)) add('warn', `${P}.name`, `Two abilities are named ${ab.name}.`);
+    names.add(nk);
     checkAbility(ab, P, { type, draft, add, owner: type });
   });
 
@@ -280,6 +293,7 @@ function checkAbility(ab, P, ctx) {
     if (ab.response) add('info', `${P}.response`, `${ab.name} can be used as a response, when this Identity is not stunned.`);
     if (!ab.recipe) add('info', `${P}.recipe`, `${ab.name} has no animation reference; the default ability effect plays.`);
     checkPlay(ab, P, { add, response: !!ab.response, hasSelf: true, draft, ability: ab.name });
+    checkAttackAbility(ab, P, add);
     numbersInText(ab, P, add);
   }
   if (ab.kind === 'trigger') {
@@ -310,6 +324,22 @@ function checkAbility(ab, P, ctx) {
   }
 }
 
+// An ability that attacks ("Deal SP"), its conditions and its choice for an opponent.
+function checkAttackAbility(ab, P, add) {
+  const n = (ab.targets || []).length;
+  if (ab.attack != null && !(Number.isInteger(ab.attack) && ab.attack >= 0 && ab.attack < n)) add('error', `${P}.attack`, `${ab.name}: the attack must strike one of its targets.`);
+  for (const k of ['noRetal', 'attackIf', 'req']) if (ab[k]) checkWhen(ab[k], `${P}.${k}`, add, ab.name);
+  if ((ab.noRetal || ab.attackIf || ab.bonus || ab.atkX) && ab.attack == null) add('warn', `${P}.attack`, `${ab.name}: attack settings are given, but the ability does not attack.`);
+  (ab.bonus || []).forEach((b, i) => { if (b.when) checkWhen(b.when, `${P}.bonus.${i}.when`, add, ab.name); if (b.spPct == null && b.n == null) add('error', `${P}.bonus.${i}`, `${ab.name}: a bonus needs spPct or n.`); });
+  if (ab.atkX != null && !(typeof ab.atkX === 'number' && ab.atkX > 0)) add('error', `${P}.atkX`, `${ab.name}: the SP multiplier must be a positive number.`);
+  if (ab.pre) checkOps(ab.pre, `${P}.pre`, { add, targets: n, hasSelf: true, name: ab.name, stack: false });
+  if (ab.choice) {
+    if (!ab.choice.q || !ab.choice.yes || !ab.choice.no) add('error', `${P}.choice`, `${ab.name}: a choice needs its question and both answers (q, yes, no).`);
+    if (ab.choice.yesReq) checkWhen(ab.choice.yesReq, `${P}.choice.yesReq`, add, ab.name);
+    checkOps(ab.yesOps || [], `${P}.yesOps`, { add, targets: n, hasSelf: true, name: ab.name, stack: false });
+  }
+}
+
 // Targets and operations of an active ability, an Action or Event play, or a Consumable use.
 function checkPlay(pl, P, { add, response, hasSelf, draft, ability, lasting = false }) {
   const name = ability || draft.name;
@@ -336,7 +366,7 @@ function checkPlay(pl, P, { add, response, hasSelf, draft, ability, lasting = fa
     }
   });
   const ops = pl.ops || [];
-  if (!ops.length && !(pl.abilities || []).length && !lasting && !pl.object && !pl.sign && !pl.threat) add('error', `${P}.ops`, `${name} does nothing: it has no operations.`);
+  if (!ops.length && pl.attack == null && !(pl.abilities || []).length && !lasting && !pl.object && !pl.sign && !pl.threat) add('error', `${P}.ops`, `${name} does nothing: it has no operations.`);
   checkOps(ops, `${P}.ops`, { add, targets: targets.length, hasSelf, name, stack });
   // a target nobody uses
   const used = new Set();
@@ -355,6 +385,9 @@ function checkPlay(pl, P, { add, response, hasSelf, draft, ability, lasting = fa
     for (const k of ['then', 'else', 'ops']) for (const x of o[k] || []) note(x);
   };
   ops.forEach(note);
+  (pl.pre || []).forEach(note);
+  (pl.yesOps || []).forEach(note);
+  if (pl.attack != null) used.add(pl.attack);
   if (!hasSelf && ops.some((o) => o.to && typeof o.to === 'object' && o.to.lane === 'this')) used.add(0);
   targets.forEach((t, j) => {
     if (!used.has(j) && !(j === 0 && (pl.object || pl.sign || pl.threat)) && !(j === 0 && ops.some((o) => o.to && typeof o.to === 'object' && o.to.lane))) add('warn', `${P}.targets.${j}`, `${name}: target ${j + 1} is chosen but no operation uses it.`);

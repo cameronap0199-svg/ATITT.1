@@ -18,9 +18,11 @@ const plain = () => released().filter(plainOf).sort((a, b) => b.stats.bp - a.sta
 // An Identity whose ability damages one enemy, and an Action that does: the attacks a response answers.
 function abilitySource() {
   {
-    const c = released().find((d) => d.type === 'Identity' && (d.abilities || []).some((a) => a.kind === 'active' && a.cost <= d.stats.mp && a.targets.length === 1
-      && a.targets[0].t === 'unit' && a.targets[0].side === 'enemy' && (a.targets[0].range || 0) >= 1 && a.ops.some((o) => o.op === 'damage')));
-    return { id: c.id, key: 'a' + c.abilities.findIndex((a) => a.kind === 'active' && a.targets.length === 1 && a.targets[0].side === 'enemy' && a.ops.some((o) => o.op === 'damage')) };
+    const hits = (a, d) => a.kind === 'active' && a.cost <= d.stats.mp && a.targets.length === 1 && !a.choice && !a.req && !a.pre
+      && ['unit', 'any'].includes(a.targets[0].t) && a.targets[0].side === 'enemy' && (a.targets[0].range === 'rp' || (a.targets[0].range || 0) >= 1)
+      && (a.attack === 0 || a.ops.some((o) => o.op === 'damage'));
+    const c = released().find((d) => d.type === 'Identity' && (d.abilities || []).some((a) => hits(a, d)));
+    return { id: c.id, key: 'a' + c.abilities.findIndex((a) => hits(a, c)) };
   }
 }
 function cardSource() {
@@ -172,7 +174,7 @@ function chooseTargets(G, specs, ctx, prefer) {
 // ---------------------------------------------------------------------------
 // Expectations from a draft's operations
 // ---------------------------------------------------------------------------
-const MOD_OF = { stat: 'stat', lose: 'stat', shield: 'shield', guard: 'guard', mark: 'mark', root: 'root', stun: 'stun', untargetable: 'untargetable', noHeal: 'noHeal', unanswerable: 'unanswerable', healCut: 'healCut', discount: 'discount', nextAttack: 'nextAttack' };
+const MOD_OF = { stat: 'stat', lose: 'stat', corrode: 'mark', laneLock: 'laneLock', shield: 'shield', guard: 'guard', mark: 'mark', root: 'root', stun: 'stun', untargetable: 'untargetable', noHeal: 'noHeal', unanswerable: 'unanswerable', healCut: 'healCut', discount: 'discount', nextAttack: 'nextAttack' };
 // The lasting effects an authored case can expect a piece to gain.
 export const STATUS_EFFECTS = [...new Set(Object.values(MOD_OF))];
 const VERB = { damage: 'hits', heal: 'restores BP to', repair: 'repairs', push: 'pushes', pull: 'pulls', teleport: 'moves', steps: 'grants steps to', mp: 'restores MP to', refresh: 'refreshes', drain: 'drains MP from', detach: 'removes an attachment from', attachFromHand: 'attaches a card from the hand to' };
@@ -183,11 +185,32 @@ const evsOf = (G, ctx, e, kind) => G.s.ev.slice(ctx.evFrom || 0).filter((x) => x
 // Before acting: whom each operation reaches, by the engine's own selector, and how they stand.
 function planChecks(G, ops, ctx) {
   const plans = [];
+  let moved = false; // once the user moves, whom later operations reach is settled only after the move
   for (const op of ops || []) {
+    const before = plans.length;
+    planOne(G, op, ctx, plans);
+    if (moved) for (const pl of plans.slice(before)) pl.after = true;
+    if (['teleport', 'swap'].includes(op.op) || (['push', 'pull', 'steps'].includes(op.op) && (op.to === 'self' || op.to == null))) moved = true;
+  }
+  return plans;
+}
+function planOne(G, op, ctx, plans) {
+  {
+    if (op.op === 'if') { // a condition: check what it does when it holds on this board
+      const subj = op.subj ? FX.anchorRef(G, ctx, op.subj) : ctx.self;
+      const tgt = op.tgt ? FX.anchorRef(G, ctx, op.tgt) : FX.anchorRef(G, ctx, 'T0');
+      if (FX.evalWhen(G, op.when, { ...ctx, subj, tgt })) plans.push(...planChecks(G, op.then, ctx));
+      else if (op.else) plans.push(...planChecks(G, op.else, ctx));
+      return;
+    }
     if (VERB[op.op] || MOD_OF[op.op]) {
-      if (op.op === 'stat' && op.n === 0 && !op.pct && op.set == null) continue;
+      if (op.op === 'stat' && op.n === 0 && !op.pct && op.set == null) return;
       const seen = new Set();
       const ents = FX.select(G, op.to, ctx).filter((e) => e && !G.gone(e) && (e.kind === 'unit' || ANY_PIECE.has(op.op)) && !seen.has(e.iid) && seen.add(e.iid));
+      if (ents.length && op.n && typeof op.n === 'object' && ['heal', 'repair', 'damage', 'mp'].includes(op.op) && FX.amount(G, op.n, ctx, ents[0]) <= 0) {
+        plans.push({ op, zero: true, label: `${op.op}: its amount is 0 on the test board` });
+        return;
+      }
       const verb = VERB[op.op] || `applies ${op.op === 'lose' ? `-${op.n} ${String(op.stat).toUpperCase()}` : op.op} to`;
       plans.push({ op, ents, snaps: ents.map((e) => ({ ...snap(G, e), eq: e.eq || null, cons: e.cons || null })), label: ents.length ? `${op.op} ${verb} ${listNames(G, ents)}` : `${op.op}: nothing on the test board is in its reach` });
     } else if (op.op === 'draw' && op.who !== 'all') plans.push({ op, label: `draw adds ${plural(op.n || 1, 'card')} to the hand`, hand: G.s.players[ctx.p].hand.length });
@@ -199,15 +222,22 @@ function planChecks(G, ops, ctx) {
       plans.push({ op, a, b, pa: a && { x: a.x, y: a.y }, pb: b && { x: b.x, y: b.y }, label: a && b ? `swaps ${G.cname(a)} and ${G.cname(b)}` : 'swap: it lacks two pieces to exchange' });
     } else if (op.op === 'negate') plans.push({ op, label: 'cancels the attack or effect it targets' });
   }
-  return plans;
 }
 // After: did each piece it reached get the effect? -> [ok, detail, note]
 function judge(G, plan, ctx) {
   const { op } = plan;
+  if (plan.strike) {
+    const e = plan.strike;
+    if (G.gone(e) || evsOf(G, ctx, e, 'damage').length) return [true, ''];
+    if (plan.cond) return [true, 'Its condition to strike was not met on this board.', true];
+    return [false, `${G.cname(e)} took no damage`];
+  }
+  if (plan.zero) return [true, 'Its amount is 0 on this board, which may be right; check it if it should not be.', true];
   if (plan.ents) {
     if (!plan.ents.length) return [true, 'It found no piece to affect, which may be right for this board; check the reach if it should have.', true];
     const bad = [];
     plan.ents.forEach((e, i) => { const why = judgeOne(G, op, e, plan.snaps[i], ctx); if (why) bad.push(`${G.cname(e)} ${why}`); });
+    if (bad.length && plan.after) return [true, `The user moved first, so whom it reaches was settled after the move (${bad.join('; ')}).`, true];
     return bad.length ? [false, bad.join('; ')] : [true, ''];
   }
   const P = G.s.players[ctx.p];
@@ -245,6 +275,7 @@ function judgeOne(G, op, e, b, ctx) {
     default: {
       const k = MOD_OF[op.op];
       if (!k) return null;
+      if (op.op === 'laneLock' && !G.laneOf(e)) return null; // outside every Plane: nothing to hold it in
       return ev('mod').some((m) => m.k === k) || G.immune(e, k) ? null : `has no ${op.op} effect`;
     }
   }
@@ -380,6 +411,8 @@ function runInner(draft, tc, check, skip, res) {
   }
   const used = act === 'ability' ? draft.abilities[tc.ability] : act === 'play' ? draft.play : act === 'use' ? draft.use : null;
   const post = used ? stage(sb, used.targets, pos, used.ops) : [];
+  // an ability that needs an attached Consumable gets one
+  if (act === 'ability' && used && used.req && used.req.hasCons && t === 'Identity') placeAttach(sb, pos.me.x, pos.me.y, usableConsumable());
   if (tc.foeDistance && tc.foeDistance !== 3) { const at = freeAt(sb, pos.me, tc.foeDistance); if (at) move(sb, pos, 'foe', at); }
   const G = boardGame(sb);
   const logFrom = G.s.log.length;
@@ -458,6 +491,14 @@ function runInner(draft, tc, check, skip, res) {
     if (!user) return skip('nothing on the board can use it');
     if (G.curMp(user) < ab.cost) { user.mpSpent = 0; if (G.curMp(user) < ab.cost) return skip(`it costs ${ab.cost} MP, more than the ${G.curMp(user)} MP its user has`); }
     cmd = (targets) => ({ t: 'ability', unit: user.iid, key: tc.key, targets });
+    // a version of an ability that needs a condition the test board lacks (a Zone's Element) is refused
+    if (ab.req && !FX.evalWhen(G, ab.req, { p: 0, self: user, subj: user })) {
+      const ctxR = { p: 0, self: user };
+      const { targets: tg } = chooseTargets(G, ab.targets, ctxR, [foe && { u: foe.iid }]);
+      const r = G.act(0, cmd(tg || []));
+      check(`it is refused while its condition is not met (${ab.reqText || JSON.stringify(ab.req)})`, !r.ok && r.code === 'condition', r.ok ? 'the engine accepted it' : r.msg);
+      return res;
+    }
   } else if (act === 'play') {
     spec = draft.play; user = null;
     const iid = handIid(G, 0, id);
@@ -482,7 +523,13 @@ function runInner(draft, tc, check, skip, res) {
   const cost = act === 'ability' ? G.abilityCost(user, spec) : 0;
   const evFrom = G.s.ev.length;
   const ctxSel = { p: 0, self: user, bearer: act === 'use' ? user : null, targets, lane: targets[0] && targets[0].lane, name: spec.name || draft.name };
-  const plans = tc.authored ? [] : planChecks(G, spec.ops, ctxSel);
+  const plans = tc.authored ? [] : [...planChecks(G, spec.pre, ctxSel), ...planChecks(G, spec.ops, ctxSel)];
+  // An ability that attacks: its target takes the strike (unless the ability's own condition,
+  // such as adjacency after moving, is not met on the test board).
+  if (!tc.authored && act === 'ability' && spec.attack != null && targets[spec.attack]) {
+    const e = G.entityRef(targets[spec.attack]);
+    if (e) plans.unshift({ strike: e, label: `its attack strikes ${G.cname(e)}`, cond: !!spec.attackIf });
+  }
   const r = G.act(0, cmd(targets));
   check('the engine accepts it', r.ok, r.msg);
   if (!r.ok) return res;
@@ -583,6 +630,7 @@ const TRIGGER_SCENES = {
   attacked: { when: (ab, t) => `when ${whoText(ab, t)} is attacked` },
   damage: { when: (ab, t) => `when ${whoText(ab, t)} takes damage` },
   attackDone: { when: (ab, t) => `after ${whoText(ab, t)} attacks` },
+  attack: { when: (ab, t) => `when ${whoText(ab, t)} attacks${ab.ev && ab.ev.tgtOtherAlly ? ' another of your Identities' : ''}` },
   dealt: { when: (ab, t) => `when ${whoText(ab, t)} deals damage` },
   kill: { when: (ab, t) => `when ${whoText(ab, t)} defeats an enemy` },
   defeat: { when: (ab, t) => `when ${whoText(ab, t)} is defeated` },
@@ -638,6 +686,7 @@ function runTrigger(draft, tc, check, skip, res) {
   // the card's own position, for triggers that only notice events near it
   const anchorAt = t === 'Structure' ? { x: myStruct.x, y: myStruct.y } : unitAnchor ? { ...MY } : null;
   const withinNear = (q) => ab.near == null || ab.near === 'rp' || !anchorAt || cheb(q, anchorAt) <= ab.near;
+  const endNear = (q) => withinNear(q) && (!(ab.ev && ab.ev.endNear != null) || !anchorAt || cheb(q, anchorAt) <= ab.ev.endNear);
   // the Identity whose event it is (subject), and on which side
   const put = (owner, at, card = plain()) => { placeUnit(sb, at.x, at.y, owner, card); return at; };
   let subj = null, subjSide = 0;
@@ -657,7 +706,7 @@ function runTrigger(draft, tc, check, skip, res) {
   const tough = (at, owner) => { const pc = pieceAt(sb, at.x, at.y); if (pc && pc.p.owner === owner) pc.p.dmg = Math.max(0, getCard(pc.p.card).stats.bp - 10); };
   // the other side's Identity, beside the subject, for attacks
   let other = null;
-  const needsOther = ['attacked', 'damage', 'attackDone', 'dealt', 'kill', 'defeat', 'actStart', 'actEnd', 'structDamage'].includes(on);
+  const needsOther = ['attacked', 'damage', 'attack', 'attackDone', 'dealt', 'kill', 'defeat', 'actStart', 'actEnd', 'structDamage'].includes(on);
   if (needsOther) {
     other = freeNext(sb, subj, null);
     if (!other) return skip('no room beside it for the other side');
@@ -666,7 +715,7 @@ function runTrigger(draft, tc, check, skip, res) {
   // who acts, and on whose turn
   let actor = null, target = null, actorSide = 0;
   if (on === 'attacked' || on === 'damage' || on === 'defeat' || on === 'structDamage') { actor = other; target = subj; actorSide = 1 - subjSide; }
-  if (on === 'attackDone' || on === 'dealt' || on === 'kill' || on === 'actStart' || on === 'actEnd') { actor = subj; target = other; actorSide = subjSide; }
+  if (on === 'attack' || on === 'attackDone' || on === 'dealt' || on === 'kill' || on === 'actStart' || on === 'actEnd') { actor = subj; target = other; actorSide = subjSide; }
   if (on === 'defeat') tough(subj, subjSide);
   if (on === 'kill') tough(other, 1 - subjSide);
   if (on === 'move') actorSide = subjSide;
@@ -705,7 +754,7 @@ function runTrigger(draft, tc, check, skip, res) {
     if (r.ok && on === 'actEnd' && !G.gone(a)) { r = G.act(actorSide, { t: 'finish', unit: a.iid }); settle(G); }
   } else if (on === 'move') {
     const u = at(subj);
-    const to = freeNext({ units: [...sb.units], structs: sb.structs }, subj, lane, [centre], withinNear);
+    const to = freeNext({ units: [...sb.units], structs: sb.structs }, subj, lane, [centre], endNear);
     if (!u || !to) return skip('no room to move');
     r = G.act(subjSide === 1 ? 1 : 0, { t: 'move', unit: u.iid, to, path: [to] });
     if (subjSide === 1 && !r.ok) return skip(`the move could not be made: ${r.msg}`);

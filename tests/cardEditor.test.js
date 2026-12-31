@@ -8,9 +8,9 @@ import { allCards, findCard, getCard, setDraftCards, draftCardIds, validateCards
 import { draftOf, cardFromDraft, diagnose, errorsOf, warningsOf, diffDrafts, RULE_FIELDS } from '../shared/cardEditor.js';
 import { casesFor, runCase, runAll, publishGate, withDraft, expectLabel } from '../shared/cardTests.js';
 
-const GAR = findCard('Gär-Gär').id; // Gär-Gär, the GDD's own editor example: Kick Back, MP 3, 420 damage, push one tile
+const GAR = findCard('Gär-Gär').id; // Gär-Gär, the GDD's own editor example: Kick Back, MP 3, an attack (SP), push one tile
 // Cards picked by the shape of their first ability (the set follows the Master Planner).
-const firstOp = (op) => allCards().find((c) => c.abilities[0] && c.abilities[0].kind === 'active' && c.abilities[0].ops[0] && c.abilities[0].ops[0].op === op).id;
+const firstOp = (op, pred = () => true) => allCards().find((c) => c.abilities[0] && c.abilities[0].kind === 'active' && c.abilities[0].ops[0] && c.abilities[0].ops[0].op === op && pred(c.abilities[0].ops[0])).id;
 const withTrigger = (pred) => allCards().find((c) => c.abilities.some((a) => a.kind === 'trigger' && pred(a))).id;
 const released = () => allCards().filter((c) => !c.token);
 const failures = (r) => r.results.filter((x) => x.status === 'fail').map((x) => `${x.name}: ${x.checks.filter((k) => !k.ok).map((k) => `${k.label} (${k.detail})`).join('; ')}`);
@@ -36,12 +36,13 @@ test('the published set has no diagnostic errors or warnings', () => {
 test('diagnostics catch the GDD example with its targeting and displacement left out', () => {
   const d = draftOf(getCard(GAR));
   d.abilities[0].targets = [];
-  delete d.abilities[0].ops[1].n;
+  delete d.abilities[0].ops[0].n;
   const errs = errorsOf(diagnose(d));
   assert.ok(errs.some((e) => e.path === 'abilities.0.ops.0.to' && /chooses no targets/.test(e.msg)));
-  assert.ok(errs.some((e) => e.path === 'abilities.0.ops.1.n' && /how many tiles/.test(e.msg)));
+  assert.ok(errs.some((e) => e.path === 'abilities.0.ops.0.n' && /how many tiles/.test(e.msg)));
+  assert.ok(errs.some((e) => e.path === 'abilities.0.attack' && /strike one of its targets/.test(e.msg)), 'the attack has no target left');
   // the displacement rules the engine applies are spelled out
-  const info = diagnose(d).find((x) => x.path === 'abilities.0.ops.1.op');
+  const info = diagnose(d).find((x) => x.path === 'abilities.0.ops.0.op');
   assert.ok(info && /straight line/.test(info.msg) && /immunity to forced movement/.test(info.msg));
   assert.equal(publishGate(d).ok, false);
 });
@@ -61,13 +62,13 @@ test('diagnostics catch response timing, durations, unknown operations, set-plan
   for (const p of ['name', 'rarity', 'stats.mp', 'anim.attack']) assert.ok(m2.includes(p), p);
   // the engine reads a count of 0 as 1, and an amount of 0 does nothing: both are refused
   const z = draftOf(getCard(GAR));
-  z.abilities[0].ops[0].n = 0; z.abilities[0].ops[1].n = 0;
-  assert.deepEqual(errorsOf(diagnose(z)).map((e) => e.path), ['abilities.0.ops.0.n', 'abilities.0.ops.1.n']);
+  z.abilities[0].ops[0].n = 0; z.abilities[0].atkX = 0;
+  assert.deepEqual(errorsOf(diagnose(z)).map((e) => e.path).sort(), ['abilities.0.atkX', 'abilities.0.ops.0.n']);
 });
 
 test('diffs list exactly what a draft changes', () => {
   const a = draftOf(getCard(GAR)), b = draftOf(getCard(GAR));
-  b.abilities[0].ops[0].n = 450; b.stats.bp += 100;
+  b.abilities[0].ops[0].n = 2; b.stats.bp += 100;
   const paths = diffDrafts(a, b).map((x) => x.path).sort();
   assert.deepEqual(paths, ['abilities.0.ops.0.n', 'stats.bp']);
 });
@@ -97,7 +98,8 @@ test('cases are generated for each ability, play, use, response, trigger and pla
 
 test('broken drafts fail their test cases', () => {
   const fail = (id, f) => { const d = draftOf(getCard(id)); f(d); const r = runAll(d); assert.ok(r.failed > 0, `${id} should fail`); return r; };
-  fail(firstOp('damage'), (d) => { d.abilities[0].ops[0].n = 0; }); // a hit that deals nothing
+  fail(firstOp('damage', (o) => /^T\d$/.test(o.to)), (d) => { d.abilities[0].ops[0].n = 0; }); // a hit that deals nothing
+  fail(GAR, (d) => { d.abilities[0].attack = null; d.abilities[0].ops = [{ op: 'push', n: 1, to: 'T0', from: 'T0' }]; }); // its push measured from the target itself
   fail(firstOp('teleport'), (d) => { d.abilities[0].ops[0].tile = 3; }); // a teleport to a tile it never chose
   fail(firstOp('push'), (d) => { d.abilities[0].ops[0].to = 'self'; }); // a push aimed at the user
   fail('KF-229', (d) => { d.play.ops[0].n = 0; }); // a heal that restores nothing

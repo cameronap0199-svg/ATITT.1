@@ -147,7 +147,21 @@ export const CONDS = {
   zoneElement: (E, c, el) => E.laneElements(c.lane || E.laneOf(c.subj)).includes(el),
   tgtLaneElement: (E, c, el) => !!c.tgt && E.laneElements(E.laneOf(c.tgt)).includes(el),
   tgtInLaneOfSource: (E, c, v) => truthy(c.tgt && c.lane && E.laneOf(c.tgt) === c.lane, v),
+  // Primary abilities (Set 1)
+  laneElementAny: (E, c, els) => E.laneElements(E.laneOf(c.subj)).some((e) => els.includes(e)),
+  tgtAdjAllyName: (E, c, names) => !!c.tgt && E.adjacentUnits(c.tgt).some((u) => u.iid !== c.subj.iid && E.allied(u.owner, c.subj.owner) && nameIs(E, u, names)),
+  tgtMpMax: (E, c, n) => isUnit(c.tgt) && E.curMp(c.tgt) <= n,
+  tgtHasCons: (E, c, v) => truthy(isUnit(c.tgt) && !!c.tgt.cons, v),
+  tgtDefeated: (E, c, v) => truthy(!!c.tgt && (E.gone(c.tgt) || E.doomed(c.tgt) || E.curBp(c.tgt) <= 0), v),
+  stillLast: (E, c, v) => truthy(isUnit(c.subj) && c.subj.lastActMoved === false, v),
+  tgtHitThisAct: (E, c, v) => { const h = isUnit(c.subj) && c.ab && (c.subj.abHits || {})[c.ab]; return truthy(!!c.tgt && !!h && h.k === `${E.s.turn}:${c.subj.actCount}` && h.ids.includes(c.tgt.iid), v); },
+  handMinTgtOwner: (E, c, n) => !!c.tgt && E.s.players[c.tgt.owner].hand.length >= n,
 };
+// "Friendly Mewrats", "other Cizars": a card whose name contains one of the given names.
+function nameIs(E, x, names) {
+  const n = E.def(x.cardId).name || '';
+  return (Array.isArray(names) ? names : [names]).some((k) => n.includes(k));
+}
 
 export function evalWhen(E, when, ctx) {
   if (!when) return true;
@@ -178,6 +192,8 @@ function anchorOf(E, ctx, name) {
   }
 }
 
+export const anchorRef = (E, ctx, name) => anchorOf(E, ctx, name);
+
 export function select(E, sel, ctx) {
   if (sel == null) sel = ctx.targets && ctx.targets.length ? 'T0' : 'self';
   if (typeof sel === 'string') {
@@ -206,8 +222,11 @@ export function select(E, sel, ctx) {
   const anchor = sel.of ? anchorOf(E, ctx, sel.of) : (ctx.self || ctx.bearer || null);
   if (sel.within != null) {
     if (!anchor) return [];
-    pool = pool.filter((x) => cheb(x, anchor) <= sel.within);
+    const w = sel.within === 'rp' ? (anchor.kind === 'unit' ? E.stat(anchor, 'rp') : 0) : sel.within;
+    pool = pool.filter((x) => cheb(x, anchor) <= w);
   }
+  if (sel.inRp && ctx.self) pool = pool.filter((x) => cheb(x, ctx.self) <= E.stat(ctx.self, 'rp'));
+  if (sel.name) pool = pool.filter((x) => nameIs(E, x, sel.name));
   if (sel.lane) {
     let lane = null;
     if (sel.lane === 'this') lane = ctx.lane || (anchor && E.laneOf(anchor));
@@ -217,6 +236,7 @@ export function select(E, sel, ctx) {
   }
   if (!sel.includeSelf && ctx.self) pool = pool.filter((x) => x !== ctx.self);
   if (sel.exceptOf && anchor) pool = pool.filter((x) => x !== anchor);
+  if (sel.except) { const ex = anchorOf(E, ctx, sel.except); pool = pool.filter((x) => x !== ex); }
   if (sel.faction) pool = pool.filter((x) => E.faction(x) === (sel.faction === 'same' && ctx.self ? E.faction(ctx.self) : sel.faction));
   if (sel.cls) pool = pool.filter((x) => E.def(x.cardId).cls === sel.cls);
   if (sel.element) pool = pool.filter((x) => E.laneElements(E.laneOf(x)).includes(sel.element));
@@ -292,6 +312,10 @@ export function amount(E, n, ctx, target) {
       case 'mp': base = src && isUnit(src) ? E.curMp(src) : 0; break;
       case 'moved': base = src ? src.actMoved || 0 : 0; break;
       case 'ev': base = (ctx.ev && ctx.ev.amount) || 0; break; // the triggering event's amount
+      case 'count': base = select(E, n.sel, ctx).length; break; // how many a selector finds
+      case 'tgtAdjNamed': { const t = target || anchorOf(E, ctx, 'T0'); base = t ? E.adjacentUnits(t).filter((u) => ctx.self && u.iid !== ctx.self.iid && E.allied(u.owner, ctx.p) && nameIs(E, u, n.name)).length : 0; break; }
+      case 'tgtStat': base = target && isUnit(target) ? E.stat(target, n.stat) : 0; break;
+      case 'printedSp': base = src && isUnit(src) ? E.printed(src, 'sp') : 0; break;
       default: base = 0;
     }
     let v = base * (n.x != null ? n.x : 1) + (n.plus || 0);
@@ -448,15 +472,69 @@ export const OPS = {
     E.emit({ t: 'reshuffle', p: ctx.p });
     E.dirty();
   },
-  lose(E, op, ctx) { each(E, op, ctx, (t) => isUnit(t) && E.addMod(t, { k: 'stat', stat: op.stat || 'ap', n: -(op.n || 1), label: op.label || ctx.name, src: ctx.cardId, expire: expiry(E, op.dur || 'act', ctx, t), bad: true })); },
+  lose(E, op, ctx) { each(E, op, ctx, (t) => isUnit(t) && E.addMod(t, { k: 'stat', stat: op.stat || 'ap', n: -(op.n == null ? 1 : amount(E, op.n, ctx, t)), label: op.label || ctx.name, src: ctx.cardId, expire: expiry(E, op.dur || 'act', ctx, t), bad: true })); },
   if(E, op, ctx) {
     const subj = op.subj ? anchorOf(E, ctx, op.subj) : ctx.self;
     const tgt = op.tgt ? anchorOf(E, ctx, op.tgt) : anchorOf(E, ctx, 'T0');
-    if (evalWhen(E, op.when, { ...ctx, subj, tgt })) runOps(E, op.then || [], ctx);
+    const key = op.once && ctx.self ? `${ctx.self.iid}:${ctx.name}:once` : null;
+    if (key && !E.limitOk(op.once, key, { anchor: ctx.self })) return;
+    if (evalWhen(E, op.when, { ...ctx, subj, tgt })) { if (key) E.useLimit(op.once, key, { anchor: ctx.self }); runOps(E, op.then || [], ctx); }
     else if (op.else) runOps(E, op.else, ctx);
   },
   apRefresh(E, op, ctx) { each(E, op, ctx, (t) => { if (isUnit(t) && t.apUsed) { t.apUsed = 0; E.dirty(); E.emit({ t: 'refresh', target: { u: t.iid }, ap: true }); } }); },
   repeat(E, op, ctx) { for (let i = 0; i < (op.n || 1); i++) runOps(E, op.ops || [], ctx); },
+  // Move into the tile the first target stood on when the ability resolved (Rampaging Charge).
+  // Defeat an Identity left with at most `max` BP (Death's Harvest).
+  execute(E, op, ctx) {
+    each(E, op, ctx, (t) => {
+      if (!isUnit(t) || E.doomed(t) || E.curBp(t) > (op.max || 0)) return false;
+      E.log(`${ctx.name} claims ${E.cname(t)}.`, 'combat');
+      return E.damage(t, E.curBp(t), { ...info(ctx), kind: 'effect', execute: true });
+    });
+  },
+  // The next attack against this Identity, before its next activation, deals n more (Corrosive Contact).
+  corrode(E, op, ctx) { each(E, op, ctx, (t) => isUnit(t) && E.addMod(t, { k: 'mark', n: amount(E, op.n, ctx, t), once: true, label: op.label || 'Corroded', src: ctx.cardId, expire: expiry(E, 'act', ctx, t), bad: true })); },
+  // Spend the rest of an Identity's AP: its current movement ends (Sinking Soil).
+  endMove(E, op, ctx) { each(E, op, ctx, (t) => { if (isUnit(t)) { t.apUsed = Math.max(t.apUsed || 0, E.stat(t, 'ap')); E.dirty(); } }); },
+  // Keep an Identity in its current Plane during its next activation (Perimeter Lockdown).
+  laneLock(E, op, ctx) { each(E, op, ctx, (t) => isUnit(t) && E.laneOf(t) && E.addMod(t, { k: 'laneLock', lane: E.laneOf(t), label: op.label || 'Held in this Plane', src: ctx.cardId, expire: expiry(E, op.dur || 'act', ctx, t), bad: true })); },
+  advance(E, op, ctx) { const p = ctx.t0pos; if (p && ctx.self && !E.occupied(p.x, p.y)) E.relocate(ctx.self, p, info(ctx)); },
+  // Forced movement sideways to the line from this Identity (Lateral Excavation): to whichever
+  // side lets it travel further.
+  shove(E, op, ctx) {
+    each(E, op, ctx, (t) => {
+      if (!isUnit(t) || !ctx.self) return;
+      const dx = Math.sign(t.x - ctx.self.x), dy = Math.sign(t.y - ctx.self.y);
+      const sides = dx && dy ? [{ x: t.x + dx, y: t.y - dy }, { x: t.x - dx, y: t.y + dy }] : dx ? [{ x: t.x, y: t.y + 1 }, { x: t.x, y: t.y - 1 }] : [{ x: t.x + 1, y: t.y }, { x: t.x - 1, y: t.y }];
+      // displace moves away from an anchor: an anchor on the far side of each perpendicular step
+      const tries = sides.map((s) => ({ x: 2 * t.x - s.x, y: 2 * t.y - s.y }));
+      const reach = (a) => { let n = 0; for (let k = 1; k <= (op.n || 1); k++) { const x = t.x + (t.x - a.x) * k, y = t.y + (t.y - a.y) * k; if (!E.topo.onBoard(x, y) || E.occupied(x, y)) break; n++; } return n; };
+      const best = tries.sort((a, b) => reach(b) - reach(a))[0];
+      E.displace(t, best, op.n || 1, 'away', info(ctx));
+    });
+  },
+  // Share MP among chosen Identities: one at a time to whoever has least, up to n each round.
+  shareMp(E, op, ctx) {
+    const list = select(E, op.to, ctx).filter((x) => isUnit(x) && !E.doomed(x));
+    if (!list.length) return;
+    for (let i = 0; i < (op.n || 1); i++) E.restoreMp(list[i % list.length], 1, info(ctx));
+  },
+  // Other friendly Identities make immediate basic attacks, paying their own MP (Divine Command):
+  // each strikes the first target if it can, otherwise the nearest enemy it can reach. These
+  // follow-up attacks resolve at once, without a retaliation window.
+  allyAttacks(E, op, ctx) {
+    const t0 = anchorOf(E, ctx, 'T0');
+    for (const a of select(E, op.to, ctx)) {
+      if (!isUnit(a) || E.doomed(a) || E.hasMod(a, 'stun') || E.curMp(a) < E.attackCost(a)) continue;
+      const legal = (t) => t && !E.doomed(t) && E.foes(t.owner, a.owner) && cheb(a, t) <= E.stat(a, 'rp') && (t.kind !== 'unit' || E.samePlane(a, t));
+      let tgt = legal(t0) ? t0 : null;
+      if (!tgt) tgt = E.allUnits().filter(legal).sort((x, y) => cheb(a, x) - cheb(a, y))[0] || null;
+      if (!tgt) continue;
+      E.spendMp(a, E.attackCost(a));
+      E.log(`${E.cname(a)} attacks ${E.cname(tgt)} at ${ctx.name}'s command.`, 'combat');
+      E.exchange(a, tgt, { retaliate: false });
+    }
+  },
 };
 
 export function runOps(E, ops, ctx) {
@@ -486,17 +564,34 @@ const SHORT = {
 };
 export const spec = (s) => (typeof s === 'string' ? SHORT[s] || { t: s } : s);
 
+// A target spec's range from an Identity: its number (or RP), the ability range bonus, a flat
+// `plus`, and `plusIf: { when, n }` (when holds for the Identity, e.g. in an Avia Plane).
+export function specRange(E, sp, origin) {
+  sp = spec(sp);
+  if (sp.range == null) return Infinity;
+  let r = sp.range === 'rp' ? (origin ? E.stat(origin, 'rp') : 0) : sp.range;
+  if (origin) r += E.abilityRangeBonus(origin);
+  r += sp.plus || 0;
+  if (sp.plusIf && origin && evalWhen(E, sp.plusIf.when, { p: origin.owner, self: origin, subj: origin })) r += sp.plusIf.n || 0;
+  return r;
+}
+// In range, counting a relay: `relay: { name }` lets the range be measured from a friendly
+// Identity of that name or Faction within range of the origin and in its Plane (Control Network).
+export function inSpecRange(E, sp, origin, x) {
+  sp = spec(sp);
+  const r = specRange(E, sp, origin);
+  if (cheb(origin, x) <= r) return true;
+  if (!sp.relay) return false;
+  const relayOk = (b) => (!sp.relay.name || nameIs(E, b, sp.relay.name)) && (!sp.relay.faction || E.faction(b) === sp.relay.faction);
+  return E.unitsOf(origin.owner).some((b) => b !== origin && !E.doomed(b) && relayOk(b) && cheb(origin, b) <= r && E.samePlane(origin, b) && cheb(b, x) <= r);
+}
+
 // candidates(E, spec, ctx, prior) -> array of target refs: {u}, {s}, {x,y}, {lane}, {stack}
 export function candidates(E, sp, ctx, prior = []) {
   sp = spec(sp);
   const p = ctx.p;
   const origin = ctx.self || null;
-  const rangeOf = () => {
-    if (sp.range == null) return null;
-    if (sp.range === 'rp') return origin ? E.stat(origin, 'rp') + E.abilityRangeBonus(origin) : null;
-    return sp.range + (origin ? E.abilityRangeBonus(origin) : 0);
-  };
-  const r = rangeOf();
+  const r = sp.range == null || (sp.range === 'rp' && !origin) ? null : specRange(E, sp, origin);
   const okSide = (x) => {
     const side = sp.side || 'any';
     if (side === 'enemy') return E.foes(x.owner, p);
@@ -507,20 +602,22 @@ export function candidates(E, sp, ctx, prior = []) {
   const nearFriendly = (x) => sp.near == null || E.unitsOfTeam(p).some((u) => cheb(u, x) <= sp.near);
   const fromPrior = (x) => {
     if (sp.within == null) return true;
-    const a = E.entityRef(prior[sp.withinOf || 0]);
+    const pr = prior[sp.withinOf || 0];
+    const a = pr && pr.x != null ? pr : E.entityRef(pr);
     return a && cheb(a, x) <= sp.within;
   };
   const filt = (x) => !sp.when || evalWhen(E, sp.when, { ...ctx, subj: x, tgt: x });
   const visible = (x) => !E.foes(x.owner, p) || !E.hasMod(x, 'untargetable');
-  const inRange = (x) => r == null || (origin && cheb(origin, x) <= r);
-  const notChosen = (ref) => !prior.some((q) => q && JSON.stringify(q) === JSON.stringify(ref));
+  const inRange = (x) => r == null || (origin && (sp.relay ? inSpecRange(E, sp, origin, x) : cheb(origin, x) <= r));
+  const plane = (x) => !sp.samePlane || !origin || x.kind !== 'unit' || E.samePlane(origin, x);
+  const notChosen = (ref) => sp.dup || !prior.some((q) => q && JSON.stringify(q) === JSON.stringify(ref));
   const out = [];
   if (sp.t === 'unit' || sp.t === 'any') {
     for (const u of E.allUnits()) {
       if (E.doomed(u)) continue;
       if (sp.notSelf && origin && u === origin) continue;
       if (sp.self === false && origin && u === origin) continue;
-      if (okSide(u) && inRange(u) && nearFriendly(u) && fromPrior(u) && visible(u) && filt(u) && notChosen({ u: u.iid })) out.push({ u: u.iid });
+      if (okSide(u) && inRange(u) && plane(u) && nearFriendly(u) && fromPrior(u) && visible(u) && filt(u) && notChosen({ u: u.iid })) out.push({ u: u.iid });
     }
     if (sp.selfOnly && origin) return [{ u: origin.iid }];
   }

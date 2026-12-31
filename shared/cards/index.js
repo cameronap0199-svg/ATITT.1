@@ -5,6 +5,7 @@
 // To replace a card later: edit its entry in the type file (identities.js, zones.js,
 // ...). Ids follow file order, so keep each Class block at its rarity-plan length.
 
+import { PRIMARY } from './primary.js';
 import * as C from '../constants.js';
 import { OPS, CONDS } from '../effects.js';
 import { IDENTITIES } from './identities.js';
@@ -68,18 +69,26 @@ function palette(type, faction, rarity) {
   return [base, mix(base, rc, 0.45), mix(base, '#101418', 0.6)];
 }
 
+// Each Set 1 Identity's primary ability (primary.js) replaces the drafting abilities it had; the
+// unnamed Knot-Bot slots are keyed by Card ID and keep their borrowed name and art.
+function primaryFor(type, raw) {
+  if (type !== 'Identity') return null;
+  const key = raw.design && raw.design.placeholder ? raw.design.id : raw.n;
+  return PRIMARY[key] || null;
+}
+
 // ---- build ------------------------------------------------------------------------
 const BY_ID = new Map();
 const BY_NAME = new Map();
 const LIST = [];
 
-function normalize(type, raw, num) {
+function normalize(type, raw, num, training = false) {
   const id = `${C.SET.code}-${String(num).padStart(3, '0')}`;
   const tier = raw.t || TIER_BY_RARITY[raw.r] || 1;
   const card = {
     id, num, set: C.SET.code, name: raw.n, type, cls: raw.c, classIndex: C.CLASSES[type].indexOf(raw.c),
     rarity: raw.r, tier, emoji: raw.e, faction: raw.f || raw.faction || null, archetype: raw.a || null,
-    abilities: raw.ab || [], flavor: raw.fl || '', text: raw.text || '',
+    abilities: (!training && primaryFor(type, raw)) || raw.ab || [], flavor: raw.fl || '', text: raw.text || '',
   };
   if (raw.design) card.design = { ...raw.design }; // Master Planner Card ID, status and open needs
   if (type === 'Zone') { card.archetype = null; card.elements = [...(raw.el || [])]; } // Zones carry Elements
@@ -156,7 +165,7 @@ export const TRAINING = [];
   let n = 0;
   for (const [type, list] of [['Identity', TRAINING_IDENTITIES], ['Zone', TRAINING_ZONES]]) {
     for (const raw of list) {
-      const card = normalize(type, raw, ++n);
+      const card = normalize(type, raw, ++n, true);
       card.id = `TR-${String(n).padStart(3, '0')}`; card.num = 0; card.set = 'TR'; card.training = true;
       if (type === 'Zone') card.elements = [];
       BY_ID.set(card.id, card);
@@ -200,7 +209,7 @@ export function plainText(card) {
 // ---- validation -------------------------------------------------------------------
 export const TARGET_KINDS = new Set(['unit', 'struct', 'any', 'tile', 'lane', 'stack']);
 export const ANCHORS = new Set(['self', 'bearer', 'T0', 'T1', 'ev.unit', 'ev.source', 'ev.target', 'ev.killer', 'ev.struct', 'ev.targets', 'ev.enemyTargets', 'controller']);
-export const FX_KINDS = new Set(['stat', 'attack', 'defense', 'cost', 'immune', 'housing', 'rangeBonus', 'healBonus', 'retalCost', 'retalBonus', 'attackCost', 'lastStand', 'refuse', 'noRetal', 'forcedReduce', 'mpRecovery', 'noMpRestore', 'noHeal', 'noReduce']);
+export const FX_KINDS = new Set(['stat', 'attack', 'defense', 'cost', 'immune', 'housing', 'rangeBonus', 'healBonus', 'retalCost', 'retalBonus', 'attackCost', 'lastStand', 'refuse', 'noRetal', 'forcedReduce', 'mpRecovery', 'noMpRestore', 'noHeal', 'noReduce', 'guardian']);
 export const TRIGGER_EVENTS = new Set(['turnStart', 'turnEnd', 'play', 'capture', 'zone', 'build', 'destroy', 'eliminate', 'actStart', 'actEnd', 'summon', 'move', 'forced', 'forcedEnemy',
   'attack', 'attacked', 'attackDone', 'damage', 'structDamage', 'dealt', 'kill', 'defeat', 'ability', 'mpSpent', 'mpZero', 'consume', 'heal', 'attach', 'detach']);
 

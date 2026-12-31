@@ -644,6 +644,7 @@ export class Game {
           break;
         }
         case 'cardType': if (d.type !== v) return false; break;
+        case 'tgtOtherAlly': { const t = this.entityRef(d.target); if (!!(t && t.kind === 'unit' && t !== anchor && this.allied(t.owner, src.owner)) !== v) return false; break; }
         case 'viaSelf': if ((d.struct === src.iid) !== v) return false; break;
         default: break;
       }
@@ -684,6 +685,13 @@ export class Game {
         else continue; // source left play
       }
       const ctx = { ...t.ctx, self, bearer: this.entityRef(t.ctx.bearer), targets: [] };
+      // A Reaction with an MP cost (Don't Look Away, Sinking Soil) is used whenever its Identity
+      // can pay; it is skipped otherwise, and a stunned Identity cannot react.
+      if (t.ab.cost) {
+        if (!self || self.kind !== 'unit' || self.snapshot || this.doomed(self) || this.hasMod(self, 'stun') || this.curMp(self) < t.ab.cost) continue;
+        this.spendMp(self, t.ab.cost);
+        this.log(`${this.cname(self)} reacts: ${t.ab.name} (${t.ab.cost} MP).`, 'ability');
+      }
       this.emit({ t: 'trigger', name: t.ab.name, cardId: t.cardId, p: t.owner, source: t.ctx.self });
       FX.runOps(this, t.ab.ops || [], ctx);
       this.settleDefeats();
@@ -697,6 +705,10 @@ export class Game {
     // Fundamental restriction: a player never damages their own (or an ally's) Structures.
     if (t.kind === 'struct' && info.p != null && this.allied(info.p, t.owner)) return 0;
     if (amount <= 0) return 0;
+    if (t.kind === 'unit' && info.kind === 'attack' && !info.redirected) {
+      const g = this.guardianFor(t, info);
+      if (g) return this.damage(g, amount, { ...info, redirected: true });
+    }
     const srcUnit = info.source ? this.unit(info.source) : null;
     const before = this.curBp(t);
     let reduce = 0, floor = 0;
@@ -750,6 +762,25 @@ export class Game {
     else this.fire('structDamage', data);
     if (srcUnit) this.fire('dealt', { unit: srcUnit.iid, target: t.iid, amount: dealt, kind: info.kind, ranged: !!info.ranged });
     return dealt;
+  }
+  // Guardian's Devotion: a friendly Identity adjacent to the attacked one takes the attack's
+  // damage in its place, paying the Reaction's MP, once per turn.
+  guardianFor(t, info) {
+    for (const g of this.adjacentUnits(t)) {
+      if (g === t || !this.allied(g.owner, t.owner) || this.doomed(g) || this.hasMod(g, 'stun')) continue;
+      if (info.source != null && g.iid === info.source) continue;
+      const ab = (this.def(g.cardId).abilities || []).find((a) => a.kind === 'static' && a.fx.some((f) => f.k === 'guardian'));
+      if (!ab) continue;
+      const fx = ab.fx.find((f) => f.k === 'guardian');
+      const key = `${g.iid}:guardian`;
+      if (!this.limitOk('turn', key, { anchor: g }) || this.curMp(g) < (fx.mp || 0)) continue;
+      this.useLimit('turn', key, { anchor: g });
+      this.spendMp(g, fx.mp || 0);
+      this.log(`${this.cname(g)} takes the blow meant for ${this.cname(t)} (${ab.name}, ${fx.mp || 0} MP).`, 'ability');
+      this.emit({ t: 'trigger', name: ab.name, cardId: g.cardId, p: g.owner, source: refOf(g) });
+      return g;
+    }
+    return null;
   }
   // GP32 / GP34: damage that effects kept off (actual BP only, never overkill), credited to
   // the side that owns the protected card; a hit that would have been lethal and was not.
@@ -1401,7 +1432,7 @@ export class Game {
   // Extra damage on this Identity's damaging retaliations (e.g. Back Up).
   retalBonus(def, att) {
     let n = 0;
-    for (const { fx, src } of this.staticFx('retalBonus')) if (this.fxApplies(fx, src, def, att)) n += fx.n || 0;
+    for (const { fx, src } of this.staticFx('retalBonus')) if (this.fxApplies(fx, src, def, att)) n += (fx.n || 0) + Math.round((this.printed(def, 'sp') * (fx.spPct || 0)) / 100);
     return n;
   }
   attackDamage(att, tgt, consume = false) { return Math.max(0, this.stat(att, 'sp') + this.attackBonus(att, tgt, consume)); }
@@ -1442,12 +1473,19 @@ export class Game {
       this.emit({ t: 'miss', unit: att.iid, target: refOf(def) });
       return;
     }
-    const A = this.attackDamage(att, def, true);
+    this.exchange(att, def, it);
+  }
+  // The attack exchange (§10), shared by basic attacks and abilities that attack: the attacker's
+  // damage (SP and attack modifiers, times x, plus a flat bonus) and any committed retaliation
+  // land together; defeat is evaluated afterwards.
+  exchange(att, def, it, o = {}) {
+    const A = Math.max(0, Math.round(this.attackDamage(att, def, true) * (o.x != null ? o.x : 1) + (o.plus || 0)));
     const splash = (it.splash || 0) + att.mods.filter((m) => m.k === 'nextAttack').reduce((n, m) => n + (m.splash || 0), 0);
     att.mods = att.mods.filter((m) => m.k !== 'nextAttack');
+    if (def.mods && def.mods.some((m) => m.k === 'mark' && m.once)) { def.mods = def.mods.filter((m) => !(m.k === 'mark' && m.once)); this.dirty(); } // spent by this attack
     const retal = !!it.retaliate && def.kind === 'unit' && cheb(def, att) <= this.stat(def, 'rp') && this.samePlane(def, att) && !this.hasMod(def, 'stun');
     const R = retal ? Math.max(0, this.stat(def, 'sp') + this.retalBonus(def, att) + (att.mods || []).filter((m) => m.k === 'mark').reduce((n, m) => n + m.n, 0)) : 0;
-    this.emit({ t: 'strike', unit: att.iid, target: refOf(def), amount: A, retaliation: retal ? R : null });
+    this.emit({ t: 'strike', unit: att.iid, target: refOf(def), amount: A, retaliation: retal ? R : null, ...(o.ability ? { ability: o.ability } : {}) });
     if (def.kind === 'unit') { if (def.atkTurn !== this.s.turn) { def.atkTurn = this.s.turn; def.atkBy = []; } def.atkBy.push(att.iid); }
     // Simultaneous exchange: both outcomes computed above, applied together, defeat evaluated after.
     const ranged = cheb(att, def) >= 2;
@@ -1466,7 +1504,8 @@ export class Game {
       if (it.retaliate) this.log(`${this.cname(def)}'s retaliation fails.`, 'combat');
     }
     if (splash) for (const e of this.adjacentUnits(def)) if (this.foes(e.owner, att.owner)) this.damage(e, splash, { p: att.owner, source: att.iid, kind: 'effect' });
-    this.fire('attackDone', { unit: att.iid, target: def.iid, kind: 'attack' });
+    this.fire('attackDone', { unit: att.iid, target: def.iid, kind: 'attack', amount: dealt });
+    return dealt;
   }
   resolveAbility(it) {
     const u = this.unit(it.unit);
@@ -1478,12 +1517,52 @@ export class Game {
     if ((ab.targets || []).length && targets.every((t) => t == null)) { it.failed = true; this.log(`${ab.name} fails: no legal targets remain.`); return; }
     const ctx = { p: it.p, self: u, targets, kind: 'ability', name: ab.name, cardId: u.cardId, iid: u.iid };
     this.emit({ t: 'abilityFx', unit: u.iid, name: ab.name, targets: it.targets, recipe: ab.recipe || null });
-    FX.runOps(this, ab.ops || [], ctx);
+    const t0 = this.entityRef(targets[0]);
+    if (t0) ctx.t0pos = { x: t0.x, y: t0.y };
+    if (ab.pre) { FX.runOps(this, ab.pre, ctx); if (this.doomed(u)) { this.fire('ability', { unit: u.iid, targets: it.targets, cost: it.cost, kind: 'ability' }); return; } }
+    if (ab.attack != null) this.abilityStrike(u, ab, it, ctx);
+    if (ab.choice) {
+      const yes = !!it.choice;
+      this.log(`${ab.name}: ${yes ? ab.choice.yes : ab.choice.no}.`, 'ability');
+      FX.runOps(this, yes ? ab.yesOps || [] : ab.ops || [], ctx);
+    } else if (!this.doomed(u) || ab.opsIfDefeated) FX.runOps(this, ab.ops || [], ctx);
     this.s.stats[it.p].abilities++;
     const byCard = this.s.stats[it.p].abil || (this.s.stats[it.p].abil = {}); // per card, for quests (older states lack it)
     byCard[u.cardId] = (byCard[u.cardId] || 0) + 1;
     this.contrib(it.p, u.cardId, u.iid);
     this.fire('ability', { unit: u.iid, targets: it.targets, cost: it.cost, kind: 'ability' });
+  }
+  // The attack part of an ability ("Deal SP …"): an attack exchange against the chosen target,
+  // with the ability's own conditions, multipliers and SP bonuses (a share of printed SP).
+  abilityStrike(u, ab, it, ctx) {
+    const def = this.entityRef(ctx.targets[ab.attack]);
+    if (!def || this.doomed(def)) return 0;
+    const sp = FX.spec(ab.targets[ab.attack]);
+    if (!FX.inSpecRange(this, sp, u, def) || (def.kind === 'unit' && !this.samePlane(u, def))) {
+      this.log(`${ab.name} misses: the target is out of Range or no longer in the same Plane.`, 'combat');
+      this.emit({ t: 'miss', unit: u.iid, target: refOf(def) });
+      return 0;
+    }
+    if (ab.attackIf && !FX.evalWhen(this, ab.attackIf, { ...ctx, subj: u, tgt: def })) return 0;
+    let pct = 0, flat = 0;
+    for (const b of ab.bonus || []) {
+      if (b.when && !FX.evalWhen(this, b.when, { ...ctx, ab: ab.name, subj: b.subj ? FX.anchorRef(this, ctx, b.subj) : u, tgt: def })) continue;
+      if (b.sacrifice) { // another friendly Identity gives 1 MP to strengthen the attack
+        const giver = FX.select(this, b.sacrifice, ctx).find((x) => x.kind === 'unit' && this.curMp(x) >= 1);
+        if (!giver) continue;
+        this.spendMp(giver, 1);
+        this.log(`${this.cname(giver)} gives 1 MP to ${ab.name}.`, 'ability');
+      }
+      pct += b.spPct || 0;
+      if (b.n != null) flat += FX.amount(this, b.n, ctx, def);
+    }
+    const plus = Math.round((this.printed(u, 'sp') * pct) / 100) + flat;
+    this.s.stats[it.p].attacks++;
+    const dealt = this.exchange(u, def, it, { x: ab.atkX, plus, ability: ab.name });
+    const k = `${this.s.turn}:${u.actCount}`, H = u.abHits || (u.abHits = {});
+    if (!H[ab.name] || H[ab.name].k !== k) H[ab.name] = { k, ids: [] };
+    H[ab.name].ids.push(def.iid);
+    return dealt;
   }
   liveTargets(targets, specs, ctx) {
     return (targets || []).map((t, i) => {
@@ -1492,10 +1571,7 @@ export class Game {
         const e = this.entityRef(t);
         if (!e || this.doomed(e)) return null;
         const sp = specs && specs[i] && FX.spec(specs[i]);
-        if (sp && sp.range != null && ctx.self) {
-          const R = sp.range === 'rp' ? this.stat(ctx.self, 'rp') + this.abilityRangeBonus(ctx.self) : sp.range + this.abilityRangeBonus(ctx.self);
-          if (cheb(ctx.self, e) > R) return null;
-        }
+        if (sp && sp.range != null && ctx.self && !FX.inSpecRange(this, sp, ctx.self, e)) return null;
         return t;
       }
       if (t.x != null && this.occupied(t.x, t.y)) return null;
@@ -1840,7 +1916,9 @@ export class Game {
   decision() {
     const s = this.s;
     if (s.over) return null;
-    if (s.pending) return { p: s.pending.p, kind: s.pending.kind };
+    // A choice is answered like a retaliation decision (yes / no), so hosts, timers and the
+    // computer handle both the same way; `choice` tells the interface which it is.
+    if (s.pending) return s.pending.kind === 'choice' ? { p: s.pending.p, kind: 'retaliate', choice: true } : { p: s.pending.p, kind: s.pending.kind };
     if (s.prio) return { p: s.prio.p, kind: 'response' };
     return { p: s.active, kind: 'turn', phase: s.phase };
   }
@@ -1875,7 +1953,7 @@ export class Game {
     if (cmd.t === 'surrender') return this.cmdSurrender(p);
     if (!s.players[p] || !s.players[p].alive) return no('out', 'You are no longer in this match.');
     if (cmd.t === 'retaliate') return this.cmdRetaliate(p, !!cmd.yes);
-    if (s.pending) return no('pending', `Waiting for ${this.pname(s.pending.p)} to decide on retaliation.`);
+    if (s.pending) return no('pending', `Waiting for ${this.pname(s.pending.p)} to decide${s.pending.kind === 'choice' ? '' : ' on retaliation'}.`);
     if (cmd.t === 'pass') return this.cmdPass(p);
     if (s.prio) {
       if (s.prio.p !== p) return no('priority', `${this.pname(s.prio.p)} has priority.`);
@@ -2126,7 +2204,15 @@ export class Game {
   }
   reachFor(u) {
     if (!u || u.moved || u.combat || this.hasMod(u, 'root') || this.hasMod(u, 'stun')) return new Map([[tileKey(u.x, u.y), { cost: 0, prev: -1 }]]);
-    return reachable(this.topo, this.blockedFn(u), u, this.apLeft(u));
+    return reachable(this.topo, this.moveBlockedFn(u), u, this.apLeft(u));
+  }
+  // Voluntary movement: as blockedFn, and a Plane lock (Perimeter Lockdown) keeps the Identity in
+  // the Plane it stood in when the lock was applied.
+  moveBlockedFn(u) {
+    const base = this.blockedFn(u);
+    const lock = u.mods.find((m) => m.k === 'laneLock');
+    if (!lock) return base;
+    return (x, y) => base(x, y) || this.laneAt(x, y) !== lock.lane;
   }
   moveCheck(u) {
     const r = this.combatReady(u);
@@ -2148,7 +2234,7 @@ export class Game {
     if (this.gone(u)) return ok();
     let route;
     if (path && path.length) {
-      if (!validRoute(this.topo, this.blockedFn(u), u, path)) return no('path', 'That route is not legal.');
+      if (!validRoute(this.topo, this.moveBlockedFn(u), u, path)) return no('path', 'That route is not legal.');
       if (path.length > this.apLeft(u)) return no('ap', `That route needs ${path.length} AP; ${this.cname(u)} has ${this.apLeft(u)}.`);
       route = path;
     } else {
@@ -2273,6 +2359,7 @@ export class Game {
   cmdRetaliate(p, yes) {
     const s = this.s;
     const pend = s.pending;
+    if (pend && pend.kind === 'choice' && pend.p === p) return this.cmdChoice(p, yes);
     if (!pend || pend.kind !== 'retaliate' || pend.p !== p) return no('pending', 'There is no retaliation decision for you.');
     const def = this.unit(pend.unit);
     const att = this.unit(pend.attacker);
@@ -2291,6 +2378,23 @@ export class Game {
     this.openWindow(item ? item.p : s.active);
     return ok();
   }
+  // An ability's yes / no choice for an opponent (Riddle of Misfortune, A Helping Hand). It uses
+  // the retaliation decision's command and timers: yes takes the choice's first option.
+  cmdChoice(p, yes) {
+    const s = this.s, pend = s.pending;
+    const item = s.stack.find((x) => x.id === pend.item);
+    s.pending = null;
+    if (item) {
+      item.choice = !!yes;
+      const u = this.unit(item.unit), ab = u && this.abilityByKey(u, item.key);
+      if (yes && ab && ab.choice && ab.choice.yesMp) { const t = this.unit(pend.unit); if (t) this.spendMp(t, ab.choice.yesMp); }
+      this.log(`${this.pname(p)} chooses: ${yes ? pend.yes : pend.no}.`, 'ability');
+      this.emit({ t: 'choice', p, yes: !!yes, ability: pend.ability });
+    }
+    this.dirty();
+    this.openWindow(item ? item.p : s.active);
+    return ok();
+  }
   abilityCheck(u, key, targets, asResponse) {
     const ab = this.abilityByKey(u, key);
     if (!ab) return [null, no('ability', 'Unknown ability.')];
@@ -2301,6 +2405,7 @@ export class Game {
       const r = this.combatReady(u);
       if (r) return [null, r];
     }
+    if (ab.req && !FX.evalWhen(this, ab.req, { p: u.owner, self: u, subj: u })) return [null, no('condition', ab.reqText || `${ab.name}'s condition is not met.`)];
     if (ab.limit && !this.limitOk(ab.limit, `${u.iid}:${key}`, { anchor: u })) return [null, no('limit', `${ab.name} can only be used once per ${ab.limit === 'act' ? 'activation' : ab.limit}.`)];
     const cost = this.abilityCost(u, ab);
     if (this.curMp(u) < cost) return [null, no('mp', `Requires ${cost} MP; ${this.cname(u)} has ${this.curMp(u)}.`)];
@@ -2324,11 +2429,40 @@ export class Game {
     this.spendMp(u, cost);
     this.feat(p, 'mpAbility', cost);
     for (const t of targets) { const e = this.entityRef(t); if (e && e.kind === 'unit' && this.foes(e.owner, p)) e.enemyTargeted = true; }
-    this.pushStack({ kind: 'ability', p, unit: u.iid, key, name: ab.name, cardId: u.cardId, targets, cost });
+    const item = this.pushStack({ kind: 'ability', p, unit: u.iid, key, name: ab.name, cardId: u.cardId, targets, cost, retaliate: false });
     this.log(`${this.cname(u)} uses ${ab.name}${cost ? ` (${cost} MP)` : ''}.`, 'ability', { d: { src: refOf(u), card: u.cardId, cost, unit: 'MP', targets: targets.filter(Boolean) } });
     this.emit({ t: 'abilityDeclare', unit: u.iid, name: ab.name, targets, recipe: ab.recipe || null });
     if (asResponse) this.s.stats[p].responses++;
+    // An ability that attacks is declared as an attack: on-attack effects trigger and the target
+    // may retaliate, as for a basic attack (§10), unless the ability says it cannot.
+    const at = ab.attack != null ? this.entityRef(targets[ab.attack]) : null;
+    if (at && this.foes(at.owner, p)) {
+      this.emit({ t: 'declare', unit: u.iid, target: refOf(at), ability: ab.name });
+      this.fire('attack', { unit: u.iid, target: at.iid, kind: 'attack', ability: true });
+      if (at.kind === 'unit') this.fire('attacked', { unit: at.iid, source: u.iid, kind: 'attack', ability: true });
+    }
     this.flushTriggers();
+    this.settleDefeats();
+    if (this.s.over) return ok();
+    const blockRetal = ab.noRetal && at && FX.evalWhen(this, ab.noRetal, { p, self: u, subj: u, tgt: at });
+    if (at && at.kind === 'unit' && !this.gone(u) && !this.gone(at) && !blockRetal && this.foes(at.owner, p) && this.canRetaliate(at, u)) {
+      this.s.pending = { kind: 'retaliate', p: at.owner, unit: at.iid, attacker: u.iid, item: item.id, cost: this.retaliationCost(at) };
+      this.dirty();
+      this.emit({ t: 'retaliateAsk', p: at.owner, unit: at.iid, attacker: u.iid });
+      return ok();
+    }
+    // A choice the ability gives an opponent (yes / no), made now, before responses.
+    if (ab.choice) {
+      const tgt = this.entityRef(targets[0]);
+      const chooser = tgt ? tgt.owner : this.foesOf(p)[0];
+      const can = chooser != null && (!ab.choice.yesReq || FX.evalWhen(this, ab.choice.yesReq, { p: chooser, self: tgt, subj: tgt || u, tgt: u }));
+      if (can) {
+        this.s.pending = { kind: 'choice', p: chooser, unit: tgt ? tgt.iid : null, attacker: u.iid, item: item.id, q: ab.choice.q, yes: ab.choice.yes, no: ab.choice.no, ability: ab.name };
+        this.dirty();
+        this.emit({ t: 'choiceAsk', p: chooser, unit: tgt ? tgt.iid : null, attacker: u.iid, ability: ab.name });
+        return ok();
+      }
+    }
     this.openWindow(p);
     return ok();
   }

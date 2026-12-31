@@ -46,6 +46,8 @@ import { ruleLines } from '../../../shared/variants.js';
 import { padBattle } from './padBattle.js';
 import { CameraDirector } from './camera.js';
 import { updatePrompts } from '../gamepad.js';
+// An ability's button label: its name, and which version it is when a card offers several.
+const abLabel = (ab) => (ab.variant ? `${ab.name} (${ab.variant})` : ab.name);
 
 // Card types in a match-time deck list (ids), for the deck-construction competency.
 const deckTypeCount = (ids) => (ids && ids.length ? new Set(ids.map((id) => (getCard(id) || {}).type).filter(Boolean)).size : null);
@@ -243,7 +245,7 @@ class Battle {
     // Timeout transitions are announced to everyone (17.11).
     this.offs.push(H.on('timeout', (kind, p) => {
       const mine = p == null || p === this.me, name = !mine && this.V && this.V.s.players[p] ? this.V.s.players[p].name : '';
-      if (mine) toast(kind === 'turn' ? 'Your turn timer expired. Your hand is kept.' : kind === 'retaliate' ? 'Response timer expired: no retaliation.' : 'Response timer expired: passed.', 'warn', 3);
+      if (mine) toast(kind === 'turn' ? 'Your turn timer expired. Your hand is kept.' : kind === 'retaliate' ? (this.V && this.V.s.pending && this.V.s.pending.kind === 'choice' ? `Response timer expired: ${this.V.s.pending.no}.` : 'Response timer expired: no retaliation.') : 'Response timer expired: passed.', 'warn', 3);
       else toast(kind === 'turn' ? `${name}'s turn timer expired. Their hand is kept.` : `${name}'s response timer expired: passed.`, '', 3);
     }));
     this.offs.push(H.on('connection', (ok) => { if (!ok) toast('Connection lost — reconnecting. Your match is held on the server.', 'bad', 5); }));
@@ -1002,6 +1004,15 @@ class Battle {
       if (W === 'expanded') { const can = P.hand.filter((iid) => V.s.inst[iid] && !V.whyNot(p, iid)).length; if (can) line(el('span.small.warn', `⚠ ${can} card${can === 1 ? '' : 's'} in your hand could still be played this phase.`)); }
       return;
     }
+    if (mine && mine.kind === 'retaliate' && s.pending.kind === 'choice') {
+      // an ability's choice for you (Riddle of Misfortune, A Helping Hand)
+      const pend = s.pending, att = V.unit(pend.attacker);
+      line(el('b', `${att ? V.cname(att) : 'An enemy'} uses ${pend.ability}.`), ` ${pend.q}`,
+        el('button.btn.small.gold', { 'data-act': 'choice-yes', onclick: () => this.act({ t: 'retaliate', yes: true }) }, pend.yes[0].toUpperCase() + pend.yes.slice(1)),
+        el('button.btn.small.ghost', { 'data-act': 'choice-no', onclick: () => this.act({ t: 'retaliate', yes: false }) }, pend.no[0].toUpperCase() + pend.no.slice(1)));
+      sfx('alert', { cue: 'Choice waiting' });
+      return;
+    }
     if (mine && mine.kind === 'retaliate') {
       const pend = s.pending;
       const def = V.unit(pend.unit), att = V.unit(pend.attacker);
@@ -1025,7 +1036,7 @@ class Battle {
     }
     if (dec && (dec.p !== p || this.replay)) {
       const P = s.players[dec.p];
-      const what = dec.kind === 'response' ? 'is deciding whether to respond' : dec.kind === 'retaliate' ? 'is deciding whether to retaliate' : 'is taking their turn';
+      const what = dec.kind === 'response' ? 'is deciding whether to respond' : dec.choice ? `is answering ${s.pending.ability}` : dec.kind === 'retaliate' ? 'is deciding whether to retaliate' : 'is taking their turn';
       // A replay narrates whose decision it is; there is nobody to wait for.
       if (this.replay) line(el('span', '🎬 '), el('b', P.name), ` ${what}.`);
       else line(el('span.loading.inline', el('span.ring')), ` ${P.name} ${what}…`);
@@ -1396,7 +1407,7 @@ class Battle {
       const acts = [
         el('button.bu-act' + (reach > 0 ? '' : '.off'), { 'data-act': 'bu-move', disabled: reach <= 0, 'data-tip': reach > 0 ? 'Choose a highlighted tile to move there' : 'No tile in reach' }, 'Move'),
         targets ? el('button.bu-act', { 'data-act': 'bu-attack', 'data-tip': `${targets} target${targets === 1 ? '' : 's'} in range: choose one on the battlefield` }, 'Attack') : null,
-        ...usable.slice(0, 2).map((a) => el('button.bu-act', { 'data-act': 'bu-ability', 'data-tip': a.ab.text || a.ab.name, onclick: () => { const b = this.side.querySelector(`[data-ability="${CSS.escape(String(a.key))}"]`); if (b) b.click(); } }, usable.length === 1 ? 'Ability' : a.ab.name)),
+        ...usable.slice(0, 2).map((a) => el('button.bu-act', { 'data-act': 'bu-ability', 'data-tip': a.ab.text || a.ab.name, onclick: () => { const b = this.side.querySelector(`[data-ability="${CSS.escape(String(a.key))}"]`); if (b) b.click(); } }, usable.length === 1 ? 'Ability' : abLabel(a.ab))),
         this.side.querySelector('[data-act="use-cons"]') ? el('button.bu-act', { 'data-act': 'bu-cons', onclick: () => { const b = this.side.querySelector('[data-act="use-cons"]'); if (b) b.click(); } }, this.side.querySelector('[data-act="use-cons"]').textContent) : null,
         e.actState !== 'done' ? el('button.bu-act.quiet', { 'data-act': 'bu-finish', onclick: () => this.finishUnit(e.iid), 'data-tip': K.tip('Complete this Identity’s activation', 'finish') }, 'Finish') : null,
       ].filter(Boolean);
@@ -1560,7 +1571,7 @@ class Battle {
         if (abil.length) box.appendChild(el('div.col', { style: { gap: '4px', marginTop: '6px' } }, abil.map((a) => {
           const cost = V.abilityCost(e, a.ab);
           const chk = my && my.kind === 'turn' ? V.abilityCheck(e, a.key, null, false)[1] : { msg: 'Use on your turn' };
-          return el('button.btn.small' + (chk ? '.ghost' : '.tear'), { 'data-ability': a.key, disabled: !!chk || !my, 'data-tip': `<b>${a.ab.name}</b> · ${cost} MP${a.ab.response ? ' · Response' : ''}<br>${a.ab.text || ''}${chk ? '<br><i>' + chk.msg + '</i>' : ''}`, onclick: () => this.beginTargets({ unit: e.iid, specs: a.ab.targets, ctx: { p: this.me, self: e }, label: a.ab.name, done: (t) => this.act({ t: 'ability', unit: e.iid, key: a.key, targets: t }), confirm: !(a.ab.targets && a.ab.targets.length) }) }, `✦ ${a.ab.name} · ${cost} MP`);
+          return el('button.btn.small' + (chk ? '.ghost' : '.tear'), { 'data-ability': a.key, disabled: !!chk || !my, 'data-tip': `<b>${abLabel(a.ab)}</b> · ${cost} MP${a.ab.response ? ' · Response' : ''}<br>${a.ab.text || ''}${chk ? '<br><i>' + chk.msg + '</i>' : ''}`, onclick: () => this.beginTargets({ unit: e.iid, specs: a.ab.targets, ctx: { p: this.me, self: e }, label: abLabel(a.ab), done: (t) => this.act({ t: 'ability', unit: e.iid, key: a.key, targets: t }), confirm: !(a.ab.targets && a.ab.targets.length) }) }, `✦ ${abLabel(a.ab)} · ${cost} MP`);
         })));
         if (my && my.kind === 'turn') {
           const consD = e.cons && V.s.inst[e.cons] ? getCard(V.s.inst[e.cons].cardId) : null;

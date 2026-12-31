@@ -1,6 +1,6 @@
 # A Tear in the Trinity: Rules Reference
 
-Rules version 0.34.0. This document describes the rules as the engine (`shared/engine.js`) enforces them. They follow Section 18 of the Master Game Design Document v0.30, and the official TCG rules (A Tear in the Trinity TCG), whose unified tabletop rules (Phase 2.2) replace conflicting earlier ones: the Draw, Main and End turn (§6), Ruins and unclaimed Lanes (§7), the Identity stat formula (§3), the same-Plane combat rule (§10), the official shared ability texts (§12) and the five Event Classes (§12). Rules 0.34.0 adds Zone Elements and the Set 1 Zone rules (§7). Numbers marked as provisional in the design document live in `shared/constants.js`, so they can be tuned in one place.
+Rules version 0.35.0. This document describes the rules as the engine (`shared/engine.js`) enforces them. They follow Section 18 of the Master Game Design Document v0.30, and the official TCG rules (A Tear in the Trinity TCG), whose unified tabletop rules (Phase 2.2) replace conflicting earlier ones: the Draw, Main and End turn (§6), Ruins and unclaimed Lanes (§7), the Identity stat formula (§3), the same-Plane combat rule (§10), the official shared ability texts (§12) and the five Event Classes (§12). Rules 0.34.0 adds Zone Elements and the Set 1 Zone rules (§7). Rules 0.35.0 adds the Set 1 primary abilities and attacking abilities (§10, §12). Numbers marked as provisional in the design document live in `shared/constants.js`, so they can be tuned in one place.
 
 The same engine runs every match:
 - offline matches
@@ -207,7 +207,9 @@ Example: Structure A houses 4 of 4 and Structure B houses 2 of 4. A is destroyed
 - **Paying:** the MP is paid when you declare the attack.
 - **Damage:** the attacker's SP, plus any bonuses from its cards and effects.
 
-**Retaliation.** When an enemy Identity attacks one of your Identities, you may choose to retaliate if your Identity:
+**Attacking abilities.** An ability whose text says "Deal SP" is an attack: it is declared like a basic attack (its target must be in Range and in the same Plane, on-attack effects trigger, and the target may retaliate), and its damage is the attacker's SP with its usual bonuses. Its own text adds to that: "2× SP", or "+50% printed SP" when a condition holds (a share of the printed SP, shown worked out on the card). Some say the attack cannot be retaliated against in a given case, such as *Submerged Ambush* in a Water Plane.
+
+**Retaliation.** When an enemy Identity attacks one of your Identities, with a basic attack or an attacking ability, you may choose to retaliate if your Identity:
 - has the attacker within its own Range and in the same Plane,
 - has at least **2 MP**, and
 - isn't stunned.
@@ -265,6 +267,7 @@ Each Identity has **one Equipment slot** and **one Consumable slot**. A slot tha
 - **Active abilities** cost the MP printed on them and are used during the Identity's activation. Some can be used only once per activation or once per turn.
 - **Static abilities** apply all the time.
 - **Triggered abilities** happen when their condition occurs. Examples: on summon, on attack, on taking damage, on defeat, at the start or end of a turn.
+- **Primary abilities:** each Set 1 Identity has its own primary ability, beside its 2 MP basic attack and its shared ability. Most are attacks with an extra effect (§10). Some are Reactions with an MP cost (*Don't Look Away*, *Sinking Soil*, *Guardian's Devotion*): they are used automatically whenever their Identity can pay and isn't stunned. Where a card lets you pick between effects, each option is shown as its own version of the ability (*Forgotten Training*, *Nature's Overthrow*, *Emergency Conversion*). Where an effect moves "a friendly Identity" without saying which, the nearest one that qualifies moves. *Riddle of Misfortune* and *A Helping Hand* give the target's owner a choice, made when the ability is declared and before responses; it uses the retaliation timer, and when time runs out the second option is taken. *Divine Command*'s follow-up attacks resolve at once, without a retaliation window.
 - **Shared abilities:** many Identities also have a shared ability that comes from their Class and Archetype, worded as in the official rules (for example "Passive — …" or "Reaction · 1 MP — …"). Amounts given as a share of printed SP are shown worked out on each card, such as "+25% of its printed SP (+170 SP)".
 
 An effect does only what its card says. Broad wording never overrides the fundamental restrictions in §16.
@@ -357,7 +360,7 @@ When rules conflict, the higher row wins:
 |-----------|------|
 | **Your turn** | You have 120 seconds of inactivity, not a fixed turn length. The countdown restarts after every action the game accepts. Illegal attempts, looking at cards, moving the camera and using the Radio don't count. Time spent waiting for other players' responses doesn't count either. |
 | **Turn timer runs out** | Your current activation finishes and your turn ends. You keep your hand. |
-| **Response window or retaliation choice** | 30 seconds. When time runs out, you pass, or decline to retaliate. |
+| **Response window, retaliation or ability choice** | 30 seconds. When time runs out, you pass, decline to retaliate, or take a choice's second option. |
 | **Two turns without acting** | Two full turns in a row with no action at all count as a forfeit. A turn where you acted is never counted, even if it later timed out. |
 | **Custom Games** | Timers can be Standard, Relaxed (doubled) or Off. The guided introduction has none. |
 | **Disconnects** | On the server, the clocks keep running while you're away, and you rejoin with everything as it was. In a match with timers off, a player gone for 120 seconds concedes. |

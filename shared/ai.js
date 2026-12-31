@@ -137,7 +137,7 @@ function settle(G, p) {
   for (let guard = 0; guard < 40 && !G.s.over; guard++) {
     const d = G.decision();
     if (!d) return;
-    if (d.kind === 'retaliate') { G.act(d.p, { t: 'retaliate', yes: true }); continue; }
+    if (d.kind === 'retaliate') { G.act(d.p, { t: 'retaliate', yes: !d.choice }); continue; } // a choice: the default answer
     if (d.kind === 'response') { G.act(d.p, { t: 'pass' }); continue; }
     return;
   }
