@@ -14,13 +14,15 @@ import { starterDeck, deckToList } from '../shared/decks.js';
 const CARDS = allCards().filter((c) => !c.token);
 const T0 = Date.UTC(2026, 11, 20, 12);
 
-test('every card has the Original, three to five Standard palettes and one Event palette, all authored', () => {
+test('every card has four to six palettes and one Event palette, all authored; none is an "original"', () => {
+  assert.deepEqual(V.CATEGORIES, ['Palette', 'Event']);
   for (const c of CARDS) {
     const vs = V.variantsOf(c.id);
     const by = (k) => vs.filter((v) => v.category === k);
-    assert.equal(by('Original').length, 1, c.id);
-    assert.equal(by('Original')[0].app, V.ORIGINAL);
-    assert.ok(by('Standard').length >= 3 && by('Standard').length <= 5, `${c.id}: ${by('Standard').length} Standard`);
+    assert.ok(by('Palette').length >= 4 && by('Palette').length <= 6, `${c.id}: ${by('Palette').length} palettes`);
+    assert.equal(by('Palette')[0].app, V.FIRST);
+    for (const v of vs) assert.doesNotMatch(v.name, /original|standard/i, v.vid);
+    assert.equal(new Set(vs.map((v) => v.name)).size, vs.length, `${c.id}: two palettes share a name`);
     assert.equal(by('Event').length, 1, c.id);
     assert.ok(by('Event')[0].eventName, 'an Event palette names its event');
     for (const v of vs) {
@@ -50,15 +52,18 @@ test('the ID grammar: card, variant, origin and copy levels, and the Wishing Wel
   assert.equal(V.formatCopyId({ cardId: id, app: '1233', origin: 'D', serial: 0 }), `KIT${cat}1233D00`);
 });
 
-test('variant rolls: the Original half the time, Standard palettes otherwise, Event palettes only from their event', () => {
+test('variant rolls: every palette equally likely, Event palettes only from their event', () => {
   const r = makeRng(42);
   const id = CARDS[10].id;
   const ev = V.variantsOf(id).find((v) => v.category === 'Event');
   const n = 6000;
-  const count = { Original: 0, Standard: 0, Event: 0 };
-  for (let i = 0; i < n; i++) count[V.variantInfo(V.rollVariant(id, r)).category]++;
+  const pals = V.variantsOf(id).filter((v) => v.category === 'Palette');
+  const count = { Event: 0 };
+  for (let i = 0; i < n; i++) { const v = V.variantInfo(V.rollVariant(id, r)); count[v.category === 'Event' ? 'Event' : v.vid] = (count[v.category === 'Event' ? 'Event' : v.vid] || 0) + 1; }
   assert.equal(count.Event, 0, 'never outside its event');
-  assert.ok(Math.abs(count.Original / n - V.ORIGINAL_SHARE) < 0.03, `Original ${count.Original}`);
+  for (const p of pals) assert.ok(Math.abs((count[p.vid] || 0) / n - 1 / pals.length) < 0.03, `${p.vid} ${count[p.vid]}`);
+  assert.deepEqual(V.normCategory('Original'), 'Palette', 'older filters by Original or Standard mean any palette');
+  assert.deepEqual(V.normCategory('Standard'), 'Palette');
   const inEvent = { Event: 0 };
   for (let i = 0; i < n; i++) if (V.variantInfo(V.rollVariant(id, r, { events: [ev.theme] })).category === 'Event') inEvent.Event++;
   assert.ok(Math.abs(inEvent.Event / n - V.EVENT_PACK_SHARE) < 0.03, `Event ${inEvent.Event}`);
@@ -101,7 +106,7 @@ test('new copies: each its own uid and serial; Gold-or-higher arrive favourited;
   const [x, y] = PG.addCard(a, base.id, 2);
   assert.notEqual(x.uid, y.uid);
   assert.deepEqual([x.sn, y.sn], [0, 1], 'serials per variant and origin, from 00');
-  assert.equal(CP.copyPublicId(x), V.formatCopyId({ cardId: base.id, app: V.ORIGINAL, origin: 'D', serial: 0 }));
+  assert.equal(CP.copyPublicId(x), V.formatCopyId({ cardId: base.id, app: V.FIRST, origin: 'D', serial: 0 }));
   assert.equal(x.fav, false);
   const [g] = PG.addCard(a, gold.id, 1);
   assert.equal(g.fav, true, 'Gold or higher is protected on arrival (7.10.2)');
@@ -109,7 +114,7 @@ test('new copies: each its own uid and serial; Gold-or-higher arrive favourited;
   assert.equal(g.unfav, true);
   assert.equal(a.collection[gold.id].protect, 0);
   assert.equal(a.collection[base.id].n, 2, 'the count index follows the copies');
-  assert.equal(a.collection[base.id].variants[V.originalVid(base.id)], 2);
+  assert.equal(a.collection[base.id].variants[V.firstVid(base.id)], 2);
 });
 
 test('serials: digital ones may be reissued after disposal; physical ones never; a printed serial is kept', () => {
@@ -216,7 +221,7 @@ test('older saves become individual copies with their palettes, levels and claim
   CP.migrateLegacy(a, T0);
   const cps = CP.copiesOf(a, id);
   assert.equal(cps.length, 3);
-  assert.equal(cps.filter((cp) => cp.v === V.originalVid(id)).length, 2);
+  assert.equal(cps.filter((cp) => cp.v === V.firstVid(id)).length, 2);
   assert.equal(cps.filter((cp) => cp.v === V.legacyVariant(id, 5)).length, 1);
   assert.equal(Math.max(...cps.map((cp) => CP.copyLevel(cp).level)), oldLevel, 'the level earned is kept');
   for (const L of [5, 10, 25, 30]) assert.ok(a.msLedger[id][L], `milestone ${L} counts as claimed`);

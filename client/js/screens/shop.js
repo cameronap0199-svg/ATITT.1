@@ -15,7 +15,7 @@ import * as PG from '../../../shared/progression.js';
 import * as K from '../../../shared/catalog.js';
 import * as L from '../../../shared/liveops.js';
 import { FOUNDATION, ENHANCED, PREMIUM, WILDCARD, FLEX_WEIGHTS } from '../../../shared/packs.js';
-import { ORIGINAL_SHARE, EVENT_PACK_SHARE, variantInfo, isEventVariant } from '../../../shared/cardVariants.js';
+import { EVENT_PACK_SHARE, variantInfo, isEventVariant } from '../../../shared/cardVariants.js';
 import { EVENT_THEMES } from '../../../shared/cards/variantTable.js';
 import { availability } from '../../../shared/liveops.js';
 import { PRACTICE_DECKS, practiceDeck, deckTypeCounts } from '../../../shared/decks.js';
@@ -369,7 +369,7 @@ function showOdds() {
       el('tr', el('td', '2 Premium'), el('td', 'As above'), el('td', pct(PREMIUM))),
       el('tr', el('td', '1 Wildcard'), el('td', 'Any card type; Infinite rarity is always an Identity'), el('td', pct(WILDCARD)))),
     el('p.small', `Flex slots draw a card type with weights: ${Object.entries(FLEX_WEIGHTS).map(([t, w]) => `${t} ${(w / flexTot * 100).toFixed(0)}%`).join(' · ')}.`),
-    el('p.small', `Variants (7.10.1): each card first picks its mechanical card by the odds above, then its artwork separately. ${Math.round(ORIGINAL_SHARE * 100)}% of copies are the Original; the rest are one of that card's approved Standard palettes, equally likely. In an Event Booster Pack, a card with that event's palette arrives in it ${Math.round(EVENT_PACK_SHARE * 100)}% of the time; Event palettes never appear in other boosters. Every Infinite card is holographic, and no other card is. Artwork never changes mechanics.`),
+    el('p.small', `Variants (7.10.1): each card first picks its mechanical card by the odds above, then the palette of its creature, item or place separately: every approved palette of that card is equally likely, and none is rarer than another. In an Event Booster Pack, a card with that event's palette arrives in it ${Math.round(EVENT_PACK_SHARE * 100)}% of the time; Event palettes never appear in other boosters. Every Infinite card is holographic, and no other card is. Artwork never changes mechanics.`),
     el('p.small.muted', 'Duplicates beyond three copies can be recycled for Ethereal Essence in Decks → Manage Collection.')) });
 }
 

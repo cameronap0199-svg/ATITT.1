@@ -181,14 +181,14 @@ function colorSec(ctx, c, acc, lab) {
       const host = document.querySelector(`.cxe-lab[data-lab="${c.id}"] .cxe-lab-preview .cxe-fig`);
       const cardNode = host && host.querySelector('.card');
       if (!cardNode) return;
-      if (fx.hex) wash(cardNode, fx.hex, { region: { x: 0.5, y: [0.3, 0.5, 0.68, 0.84][fx.r] || 0.5 } });
+      if (fx.hex) wash(cardNode, fx.hex, { region: { x: 0.5, y: 0.42 } }); // over the subject
       if (lab.cmp) wipe(cardNode, cardEl(c, { size: 'large', state: 'full', tuple: fx.before, showState: false }));
       sfx('thread', { f: 520 + fx.r * 110, gain: 0.7 });
     });
   }
   const previewCard = (tuple, label) => el('figure.cxe-fig', cardEl(c, { size: 'large', state: 'full', tuple, highlight: lab.hl ? lab.r : null, showState: false }), el('figcaption.tiny.muted', label));
   const cmpTuple = lab.cmp === 'default' ? K.DEFAULT : lab.cmp ? K.tupleOfVariant(lab.cmp) : null;
-  const preview = el('div.cxe-lab-preview', previewCard(t, `Preview ${key}`), cmpTuple ? previewCard(cmpTuple, lab.cmp === 'default' ? 'Default 0000' : `${(variantInfo(lab.cmp) || {}).name || lab.cmp} · ${K.tupleKey(cmpTuple)}`) : null);
+  const preview = el('div.cxe-lab-preview', previewCard(t, `Preview ${key}`), cmpTuple ? previewCard(cmpTuple, lab.cmp === 'default' ? 'First palette · 0000' : `${(variantInfo(lab.cmp) || {}).name || lab.cmp} · ${K.tupleKey(cmpTuple)}`) : null);
   const summaries = el('div.cxe-regions', { role: 'tablist', 'aria-label': 'Colour regions' }, K.REGIONS.map((R, r) => {
     const sw = S[r][t[r]];
     return el('button.cxe-region', { role: 'tab', 'aria-selected': String(lab.r === r), 'data-region': r, onclick: () => { lab.r = r; refresh(); } },
@@ -213,7 +213,7 @@ function colorSec(ctx, c, acc, lab) {
     el('button.atlas-link', { 'data-act': 'lab-reset', disabled: !t.some((x) => x), onclick: () => { lab.prev = lab.t.slice(); lab.t = K.DEFAULT.slice(); refresh(); } }, 'Reset'),
     lab.prev ? el('button.atlas-link', { 'data-act': 'lab-restore', onclick: () => { lab.t = lab.prev; lab.prev = null; refresh(); } }, 'Restore selection') : null,
     el('select.field', { 'aria-label': 'Compare with', 'data-act': 'lab-compare', onchange: (e) => { lab.cmp = e.target.value || null; refresh(); } },
-      el('option', { value: '' }, 'Compare with…'), el('option', { value: 'default', selected: lab.cmp === 'default' }, 'Default appearance'),
+      el('option', { value: '' }, 'Compare with…'), el('option', { value: 'default', selected: lab.cmp === 'default' }, 'The first palette'),
       [...new Set(owned.map((cp) => cp.v))].map((v) => el('option', { value: v, selected: lab.cmp === v }, `Your copy: ${(variantInfo(v) || {}).name || v}`))),
     acc.full ? el('button.atlas-link', { onclick: () => { ctx.state.esec = 'showcase'; refresh(); } }, 'See it animated') : null);
   return el('div.cxe-lab', { 'data-lab': c.id },
@@ -248,8 +248,8 @@ function prefsPanel(ctx, c, lab, wishes) {
           el('button.atlas-link', { onclick: () => { lab.prefs = null; refresh(); } }, 'Cancel'),
           el('button.atlas-go', { 'data-act': 'pref-save', disabled: !K.cleanPrefs(c.id, lab.prefs), onclick: () => save(K.cleanPrefs(c.id, lab.prefs)) }, 'Save preference')))
       : el('div.cx-entry-nav',
-        el('button.atlas-go', { 'data-act': 'pref-exact', disabled: !lab.t.some((x) => x), 'data-tip': lab.t.some((x) => x) ? '' : 'The default appearance is wished for as the Original palette from the Trading Hub wishlist.', onclick: () => save(lab.t.map((i) => [i])) }, 'Wish for this exact appearance'),
-        el('button.atlas-link', { 'data-act': 'pref-partial', onclick: () => { lab.prefs = lab.t.map((i) => (i ? [i] : null)); refresh(); } }, 'Choose a flexible preference')),
+        el('button.atlas-go', { 'data-act': 'pref-exact', onclick: () => save(lab.t.map((i) => [i])) }, 'Wish for this exact appearance'),
+        el('button.atlas-link', { 'data-act': 'pref-partial', onclick: () => { lab.prefs = lab.t.map((i) => [i]); refresh(); } }, 'Choose a flexible preference')),
     wishes.length ? el('div.cxe-wishes', wishes.map((w) => el('div.small', { 'data-wish': w.wid }, K.prefsText(c.id, w.regions), ' ',
       el('button.atlas-link.small', { onclick: () => { store.mutate((a) => M.removeWish(a, w.wid)); refresh(); } }, 'Remove')))) : null);
 }

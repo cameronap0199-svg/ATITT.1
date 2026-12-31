@@ -18,7 +18,7 @@ import { setCompare, COMPARE_MAX, openCompare } from '../compare.js';
 import { readiness } from '../deckPicker.js';
 import { sfx } from '../sfx.js';
 import * as CP from '../../../shared/copies.js';
-import { variantInfo } from '../../../shared/cardVariants.js';
+import { variantInfo, normCategory } from '../../../shared/cardVariants.js';
 import { copyRow } from '../copiesUi.js';
 import { t as tx } from '../i18n.js';
 
@@ -181,8 +181,8 @@ export default {
       if (f.archetype && c.archetype !== f.archetype) return false;
       if (f.element && !(c.elements || []).includes(f.element)) return false;
       if (f.lvl && CP.bestLevel(A, c.id) < Number(f.lvl)) return false;
-      // Owned variants (7.10.1): a Standard palette, an Event palette, or the Original.
-      if (f.variant && !(e && Object.entries(e.variants || {}).some(([v, n]) => n > 0 && (variantInfo(v) || {}).category === f.variant))) return false;
+      // Owned variants (7.10.1): a regular palette or an Event palette.
+      if (f.variant && !(e && Object.entries(e.variants || {}).some(([v, n]) => n > 0 && (variantInfo(v) || {}).category === normCategory(f.variant)))) return false;
       // Mechanical filters reveal nothing about undiscovered cards: they simply do not match.
       const known = disc !== 'undiscovered';
       if ((f.kw || f.kind || f.role || Object.keys(f.ranges || {}).length) && !known) return false;
@@ -390,7 +390,7 @@ export default {
           sel('kw', 'Keyword', KEYWORDS.map((k) => [k.label, k.label])),
           sel('kind', 'Ability', ABILITY_KINDS),
           sel('role', 'Role', ROLES.map((r) => [r, r[0].toUpperCase() + r.slice(1)])),
-          sel('variant', 'Owned variants', [['Original', 'Original owned'], ['Standard', 'A Standard palette owned'], ['Event', 'An Event palette owned']]),
+          sel('variant', 'Owned variants', [['Event', 'An Event palette owned']]),
           sel('lvl', 'Card level', PG.MASTERY_STEPS.map((n) => [String(n), n === 100 ? 'Level 100' : `Level ${n}+`]))),
         el('div.row', { style: { gap: '10px', flexWrap: 'wrap', marginTop: '6px' } }, STAT_KEYS.map(range)),
         el('div.row', { style: { gap: '8px', marginTop: '6px' } },

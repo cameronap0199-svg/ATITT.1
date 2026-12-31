@@ -15,9 +15,8 @@ export const PREMIUM = { Silver: 40, Gold: 35, Crystal: 20, Void: 5 };
 export const WILDCARD = { Gold: 50, Crystal: 30, Void: 17, Infinite: 3 };
 export const CLASS_MULT = 1.3;
 export const FACTION_MULT = 1.35;
-// Each pull's appearance is one of the card's approved variants (shared/cardVariants.js):
-// the Original half the time, otherwise one of its Standard palettes; Event palettes come only
-// from an Event Booster Pack of that event. Only Infinite cards are foil (8.2.2).
+// Each pull's appearance is one of the card's approved palettes (shared/cardVariants.js), all
+// equally likely; Event palettes come only from an Event Booster Pack of that event. Only Infinite cards are foil (8.2.2).
 
 let POOLS = null;
 function pools() {

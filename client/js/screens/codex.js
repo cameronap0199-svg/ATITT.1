@@ -244,9 +244,9 @@ function progress(ctx) {
   const discovered = (c) => store.discoveryState(c.id) !== 'undiscovered';
   const totals = { cat: all.length, disc: all.filter(discovered).length, ever: all.filter(everObtained).length, now: all.filter(ownedNow).length };
   const copies = Object.values(A.collection).reduce((n, e) => n + e.n, 0);
-  // Variants (7.10.1): distinct Standard and Event palettes owned, and Infinite (holographic) copies.
+  // Variants (7.10.1): distinct palettes owned (Event palettes among them), and Infinite (holographic) copies.
   const vcount = (cat) => Object.values(A.collection).reduce((n, e) => n + Object.entries(e.variants || {}).filter(([v, k]) => k > 0 && (variantInfo(v) || {}).category === cat).length, 0);
-  const variants = vcount('Standard'), eventPal = vcount('Event');
+  const eventPal = vcount('Event'), variants = vcount('Palette') + eventPal;
   const foils = Object.values(A.collection).reduce((n, e) => n + (e.foil || 0), 0);
   // Drill-downs open as pages of their own, so Back returns here (9.10): a group with cards
   // still missing opens on those (9.5), a complete one on all of its cards.
@@ -267,7 +267,7 @@ function progress(ctx) {
       el('div.stat-tile', el('b', `${totals.ever}`), el('span', 'Ever obtained (lifetime)', ' · ', pct(totals.ever / totals.cat))),
       el('div.stat-tile', el('b', `${totals.now}`), el('span', 'Unique cards owned now')),
       el('div.stat-tile', el('b', fmt(copies)), el('span', 'Total copies')),
-      el('div.stat-tile', el('b', fmt(variants)), el('span', `Standard palettes owned · ${fmt(eventPal)} Event palettes · ${fmt(foils)} holographic Infinite copies`))),
+      el('div.stat-tile', el('b', fmt(variants)), el('span', `palettes owned · ${fmt(eventPal)} of them Event palettes · ${fmt(foils)} holographic Infinite copies`))),
     el('div.panel', el('div.panel-title', '🌳 Knotwood Forest', el('span.grow'), el('button.btn.tiny.ghost', { 'data-region-page': '', onclick: () => router.go('codex', { page: 'region', id: C.SET.region }) }, '🗺️ Region page'), el('button.btn.tiny.ghost', { onclick: () => jump({ disc: 'undiscovered' }) }, 'Show undiscovered')),
       el('div.small.muted', 'Discovery counts every card you have encountered in eligible matches or obtained. Collection counts cards you own; duplicates and variants never inflate it.'),
       el('div.row.small', { style: { marginTop: '8px' } }, el('span', 'Discovery'), el('span.grow'), `${totals.disc}/${totals.cat}`), bar(totals.disc, totals.cat, '.tear'),

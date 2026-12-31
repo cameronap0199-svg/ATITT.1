@@ -13,7 +13,7 @@ import { cardArt } from './art.js';
 import { spriteOf, tintOf, attackScale, FOOT } from './battle/render.js';
 import * as PR from '../../shared/presentation.js';
 import { getCard } from '../../shared/cards/index.js';
-import { variantsOf } from '../../shared/cardVariants.js';
+import { variantInfo, firstVid } from '../../shared/cardVariants.js';
 import * as K from '../../shared/coloration.js';
 
 const ms = (k) => { const v = PR.IDENTITY_STATES[k].ms; return Array.isArray(v) ? v[0] : v; };
@@ -61,11 +61,14 @@ export function showcase(cardId, { tuple = null, variant = null, full = true, se
   const canvas = el('canvas.sc-canvas', { width: 640, height: 360, role: 'img', 'aria-label': `${d.name} showcase` });
   const g = canvas.getContext('2d');
   const art = svgImage(cardArt(d, variant, tuple ? { tuple } : undefined));
-  // Palette: the Original's colours, with the tuple's regions where it sets them.
-  const base = (variantsOf(cardId)[0] || {}).colors || { primary: '#2f5a2c', secondary: '#9bc46a', accent: '#0c1a0e' };
-  const tc = tuple ? K.colorsOf(cardId, tuple) || [] : [];
+  // The stage is the card's own and never changes; the palette (the tuple's, the variant's, or
+  // the card's first) recolours only the creature (7.10.1).
+  const tc = tuple ? K.colorsOf(cardId, tuple) : null;
+  const info = !tc && variantInfo(variant || firstVid(cardId));
+  const colors = tc ? { primary: tc[0], secondary: tc[1], accent: tc[2] } : info ? info.colors : null;
+  const own = (d.art && d.art.palette) || ['#2f5a2c', '#9bc46a', '#0c1a0e'];
   const alpha = (hex, a) => { const n = parseInt(String(hex).slice(1), 16); return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`; };
-  const pal = { top: tc[0] || base.primary, mid: tc[2] || base.accent, low: '#070b14', glow: alpha(tc[1] || base.secondary, 0.45) };
+  const pal = { top: own[0], mid: own[2] || '#0c1a0e', low: '#070b14', glow: alpha(own[1] || '#9bc46a', 0.45) };
   art.onload = () => draw(performance.now());
   const stage = el('div.sc-stage', canvas);
   const caption = el('div.sc-caption');
@@ -135,8 +138,8 @@ export function showcase(cardId, { tuple = null, variant = null, full = true, se
     const W = canvas.width, H = canvas.height;
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, W, H);
-    // The backdrop: the card's own palette (in the chosen coloration) as a lit ground; a Zone
-    // shows its whole artwork, since the Plane itself is the subject.
+    // The backdrop: the card's own colours as a lit ground; a Zone shows its whole artwork in
+    // the chosen palette, since the place itself is the subject.
     if (d.type === 'Zone' && art.complete && art.naturalWidth) g.drawImage(art, 0, 0, W, H);
     else {
       const sky = g.createLinearGradient(0, 0, 0, H);
@@ -169,7 +172,7 @@ export function showcase(cardId, { tuple = null, variant = null, full = true, se
     g.restore();
   };
   function body(x, y, s, M) {
-    const sp = spriteOf(d.emoji || '❔');
+    const sp = spriteOf(d.emoji || '❔', d.type === 'Identity' ? colors : null);
     if (!sp) return;
     g.save(); g.globalAlpha = M.alpha ?? 1;
     const fy = y - (M.lift || 0) * s;

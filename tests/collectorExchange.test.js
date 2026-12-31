@@ -133,8 +133,8 @@ test('decline costs nothing; a counter is taken at 90% of the asked value, other
 test('an appearance preference is honoured by the offered copy (Codex wish, Concern C)', async () => {
   const K = await import('../shared/coloration.js');
   const { variantsOf } = await import('../shared/cardVariants.js');
-  const c = allCards().find((x) => !x.token && x.rarity === 'Base' && variantsOf(x.id).filter((v) => v.category === 'Standard').length >= 2);
-  const std = variantsOf(c.id).filter((v) => v.category === 'Standard')[1];
+  const c = allCards().find((x) => !x.token && x.rarity === 'Base' && variantsOf(x.id).filter((v) => v.category === 'Palette').length >= 3);
+  const std = variantsOf(c.id).filter((v) => v.category === 'Palette')[2];
   const t = K.tupleOfVariant(std.vid);
   const a = account('Look');
   M.addWish(a, { id: c.id, regions: [[t[0]], [t[1]], null, null], acq: 'exchange' }, { now: T0 });

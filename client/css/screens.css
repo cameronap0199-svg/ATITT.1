@@ -990,7 +990,6 @@ body.dnd-pool .builder .b-right, body.dnd-deck .builder .b-pool { outline: 2px d
 .stamp { font-size: 11px; }
 .mc-list .variant-tile > summary .v-thumb { width: 46px; height: 46px; }
 .reveal .rv-variant { position: absolute; bottom: -16px; left: 50%; transform: translateX(-50%); white-space: nowrap; max-width: 140%; overflow: hidden; text-overflow: ellipsis; padding: 1px 6px; border-radius: 6px; background: rgba(0,0,0,.6); color: var(--dim, #cfd6cf); z-index: 2; }
-.card.v-event { box-shadow: 0 0 0 1px rgba(246,214,140,.55), 0 0 12px rgba(246,180,90,.25); }
 
 /* Match earnings (13.6.3, I.4): results breakdown, private contribution and the Mailbox list. */
 .res-earn .earn-row { padding: 3px 0; border-bottom: 1px dashed rgba(255,255,255,.07); }

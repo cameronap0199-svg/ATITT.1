@@ -511,7 +511,7 @@ export const SEASON_REWARD = {
   stage: { xp: 200 }, final: { xp: 400 }, hunt: { xp: 400 }, restore: { xp: 300 },
   personal: [{ xp: 150 }, { xp: 250 }, { xp: 400 }], encounter: [{ xp: 150 }, { xp: 250 }],
 };
-// The hunted creature's own Event palette (the first authored one), or its Original.
+// The hunted creature's own Event palette (the first authored one), or its first palette.
 const eventVid = (id) => { const v = variantsOf(id).find((x) => x.category === 'Event') || variantsOf(id)[0]; return v ? v.vid : null; };
 function seasonReward(acct) {
   return (id, rand, info = {}) => {
@@ -704,7 +704,7 @@ export function addCard(acct, id, n = 1, variant = null, foil = false, lines = n
   const vid = variant == null ? null : String(variant).startsWith('KIT') ? variant : legacyVariant(id, variant);
   const out = [];
   for (let i = 0; i < n; i++) out.push(CP.mint(acct, id, { v: vid, origin, src, now, sn: n === 1 ? sn : null }));
-  if (lines) lines.push(`🃏 ${c.name}${n > 1 ? ' ×' + n : ''}${vid && variantInfo(vid) && variantInfo(vid).category !== 'Original' ? ` (${variantInfo(vid).name})` : ''}`);
+  if (lines) lines.push(`🃏 ${c.name}${n > 1 ? ' ×' + n : ''}${vid && variantInfo(vid) ? ` (${variantInfo(vid).name})` : ''}`);
   return out.filter(Boolean);
 }
 export function owned(acct, id) { return acct.collection[id] ? acct.collection[id].n : 0; }

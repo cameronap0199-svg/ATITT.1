@@ -10,7 +10,7 @@ import * as CP from '../shared/copies.js';
 import * as M from '../shared/market.js';
 import * as W from '../shared/wallet.js';
 import { allCards } from '../shared/cards/index.js';
-import { variantsOf, originalVid } from '../shared/cardVariants.js';
+import { variantsOf, firstVid } from '../shared/cardVariants.js';
 
 const T0 = Date.UTC(2026, 11, 1, 12);
 const cards = allCards().filter((c) => !c.token);
@@ -23,7 +23,7 @@ test('every category appears once, newest first, with the exact copies', () => {
   a.packCodes = { receipts: [{ claim: 'cABC', product: 'standard', at: T0 + 3000, masked: '••••-••••-••••-8K2M', opened: T0 + 4000 }], granted: {} };
   SH.recordOpening(a, { product: 'standard', label: 'Knotwood Forest Booster', claim: 'cABC', cards: [], now: T0 + 4000 });
   M.record(a, { at: T0 + 5000, kind: 'auction', with: 'Auction Ring', gave: { copies: [], essence: 240 }, got: { copies: [M.summary(got[0])], essence: 0 }, tx: 'TX-1' });
-  a.recycleTx = [{ tx: 'rc1', result: { total: 30, at: T0 + 6000, copies: [{ uid: 'u9', id: cards[2].id, v: originalVid(cards[2].id), level: 3 }] } }];
+  a.recycleTx = [{ tx: 'rc1', result: { total: 30, at: T0 + 6000, copies: [{ uid: 'u9', id: cards[2].id, v: firstVid(cards[2].id), level: 3 }] } }];
   W.credit(a, 'creation', 1, 'The Wishing Well', { now: T0 + 7000, ref: 'w-1', kind: 'refund' });
   const list = SH.entries(a);
   const by = SH.counts(list);

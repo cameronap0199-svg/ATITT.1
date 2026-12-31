@@ -25,7 +25,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openProduct } from '../shared/packs.js';
 import { practiceDeck } from '../shared/decks.js';
-import { rollVariant, isHolo, originalVid } from '../shared/cardVariants.js';
+import { rollVariant, isHolo, firstVid } from '../shared/cardVariants.js';
 import { makeCode, normalizeCode, codeProblem, formatCode, productInfo } from '../shared/redeem.js';
 import { digestOf, readCodes, CODES_FILE } from '../server/redeem.js';
 
@@ -56,7 +56,7 @@ export function manifestFor(key) {
   if (info.kind === 'booster') return openProduct(rand, key).map((c) => ({ id: c.id, variant: c.variant, foil: !!c.foil }));
   if (info.kind === 'promo') return [{ id: info.card, variant: rollVariant(info.card, rand), foil: isHolo(info.card) }];
   const comp = practiceDeck(info.deck);
-  return Object.keys(comp).sort().flatMap((id) => Array.from({ length: comp[id] }, () => ({ id, variant: originalVid(id), foil: isHolo(id) })));
+  return Object.keys(comp).sort().flatMap((id) => Array.from({ length: comp[id] }, () => ({ id, variant: firstVid(id), foil: isHolo(id) })));
 }
 
 function make(args) {

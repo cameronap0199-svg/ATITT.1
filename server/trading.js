@@ -18,7 +18,7 @@ import { getCard } from '../shared/cards/index.js';
 import * as CP from '../shared/copies.js';
 import * as M from '../shared/market.js';
 import * as A from '../shared/auction.js';
-import { variantInfo, originalVid } from '../shared/cardVariants.js';
+import { variantInfo, firstVid } from '../shared/cardVariants.js';
 import { hashString } from '../shared/rng.js';
 
 const CODE_RE = /^KW-\d{6}$/;
@@ -36,7 +36,7 @@ export function cleanCopy(o) {
   if (!o || typeof o !== 'object') return null;
   const card = getCard(o.id);
   if (!card || card.token || typeof o.uid !== 'string' || !/^[A-Za-z0-9_-]{4,64}$/.test(o.uid)) return null;
-  const v = typeof o.v === 'string' && variantInfo(o.v) && variantInfo(o.v).cardId === card.id ? o.v : originalVid(card.id);
+  const v = typeof o.v === 'string' && variantInfo(o.v) && variantInfo(o.v).cardId === card.id ? o.v : firstVid(card.id);
   const life = {};
   for (const k of Object.keys(CP.blankLife())) life[k] = int(o.life && o.life[k], 0, 1e7, 0);
   const sim = o.sim && typeof o.sim === 'object' ? { v: 1, cls: s(o.sim.cls, 12), battles: int(o.sim.battles, 0, 1e6, 0), owners: int(o.sim.owners, 0, 100, 0), seed: int(o.sim.seed, 0, 2 ** 32, 0) } : null;

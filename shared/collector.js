@@ -18,7 +18,7 @@
 // Lives in acct.market.collector so the Trading Hub's change detection covers it.
 
 import { getCard } from './cards/index.js';
-import { variantsOf, variantInfo } from './cardVariants.js';
+import { variantsOf, variantInfo, normCategory } from './cardVariants.js';
 import { makeRng, hashString } from './rng.js';
 import * as W from './wallet.js';
 import * as CP from './copies.js';
@@ -104,7 +104,7 @@ function offeredCopy(w, rand) {
   const all = variantsOf(w.id).filter((v) => v.category !== 'Event');
   const fit = w.vids && w.vids.length ? all.filter((v) => w.vids.includes(v.vid))
     : w.regions ? all.filter((v) => K.variantFits(w.regions, v.vid)) // an appearance preference: issued tuples that fit
-    : w.cat ? all.filter((v) => v.category === w.cat) : all;
+    : w.cat ? all.filter((v) => v.category === normCategory(w.cat)) : all;
   if (!fit.length) return null;
   const v = fit[Math.floor(rand() * fit.length)].vid;
   let L = M.rollLevel(rand);

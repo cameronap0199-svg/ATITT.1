@@ -18,7 +18,7 @@ import * as CP from '../../../shared/copies.js';
 import * as XC from '../../../shared/collector.js';
 import * as C from '../../../shared/constants.js';
 import { getCard, allCards } from '../../../shared/cards/index.js';
-import { variantInfo, variantsOf, copyPublicId, ORIGINS, parseId } from '../../../shared/cardVariants.js';
+import { variantInfo, variantsOf, copyPublicId, ORIGINS, parseId, normCategory } from '../../../shared/cardVariants.js';
 import { cardArt } from '../art.js';
 import { inspectCard } from '../cardView.js';
 import { categoryPill, stampBadge, copyRow, copyRecord } from '../copiesUi.js';
@@ -141,7 +141,7 @@ function market(ctx) {
     if (q && !(c.name.toLowerCase().includes(q) || (pq && pq.cardId === r.id))) return false;
     if (f.rarity && c.rarity !== f.rarity) return false;
     if (f.type && c.type !== f.type) return false;
-    if (f.variant && (variantInfo(r.v) || {}).category !== f.variant) return false;
+    if (f.variant && (variantInfo(r.v) || {}).category !== normCategory(f.variant)) return false;
     if (f.seller === 'system' && !r.system) return false;
     if (f.seller === 'players' && r.system) return false;
     if (f.kind === 'essence' && !r.ask.essence) return false;
@@ -172,7 +172,7 @@ function market(ctx) {
           el('div.row.wrap.trade-filters',
             sel('rarity', [['', 'Any rarity'], ...C.RARITIES.map((r) => [r, r])]),
             sel('type', [['', 'Any type'], ...C.CARD_TYPES.map((x) => [x, x])]),
-            sel('variant', [['', 'Any palette'], ['Original', 'Original'], ['Standard', 'Standard'], ['Event', 'Event']]),
+            sel('variant', [['', 'Any palette'], ['Palette', 'Regular palettes'], ['Event', 'Event palettes']]),
             sel('seller', [['all', 'All sellers'], ['system', 'System Collector'], ['players', 'Players']]),
             sel('kind', [['all', 'Sale or exchange'], ['essence', 'For Essence'], ['cards', 'For cards']]),
             el('label.small', el('input', { type: 'checkbox', checked: f.wish, onchange: (e) => { f.wish = e.target.checked; refresh(); } }), ' Wishlist matches'))),
@@ -726,7 +726,7 @@ async function editWish(w, ctx) {
   const draw = () => fill(box,
     el('div.small', el('b', 'Palette')),
     el('label.small', el('input', { type: 'radio', name: 'wv', checked: !st.vids.length && !st.cat, onchange: () => { st.vids = []; st.cat = null; draw(); } }), ' Any palette '),
-    ['Original', 'Standard', 'Event'].map((k) => el('label.small', el('input', { type: 'radio', name: 'wv', checked: !st.vids.length && st.cat === k, onchange: () => { st.vids = []; st.cat = k; draw(); } }), ` Any ${k} `)),
+    [['Palette', 'Any regular palette'], ['Event', 'Any Event palette']].map(([k, label]) => el('label.small', el('input', { type: 'radio', name: 'wv', checked: !st.vids.length && normCategory(st.cat) === k, onchange: () => { st.vids = []; st.cat = k; draw(); } }), ` ${label} `)),
     el('div.chipset', variantsOf(w.id).map((v) => el('label.chip', el('input', { type: 'checkbox', checked: st.vids.includes(v.vid), onchange: (e) => { st.cat = null; st.vids = e.target.checked ? [...st.vids, v.vid] : st.vids.filter((x) => x !== v.vid); draw(); } }), ' ', v.name))),
     el('div.row.wrap',
       el('label.small', 'Levels ', el('input.field', { type: 'number', min: 1, max: 100, value: st.lmin, style: { width: '70px' }, oninput: (e) => { st.lmin = +e.target.value; } }), ' to ', el('input.field', { type: 'number', min: 1, max: 100, value: st.lmax, style: { width: '70px' }, oninput: (e) => { st.lmax = +e.target.value; } })),

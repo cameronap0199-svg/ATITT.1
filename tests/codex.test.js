@@ -23,10 +23,11 @@ test('coloration: four regions of ten stable, distinct swatches for every releas
     for (const reg of S) {
       assert.equal(reg.length, K.SWATCHES, c.id);
       assert.deepEqual(reg.map((w) => w.i), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
-      assert.equal(reg[0].name, 'Original');
-      assert.equal(reg[0].hex, null);
+      assert.ok(!reg.some((w) => /original/i.test(w.name)), 'no swatch is an "original"');
       assert.equal(new Set(reg.map((w) => w.name)).size, 10, `${c.id}: a region repeats a colour`);
-      for (const w of reg.slice(1)) assert.match(w.hex, /^#[0-9a-f]{6}$/i);
+      const coloured = reg === S[3] ? reg.slice(1) : reg; // Markings 0 is none
+      if (reg === S[3]) assert.deepEqual([reg[0].name, reg[0].hex], ['None', null]);
+      for (const w of coloured) assert.match(w.hex, /^#[0-9a-f]{6}$/i);
     }
     // Indices never move: a second call returns the same list.
     assert.deepEqual(K.swatches(c.id), S);
@@ -40,13 +41,13 @@ test('coloration: issued appearances are tuples; Event palettes stay outside the
   let standard = 0;
   for (const c of released()) {
     const iss = K.issued(c.id);
-    assert.ok(iss.get('0000'), `${c.id}: the Original is 0000`);
+    assert.ok(iss.get('0000'), `${c.id}: the first palette is 0000`);
     for (const V of variantsOf(c.id)) {
       const t = K.tupleOfVariant(V.vid);
       if (V.category === 'Event') { assert.equal(t, null); continue; }
       assert.ok(K.validTuple(c.id, t), V.vid);
       assert.ok(iss.get(K.tupleKey(t)).includes(V.vid));
-      if (V.category === 'Standard') {
+      {
         standard++;
         // The painted colours are the variant's own authored colours.
         const cols = K.colorsOf(c.id, t);
@@ -63,7 +64,7 @@ test('coloration: issued appearances are tuples; Event palettes stay outside the
   assert.equal(K.parseTuple('12a4'), null);
   assert.equal(K.validTuple('KF-001', [0, 0, 0]), false);
   assert.equal(K.validTuple('KF-001', [0, 0, 0, 10]), false);
-  assert.match(K.describeTuple('KF-001', [0, 0, 0, 0]), /^Backdrop Original · Aura Original · Depth Original · Markings Original$/);
+  assert.match(K.describeTuple('KF-001', [0, 0, 0, 0]), /^Body \w+ · Highlights \w+ · Shading \w+ · Markings None$/);
   let n = 0; const rand = () => ((n = (n * 9301 + 49297) % 233280) / 233280);
   for (let i = 0; i < 50; i++) assert.ok(K.validTuple('KF-001', K.randomTuple(rand)));
 });
@@ -83,13 +84,13 @@ test('coloration: preferences are exact or partial, by stable index, never by lo
   assert.ok(!K.prefsMatch(partial, [2, 0, 0, 0]));
   assert.ok(!K.prefsMatch(partial, null));
   assert.equal(K.prefsText('KF-001', null), 'any appearance');
-  assert.match(K.prefsText('KF-001', partial), /^Backdrop: \w+ or \w+ · Aura: any · Depth: any · Markings: any$/);
+  assert.match(K.prefsText('KF-001', partial), /^Body: \w+ or \w+ · Highlights: any · Shading: any · Markings: any$/);
 });
 
 test('wishlist: an appearance preference matches issued copies by their indices (Concern C)', () => {
   const a = PG.newAccount({ name: 'Wish', now: T0 });
-  const c = released().find((x) => variantsOf(x.id).filter((v) => v.category === 'Standard').length >= 2);
-  const [v1, v2] = variantsOf(c.id).filter((v) => v.category === 'Standard');
+  const c = released().find((x) => variantsOf(x.id).filter((v) => v.category === 'Palette').length >= 3);
+  const [, v1, v2] = variantsOf(c.id).filter((v) => v.category === 'Palette');
   const t1 = K.tupleOfVariant(v1.vid), t2 = K.tupleOfVariant(v2.vid);
   assert.notEqual(K.tupleKey(t1), K.tupleKey(t2));
   // Exact: only the first appearance answers.
@@ -101,7 +102,7 @@ test('wishlist: an appearance preference matches issued copies by their indices 
   // Partial: any colour in the other regions.
   const p = M.addWish(a, { id: c.id, regions: [[t2[0]], null, null, null] }, { now: T0 });
   assert.ok(M.wishMatches(p.wish, { id: c.id, v: v2.vid, level: 1 }));
-  assert.match(M.wishText(p.wish), /Backdrop: .+ · Aura: any/);
+  assert.match(M.wishText(p.wish), /Body: .+ · Highlights: any/);
   // Exact Variant IDs win over region preferences (one or the other is stored, never both).
   const both = M.cleanWish({ id: c.id, vids: [v1.vid], regions: [[1], null, null, null] });
   assert.equal(both.regions, undefined);

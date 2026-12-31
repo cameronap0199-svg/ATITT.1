@@ -119,7 +119,6 @@ export function cardEl(cardOrId, opts = {}) {
   const face = el('div.c-face');
   face.appendChild(el('div.c-head', el('span.c-name', c.name), rarityGem(c.rarity)));
   face.appendChild(el('div.c-art', { html: cardArt(c, opts.variant ?? null, opts.tuple ? { tuple: opts.tuple, highlight: opts.highlight ?? null } : undefined) }));
-  if (opts.variant && variantInfo(opts.variant) && variantInfo(opts.variant).category === 'Event') node.classList.add('v-event');
   const typeLine = [c.type, c.cls, c.faction].filter(Boolean).join(' · ');
   face.appendChild(el('div.c-type', el('span.emoji', C.TYPE_ICONS[c.type]), ' ', typeLine, c.elements ? el('span.c-els', elementBadges(c, { compact: true })) : null));
   if (c.type === 'Identity') {

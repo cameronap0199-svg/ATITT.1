@@ -54,8 +54,8 @@ for (const c of allCards()) {
   const d2 = pick(DESIGNS[c.type], []);
   // Option 1 is always the card's authored original; the event theme owns option 3 of
   // design, primary and accent.
-  const opts = { d: ['Original', d2, T.design], p: [orig[0], p2, T.primary], s: [orig[1], s2, s3], a: [orig[2], a2, T.accent] };
-  // Approved Standard combinations: 3–5, never the event design.
+  const opts = { d: ['Plain', d2, T.design], p: [orig[0], p2, T.primary], s: [orig[1], s2, s3], a: [orig[2], a2, T.accent] };
+  // The card's other approved palettes: 3–5 besides the first, never the event design.
   const n = 3 + Math.floor(r() * 3);
   const std = new Set();
   let guard = 0;
@@ -69,14 +69,15 @@ for (const c of allCards()) {
 }
 const lines = Object.entries(out).map(([id, x]) => `  '${id}': ${JSON.stringify(x)},`);
 const src = `// Authored appearance options and approved variants for every Knots In Thoughts card
-// (GDD 7.10.1, K.1, K.5). Each card has four positions with up to three authored options:
-// d (design: detail or pattern), p (primary), s (secondary) and a (accent). An appearance
-// is four digits, one option (1–3) per position in the order d p s a. Option 1 of every
-// position is the card's original look.
+// (GDD 7.10.1, K.1, K.5). The appearance is the palette of the card's subject (creature,
+// character, item, place or building), never the card itself. Each card has four positions
+// with up to three authored options: d (design: a pattern on the subject, or Plain), p
+// (primary), s (secondary) and a (accent). An appearance is four digits, one option (1–3) per
+// position in the order d p s a. No option is the "original": all are the card's palettes.
 //
 //   o  the options: colour options name an entry of COLORS (or of an event theme);
 //      design options are names drawn by the placeholder art as pattern overlays
-//   v  approved Original and Standard appearances; '1111' is the Original
+//   v  approved palettes ('1111' is simply the first listed)
 //   e  approved Event appearances, each tied to its event theme (EVENT_THEMES)
 //
 // Only appearances listed here are ever generated: no arbitrary recolours. A published

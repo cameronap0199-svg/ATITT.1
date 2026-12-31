@@ -10,7 +10,7 @@ import { bannerCss } from '../art.js';
 import { deckSize, deckTypeCounts, deckHousing } from '../../../shared/decks.js';
 import { cardEl, inspectCard, miniLine } from '../cardView.js';
 import * as CP from '../../../shared/copies.js';
-import { variantInfo, publicCardId, copyPublicId } from '../../../shared/cardVariants.js';
+import { variantInfo, publicCardId, copyPublicId, normCategory } from '../../../shared/cardVariants.js';
 import { cardArt } from '../art.js';
 import { copyRow, categoryPill } from '../copiesUi.js';
 import { readiness, coverSvg, factionIcons, deckTile, explain } from '../deckPicker.js';
@@ -455,7 +455,7 @@ function manageCollection({ state, refresh, go }) {
   };
   let pool = state.q.trim() ? CP.searchCopies(A, state.q.trim()) : CP.allCopies(A);
   pool = pool.filter((cp) => getCard(cp.id) && (cardF[state.filter] ? cardF[state.filter](cp.id) : copyF[state.filter](cp)));
-  if (state.cat) pool = pool.filter((cp) => (variantInfo(cp.v) || {}).category === state.cat);
+  if (state.cat) pool = pool.filter((cp) => (variantInfo(cp.v) || {}).category === normCategory(state.cat));
   if (state.lv) { const [lo, hi] = LV[state.lv]; pool = pool.filter((cp) => { const L = CP.copyLevel(cp).level; return L >= lo && L <= hi; }); }
   // Group by exact variant.
   const groups = new Map();
@@ -530,7 +530,7 @@ function manageCollection({ state, refresh, go }) {
       el('span.mc-help', 'Select exact copies, then Recycle. Nothing is ever recycled automatically, and favourites (★) are protected.')),
     filterTabs,
     el('div.mc-tools',
-      sel('cat', 'Palette', [['', 'Any palette'], ['Original', 'Original'], ['Standard', 'Standard palettes'], ['Event', 'Event palettes']]),
+      sel('cat', 'Palette', [['', 'Any palette'], ['Palette', 'Regular palettes'], ['Event', 'Event palettes']]),
       sel('lv', 'Level', [['', 'Any level'], ...Object.keys(LV).map((k) => [k, k === '100' ? 'Level 100' : `Level ${k.replace('-', '–')}`])]),
       sel('sort', 'Sort', [['num', 'Card number'], ['high', 'Highest level'], ['low', 'Lowest level'], ['count', 'Most copies']]),
       el('input.field', { placeholder: 'Name or ID (KIT000, KIT0001233…)', 'data-mc': 'q', value: state.q, oninput: (e) => { state.q = e.target.value; }, onchange: () => { state.more = 0; refresh(); } })),

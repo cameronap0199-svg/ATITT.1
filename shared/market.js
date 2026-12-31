@@ -19,7 +19,7 @@ import * as C from './constants.js';
 import * as W from './wallet.js';
 import * as CP from './copies.js';
 import { getCard, allCards } from './cards/index.js';
-import { variantInfo, variantsOf, rollVariant, copyPublicId, publicCardId } from './cardVariants.js';
+import { variantInfo, variantsOf, rollVariant, copyPublicId, publicCardId, normCategory } from './cardVariants.js';
 import * as K from './coloration.js';
 import { makeRng, hashString } from './rng.js';
 import { mail, spendBlocked, spending, recycle, recycleQuote } from './progression.js';
@@ -693,7 +693,7 @@ export function setOpen(acct, uid, on) {
 export const openCopies = (acct) => ensureMarket(acct).open.map((u) => CP.copy(acct, u)).filter((cp) => cp && !cp.fav);
 
 // ---- wishlist and matches (I.1) --------------------------------------------------------------
-// { wid, id, vids: [] (any variant) | [Variant IDs], cat: null | Original | Standard | Event,
+// { wid, id, vids: [] (any variant) | [Variant IDs], cat: null | Palette | Event,
 //   regions: null | four entries, each null (any colour) or swatch indices (M.12 Concern C),
 //   lmin, lmax, qty, acq: purchase | exchange | either, alerts, active, at }
 // Region preferences match issued copies by their stable swatch indices, never by image
@@ -703,7 +703,7 @@ export function cleanWish(w) {
   const c = w && getCard(w.id);
   if (!c || c.token) return null;
   const vids = [...new Set((Array.isArray(w.vids) ? w.vids : []).filter((v) => variantInfo(v) && variantInfo(v).cardId === c.id))];
-  const cat = ['Original', 'Standard', 'Event'].includes(w.cat) ? w.cat : null;
+  const cat = normCategory(w.cat);
   const regions = vids.length ? null : K.cleanPrefs(c.id, w.regions);
   let lmin = Math.max(1, Math.min(100, Math.floor(+w.lmin || 1))), lmax = Math.max(1, Math.min(100, Math.floor(+w.lmax || 100)));
   if (lmin > lmax) [lmin, lmax] = [lmax, lmin];
@@ -741,7 +741,7 @@ export function wishMatches(w, { id, v, level }) {
   if (level < w.lmin || level > w.lmax) return false;
   if (w.vids && w.vids.length) return w.vids.includes(v);
   if (w.regions) return K.variantFits(w.regions, v);
-  if (w.cat) { const info = variantInfo(v); return !!info && info.category === w.cat; }
+  if (w.cat) { const info = variantInfo(v); return !!info && info.category === normCategory(w.cat); }
   return true;
 }
 export function wishProgress(acct, w) {

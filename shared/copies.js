@@ -20,7 +20,7 @@
 // last copy leaves, so lifetime acquisition is never lost (2.5).
 import { getCard } from './cards/index.js';
 import * as C from './constants.js';
-import { originalVid, variantInfo, isHolo, legacyVariant, copyPublicId, parseId, copyMatchesId, variantsOf } from './cardVariants.js';
+import { firstVid, variantInfo, isHolo, legacyVariant, copyPublicId, parseId, copyMatchesId, variantsOf } from './cardVariants.js';
 import { allocSerial, claimSerial, releaseSerial } from './registry.js';
 
 // ---- mastery curve (13.3, approved v0.39) ----------------------------------------------------
@@ -101,7 +101,7 @@ export function mint(acct, cardId, { v = null, origin = 'D', src = 'pack', xp = 
   ensure(acct);
   const card = getCard(cardId);
   if (!card || card.token) return null;
-  const vid = v && variantInfo(v) && variantInfo(v).cardId === cardId ? v : originalVid(cardId);
+  const vid = v && variantInfo(v) && variantInfo(v).cardId === cardId ? v : firstVid(cardId);
   const o = origin === 'P' || origin === 'TWW' ? origin : 'D';
   const key = `${o === 'TWW' ? 'TWW' : 'KIT'}:${vid}:${o === 'P' ? 'P' : 'D'}`;
   // A physical card keeps the serial printed on it (K.6); every other copy is issued one.
@@ -189,12 +189,12 @@ export function setPreferredArt(acct, cardId, vid) {
   return true;
 }
 // The artwork to show for a card: the preferred variant while one is owned, else the most
-// common owned palette, else the Original. A preference whose last copy left is reported.
+// common owned palette, else the first palette. A preference whose last copy left is reported.
 export function displayVariant(acct, cardId) {
   const pref = acct.prefArt && acct.prefArt[cardId];
   const list = copiesOf(acct, cardId);
   if (pref && list.some((cp) => cp.v === pref)) return pref;
-  if (!list.length) return originalVid(cardId);
+  if (!list.length) return firstVid(cardId);
   const n = {};
   for (const cp of list) n[cp.v] = (n[cp.v] || 0) + 1;
   return Object.entries(n).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0][0];

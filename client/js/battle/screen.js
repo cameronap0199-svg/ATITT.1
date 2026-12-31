@@ -11,6 +11,7 @@ import * as PG from '../../../shared/progression.js';
 import * as FX from '../../../shared/effects.js';
 import { Game } from '../../../shared/engine.js';
 import { getCard, cardText, setDraftCards, publishedCard, sharedFor } from '../../../shared/cards/index.js';
+import { variantInfo, firstVid } from '../../../shared/cardVariants.js';
 import { applyDraft } from '../../../shared/cards/draft.js';
 import { tileKey, keyXY, cheb, pathTo, reachable } from '../../../shared/board.js';
 import { updateSkill, advanceCycle, seedFromTutorial, competencyEvidence, updateCompetencies } from '../../../shared/opponents.js';
@@ -185,6 +186,16 @@ class Battle {
       format: this.setup.format || (this.host.V && this.host.V.format) || '1v1', me: this.me, spectator: this.spectator, theme: (PG.unlockable(this.cos.board) || {}).theme || 'forest', decor: this.spectator ? [] : (PG.unlockable(this.cos.decor) || {}).icons || [], prefs: () => store.settings().controls, settings: () => store.settings(),
       onTile: (t, e) => this.clickTile(t, e), onHover: (t) => this.hoverTile(t), onContext: (t) => this.contextTile(t),
     });
+    // Each Identity on the field wears its copy's palette (7.10.1); with cosmetics off for that
+    // player, its card's first palette.
+    this.view.paletteOf = (iid, owner) => {
+      const inst = this.V && this.V.s.inst[iid];
+      const card = inst && getCard(inst.cardId || inst.id);
+      if (!card) return null;
+      const vid = inst.v && this.cosmetic(owner) ? inst.v : firstVid(card.id);
+      const info = vid && variantInfo(vid);
+      return info ? info.colors : null;
+    };
     // Left edge: coach (introduction), the utility drawer, and the minimap with its tabs.
     // a phone keeps the minimap small so it covers little of the battlefield (GDD 16.4)
     this.minimap = new Minimap(this.view, { size: matchMedia('(max-width: 560px)').matches ? 100 : 164, selected: () => { const sel = this.sel && this.sel.unit ? { u: this.sel.unit } : this.inspect || {}; return { u: sel.u, s: sel.s }; } });
@@ -1223,7 +1234,7 @@ class Battle {
         if (how === 'drag' && !discarding && !this.planMode) { this.inspectCardId(d.id); return; }
         this.selectCard(iid);
       };
-      // The exact variant this copy carries (7.10.1); cosmetics off shows the Original.
+      // The exact variant this copy carries (7.10.1); cosmetics off shows the first palette.
       const variant = inst.v && this.cosmetic(this.me) ? inst.v : null;
       const node = cardEl(d, { size: compact ? 'mini' : 'small', tilt: false, variant, onClick: click, onContext: () => this.inspectCardId(d.id) });
       node.classList.add('hand-card');

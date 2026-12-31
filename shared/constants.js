@@ -242,7 +242,7 @@ export const IDENTITY_STATES = ['Idle', 'Selected', 'Move', 'Attack', 'Ability',
 // ---------------------------------------------------------------------------
 export const RECYCLE_REFUND = { Base: 5, Bronze: 10, Silver: 20, Gold: 40, Crystal: 75, Void: 150, Infinite: 300 };
 export const PROTECTED_RARITY = 'Gold'; // Gold-or-higher copies are favorited (protected) on acquisition
-export const VARIANTS = ['Original', 'Standard', 'Event'];
+export const VARIANTS = ['Palette', 'Event'];
 
 // Progression (GDD 13.1-13.4)
 export const PLAYER_XP_PER_LEVEL = 250;

@@ -9,6 +9,7 @@ import { palette, rgba } from '../palette.js';
 import * as PR from '../../../shared/presentation.js';
 import * as OB from '../../../shared/objects.js';
 import { haptic } from '../haptics.js';
+import { paletteStops, tintCanvas } from '../tint.js';
 import { CardTable } from './table.js';
 import { tableRect, tableScale } from '../../../shared/table.js';
 
@@ -48,22 +49,30 @@ function attackScale(t) {
 // Identity sprites (17.23.6 tier A): the card's art drawn once into an offscreen canvas,
 // standing on a foot line, with a dark rim that keeps it legible over any ground, plus tinted
 // silhouettes for hit, restore and materialisation flashes. Drawn with one drawImage a frame.
+// colors: the copy's palette (7.10.1), mapped onto the creature itself before the rim is added.
 const SPRITES = new Map();
 const SPR = 128, GLYPH = 86, FOOT = 0.86; // the foot line as a share of the sprite's height
-function spriteOf(emoji) {
-  let sp = SPRITES.get(emoji);
+function spriteOf(emoji, colors = null) {
+  const key = colors ? `${emoji}|${colors.primary}${colors.secondary}${colors.accent}` : emoji;
+  let sp = SPRITES.get(key);
   if (sp) return sp;
   if (typeof document === 'undefined') return null;
+  const glyph = document.createElement('canvas'); glyph.width = glyph.height = SPR;
+  const y = glyph.getContext('2d');
+  y.font = `${GLYPH}px ${EMOJI_FONT}`; y.textAlign = 'center'; y.textBaseline = 'alphabetic';
+  const m = y.measureText(emoji), desc = m.actualBoundingBoxDescent != null ? m.actualBoundingBoxDescent : GLYPH * 0.12;
+  y.fillText(emoji, SPR / 2, SPR * FOOT - desc);
+  if (colors) { try { tintCanvas(y, SPR, SPR, paletteStops(colors)); } catch { /* a tainted canvas keeps its own colours */ } }
   const body = document.createElement('canvas'); body.width = body.height = SPR;
   const x = body.getContext('2d');
-  x.font = `${GLYPH}px ${EMOJI_FONT}`; x.textAlign = 'center'; x.textBaseline = 'alphabetic';
-  const m = x.measureText(emoji), desc = m.actualBoundingBoxDescent != null ? m.actualBoundingBoxDescent : GLYPH * 0.12;
-  const base = SPR * FOOT - desc;
-  x.shadowColor = 'rgba(0,0,0,.85)'; x.shadowBlur = 7; x.fillText(emoji, SPR / 2, base);
-  x.shadowBlur = 0; x.fillText(emoji, SPR / 2, base);
+  x.shadowColor = 'rgba(0,0,0,.85)'; x.shadowBlur = 7; x.drawImage(glyph, 0, 0);
+  x.shadowBlur = 0; x.drawImage(glyph, 0, 0);
   sp = { body, tints: new Map() };
   // Cache once the fonts are in, so a sprite drawn before the emoji font loads is redone.
-  if (!document.fonts || document.fonts.status === 'loaded') SPRITES.set(emoji, sp);
+  if (!document.fonts || document.fonts.status === 'loaded') {
+    SPRITES.set(key, sp);
+    if (SPRITES.size > 400) SPRITES.delete(SPRITES.keys().next().value);
+  }
   return sp;
 }
 function tintOf(sp, color) {
@@ -544,14 +553,14 @@ export class BoardView {
       case 'defeat': {
         if (quick) return 0;
         const g = e.x != null ? { x: e.x, y: e.y } : this.lastPos(e.unit);
-        if (g) this.ghosts.push({ cardId: e.cardId, x: g.x, y: g.y, owner: e.p != null ? e.p : e.owner, t0: now, dur: T(PR.IDENTITY_STATES.I10.ms), loco: (profileOf(e.cardId) || {}).locomotion });
+        if (g) this.ghosts.push({ cardId: e.cardId, colors: this.paletteOf && e.iid ? this.paletteOf(e.iid, e.p != null ? e.p : e.owner) : null, x: g.x, y: g.y, owner: e.p != null ? e.p : e.owner, t0: now, dur: T(PR.IDENTITY_STATES.I10.ms), loco: (profileOf(e.cardId) || {}).locomotion });
         return T(380);
       }
       case 'bounce': {
         // I11 Despawn: a controlled removal back towards the card.
         if (quick) return 0;
         const g = this.lastPos(e.unit);
-        if (g) this.ghosts.push({ cardId: e.cardId, x: g.x, y: g.y, owner: e.owner != null ? e.owner : e.p, t0: now, dur: T(PR.IDENTITY_STATES.I11.ms), despawn: true });
+        if (g) this.ghosts.push({ cardId: e.cardId, colors: this.paletteOf && e.iid ? this.paletteOf(e.iid, e.owner != null ? e.owner : e.p) : null, x: g.x, y: g.y, owner: e.owner != null ? e.owner : e.p, t0: now, dur: T(PR.IDENTITY_STATES.I11.ms), despawn: true });
         return T(160);
       }
       case 'destroy': {
@@ -1471,7 +1480,7 @@ export class BoardView {
   drawGhost(gh, now) {
     const g = this.g, s = this.cam.s, o = this.o;
     const t = Math.min(1, Math.max(0, (now - gh.t0) / gh.dur));
-    const d = getCard(gh.cardId), sp = spriteOf(d ? d.emoji : '💀');
+    const d = getCard(gh.cardId), sp = spriteOf(d ? d.emoji : '💀', gh.colors || null);
     const p = this.toScreen(gh.x + 0.5, gh.y + 0.5), footY = p.y + s * 0.3, D = s * 0.98;
     let sx = 1, sy = 1, kx = 0, lift = 0, alpha = 1 - t;
     if (gh.despawn) { sx = sy = 1 - t * 0.6; lift = t * 0.3; }
@@ -1516,7 +1525,7 @@ export class BoardView {
     if (V.s.activeUnit === u.iid) { g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.beginPath(); g.ellipse(p.x, footY, s * 0.38 + Math.max(3, s * 0.08), s * 0.14 + Math.max(2, s * 0.05), 0, 0, 7); g.stroke(); }
     g.restore();
     // The body, anchored at its feet: squash and stretch, skew and lift about the ground anchor.
-    const sp = spriteOf(d ? d.emoji : '❔'), D = s * 0.98;
+    const sp = spriteOf(d ? d.emoji : '❔', this.paletteOf ? this.paletteOf(u.iid, u.owner) : null), D = s * 0.98;
     let reveal = 1, card = 0, land = 0;
     if (pop) {
       // I01 Summon (17.23.1): the card settles, the creature emerges from it bottom-up, the

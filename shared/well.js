@@ -65,7 +65,7 @@ export function eligibleCard(c) {
   if (c.rarity === 'Infinite' && c.type !== 'Identity') return false;
   return variantsFor(c.id).length > 0;
 }
-// Original and Standard authored variants; Event palettes keep their restricted availability.
+// the card's authored palettes; Event palettes keep their restricted availability.
 export const variantsFor = (cardId) => eligibleVariants(cardId, { events: [] });
 const look = (v, key) => (key === 'pattern' ? v.names.design : v.names[key]);
 

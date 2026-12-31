@@ -12,7 +12,7 @@ import { starterDeck, deckSize, deckTypeCounts, practiceDeck, PRACTICE_DECKS, va
 import { openProduct } from '../../shared/packs.js';
 import * as CP from '../../shared/copies.js';
 import { recordOpening } from '../../shared/shopHistory.js';
-import { originalVid, legacyVariant, variantInfo, isHolo } from '../../shared/cardVariants.js';
+import { firstVid, legacyVariant, variantInfo, isHolo } from '../../shared/cardVariants.js';
 import { productInfo } from '../../shared/redeem.js';
 import * as K from '../../shared/catalog.js';
 import { onSale, collection, activePackEvents, EVENT_PACK_THEMES, archiveKeys, upcomingRotation, inArchive } from '../../shared/liveops.js';
@@ -312,7 +312,7 @@ export function acquisitionTags(cards, a = A) {
       s = seen[c.id] = { n: e ? e.n : 0, ever: !!e, v: new Set([...Object.keys((e && e.vseen) || {}), ...Object.keys((e && e.variants) || {})]) };
     }
     const d = getCard(c.id);
-    const v = c.variant == null ? originalVid(c.id) : String(c.variant).startsWith('KIT') ? c.variant : legacyVariant(c.id, c.variant);
+    const v = c.variant == null ? firstVid(c.id) : String(c.variant).startsWith('KIT') ? c.variant : legacyVariant(c.id, c.variant);
     const info = variantInfo(v);
     const t = { isNew: !s.ever, newPalette: s.ever && !s.v.has(v), duplicate: s.n > 0, reacquired: s.ever && s.n === 0, protected: !!d && C.RARITY_RANK[d.rarity] >= C.RARITY_RANK[C.PROTECTED_RARITY], eventPalette: !!info && info.category === 'Event', wish: wishMatch(c.id, v, a) };
     s.ever = true; s.n++; s.v.add(v);

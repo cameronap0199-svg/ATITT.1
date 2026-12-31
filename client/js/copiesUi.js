@@ -18,8 +18,9 @@ export const SRC_LABEL = {
 };
 export function categoryPill(v) {
   // The Original's name already says what it is; a second “Original” beside it adds nothing.
-  if (!v || v.category === 'Original') return null;
-  return el('span.pill.tiny.var-' + v.category.toLowerCase(), { 'data-tip': v.category === 'Event' ? `An Event palette of ${v.eventName}: obtainable only from that event's sources.` : v.category === 'Original' ? 'The card’s original appearance.' : 'An alternative authored palette. No palette is rarer than another.' }, v.category === 'Event' ? `✦ ${v.eventName}` : v.category);
+  // Only Event palettes are marked: every other palette is simply one of the card's palettes.
+  if (!v || v.category !== 'Event') return null;
+  return el('span.pill.tiny.var-event', { 'data-tip': `An Event palette of ${v.eventName}: obtainable only from that event's sources.` }, `✦ ${v.eventName}`);
 }
 export function swatches(v) {
   return el('span.swatches', { 'aria-hidden': 'true' }, ['primary', 'secondary', 'accent'].map((k) => el('i', { style: { background: v.colors[k] }, title: v.names[k] })));
