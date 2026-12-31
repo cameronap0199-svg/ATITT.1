@@ -10,6 +10,7 @@ import * as PR from '../../../shared/presentation.js';
 import * as OB from '../../../shared/objects.js';
 import { haptic } from '../haptics.js';
 import { paletteStops, tintCanvas } from '../tint.js';
+import { subjectOf } from '../subjects/index.js';
 import { CardTable } from './table.js';
 import { tableRect, tableScale } from '../../../shared/table.js';
 
@@ -49,11 +50,23 @@ function attackScale(t) {
 // Identity sprites (17.23.6 tier A): the card's art drawn once into an offscreen canvas,
 // standing on a foot line, with a dark rim that keeps it legible over any ground, plus tinted
 // silhouettes for hit, restore and materialisation flashes. Drawn with one drawImage a frame.
-// colors: the copy's palette (7.10.1), mapped onto the creature itself before the rim is added.
+// what: a card or an emoji. With a palette (7.10.1), a card that has a drawn subject
+// (subjects/) is painted from it; until that drawing has loaded, and for anything without
+// one, the emoji stands in, its colours mapped onto the palette.
 const SPRITES = new Map();
 const SPR = 128, GLYPH = 86, FOOT = 0.86; // the foot line as a share of the sprite's height
-function spriteOf(emoji, colors = null) {
-  const key = colors ? `${emoji}|${colors.primary}${colors.secondary}${colors.accent}` : emoji;
+let spriteEpoch = 0; // bumped when a drawn sprite finishes loading, so renderers repaint
+function rimmed(body, src) {
+  const x = body.getContext('2d');
+  x.clearRect(0, 0, SPR, SPR);
+  x.shadowColor = 'rgba(0,0,0,.85)'; x.shadowBlur = 7; x.drawImage(src, 0, 0, SPR, SPR);
+  x.shadowBlur = 0; x.drawImage(src, 0, 0, SPR, SPR);
+}
+function spriteOf(what, colors = null) {
+  const card = what && typeof what === 'object' ? what : null;
+  const emoji = card ? card.emoji || '❔' : what || '❔';
+  const subj = card && colors && typeof document !== 'undefined' ? subjectOf(card, colors) : null;
+  const key = (subj ? card.id + '|S' : emoji) + (colors ? `|${colors.primary}${colors.secondary}${colors.accent}` : '');
   let sp = SPRITES.get(key);
   if (sp) return sp;
   if (typeof document === 'undefined') return null;
@@ -64,12 +77,19 @@ function spriteOf(emoji, colors = null) {
   y.fillText(emoji, SPR / 2, SPR * FOOT - desc);
   if (colors) { try { tintCanvas(y, SPR, SPR, paletteStops(colors)); } catch { /* a tainted canvas keeps its own colours */ } }
   const body = document.createElement('canvas'); body.width = body.height = SPR;
-  const x = body.getContext('2d');
-  x.shadowColor = 'rgba(0,0,0,.85)'; x.shadowBlur = 7; x.drawImage(glyph, 0, 0);
-  x.shadowBlur = 0; x.drawImage(glyph, 0, 0);
+  rimmed(body, glyph);
   sp = { body, tints: new Map() };
+  if (subj) {
+    // The subject's box (ground at y 94) onto the sprite's foot line; the battlefield casts its
+    // own shadow, so the drawing's is left out.
+    const art = (subj.svg + subj.top).replace(/<ellipse [^>]*fill="#000" opacity="\.28"\/>/, '');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${SPR}" height="${SPR}" viewBox="0 0 ${SPR} ${SPR}"><g transform="translate(9 ${(SPR * FOOT - 94 * 1.1).toFixed(1)}) scale(1.1)">${art}</g></svg>`;
+    const img = new Image();
+    img.onload = () => { rimmed(body, img); sp.tints.clear(); spriteEpoch++; };
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  }
   // Cache once the fonts are in, so a sprite drawn before the emoji font loads is redone.
-  if (!document.fonts || document.fonts.status === 'loaded') {
+  if (subj || !document.fonts || document.fonts.status === 'loaded') {
     SPRITES.set(key, sp);
     if (SPRITES.size > 400) SPRITES.delete(SPRITES.keys().next().value);
   }
@@ -693,6 +713,7 @@ export class BoardView {
     const ambient = this.stepMotes(now);
     const idleTick = this.idleDue(now);
     const animating = idleTick || this.table.active || this.anims.length || this.ghosts.length || this.flashes.length || this.queue.length || this.pings.length || this.shake || this.recoil || this.kick || this.glide || this.letterbox || this.marks.some((m) => this.markSpot(m)) || ambient;
+    if (this.spriteEpoch !== spriteEpoch) { this.spriteEpoch = spriteEpoch; this.dirty = true; }
     if (!animating && was === 0 && !this.dirty && !(this.hl && this.hl.pulse)) {
       if (this.idleWaiters.length) { const w = this.idleWaiters; this.idleWaiters = []; w.forEach((f) => f()); }
       return;
@@ -1480,7 +1501,7 @@ export class BoardView {
   drawGhost(gh, now) {
     const g = this.g, s = this.cam.s, o = this.o;
     const t = Math.min(1, Math.max(0, (now - gh.t0) / gh.dur));
-    const d = getCard(gh.cardId), sp = spriteOf(d ? d.emoji : '💀', gh.colors || null);
+    const d = getCard(gh.cardId), sp = spriteOf(d || '💀', gh.colors || null);
     const p = this.toScreen(gh.x + 0.5, gh.y + 0.5), footY = p.y + s * 0.3, D = s * 0.98;
     let sx = 1, sy = 1, kx = 0, lift = 0, alpha = 1 - t;
     if (gh.despawn) { sx = sy = 1 - t * 0.6; lift = t * 0.3; }
@@ -1525,7 +1546,7 @@ export class BoardView {
     if (V.s.activeUnit === u.iid) { g.strokeStyle = '#fff'; g.lineWidth = 1.5; g.beginPath(); g.ellipse(p.x, footY, s * 0.38 + Math.max(3, s * 0.08), s * 0.14 + Math.max(2, s * 0.05), 0, 0, 7); g.stroke(); }
     g.restore();
     // The body, anchored at its feet: squash and stretch, skew and lift about the ground anchor.
-    const sp = spriteOf(d ? d.emoji : '❔', this.paletteOf ? this.paletteOf(u.iid, u.owner) : null), D = s * 0.98;
+    const sp = spriteOf(d || '❔', this.paletteOf ? this.paletteOf(u.iid, u.owner) : null), D = s * 0.98;
     let reveal = 1, card = 0, land = 0;
     if (pop) {
       // I01 Summon (17.23.1): the card settles, the creature emerges from it bottom-up, the

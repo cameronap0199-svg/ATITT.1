@@ -6,6 +6,7 @@ import { paletteStops, paletteFilter, silhouetteFilter, GREY } from './tint.js';
 import * as K from '../../shared/coloration.js';
 import { unlockable } from '../../shared/progression.js';
 import { el } from './ui.js';
+import { subjectOf } from './subjects/index.js';
 
 const cache = new Map();
 const EMOJI_FONT = "Apple Color Emoji,Segoe UI Emoji,Noto Color Emoji,Twemoji Mozilla,sans-serif";
@@ -85,7 +86,11 @@ export function cardArt(card, variant = null, { foil = false, collector = false,
     if (V.category === 'Event') pattern = { kind: THEME_MOTIF[V.theme] || 'ray', color: V.colors.accent };
     else if (V.design) pattern = { kind: DESIGN_MOTIF[(hash(card.id) + V.design) % DESIGN_MOTIF.length], color: V.colors.secondary };
   }
-  const stops = C ? paletteStops(C) : null;
+  // A drawn subject (subjects/): painted from the palette, and dressed for its event by an
+  // Event palette, whose theme then stands in for a pattern.
+  const subj = C ? subjectOf(card, C, { theme: !T && V && V.category === 'Event' ? V.theme : null }) : null;
+  if (subj && !T && V && V.category === 'Event') pattern = null;
+  const stops = C && !subj ? paletteStops(C) : null;
   let body = '';
   if (a.src) return finishArt(key, card, final(a, id, stops, holo));
   const bg0 = card.type === 'Identity' ? pal[0] : (TYPE_BG[card.type] || pal)[0];
@@ -102,7 +107,9 @@ export function cardArt(card, variant = null, { foil = false, collector = false,
     const fs = FACTION_STYLE[card.faction] || FACTION_STYLE.Character;
     body += motif(fs.motif, r, fs.tint);
     body += `<rect width="200" height="140" fill="url(#${id}b)"/>`;
-    body += `<ellipse cx="100" cy="118" rx="52" ry="10" fill="#000" opacity=".35"/>`;
+    if (!subj) body += `<ellipse cx="100" cy="118" rx="52" ry="10" fill="#000" opacity=".35"/>`;
+  } else if (card.type === 'Zone' && subj) {
+    body += `<rect width="200" height="140" fill="url(#${id}b)"/>`;
   } else if (card.type === 'Zone') {
     // The place itself is the subject: its ground, its lower ground and its props take the palette.
     const ground = C ? C.primary : { meadow: '#5d8a4a', marsh: '#3f6b5a', glow: '#4f8a6a', stone: '#6b6b6b', bog: '#4a5a3a', ash: '#5a4a44', snow: '#c9d6df', water: '#3a6b8a' }[card.biome && card.biome.ground] || pal[0];
@@ -124,6 +131,18 @@ export function cardArt(card, variant = null, { foil = false, collector = false,
     body += `<rect width="200" height="140" fill="url(#${id}b)"/><circle cx="100" cy="70" r="46" fill="none" stroke="${pal[1]}" stroke-opacity=".35" stroke-dasharray="3 5"/>`;
   }
   body += '</g>';
+  if (subj) {
+    // The drawing, its pattern clipped to its body parts, then the details that sit on top.
+    const t = SUBJECT_PLACE[subj.kind] ? ` transform="${SUBJECT_PLACE[subj.kind]}"` : '';
+    body += `<g${t}><g style="filter:drop-shadow(0 3px 2px rgba(0,0,0,.4))">${subj.svg}</g>`;
+    if (pattern) {
+      body += `</g><mask id="${id}m" maskUnits="userSpaceOnUse" x="0" y="0" width="200" height="140"><g${t}>${subj.mask}</g></mask>`;
+      body += `<g mask="url(#${id}m)">${subjectPattern(pattern.kind, rng(hash(card.id) + 7), pattern.color, subj.kind === 'scene' ? 110 : 66, subj.kind === 'scene' ? 180 : 96)}</g><g${t}>`;
+    }
+    body += `${subj.top}</g>`;
+    if (holo) body += `<rect width="200" height="140" fill="url(#${id}f)" class="foil-sheen"/>`;
+    return finishArt(key, card, body);
+  }
   // The subject, last: its palette, then its pattern clipped to its own silhouette.
   const size = card.type === 'Zone' ? 56 : card.type === 'Identity' ? 74 : 66;
   const y = card.type === 'Zone' ? 74 : card.type === 'Identity' ? 98 : 92;
@@ -136,6 +155,8 @@ export function cardArt(card, variant = null, { foil = false, collector = false,
   if (holo) body += `<rect width="200" height="140" fill="url(#${id}f)" class="foil-sheen"/>`;
   return finishArt(key, card, body);
 }
+// Where a drawn subject's 100x100 box sits in the 200x140 window (scenes fill it as drawn).
+const SUBJECT_PLACE = { creature: 'translate(37.5 0.5) scale(1.25)', item: 'translate(40 10) scale(1.2)', building: 'translate(42.5 7.9) scale(1.15)' };
 // A dense pattern over the subject's box, to be clipped to its silhouette.
 function subjectPattern(kind, r, color, cy, size) {
   let s = '';

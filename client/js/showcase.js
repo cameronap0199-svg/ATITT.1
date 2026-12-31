@@ -172,7 +172,7 @@ export function showcase(cardId, { tuple = null, variant = null, full = true, se
     g.restore();
   };
   function body(x, y, s, M) {
-    const sp = spriteOf(d.emoji || '❔', d.type === 'Identity' ? colors : null);
+    const sp = spriteOf(d.type === 'Identity' ? d : d.emoji || '❔', d.type === 'Identity' ? colors : null);
     if (!sp) return;
     g.save(); g.globalAlpha = M.alpha ?? 1;
     const fy = y - (M.lift || 0) * s;

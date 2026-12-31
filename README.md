@@ -176,7 +176,7 @@ The workspace is kept in the browser. **Load workspace** and **Export workspace*
 ### Collection and progression
 
 - **Booster packs:** each holds 9 core cards, 2 flex and 1 wildcard. The **Knots In Thoughts Booster Pack** is always on sale. An **Event Booster Pack** is sold only while its event runs (Launch Celebration, Midwinter, Harvest, Anniversary). There is also a starter deck bundle. Themed and Collector packs are retired: they are no longer sold or giftable, but unopened ones still open.
-- **Variants:** a variant is a palette for the card's subject, never the card itself: it recolours the creature or character of an Identity, the item of an Equipment or Consumable, the ground and props of a Zone and the building of a Structure, keeping the subject's own shading. The card's backdrop, frame and text never change, and the same palette dresses the Identity on the battlefield and in the Codex Showcase. Every card has 4–6 palettes and one Event palette; there is no "original" or "standard" coat. Each card pulled wears one of its palettes, all equally likely. In an Event Booster Pack, a card is its Event palette half the time. Event palettes come only from their event, and no palette is rarer than another. Some palettes add a pattern on the subject. Only Infinite cards are holographic. A Variant ID such as `KIT0041232` names the set, the card (catalog number 004 is KF-005) and the palette.
+- **Variants:** a variant is a palette for the card's subject, never the card itself: it recolours the creature or character of an Identity, the item of an Equipment or Consumable, the ground and props of a Zone and the building of a Structure, keeping the subject's own shading. The card's backdrop, frame and text never change, and the same palette dresses the Identity on the battlefield and in the Codex Showcase. Every card has 4–6 palettes and one Event palette; there is no "original" or "standard" coat. Each card pulled wears one of its palettes, all equally likely. In an Event Booster Pack, a card is its Event palette half the time. Event palettes come only from their event, and no palette is rarer than another. An Event palette also dresses the subject for its event: a scarf and snow for Midwinter, autumn leaves and a pumpkin for the Harvest, paper lanterns, a party hat and confetti for the Launch, a silver tiara, a ribbon and sparkles for the Anniversary. Some palettes add a pattern on the subject's body. Subjects are simple drawn placeholder illustrations (`client/js/subjects/`): every Identity, Equipment, Consumable, Structure and Zone is drawn in its palette's colours, and Actions and Events keep their emoji. Only Infinite cards are holographic. A Variant ID such as `KIT0041232` names the set, the card (catalog number 004 is KF-005) and the palette.
 - **Individual copies:** every copy you own is its own card with a permanent ID, such as `KIT0041111D03` (variant, origin and serial; D digital, P physical, TWW Wishing Well). It has its own level, XP and history: where it came from, when, its owners, and its matches, uses, wins and XP. The inspector lists your copies palette by palette. You can favourite a copy or a whole palette, and pick the palette shown as the card's artwork.
 - **Card mastery:** a copy earns XP in the matches it is played in and levels up to 100 (1,327 XP at Base rarity, more for higher rarities, and 2,654 for Infinite). The milestone rewards for levels 5, 10, … 100 are paid once per card, whichever copy reaches them. Copies of Gold rarity or higher arrive favourited, and a copy that reaches level 100 is favourited unless you unfavourited it. Favourite and locked copies cannot be recycled.
 - **Deck builder:**
@@ -641,6 +641,7 @@ client/
     store.js            account and settings (local storage)
     ui.js cardView.js   interface helpers, card rendering and inspection
     art.js              generated placeholder art for cards, backs and banners
+    subjects/           drawn placeholder subjects: creatures, items, buildings, Zone scenes, event dressing
     sfx.js              audio mixer and synthesized sound effects
     motion.js           the motion layer: adaptive pacing, flights that redirect, FLIP, washes, wipes, particles
     net.js              connection to the game server
@@ -761,7 +762,7 @@ Everything below is data or a single file, so you can replace it without touchin
 | Computer opponent names, portraits and difficulty | `shared/opponents.js` |
 | Introduction script | `client/js/battle/tutorial.js` and `shared/tutorial.js` |
 | Sound effects | `client/js/sfx.js` |
-| Battlefield look | `client/js/battle/render.js`. Identities are drawn as standees showing their card emoji. |
+| Battlefield look | `client/js/battle/render.js`. Identities are drawn as standees of their drawn subject in the copy's palette (`client/js/subjects/`), with the emoji as a fallback until it loads. |
 
 Files you add under `client/` (for example `client/img/` or `client/audio/`) are served by the game server. Recorded audio from another site needs that site to allow cross-origin requests.
 
