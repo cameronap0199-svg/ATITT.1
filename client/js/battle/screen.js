@@ -47,6 +47,7 @@ import { padBattle } from './padBattle.js';
 import { CameraDirector } from './camera.js';
 import { updatePrompts } from '../gamepad.js';
 // An ability's button label: its name, and which version it is when a card offers several.
+const cap = (t) => String(t).charAt(0).toUpperCase() + String(t).slice(1);
 const abLabel = (ab) => (ab.variant ? `${ab.name} (${ab.variant})` : ab.name);
 
 // Card types in a match-time deck list (ids), for the deck-construction competency.
@@ -1425,7 +1426,7 @@ class Battle {
       el('span', { 'data-tip': `MP ${V.curMp(e)} of ${V.stat(e, 'mp')} · AP ${V.apLeft(e)} of ${V.stat(e, 'ap')}` }, `MP ${V.curMp(e)}`),
       mine ? null : el('span.bu-owner', V.s.players[e.owner].name)));
     const my = mine && !this.spectator && !this.replay && this.host.myDecision();
-    if (my && my.kind === 'turn' && this.sel && this.sel.mode === 'unit' && this.sel.unit === e.iid && !this.unitPopFor()) {
+    if (my && my.kind === 'turn' && this.sel && this.sel.mode === 'unit' && this.sel.unit === e.iid) {
       const reach = this.sel.reach ? this.sel.reach.size - 1 : 0;
       const targets = V.curMp(e) >= V.attackCost(e) && !V.combatReady(e) ? V.attackTargets(e).length : 0;
       const usable = V.abilityList(e).filter((a) => !V.abilityCheck(e, a.key, null, false)[1]);
@@ -1435,7 +1436,7 @@ class Battle {
         ...usable.slice(0, 2).map((a) => el('button.bu-act', { 'data-act': 'bu-ability', 'data-tip': a.ab.text || a.ab.name, onclick: () => { const b = this.side.querySelector(`[data-ability="${CSS.escape(String(a.key))}"]`); if (b) b.click(); } }, usable.length === 1 ? 'Ability' : abLabel(a.ab))),
         this.side.querySelector('[data-act="use-cons"]') ? el('button.bu-act', { 'data-act': 'bu-cons', onclick: () => { const b = this.side.querySelector('[data-act="use-cons"]'); if (b) b.click(); } }, this.side.querySelector('[data-act="use-cons"]').textContent) : null,
         e.actState !== 'done' ? el('button.bu-act.quiet', { 'data-act': 'bu-finish', onclick: () => this.finishUnit(e.iid), 'data-tip': K.tip('Complete this Identity’s activation', 'finish') }, 'Finish') : null,
-      ].filter(Boolean);
+      ].filter(Boolean).filter((b) => !(this.unitPopFor() && ['bu-ability', 'bu-cons'].includes(b.dataset.act)));
       // Move and Attack happen on the battlefield itself; their words point there.
       for (const b of acts) if (b.dataset.act === 'bu-move' || b.dataset.act === 'bu-attack') b.onclick = () => toast(b.dataset.act === 'bu-move' ? 'Choose a highlighted tile.' : 'Choose a highlighted target.');
       box.append(el('div.bu-acts', acts));
@@ -1458,67 +1459,73 @@ class Battle {
     const V = this.V, box = this.unitPop;
     const e = this.unitPopFor();
     if (!e) { box.hidden = true; box.dataset.of = ''; this.popLoop = false; return; }
-    if (box.dataset.of !== String(e.iid)) { this.popClosed = false; box.classList.remove('rise'); void box.offsetWidth; box.classList.add('rise'); }
+    if (box.dataset.of !== String(e.iid)) { this.popClosed = false; this.popSide = null; box.classList.remove('rise'); void box.offsetWidth; box.classList.add('rise'); }
     box.dataset.of = String(e.iid);
-    const d = getCard(e.cardId);
     const dec = this.host.myDecision();
     const turn = dec && dec.kind === 'turn';
-    const selected = this.sel && this.sel.mode === 'unit' && this.sel.unit === e.iid;
     const notNow = !turn ? (dec ? 'Answer the decision waiting first.' : 'On your turn.') : null;
     const row = (o) => el('button.up-row' + (o.off ? '.off' : '') + (o.quiet ? '.quiet' : ''), {
       type: 'button', disabled: !!o.off, 'data-act': o.act, ...(o.key ? { 'data-ability': o.key } : {}),
-      'data-tip': o.tip || null, onclick: o.off ? null : o.run,
-    }, el('span.up-ic', o.icon), el('span.up-main', el('span.up-name', o.name), o.from ? el('span.up-from', o.from) : null, o.why ? el('span.up-why', o.why) : null), o.cost != null ? el('span.up-cost', `${o.cost} MP`) : null);
+      'data-tip': o.tip || (o.why ? `${o.name}<br><i>${o.why}</i>` : o.name), onclick: o.off ? null : o.run,
+    }, el('span.up-ic', o.icon), el('span.up-main', el('span.up-name', o.name), o.why ? el('span.up-why', o.why) : null), o.cost != null ? el('span.up-cost', `${o.cost} MP`) : null);
     const rows = [];
-    // Move and Attack happen on the battlefield: the rows say where.
-    const reach = selected && this.sel.reach ? this.sel.reach.size - 1 : 0;
-    const mv = turn ? V.moveCheck(e) : null;
-    rows.push(row({ act: 'up-move', icon: '👣', name: 'Move', off: !turn || !!mv || reach <= 0, why: notNow || (mv ? mv.msg : reach <= 0 ? 'No tile in reach.' : `${V.apLeft(e)} AP · choose a highlighted tile`), run: () => toast('Choose a highlighted tile.') }));
-    const atkCost = V.attackCost(e);
-    const ready = turn ? V.combatReady(e) : null;
-    const tg = turn && !ready && V.curMp(e) >= atkCost ? V.attackTargets(e).length : 0;
-    rows.push(row({ act: 'up-attack', icon: '⚔️', name: 'Attack', cost: atkCost, off: !tg, why: notNow || (ready ? ready.msg : V.curMp(e) < atkCost ? `Needs ${atkCost} MP.` : tg ? `${tg} target${tg === 1 ? '' : 's'} in range · choose one` : 'No enemy in Range and in this Plane.'), run: () => toast('Choose a highlighted target.') }));
-    // Abilities: the Identity's own, then its Equipment's
+    // Abilities: the Identity's own, then its Equipment's. Versions of one ability (Forgotten
+    // Training's move / push / restore) share one line, with a button for each version.
+    const groups = [];
     for (const a of V.abilityList(e)) {
-      let chk = turn ? V.abilityCheck(e, a.key, null, false)[1] : { msg: notNow };
-      // nothing to aim it at: say so here rather than after it is chosen
-      const first = !chk && a.ab.targets && a.ab.targets.length ? FX.spec(a.ab.targets[0]) : null;
-      if (first && first.t !== 'stack' && !FX.candidates(V, first, { p: this.me, self: e }, []).length) chk = { msg: `No ${/tile/.test(first.t) ? 'tile' : 'target'} in range.` };
-      const from = a.from !== e.cardId ? `🛡 ${getCard(a.from).name}` : null;
-      rows.push(row({
-        act: 'up-ability', key: a.key, icon: a.ab.attack != null ? '✦' : '✧', name: abLabel(a.ab), from, cost: V.abilityCost(e, a.ab), off: !!chk, why: chk ? chk.msg : null,
-        tip: `<b>${abLabel(a.ab)}</b>${from ? ` · ${from}` : ''}<br>${a.ab.text || ''}`,
-        run: () => this.beginTargets({ unit: e.iid, specs: a.ab.targets, ctx: { p: this.me, self: e }, label: abLabel(a.ab), done: (t) => this.act({ t: 'ability', unit: e.iid, key: a.key, targets: t }), confirm: !(a.ab.targets && a.ab.targets.length) }),
-      }));
+      const g = groups.find((x) => x.from === a.from && x.name === a.ab.name);
+      if (g) g.list.push(a); else groups.push({ from: a.from, name: a.ab.name, list: [a] });
     }
-    // the attached Consumable
+    const use = (a) => () => this.beginTargets({ unit: e.iid, specs: a.ab.targets, ctx: { p: this.me, self: e }, label: abLabel(a.ab), done: (t) => this.act({ t: 'ability', unit: e.iid, key: a.key, targets: t }), confirm: !(a.ab.targets && a.ab.targets.length) });
+    const why = (a) => {
+      const chk = turn ? V.abilityCheck(e, a.key, null, false)[1] : { msg: notNow };
+      if (chk) return chk.msg;
+      // nothing to aim it at: say so here rather than after it is chosen
+      const first = a.ab.targets && a.ab.targets.length ? FX.spec(a.ab.targets[0]) : null;
+      if (first && first.t !== 'stack' && !FX.candidates(V, first, { p: this.me, self: e }, []).length) return `No ${/tile/.test(first.t) ? 'tile' : 'target'} in range.`;
+      return null;
+    };
+    for (const g of groups) {
+      const a0 = g.list[0];
+      const eqName = g.from !== e.cardId ? getCard(g.from).name : null;
+      const from = null;
+      // the passive half of an ability with the same name (Wielding Water to Will) reads with it
+      const twin = (getCard(g.from).abilities || []).filter((x) => x.kind !== 'active' && x.name === g.name);
+      const tip = `<b>${g.name}</b>${eqName ? ` · 🛡 ${eqName}` : ''}<br>${a0.ab.text || ''}${twin.map((x) => (x.text && x.text !== a0.ab.text ? '<br>' + x.text : '')).join('')}`;
+      const icon = eqName ? '🛡' : a0.ab.attack != null ? '✦' : '✧';
+      if (g.list.length === 1) {
+        const w = why(a0);
+        rows.push(row({ act: 'up-ability', key: a0.key, icon, name: g.name, from, cost: V.abilityCost(e, a0.ab), off: !!w, why: w, tip, run: use(a0) }));
+        continue;
+      }
+      const vers = g.list.map((a) => ({ a, w: why(a), cost: V.abilityCost(e, a.ab) }));
+      const costs = [...new Set(vers.map((v) => v.cost))];
+      const allOff = vers.every((v) => v.w);
+      const sameWhy = allOff && vers.every((v) => v.w === vers[0].w) ? vers[0].w : allOff ? 'No version can be used now.' : null;
+      rows.push(el('div.up-row.up-group' + (allOff ? '.off' : ''), { 'data-tip': tip, tabindex: -1 },
+        el('span.up-ic', icon),
+        el('span.up-main', el('span.up-name', g.name), sameWhy ? el('span.up-why', sameWhy) : null,
+          el('span.up-vers', vers.map((v) => el('button.up-ver' + (v.w ? '.off' : ''), {
+            type: 'button', disabled: !!v.w, 'data-act': 'up-ability', 'data-ability': v.a.key,
+            'data-tip': `${v.a.ab.variant || 'Normal'}${costs.length > 1 ? ` · ${v.cost} MP` : ''}${v.w && !sameWhy ? '<br><i>' + v.w + '</i>' : ''}`,
+            onclick: v.w ? null : use(v.a),
+          }, cap(v.a.ab.variant || 'Normal'))))),
+        el('span.up-cost', costs.length === 1 ? `${costs[0]} MP` : `${Math.min(...costs)}–${Math.max(...costs)} MP`)));
+    }
+    // the attached Consumable, when it is one you use (others work on their own)
     const consD = e.cons && V.s.inst[e.cons] ? getCard(V.s.inst[e.cons].cardId) : null;
-    if (consD) {
-      const can = !!consD.use;
+    if (consD && consD.use) {
+      const ready = turn ? V.combatReady(e) : null;
+      const w = notNow || (ready ? ready.msg : null);
       rows.push(row({
-        act: 'up-cons', icon: '🧪', name: can ? `Use ${consD.name}` : consD.name, from: can ? null : 'Used automatically', off: !can || !turn || !!ready, why: can ? (notNow || (ready ? ready.msg : null)) : null,
+        act: 'up-cons', icon: '🧪', name: consD.name, off: !!w, why: w,
         tip: `<b>${consD.name}</b><br>${cardText(consD).map((l) => (l.head ? l.head + ' — ' : '') + l.text).join('<br>')}`,
         run: () => this.beginTargets({ unit: e.iid, specs: consD.use.targets, ctx: { p: this.me, self: e, bearer: e }, label: consD.name, done: (t) => this.act({ t: 'consume', unit: e.iid, targets: t }), confirm: !(consD.use.targets && consD.use.targets.length) }),
       }));
     }
-    // what it does on its own: Reactions and Passives (its card, its Equipment, its shared ability)
-    const passive = [];
-    const eqD = e.eq && V.s.inst[e.eq] ? getCard(V.s.inst[e.eq].cardId) : null;
-    for (const [src, list] of [[null, d.abilities || []], [eqD, eqD ? eqD.abilities || [] : []]]) {
-      for (const ab of list) {
-        if (ab.kind === 'active') continue;
-        const kind = /^\s*Reaction/.test(ab.text || '') || ab.cost || (ab.fx || []).some((f) => f.k === 'guardian') ? 'Reaction' : ab.kind === 'trigger' ? 'Trigger' : 'Passive';
-        passive.push(el('div.up-passive', { 'data-tip': `<b>${ab.name}</b>${src ? ` · 🛡 ${src.name}` : ''}<br>${ab.text || ''}` }, el('span.up-tag', kind), ` ${ab.name}`, src ? el('span.up-from', ` · ${src.name}`) : null));
-      }
-    }
-    if (d.shared) passive.push(el('div.up-passive', { 'data-tip': `<b>${d.shared.name}</b> · shared ability<br>${d.shared.text || ''}` }, el('span.up-tag', 'Shared'), ` ${d.shared.name}`));
-    if (turn && e.actState !== 'done') rows.push(row({ act: 'up-finish', icon: '✓', name: 'Finish', quiet: true, why: 'Complete this Identity’s activation', run: () => this.finishUnit(e.iid) }));
-    clear(box).append(...[
-      el('div.up-head', el('b', `${d.emoji} ${d.name}`), el('span.up-stats', `MP ${V.curMp(e)}/${V.stat(e, 'mp')} · AP ${V.apLeft(e)}/${V.stat(e, 'ap')}`),
-        el('button.icon-btn.up-x', { 'aria-label': 'Close', onclick: (ev) => { ev.stopPropagation(); this.popClosed = true; this.renderUnitPop(); } }, '✕')),
-      el('div.up-rows', rows),
-      passive.length ? el('div.up-passives', passive) : null,
-      e.actState === 'done' ? el('div.up-note', 'This Identity has completed its activation this turn.') : null].filter(Boolean));
+    // nothing to use: no window (Move, Attack and Finish stay in the command bar)
+    if (!rows.length) { box.hidden = true; box.dataset.of = ''; this.popLoop = false; return; }
+    clear(box).append(el('div.up-rows', rows));
     box.hidden = false;
     this.placeUnitPop(e);
     if (!this.popLoop) {
@@ -1527,28 +1534,64 @@ class Battle {
       requestAnimationFrame(tick);
     }
   }
-  // Beside the Identity's tile: to its right, or to its left when there is no room, kept inside
-  // the battlefield and clear of the upper edge and the hand.
+  // Where the window goes: near the Identity, on whichever side covers the fewest of the tiles
+  // you may want to click next (where it can move, what it can attack, the Identity itself) and
+  // none of the other panels. With a long reach it steps outside the whole highlighted area.
   placeUnitPop(u) {
-    const box = this.unitPop, view = this.view;
-    if (box.hidden || !view.cw) return;
-    const cam = view.cam, sig = `${u.x},${u.y},${cam.x.toFixed(3)},${cam.y.toFixed(3)},${cam.s.toFixed(3)},${view.cw},${view.ch},${box.offsetWidth},${box.offsetHeight}`;
+    const box = this.unitPop, view = this.view, V = this.V;
+    if (box.hidden || !view.cw || !V) return;
+    const sel = this.sel && this.sel.mode === 'unit' && this.sel.unit === u.iid ? this.sel : null;
+    const cam = view.cam;
+    const sig = `${u.x},${u.y},${cam.x.toFixed(2)},${cam.y.toFixed(2)},${cam.s.toFixed(2)},${view.cw},${view.ch},${box.offsetWidth},${box.offsetHeight},${sel && sel.reach ? sel.reach.size : 0},${this.sideCard.hidden ? 0 : this.sideCard.offsetWidth}`;
     if (box.dataset.sig === sig) return;
     box.dataset.sig = sig;
     const rr = this.root.getBoundingClientRect(), cr = this.canvas.getBoundingClientRect();
-    const p = view.toScreen(u.x + 0.5, u.y + 0.5);
-    const cx = cr.left - rr.left + p.x, cy = cr.top - rr.top + p.y, half = cam.s * 0.6;
+    const ox = cr.left - rr.left, oy = cr.top - rr.top, S = cam.s;
+    const tileRect = (x, y) => { const q = view.toScreen(x, y); return { x0: ox + q.x, y0: oy + q.y, x1: ox + q.x + S, y1: oy + q.y + S }; };
+    const me = tileRect(u.x, u.y), cx = (me.x0 + me.x1) / 2, cy = (me.y0 + me.y1) / 2;
+    // tiles worth keeping clear: the Identity, its reach and its targets (a target counts double)
+    const tiles = [{ ...me, y0: me.y0 - S * 0.3, y1: me.y1 + S * 0.35, k: 3 }];
+    // (tiles near it are the likeliest next clicks; the far edge of a long reach matters less)
+    if (sel && sel.reach) for (const key of sel.reach.keys()) { const t = keyXY(key); tiles.push({ ...tileRect(t.x, t.y), k: cheb(t, u) <= 2 ? 1.5 : 0.4 }); }
+    // (a piece's labels sit just above and below its tile)
+    const piece = (x, y, k) => { const r = tileRect(x, y); return { x0: r.x0, x1: r.x1, y0: r.y0 - S * 0.3, y1: r.y1 + S * 0.35, k }; };
+    if (sel) for (const r of V.attackTargets(u)) { const t = V.entityRef(r); if (t) tiles.push(piece(t.x, t.y, 2)); }
+    // the other panels are off limits
+    const panels = [[this.sideCard, 3], [this.side, 4], [this.left, 4], [this.coach, 4], [this.prompt, 4]].filter(([n]) => n && !n.hidden && n.offsetWidth).map(([n, k]) => { const b = n.getBoundingClientRect(); return { x0: b.left - rr.left, y0: b.top - rr.top, x1: b.right - rr.left, y1: b.bottom - rr.top, k: k / (S * S) }; });
     const top = parseFloat(getComputedStyle(this.root).getPropertyValue('--hud-top')) || 92;
     const bottomRoom = Math.min(rr.height * 0.25, this.bottom ? Math.max(120, this.bottom.offsetHeight) : 200);
     const room = Math.max(160, Math.round(rr.height - top - bottomRoom));
     if (box.style.maxHeight !== room + 'px') box.style.maxHeight = room + 'px';
-    const w = box.offsetWidth, h = box.offsetHeight;
-    let x = cx + half + 10;
-    if (x + w > rr.width - 8) x = cx - half - 10 - w;
-    x = Math.max(8, Math.min(rr.width - w - 8, x));
-    let y = cy - half - 12;
-    y = Math.max(top, Math.min(rr.height - bottomRoom - h, y));
-    box.style.transform = `translate(${Math.round(x)}px, ${Math.round(Math.max(8, y))}px)`;
+    const choose = () => this.popSpot(box, rr, me, cx, cy, tiles, panels, top, bottomRoom, S);
+    const best = choose();
+    box.style.transform = `translate(${Math.round(best.x)}px, ${Math.round(best.y)}px)`;
+  }
+  popSpot(box, rr, me, cx, cy, tiles, panels, top, bottomRoom, S) {
+    const w = box.offsetWidth, h = box.offsetHeight, gap = 10;
+    const clamp = (x, y) => ({ x: Math.max(8, Math.min(rr.width - w - 8, x)), y: Math.max(top, Math.min(rr.height - bottomRoom - h, y)) });
+    const bb = tiles.reduce((b, t) => ({ x0: Math.min(b.x0, t.x0), y0: Math.min(b.y0, t.y0), x1: Math.max(b.x1, t.x1), y1: Math.max(b.y1, t.y1) }), { ...me });
+    const yBeside = me.y0 - 12, xCentre = cx - w / 2;
+    const cands = [
+      [me.x1 + gap, yBeside], [me.x0 - gap - w, yBeside],            // right beside it, left beside it
+      [bb.x1 + gap, yBeside], [bb.x0 - gap - w, yBeside],            // clear of the whole area
+      [xCentre, bb.y1 + gap], [xCentre, bb.y0 - gap - h],            // below it, above it
+      [bb.x1 + gap, bb.y0], [bb.x0 - gap - w, bb.y0], [bb.x1 + gap, bb.y1 - h], [bb.x0 - gap - w, bb.y1 - h],
+    ].map(([x, y]) => clamp(x, y));
+    const overlap = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+    let best = null, keep = null;
+    for (const [i, c] of cands.entries()) {
+      const r = { x0: c.x, y0: c.y, x1: c.x + w, y1: c.y + h };
+      let cover = 0;
+      for (const t of tiles) cover += overlap(r, t) / (S * S) * t.k;
+      for (const pnl of panels) cover += overlap(r, pnl) * pnl.k;
+      const cost = cover + Math.hypot(c.x + w / 2 - cx, c.y + h / 2 - cy) / 400; // nearer is better, all else equal
+      if (!best || cost < best.cost - 1e-6) best = { ...c, cost, cover, i };
+      if (i === this.popSide) keep = { ...c, cost, cover, i };
+    }
+    // stay on the same side unless another is clearly better (no flicker while the camera glides)
+    if (keep && keep.cost <= best.cost + 0.75) best = keep;
+    this.popSide = best.i;
+    return best;
   }
   renderActions() {
     const V = this.V, s = V.s;

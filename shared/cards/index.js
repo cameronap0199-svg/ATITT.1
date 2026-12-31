@@ -190,13 +190,46 @@ export function allCards() { return LIST; }
 export function cardsOfType(type) { return LIST.filter((c) => c.type === type); }
 export const CARD_IDS = LIST.map((c) => c.id);
 
+// One text for the versions of an ability: their shared opening once, then the choices.
+// "Deal SP, then move 1 tile." + "Deal SP and push the target 1 tile." reads
+// "Deal SP, then choose one: move 1 tile; or push the target 1 tile."
+function versionsText(texts) {
+  const uniq = [...new Set(texts)];
+  if (uniq.length < 2) return uniq[0] || '';
+  // the longest shared opening that ends at a word's end
+  let n = 0;
+  while (uniq.every((t) => t[n] != null && t[n] === uniq[0][n])) n++;
+  while (n > 0 && !uniq.every((t) => !/[A-Za-z0-9]/.test(t[n] || ' '))) n--;
+  const pre = uniq[0].slice(0, n).replace(/[,.\s]+$/, '');
+  if (!pre) return uniq.join(' Or: ');
+  const pieces = uniq.map((t) => t.slice(n).replace(/^[\s,.;]*(?:and |then )?/, '').replace(/\.$/, ''));
+  const lc = (t) => t.charAt(0).toLowerCase() + t.slice(1);
+  const opt = pieces.filter(Boolean);
+  if (opt.length < pieces.length) return `${pre}. You may also ${opt.map(lc).join('; or ')}.`;
+  // versions named by a condition ("Natura: ...") each read on their own
+  if (opt.every((t) => /^[A-Z][\w' ]*: /.test(t))) return `${pre}. ${opt.join('. ')}.`;
+  const list = opt.length === 2 ? `${opt[0]}; or ${opt[1]}` : `${opt.slice(0, -1).join('; ')}; or ${opt[opt.length - 1]}`;
+  return `${pre}, then choose one: ${list}.`;
+}
+
 // Text lines for card faces, tooltips and the Codex.
 export function cardText(card) {
   const lines = [];
+  // Versions of one ability (and an ability's passive half) read as one entry.
+  const groups = [];
   for (const ab of card.abilities || []) {
-    let head = ab.name;
-    if (ab.kind === 'active') head += ` · ${ab.cost} MP${ab.response ? ' · Response' : ''}${ab.limit === 'turn' ? ' · Once per turn' : ''}`;
-    lines.push({ kind: ab.kind, name: ab.name, head, text: ab.text || '' });
+    const g = groups.find((x) => x[0].name === ab.name);
+    if (g) g.push(ab); else groups.push([ab]);
+  }
+  for (const g of groups) {
+    const act = g.filter((ab) => ab.kind === 'active'), main = act[0] || g[0];
+    let head = main.name;
+    if (act.length) {
+      const costs = [...new Set(act.map((ab) => ab.cost))];
+      head += ` · ${costs.length === 1 ? costs[0] : `${Math.min(...costs)}–${Math.max(...costs)}`} MP${main.response ? ' · Response' : ''}${main.limit === 'turn' ? ' · Once per turn' : ''}`;
+    }
+    const rest = g.filter((ab) => ab.kind !== 'active').map((ab) => ab.text || '');
+    lines.push({ kind: main.kind, name: main.name, head, text: [versionsText(act.map((ab) => ab.text || '')), ...rest].filter(Boolean).join(' ') });
   }
   if (card.shared) lines.push({ kind: 'shared', name: card.shared.name, head: `${card.shared.name} · Shared`, text: card.shared.text });
   if (card.text) lines.unshift({ kind: 'card', name: card.name, head: '', text: card.text });
