@@ -110,7 +110,7 @@ const L = {
   },
   move: {
     icon: '🧭', title: 'Move', board: 'move',
-    text: 'Click one of your Identities. Green tiles show where it can go with its <b>AP</b>; diagonal steps cost one AP like any other. Each Identity activates once per turn: move first, then attack or use an ability. Attacking ends its movement.',
+    text: 'Click one of your Identities. A window beside it lists everything it can do now: Move, Attack, its abilities and its attached cards, with their MP costs. Green tiles show where it can go with its <b>AP</b>; diagonal steps cost one AP like any other. Each Identity activates once per turn: move first, then attack or use an ability. Attacking ends its movement.',
     short: 'Select an Identity and click a green tile.',
     hint: 'Your Identity is selected for you: click any green tile to move there.',
   },

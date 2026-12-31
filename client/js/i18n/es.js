@@ -9,6 +9,12 @@ const TYPE_ES = { Identity: 'Identidad', Zone: 'Zona', Structure: 'Estructura', 
 const RARITY_TYPES = Object.entries(RARITY_ES).flatMap(([r, rs]) => Object.entries(TYPE_ES).map(([ty, ts]) => [`${r} ${ty}`, `${ts} (${rs})`]));
 
 const exact = {
+  // Identity command window and opponent choices
+  "Identity commands": "Órdenes de la Identidad", "On your turn.": "En tu turno.", "Answer the decision waiting first.": "Responde primero a la decisión pendiente.",
+  "No tile in reach.": "Ninguna casilla al alcance.", "No enemy in Range and in this Plane.": "Ningún enemigo al alcance y en este Plano.",
+  "No target in range.": "Ningún objetivo al alcance.", "No tile in range.": "Ninguna casilla al alcance.", "Used automatically": "Se usa automáticamente",
+  "This Identity has completed its activation this turn.": "Esta Identidad ya ha completado su activación este turno.",
+  "Passive": "Pasiva", "Trigger": "Activada",
   // Physical presentation pass: card table, Wishing Well thread weaving, comparison
   "No cards yet.": "Aún no hay cartas.",
   "Reset all data…": "Restablecer todos los datos…", "Reset all data": "Restablecer todos los datos", "Erase everything": "Borrar todo",
@@ -4764,6 +4770,12 @@ const exact = {
 // Patterns: {name} is copied as it is, {~name} is translated too and {#n} matches only a
 // number. Earlier patterns win.
 const patterns = [
+  ["{#n} AP · choose a highlighted tile", "{n} PA · elige una casilla resaltada"],
+  ["{#n} targets in range · choose one", "{n} objetivos al alcance · elige uno"],
+  ["{#n} target in range · choose one", "{n} objetivo al alcance · elige uno"],
+  ["Needs {#n} MP.", "Necesita {n} PM."],
+  ["Response timer expired: {x}.", "Se agotó el tiempo de respuesta: {x}."],
+  ["{name} is answering {x}", "{name} está respondiendo a {x}"],
   ["Your discard pile ({#n})", "Tu pila de descarte ({n})"],
   ["{name}’s discard pile ({#n})", "Pila de descarte de {name} ({n})"],
   ["{name}’s deck: {#n} cards", "Mazo de {name}: {n} cartas"],

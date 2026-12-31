@@ -328,3 +328,31 @@ body.in-battle:has(#overlay-root .modal-back) #toast-root { top: 14px; bottom: a
 .stack-list > summary { cursor: pointer; }
 .stack-items { margin: 4px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
 .stack-items li.negated { opacity: .6; text-decoration: line-through; }
+
+/* The selected Identity's command window, beside it on the battlefield. */
+.b-unitpop { position: absolute; left: 0; top: 0; z-index: 8; width: 268px; max-height: 60vh; overflow: auto; padding: 10px 10px 8px; border-radius: 12px; background: rgba(10, 20, 30, .95); border: 1px solid rgba(255, 255, 255, .14); box-shadow: 0 12px 30px rgba(0, 0, 0, .55); font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+.b-unitpop[hidden] { display: none; }
+.b-unitpop.rise { animation: up-rise .16s ease-out; }
+@keyframes up-rise { from { opacity: 0; } to { opacity: 1; } }
+.up-head { display: flex; align-items: center; gap: 8px; }
+.up-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.up-stats { color: var(--ink-dim); font-size: 12px; white-space: nowrap; }
+.up-x { width: 24px; height: 24px; font-size: 12px; }
+.up-rows { display: flex; flex-direction: column; gap: 3px; }
+.up-row { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: rgba(255, 255, 255, .05); border: 1px solid transparent; border-radius: 8px; padding: 6px 8px; color: inherit; font: inherit; cursor: pointer; }
+.up-row:hover, .up-row:focus-visible { background: rgba(158, 224, 204, .14); border-color: rgba(158, 224, 204, .45); }
+.up-row.off { opacity: .55; cursor: default; }
+.up-row.off:hover { background: rgba(255, 255, 255, .05); border-color: transparent; }
+.up-row.quiet { background: none; }
+.up-ic { width: 20px; text-align: center; flex: none; }
+.up-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.up-name { font-weight: 700; color: var(--mint); }
+.up-row.off .up-name { color: var(--ink-dim); }
+.up-from, .up-why { font-size: 11px; color: var(--ink-dim); }
+.up-cost { flex: none; font-size: 12px; font-weight: 700; color: var(--gold); }
+.up-passives { display: flex; flex-direction: column; gap: 2px; padding-top: 4px; border-top: 1px solid rgba(255, 255, 255, .08); }
+.up-passive { font-size: 12px; color: var(--ink-dim); cursor: help; }
+.up-tag { display: inline-block; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; padding: 0 5px; border-radius: 4px; background: rgba(255, 255, 255, .08); color: var(--ink); }
+.up-note { font-size: 12px; color: var(--ink-dim); }
+@media (max-width: 760px) { .b-unitpop { width: min(240px, 60vw); font-size: 12px; } }
+@media (max-height: 520px) { .b-unitpop { padding: 6px; gap: 4px; } .up-row { padding: 3px 6px; } .up-from, .up-why { font-size: 10px; } }

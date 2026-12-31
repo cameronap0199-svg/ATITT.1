@@ -156,6 +156,8 @@ class Battle {
     this.side = el('div.b-side');
     // The inspected Identity's or Structure's own card, beside the information panel.
     this.sideCard = el('div.b-sidecard', { hidden: true });
+    // The selected Identity's commands, in a small window beside it on the battlefield.
+    this.unitPop = el('div.b-unitpop', { hidden: true, role: 'dialog', 'aria-label': 'Identity commands' });
     this.coach = el('div.b-coach', { hidden: true });
     this.notice = el('div.b-notice', { hidden: true });
     this.bubbles = el('div.b-bubbles');
@@ -211,7 +213,7 @@ class Battle {
     this.left = el('div.b-left', this.coach, this.drawer, this.mapbox);
     this.replayBar = el('div.b-replay', { role: 'toolbar', 'aria-label': 'Replay controls', hidden: !this.replay });
     if (this.replay) { r.classList.add('replay'); this.bottom.append(this.replayBar); }
-    r.append(this.canvas, this.top, this.prompt, this.notice, this.left, this.side, this.sideCard, this.tools, this.bottom, this.bubbles);
+    r.append(this.canvas, this.top, this.prompt, this.notice, this.left, this.side, this.sideCard, this.unitPop, this.tools, this.bottom, this.bubbles);
     this.applyMinimap();
     this.applyPins();
     this.keys = (e) => this.onKey(e);
@@ -476,7 +478,11 @@ class Battle {
     let r;
     try { r = await this.host.act(cmd); } finally { this.busyAct = false; }
     if (!r || !r.ok) { if (!quiet) { sfx('error'); haptic('invalid'); toast((r && r.msg) || 'That is not possible right now.', 'bad', 3); } }
-    else { if (!['pass', 'advance'].includes(cmd.t)) this.sel = null; if (this.tutor) this.tutor.acted(cmd); if (this.lesson) this.lesson.acted(cmd); }
+    else {
+      if (!['pass', 'advance'].includes(cmd.t)) this.sel = null;
+      this.keepActing(cmd);
+      if (this.tutor) this.tutor.acted(cmd); if (this.lesson) this.lesson.acted(cmd);
+    }
     this.render();
     return r;
   }
@@ -492,6 +498,23 @@ class Battle {
     else if (s.unit && !this.V.unit(s.unit)) this.sel = null;
   }
   myTurn() { const d = this.host.myDecision(); return d && d.kind === 'turn'; }
+  // After an Identity moves, attacks or uses something, it stays selected (with its command
+  // window) while it can still act this turn.
+  // Cancelling an Identity's ability returns to that Identity and its command window.
+  cancelSel() {
+    const s = this.sel, V = this.V;
+    const u = s && s.mode === 'targets' && s.unit != null && V ? V.unit(s.unit) : null;
+    this.sel = u && u.owner === this.me && this.myTurn() ? { mode: 'unit', unit: u.iid, reach: V.previewReach(u.iid) } : null;
+    this.render();
+  }
+  keepActing(cmd) {
+    const V = this.V;
+    if (!V || !['move', 'step', 'attack', 'ability', 'consume'].includes(cmd.t) || cmd.unit == null) return;
+    const u = V.unit(cmd.unit);
+    if (!u || u.owner !== this.me || u.actState === 'done' || !this.myTurn()) return;
+    this.inspect = { u: u.iid };
+    this.sel = { mode: 'unit', unit: u.iid, reach: V.previewReach(u.iid) };
+  }
   selectCard(iid) {
     const V = this.V, p = this.me;
     if (this.planMode) { this.planPick = this.planPick && this.planPick.card === iid ? null : { card: iid }; sfx('select'); this.render(); return; }
@@ -535,6 +558,7 @@ class Battle {
   selectUnit(u) {
     const V = this.V;
     this.inspect = { u: u.iid };
+    this.popClosed = false;
     if (u.owner === this.me && this.myTurn()) {
       const reach = V.previewReach(u.iid);
       this.sel = { mode: 'unit', unit: u.iid, reach };
@@ -892,6 +916,7 @@ class Battle {
     this.renderActions();
     this.renderSide();
     this.renderUnitBar();
+    this.renderUnitPop();
     this.renderUtil();
     this.pingBtn.hidden = !this.canPing();
     this.emoteBtn.hidden = !this.canEmote();
@@ -984,7 +1009,7 @@ class Battle {
       line(el('b', text),
         sel.mode === 'targets' && !sel.specs.length ? el('button.btn.small.gold', { onclick: () => { const f = sel.done; this.sel = null; f([]); } }, 'Play') : null,
         sel.mode === 'targets' && sel.specs[sel.targets.length] && FX.spec(sel.specs[sel.targets.length]).t === 'stack' ? this.stackChoices() : null,
-        el('button.btn.small.ghost', { onclick: () => { this.sel = null; this.render(); } }, 'Cancel'));
+        el('button.btn.small.ghost', { onclick: () => this.cancelSel() }, 'Cancel'));
       return;
     }
     if (sel && sel.mode === 'discard') {
@@ -1400,7 +1425,7 @@ class Battle {
       el('span', { 'data-tip': `MP ${V.curMp(e)} of ${V.stat(e, 'mp')} · AP ${V.apLeft(e)} of ${V.stat(e, 'ap')}` }, `MP ${V.curMp(e)}`),
       mine ? null : el('span.bu-owner', V.s.players[e.owner].name)));
     const my = mine && !this.spectator && !this.replay && this.host.myDecision();
-    if (my && my.kind === 'turn' && this.sel && this.sel.mode === 'unit' && this.sel.unit === e.iid) {
+    if (my && my.kind === 'turn' && this.sel && this.sel.mode === 'unit' && this.sel.unit === e.iid && !this.unitPopFor()) {
       const reach = this.sel.reach ? this.sel.reach.size - 1 : 0;
       const targets = V.curMp(e) >= V.attackCost(e) && !V.combatReady(e) ? V.attackTargets(e).length : 0;
       const usable = V.abilityList(e).filter((a) => !V.abilityCheck(e, a.key, null, false)[1]);
@@ -1416,6 +1441,114 @@ class Battle {
       box.append(el('div.bu-acts', acts));
     }
     box.append(minor);
+  }
+  // The command window (beside the selected Identity): every ability it can use, its own and its
+  // Equipment's, its Consumable, Move, Attack and Finish, each with its cost and, when it cannot
+  // be used now, the reason. Its Reactions and Passives are listed to read.
+  unitPopFor() {
+    const V = this.V;
+    if (!V || this.spectator || this.replay || V.s.over) return null;
+    if (this.sel && this.sel.mode && this.sel.mode !== 'unit') return null; // choosing targets or a tile
+    // on your turn, the Identity you selected; otherwise the one of yours you are reading
+    const ref = this.sel && this.sel.mode === 'unit' ? { u: this.sel.unit } : !this.myTurn() && this.inspect && this.inspect.u != null ? this.inspect : null;
+    const e = ref ? V.entityRef(ref) : null;
+    return e && e.kind === 'unit' && e.owner === this.me && !this.popClosed ? e : null;
+  }
+  renderUnitPop() {
+    const V = this.V, box = this.unitPop;
+    const e = this.unitPopFor();
+    if (!e) { box.hidden = true; box.dataset.of = ''; this.popLoop = false; return; }
+    if (box.dataset.of !== String(e.iid)) { this.popClosed = false; box.classList.remove('rise'); void box.offsetWidth; box.classList.add('rise'); }
+    box.dataset.of = String(e.iid);
+    const d = getCard(e.cardId);
+    const dec = this.host.myDecision();
+    const turn = dec && dec.kind === 'turn';
+    const selected = this.sel && this.sel.mode === 'unit' && this.sel.unit === e.iid;
+    const notNow = !turn ? (dec ? 'Answer the decision waiting first.' : 'On your turn.') : null;
+    const row = (o) => el('button.up-row' + (o.off ? '.off' : '') + (o.quiet ? '.quiet' : ''), {
+      type: 'button', disabled: !!o.off, 'data-act': o.act, ...(o.key ? { 'data-ability': o.key } : {}),
+      'data-tip': o.tip || null, onclick: o.off ? null : o.run,
+    }, el('span.up-ic', o.icon), el('span.up-main', el('span.up-name', o.name), o.from ? el('span.up-from', o.from) : null, o.why ? el('span.up-why', o.why) : null), o.cost != null ? el('span.up-cost', `${o.cost} MP`) : null);
+    const rows = [];
+    // Move and Attack happen on the battlefield: the rows say where.
+    const reach = selected && this.sel.reach ? this.sel.reach.size - 1 : 0;
+    const mv = turn ? V.moveCheck(e) : null;
+    rows.push(row({ act: 'up-move', icon: '👣', name: 'Move', off: !turn || !!mv || reach <= 0, why: notNow || (mv ? mv.msg : reach <= 0 ? 'No tile in reach.' : `${V.apLeft(e)} AP · choose a highlighted tile`), run: () => toast('Choose a highlighted tile.') }));
+    const atkCost = V.attackCost(e);
+    const ready = turn ? V.combatReady(e) : null;
+    const tg = turn && !ready && V.curMp(e) >= atkCost ? V.attackTargets(e).length : 0;
+    rows.push(row({ act: 'up-attack', icon: '⚔️', name: 'Attack', cost: atkCost, off: !tg, why: notNow || (ready ? ready.msg : V.curMp(e) < atkCost ? `Needs ${atkCost} MP.` : tg ? `${tg} target${tg === 1 ? '' : 's'} in range · choose one` : 'No enemy in Range and in this Plane.'), run: () => toast('Choose a highlighted target.') }));
+    // Abilities: the Identity's own, then its Equipment's
+    for (const a of V.abilityList(e)) {
+      let chk = turn ? V.abilityCheck(e, a.key, null, false)[1] : { msg: notNow };
+      // nothing to aim it at: say so here rather than after it is chosen
+      const first = !chk && a.ab.targets && a.ab.targets.length ? FX.spec(a.ab.targets[0]) : null;
+      if (first && first.t !== 'stack' && !FX.candidates(V, first, { p: this.me, self: e }, []).length) chk = { msg: `No ${/tile/.test(first.t) ? 'tile' : 'target'} in range.` };
+      const from = a.from !== e.cardId ? `🛡 ${getCard(a.from).name}` : null;
+      rows.push(row({
+        act: 'up-ability', key: a.key, icon: a.ab.attack != null ? '✦' : '✧', name: abLabel(a.ab), from, cost: V.abilityCost(e, a.ab), off: !!chk, why: chk ? chk.msg : null,
+        tip: `<b>${abLabel(a.ab)}</b>${from ? ` · ${from}` : ''}<br>${a.ab.text || ''}`,
+        run: () => this.beginTargets({ unit: e.iid, specs: a.ab.targets, ctx: { p: this.me, self: e }, label: abLabel(a.ab), done: (t) => this.act({ t: 'ability', unit: e.iid, key: a.key, targets: t }), confirm: !(a.ab.targets && a.ab.targets.length) }),
+      }));
+    }
+    // the attached Consumable
+    const consD = e.cons && V.s.inst[e.cons] ? getCard(V.s.inst[e.cons].cardId) : null;
+    if (consD) {
+      const can = !!consD.use;
+      rows.push(row({
+        act: 'up-cons', icon: '🧪', name: can ? `Use ${consD.name}` : consD.name, from: can ? null : 'Used automatically', off: !can || !turn || !!ready, why: can ? (notNow || (ready ? ready.msg : null)) : null,
+        tip: `<b>${consD.name}</b><br>${cardText(consD).map((l) => (l.head ? l.head + ' — ' : '') + l.text).join('<br>')}`,
+        run: () => this.beginTargets({ unit: e.iid, specs: consD.use.targets, ctx: { p: this.me, self: e, bearer: e }, label: consD.name, done: (t) => this.act({ t: 'consume', unit: e.iid, targets: t }), confirm: !(consD.use.targets && consD.use.targets.length) }),
+      }));
+    }
+    // what it does on its own: Reactions and Passives (its card, its Equipment, its shared ability)
+    const passive = [];
+    const eqD = e.eq && V.s.inst[e.eq] ? getCard(V.s.inst[e.eq].cardId) : null;
+    for (const [src, list] of [[null, d.abilities || []], [eqD, eqD ? eqD.abilities || [] : []]]) {
+      for (const ab of list) {
+        if (ab.kind === 'active') continue;
+        const kind = /^\s*Reaction/.test(ab.text || '') || ab.cost || (ab.fx || []).some((f) => f.k === 'guardian') ? 'Reaction' : ab.kind === 'trigger' ? 'Trigger' : 'Passive';
+        passive.push(el('div.up-passive', { 'data-tip': `<b>${ab.name}</b>${src ? ` · 🛡 ${src.name}` : ''}<br>${ab.text || ''}` }, el('span.up-tag', kind), ` ${ab.name}`, src ? el('span.up-from', ` · ${src.name}`) : null));
+      }
+    }
+    if (d.shared) passive.push(el('div.up-passive', { 'data-tip': `<b>${d.shared.name}</b> · shared ability<br>${d.shared.text || ''}` }, el('span.up-tag', 'Shared'), ` ${d.shared.name}`));
+    if (turn && e.actState !== 'done') rows.push(row({ act: 'up-finish', icon: '✓', name: 'Finish', quiet: true, why: 'Complete this Identity’s activation', run: () => this.finishUnit(e.iid) }));
+    clear(box).append(...[
+      el('div.up-head', el('b', `${d.emoji} ${d.name}`), el('span.up-stats', `MP ${V.curMp(e)}/${V.stat(e, 'mp')} · AP ${V.apLeft(e)}/${V.stat(e, 'ap')}`),
+        el('button.icon-btn.up-x', { 'aria-label': 'Close', onclick: (ev) => { ev.stopPropagation(); this.popClosed = true; this.renderUnitPop(); } }, '✕')),
+      el('div.up-rows', rows),
+      passive.length ? el('div.up-passives', passive) : null,
+      e.actState === 'done' ? el('div.up-note', 'This Identity has completed its activation this turn.') : null].filter(Boolean));
+    box.hidden = false;
+    this.placeUnitPop(e);
+    if (!this.popLoop) {
+      this.popLoop = true;
+      const tick = () => { if (!this.popLoop || this.dead) return; const u = this.V && this.V.unit(this.unitPop.dataset.of); if (u) this.placeUnitPop(u); requestAnimationFrame(tick); };
+      requestAnimationFrame(tick);
+    }
+  }
+  // Beside the Identity's tile: to its right, or to its left when there is no room, kept inside
+  // the battlefield and clear of the upper edge and the hand.
+  placeUnitPop(u) {
+    const box = this.unitPop, view = this.view;
+    if (box.hidden || !view.cw) return;
+    const cam = view.cam, sig = `${u.x},${u.y},${cam.x.toFixed(3)},${cam.y.toFixed(3)},${cam.s.toFixed(3)},${view.cw},${view.ch},${box.offsetWidth},${box.offsetHeight}`;
+    if (box.dataset.sig === sig) return;
+    box.dataset.sig = sig;
+    const rr = this.root.getBoundingClientRect(), cr = this.canvas.getBoundingClientRect();
+    const p = view.toScreen(u.x + 0.5, u.y + 0.5);
+    const cx = cr.left - rr.left + p.x, cy = cr.top - rr.top + p.y, half = cam.s * 0.6;
+    const top = parseFloat(getComputedStyle(this.root).getPropertyValue('--hud-top')) || 92;
+    const bottomRoom = Math.min(rr.height * 0.25, this.bottom ? Math.max(120, this.bottom.offsetHeight) : 200);
+    const room = Math.max(160, Math.round(rr.height - top - bottomRoom));
+    if (box.style.maxHeight !== room + 'px') box.style.maxHeight = room + 'px';
+    const w = box.offsetWidth, h = box.offsetHeight;
+    let x = cx + half + 10;
+    if (x + w > rr.width - 8) x = cx - half - 10 - w;
+    x = Math.max(8, Math.min(rr.width - w - 8, x));
+    let y = cy - half - 12;
+    y = Math.max(top, Math.min(rr.height - bottomRoom - h, y));
+    box.style.transform = `translate(${Math.round(x)}px, ${Math.round(Math.max(8, y))}px)`;
   }
   renderActions() {
     const V = this.V, s = V.s;
@@ -1726,6 +1859,7 @@ class Battle {
     if (this.pop) { this.closePop(); return; }
     if (this.pingMode) { this.pingMode = null; this.render(); return; }
     if (this.planMode) { if (this.planPick) this.planPick = null; else this.planMode = false; this.render(); return; }
+    if (this.sel && this.sel.mode === 'targets' && this.sel.unit != null) { this.cancelSel(); return; }
     if (this.sel) { this.sel = null; this.restoreAssist(); this.render(); return; }
     if (this.inspect) { this.inspect = null; this.render(); return; }
     if (this.util.tab) { this.openUtil(null); return; }
