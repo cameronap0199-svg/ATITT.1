@@ -236,3 +236,35 @@ test('receipts record issuance, fulfilled preferences and recovery state', () =>
   assert.equal(a.ledger.entries[0].src, 'The Wishing Well');
   assert.equal(a.ledger.entries[0].cur, 'creation');
 });
+
+test('questions: one colour question offers whole authored pairings; no two colour screens in a row', () => {
+  const qs = WL.questionsFor('Identity', {}).map((q) => q.key);
+  assert.ok(qs.includes('colors') && !qs.includes('primary') && !qs.includes('secondary'));
+  const opts = WL.optionsFor('Identity', {}, 'colors');
+  assert.ok(opts.length >= 2 && opts.length <= WL.COLOR_CHOICES);
+  for (const o of opts) {
+    const [p, s] = WL.pairParts(o.value);
+    assert.ok(WL.poolOf('Identity').cards.some((id) => WL.variantsFor(id).some((v) => v.names.primary === p && v.names.secondary === s)), o.value);
+  }
+  // The pair is stored as two separately weighted preferences and reads back as one answer.
+  const prefs = WL.setAnswer({}, 'colors', opts[0].value);
+  assert.deepEqual(Object.keys(prefs).sort(), ['primary', 'secondary']);
+  assert.equal(WL.answerOf(prefs, 'colors'), opts[0].value);
+  assert.deepEqual(WL.setAnswer(prefs, 'colors', WL.SURPRISE), { primary: WL.SURPRISE, secondary: WL.SURPRISE });
+  assert.equal(WL.answerOf(prefs, 'colors'), WL.SURPRISE);
+});
+
+test('shortlist narrows to three or four when fewer candidates fit the answers; match chances are exact', () => {
+  assert.equal(WL.shortlistSize([{ w: 1 }, { w: 1 }, { w: 1 }, { w: 1 }, { w: 1 }, { w: 1 }]), 5);
+  assert.equal(WL.shortlistSize([{ w: 5 }, { w: 5 }, { w: 1 }, { w: 1 }, { w: 1 }, { w: 1 }]), 3);
+  assert.equal(WL.shortlistSize([{ w: 5 }, { w: 5 }, { w: 5 }, { w: 5 }, { w: 1 }, { w: 1 }]), 4);
+  assert.equal(WL.shortlistSize([{ w: 5 }, { w: 1 }]), 2);
+  const a = acct();
+  const q = WL.quote(a, { type: 'Identity', prefs: { faction: 'Scaled' }, now: T0 });
+  const ch = WL.matchChances(q);
+  const direct = WL.outcomes(q).filter((o) => getCard(o.id).faction === 'Scaled').reduce((s, o) => s + o.p, 0);
+  assert.ok(Math.abs(ch.faction - direct) < 1e-12);
+  // Three Gold Scaled Identities: the Gold shortlist is exactly three long and holds at least one.
+  assert.equal(q.shortlists.Gold.length, 3);
+  assert.ok(ch.faction > 0.4 / 5);
+});

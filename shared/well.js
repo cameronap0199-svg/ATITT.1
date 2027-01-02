@@ -36,13 +36,16 @@ export const SHORTLIST = 5;                  // candidates per rarity; fewer is 
 export const MIN_SHORTLIST = 3;
 export const QUOTE_TTL = 30 * 60e3;
 export const RECEIPTS_KEPT = 500;
+export const COLOR_CHOICES = 3;              // the colour question offers up to three pairings (G.1)
 export const SURPRISE = '*';                 // the Surprise Me answer: skips a question
 
 // Mechanical weighting (G.2) and variant weighting.
 export const WEIGHTS = { base: 1, insp: 4, faction: 4, cls: 3, region: 2, archetype: 2, primary: 3, secondary: 2, accent: 1, pattern: 1 };
 export const VARIANT_WEIGHTS = { base: 1, primary: 3, secondary: 2, accent: 1, pattern: 1 };
 
-// The questions, in order. `mech` questions read the card; `look` questions read its variants.
+// The questions, in order (G.1). `mech` questions read the card; `look` questions read its
+// variants. The colour question offers whole authored colour pairings (primary with secondary),
+// so the Well never asks for the same kind of answer twice in a row.
 export const QUESTIONS = [
   { key: 'type', prompt: 'What do you seek?', label: 'Card type' },
   { key: 'region', prompt: 'Where does it reside?', label: 'Region', mech: true },
@@ -50,13 +53,35 @@ export const QUESTIONS = [
   { key: 'cls', prompt: 'What purpose does it serve?', label: 'Class', mech: true },
   { key: 'archetype', prompt: 'What nature does it possess?', label: 'Archetype', mech: true },
   { key: 'insp', prompt: 'Does a card you know inspire you?', label: 'Inspiration', mech: true },
-  { key: 'primary', prompt: 'What color calls to you?', label: 'Primary color', look: true },
-  { key: 'secondary', prompt: 'What complements it?', label: 'Secondary color', look: true },
+  { key: 'colors', prompt: 'What colors call to you?', label: 'Colors', look: true, pair: ['primary', 'secondary'] },
   { key: 'accent', prompt: 'What distinguishes it?', label: 'Accent color', look: true },
   { key: 'pattern', prompt: 'What form should it take?', label: 'Pattern', look: true },
 ];
-export const PREF_KEYS = QUESTIONS.slice(1).map((q) => q.key);
 export const QUESTION = Object.fromEntries(QUESTIONS.map((q) => [q.key, q]));
+// The stored preferences (each weighted on its own, G.2) and their names on receipts.
+export const PREF_KEYS = ['region', 'faction', 'cls', 'archetype', 'insp', 'primary', 'secondary', 'accent', 'pattern'];
+export const PREF_LABEL = { region: 'Region', faction: 'Faction', cls: 'Class', archetype: 'Archetype', insp: 'Inspiration', primary: 'Primary color', secondary: 'Secondary color', accent: 'Accent color', pattern: 'Pattern' };
+const MECH_KEYS = new Set(['region', 'faction', 'cls', 'archetype', 'insp']);
+const keysOf = (q) => q.pair || [q.key];
+const PAIR_SEP = '|';
+// A question's answer as stored in the preferences: Surprise Me, a value, or null (unanswered).
+export function answerOf(prefs = {}, key) {
+  const q = QUESTION[key];
+  if (!q || !q.pair) return prefs[key] ?? null;
+  const [a, b] = q.pair.map((k) => prefs[k]);
+  if (a == null && b == null) return null;
+  if (a === SURPRISE || b === SURPRISE) return SURPRISE;
+  return `${a ?? ''}${PAIR_SEP}${b ?? ''}`;
+}
+export function setAnswer(prefs, key, v) {
+  const q = QUESTION[key];
+  if (!q || !q.pair) { if (v == null) delete prefs[key]; else prefs[key] = v; return prefs; }
+  if (v == null) { for (const k of q.pair) delete prefs[k]; return prefs; }
+  const parts = v === SURPRISE ? q.pair.map(() => SURPRISE) : String(v).split(PAIR_SEP);
+  q.pair.forEach((k, i) => { if (parts[i]) prefs[k] = parts[i]; else delete prefs[k]; });
+  return prefs;
+}
+export const pairParts = (v) => String(v || '').split(PAIR_SEP);
 
 // ---- eligibility -----------------------------------------------------------------------------
 // Released ordinary cards of Gold rarity or higher; Infinite only for Identities (WELL-003).
@@ -151,13 +176,13 @@ function focusCards(type, prefs, before) {
   const p = poolOf(type);
   if (!p) return [];
   const all = p.cards.map(getCard);
-  const keys = QUESTIONS.slice(1, before).filter((q) => q.mech && prefs[q.key] != null).map((q) => q.key);
+  const keys = QUESTIONS.slice(1, before).filter((q) => q.mech).flatMap(keysOf).filter((k) => prefs[k] != null);
   const hit = all.filter((c) => keys.every((k) => mechValue(c, k) === prefs[k]));
   return hit.length ? hit : all;
 }
 function focusVariants(cards, prefs, before) {
   const all = cards.flatMap((c) => variantsFor(c.id));
-  const keys = QUESTIONS.slice(1, before).filter((q) => q.look && prefs[q.key] != null).map((q) => q.key);
+  const keys = QUESTIONS.slice(1, before).filter((q) => q.look).flatMap(keysOf).filter((k) => prefs[k] != null);
   const hit = all.filter((v) => keys.every((k) => look(v, k) === prefs[k]));
   return hit.length ? hit : all;
 }
@@ -180,13 +205,14 @@ export function optionsFor(type, prefs = {}, key, { known = null } = {}) {
     }
   } else {
     for (const v of focusVariants(cards, prefs, idx)) {
-      const x = look(v, key);
-      if (x) count.set(x, (count.get(x) || 0) + 1);
+      const parts = keysOf(q).map((k) => look(v, k));
+      if (parts.every(Boolean)) { const x = parts.join(PAIR_SEP); count.set(x, (count.get(x) || 0) + 1); }
     }
   }
-  const out = [...count].map(([value, n]) => ({ value, n, label: key === 'insp' ? getCard(value).name : value }));
+  const out = [...count].map(([value, n]) => ({ value, n, label: key === 'insp' ? getCard(value).name : q.pair ? pairParts(value).join(' and ') : value }));
   out.sort((a, b) => b.n - a.n || String(a.label).localeCompare(String(b.label)));
-  return out;
+  // Colours: up to three supported pairings, the most widely supported (G.1).
+  return q.pair ? out.slice(0, COLOR_CHOICES) : out;
 }
 // A question is asked only when it offers a real choice (two or more supported answers).
 export function questionsFor(type, prefs = {}, opts = {}) {
@@ -228,6 +254,15 @@ function sampleWeighted(items, n, rand) {
   }
   return out;
 }
+// Normally five; three or four when fewer candidates are appropriate (G.2): the appropriate
+// candidates are those that fit the answers best (the highest weight in the pool). The list never
+// drops below three while the pool allows, so fallback candidates always stay possible.
+export function shortlistSize(items) {
+  const top = Math.max(...items.map((x) => x.w));
+  if (top <= WEIGHTS.base) return Math.min(SHORTLIST, items.length);
+  const fit = items.filter((x) => x.w === top).length;
+  return Math.min(items.length, Math.max(MIN_SHORTLIST, Math.min(SHORTLIST, fit)));
+}
 export function shortlists(acct, type, prefs) {
   const w = ensureWell(acct);
   const p = poolOf(type);
@@ -239,7 +274,7 @@ export function shortlists(acct, type, prefs) {
     if (!ids.length) continue;
     const rand = makeRng(hashString(`${w.seed}|${key}|${r}`));
     const items = ids.map((id) => ({ id, w: cardWeight(getCard(id), clean) })).sort((a, b) => (a.id < b.id ? -1 : 1));
-    out[r] = sampleWeighted(items, SHORTLIST, rand);
+    out[r] = sampleWeighted(items, shortlistSize(items), rand);
   }
   return out;
 }
@@ -282,13 +317,21 @@ export function outcomes(q) {
 const terms = (q) => JSON.stringify([q.v, q.key, q.type, q.counter, q.odds, q.shortlists, q.price]);
 export const sameTerms = (a, b) => !!(a && b && a.ok && b.ok && terms(a) === terms(b));
 
+// The exact chance that the granted copy fulfils each preference, from the same fixed shortlists
+// and variant weights as the disclosed outcomes (the review shows it beside the rarity odds).
+export function matchChances(q) {
+  const rows = outcomes(q), out = {};
+  for (const k of Object.keys((q && q.prefs) || {})) out[k] = 0;
+  for (const o of rows) for (const f of matchPrefs(o.id, o.vid, q.prefs).fulfilled) out[f.key] += o.p;
+  return out;
+}
 // Which answers the granted copy fulfils and which it does not (the receipt).
 export function matchPrefs(cardId, vid, prefs) {
   const c = getCard(cardId), v = variantInfo(vid);
   const fulfilled = [], unfulfilled = [];
   for (const k of PREF_KEYS) {
     if (prefs[k] == null) continue;
-    const hit = QUESTION[k].mech ? mechValue(c, k) === prefs[k] : !!v && look(v, k) === prefs[k];
+    const hit = MECH_KEYS.has(k) ? mechValue(c, k) === prefs[k] : !!v && look(v, k) === prefs[k];
     (hit ? fulfilled : unfulfilled).push({ key: k, value: prefs[k], label: k === 'insp' ? (getCard(prefs[k]) || {}).name : prefs[k] });
   }
   return { fulfilled, unfulfilled };
